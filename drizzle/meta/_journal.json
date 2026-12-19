@@ -533,6 +533,13 @@
       "when": 1796722943936,
       "tag": "0076_retire_match_prep",
       "breakpoints": true
+    },
+    {
+      "idx": 77,
+      "version": "7",
+      "when": 1797031540291,
+      "tag": "0077_desktop_sessions",
+      "breakpoints": true
     }
   ]
 }

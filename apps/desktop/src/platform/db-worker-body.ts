@@ -29,6 +29,7 @@ import { StageError } from "./db-check";
 import { dbFailure, dbReady, dbStage, reportOnce, type DbMode, type DbRuntime } from "./db-messages";
 import { prepareLocalDatabase } from "./db-prepare";
 import { watchHandles, type HandlePrototypes } from "./handle-watch";
+import { hideOpfs } from "./opfs-guard";
 import { retryHeldAccessHandles } from "./opfs-handles";
 import { WatchedPGlite } from "./watched-pglite";
 
@@ -41,9 +42,9 @@ export interface MigrationRequest {
 /** What the window asks the worker for (local-db.ts passes it as PGliteWorker's meta). */
 export interface LocalDbMeta {
   mode: DbMode;
-  /** The directory in the OPFS root: the copy's (open and create), or the control check's (control). */
+  /** The directory in the OPFS root: the copy's (open and create), or the control check's (control); unused in memory. */
   name: string;
-  /** The image a new copy starts from: test builds only (create). */
+  /** The image a new copy starts from: test builds only (create); in memory, the empty-schema image once 8ac builds one. */
   seed?: Blob;
   /** Test builds only: the test entry turns it into the list of migrations; the release entry ignores it. */
   migrations?: MigrationRequest;
@@ -64,6 +65,10 @@ export interface DbWorkerDeps {
   prototypes: HandlePrototypes;
   /** A database over the private file system, in meta.name: the copy's (open and create), and the control check's, made then opened again. */
   copy(meta: LocalDbMeta): CopyDatabase;
+  /** A database in PGlite's own memory file system (mode "memory"), from the image when there is one: never the private file system. */
+  memory(meta: LocalDbMeta): PGlite;
+  /** Takes the private file system away from this scope (opfs-guard.ts): asked before a database in memory starts. */
+  hideDisk(): void;
   prepare: typeof prepareLocalDatabase;
   /** The test entry's; without it, meta.migrations is ignored. */
   migrations?: MigrationList;
@@ -88,6 +93,8 @@ export function workerDeps(migrations?: MigrationList): DbWorkerDeps {
     post: (message) => postMessage(message),
     prototypes: opfsPrototypes(),
     copy: (meta) => new WatchedPGlite({ fs: new OpfsAhpFS(meta.name, AHP_POOL), ...(meta.mode === "create" && meta.seed ? { loadDataDir: meta.seed } : {}) }),
+    memory: (meta) => new PGlite(meta.seed ? { loadDataDir: meta.seed } : {}),
+    hideDisk: () => hideOpfs(globalThis),
     prepare: prepareLocalDatabase,
     ...(migrations ? { migrations } : {}),
   };
@@ -105,7 +112,7 @@ export function startDbWorker(deps: DbWorkerDeps = workerDeps(), run: typeof wor
 }
 
 /** The start's stage for a mode, as db-failed reports it before a check has said more. */
-const startStage = (mode: DbMode) => (mode === "open" ? "open" : mode === "create" ? "create" : "control");
+const startStage = (mode: DbMode) => (mode === "open" ? "open" : mode === "create" || mode === "memory" ? "create" : "control");
 
 /** One start, for the window's meta: the database once ready, or the failure posted and thrown. */
 export async function startDatabase(meta: LocalDbMeta, deps: DbWorkerDeps): Promise<PGlite> {
@@ -115,6 +122,7 @@ export async function startDatabase(meta: LocalDbMeta, deps: DbWorkerDeps): Prom
   try {
     const migrations = deps.migrations && meta.migrations ? deps.migrations(meta.migrations, EMBEDDED_MIGRATIONS) : EMBEDDED_MIGRATIONS;
     if (meta.mode === "control") return await control(meta, migrations, deps);
+    if (meta.mode === "memory") return await memory(meta, migrations, deps);
     return await copy(meta, migrations, deps);
   } catch (error) {
     deps.post(dbFailure(meta.mode === "control" ? new StageError("control", error) : error, stage));
@@ -175,6 +183,25 @@ async function copy(meta: LocalDbMeta, migrations: readonly EmbeddedMigration[],
   deps.post(dbReady(meta.mode, value.prepared));
   value.pg.armRuntimeWatch(report);
   return value.pg;
+}
+
+/**
+ * A database in memory (mode "memory"; encryption-gate.md §3.5): the private file system is taken away
+ * from this scope first, so nothing here can make an entry in it; then PGlite in its own memory file
+ * system, from the image when there is one, prepared as a new copy is (no seal: nothing is kept), and
+ * reported ready. No handle watch and no runtime watch: there is no file to hold, and no disk to fill.
+ */
+async function memory(meta: LocalDbMeta, migrations: readonly EmbeddedMigration[], deps: DbWorkerDeps): Promise<PGlite> {
+  deps.hideDisk();
+  const pg = deps.memory(meta);
+  try {
+    await pg.waitReady;
+  } catch (error) {
+    throw new StageError("create", error);
+  }
+  const prepared = await deps.prepare(pg, { sealed: false, migrations, onStage: (next) => deps.post(dbStage(next)) });
+  deps.post(dbReady("memory", prepared));
+  return pg;
 }
 
 /**

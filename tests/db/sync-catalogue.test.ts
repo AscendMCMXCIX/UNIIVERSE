@@ -1,7 +1,14 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { sql } from "drizzle-orm";
+import { randomBytes, randomUUID } from "node:crypto";
+import { eq, sql } from "drizzle-orm";
 import { testDb } from "./helpers";
 import type { DbHandle } from "@/server/db/create";
+import type { Db } from "@/server/db/types";
+import type { Session } from "@/server/auth/permissions";
+import { players, teams } from "@/server/db/schema";
+import { installCapture } from "@/server/sync/capture";
+import { pullChanges, snapshotPage, startSync } from "@/server/sync/pull";
+import { syncScope, type SyncScope } from "@/server/sync/scope";
 import { NOT_REPLICATED, REPLICATED, type ReplicatedTable } from "@/sync/catalogue";
 
 /*
@@ -186,5 +193,89 @@ describe("the desktop sync catalogue", () => {
       .filter((k) => order.get(k.target)! > order.get(k.table)!)
       .map((k) => `${k.table}.${k.column} -> ${k.target}`);
     expect(late).toEqual([]);
+  });
+});
+
+/*
+  A profile's notes never leave the server (ADR 0019's D4 #3): the website shows them to no other
+  member (src/app/(app)/players/page.tsx), so no device receives them, the member's own and
+  administrators' included. Asserted on what the server sends, whatever rule keeps them out: no
+  snapshot or pull carries the column or its value, to the member, a teammate or an administrator,
+  and an update that changes only the notes adds nothing to the change log. The value is random per
+  run and looked for in everything sent.
+*/
+describe("a profile's notes", () => {
+  let handle: DbHandle;
+  let db: Db;
+  let playerId: string;
+  let viewers: Array<[string, SyncScope]>;
+  const marker = `notes-${randomBytes(12).toString("hex")}`;
+
+  const viewer = (fields: Partial<Session>): Session => ({ userId: randomUUID(), role: "player", label: "Notes test", playerId: null, username: null, hasPassword: true, mustChangePassword: false, setupComplete: true, teamMember: true, admin: false, ...fields });
+  const logSize = async () => rowsOf<{ n: number }>(await db.execute(sql`SELECT count(*)::int AS n FROM sync_log`))[0]!.n;
+  /** Until every transaction older than now has ended: a pull reads the log only below them (src/server/sync/capture.ts). */
+  const settled = async () => {
+    const probe = rowsOf<{ x: string }>(await db.execute(sql`SELECT pg_current_xact_id()::text AS x`))[0]!.x;
+    const deadline = Date.now() + 20_000;
+    while (!rowsOf<{ passed: boolean }>(await db.execute(sql`SELECT pg_snapshot_xmin(pg_current_snapshot()) > ${probe}::xid8 AS passed`))[0]!.passed) {
+      if (Date.now() > deadline) throw new Error("The server's older transactions were still running after 20 seconds.");
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+  };
+  const ids = (cols: readonly string[], rows: readonly unknown[][]) => rows.map((row) => row[cols.indexOf("id")]);
+
+  beforeAll(async () => {
+    handle = await testDb();
+    db = handle.db;
+    await installCapture(db);
+    const [team] = await db.insert(teams).values({ name: "Notes test" }).returning({ id: teams.id });
+    const [player] = await db.insert(players).values({ teamId: team!.id, displayName: "Notes test", notes: marker }).returning({ id: players.id });
+    playerId = player!.id;
+    viewers = [];
+    for (const [who, session] of [
+      ["the member", viewer({ playerId })],
+      ["a teammate", viewer({})],
+      ["an administrator", viewer({ admin: true })],
+    ] as const) {
+      const scope = await syncScope(db, session);
+      // Each of them receives the profile's row: what follows is about its columns.
+      expect(scope?.profile, who).toContain(playerId);
+      viewers.push([who, scope!]);
+    }
+  });
+  afterAll(async () => {
+    await handle?.close();
+  });
+
+  it("are in no snapshot, for the member, a teammate or an administrator", async () => {
+    for (const [who, scope] of viewers) {
+      const page = await snapshotPage(db, scope, "players", null);
+      expect(ids(page.cols, page.rows), who).toContain(playerId);
+      expect(page.cols, who).not.toContain("notes");
+      expect(JSON.stringify(page).includes(marker), `${who}: the notes' value sent`).toBe(false);
+    }
+  });
+
+  it("log nothing when an update changes only them", async () => {
+    const before = await logSize();
+    await db.update(players).set({ notes: `${marker} edited` }).where(eq(players.id, playerId));
+    await db.execute(sql`UPDATE players SET notes = notes || ' (every profile)'`);
+    expect(await logSize()).toBe(before);
+  });
+
+  it("are in no pull, for the member, a teammate or an administrator, when a change the copies hold comes with them", async () => {
+    const cursors = new Map<string, string>();
+    for (const [who, scope] of viewers) cursors.set(who, (await startSync(db, scope)).cursor);
+    const before = await logSize();
+    await db.update(players).set({ displayName: "Notes test, renamed", notes: `${marker} renamed` }).where(eq(players.id, playerId));
+    expect(await logSize()).toBe(before + 1);
+    await settled();
+    for (const [who, scope] of viewers) {
+      const pulled = await pullChanges(db, scope, cursors.get(who)!);
+      const change = pulled.changes.find((c) => c.t === "players");
+      expect(ids(change?.cols ?? [], change?.rows ?? []), who).toContain(playerId);
+      expect(change!.cols, who).not.toContain("notes");
+      expect(JSON.stringify(pulled).includes(marker), `${who}: the notes' value sent`).toBe(false);
+    }
   });
 });

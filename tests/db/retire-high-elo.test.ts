@@ -19,8 +19,10 @@ import { EMBEDDED_MIGRATIONS } from "@/server/db/migrations.generated";
 */
 
 const TAG = "0074_retire_high_elo";
-/** The migrations after it, applied in the same run (0075: the global builds' rank groups, a column on two of 0073's tables; 0076: account_match_prep dropped). */
-const AFTER = ["0075_global_builds_rank_groups", "0076_retire_match_prep"];
+/** The migrations after it, applied in the same run (0075: the global builds' rank groups, a column on two of 0073's tables; 0076: account_match_prep dropped; 0077: AFTER_TABLES added). */
+const AFTER = ["0075_global_builds_rank_groups", "0076_retire_match_prep", "0077_desktop_sessions"];
+/** The tables they add: 0077's, the ended desktop sessions' notes and the certification account's window. */
+const AFTER_TABLES = ["certification_windows", "ended_desktop_sessions"];
 const RETIRED = ["high_elo_counts", "high_elo_cursors", "high_elo_population"];
 const MIGRATION = EMBEDDED_MIGRATIONS.find((m) => m.tag === TAG)!;
 const upTo = (tag: string) => EMBEDDED_MIGRATIONS.filter((m) => m.tag <= tag);
@@ -111,7 +113,7 @@ describe("migration 0074: the Master+ design's empty tables", () => {
       expect(others).toMatchObject({ teams: 1, global_build_totals: 1 });
 
       expect((await runMigrations(db, { useAdvisoryLock: true })).applied).toEqual([TAG, ...AFTER]);
-      expect(await tables(db)).toEqual(before.filter((t) => !RETIRED.includes(t) && t !== "account_match_prep"));
+      expect((await tables(db)).sort()).toEqual([...before.filter((t) => !RETIRED.includes(t) && t !== "account_match_prep"), ...AFTER_TABLES].sort());
       // Their keys and row types went with them; every other table keeps its rows; no warning.
       expect(rowsOf(await db.execute(sql`SELECT typname FROM pg_type WHERE typname LIKE '%high_elo%'`))).toEqual([]);
       expect(rowsOf(await db.execute(sql`SELECT conname FROM pg_constraint WHERE conname LIKE 'high_elo%'`))).toEqual([]);
@@ -127,7 +129,7 @@ describe("migration 0074: the Master+ design's empty tables", () => {
         return rowsOf(await tx.execute(sql`SELECT current_setting('lock_timeout') AS v`));
       });
       expect(after).toEqual([{ v: "7s" }]);
-      expect(await tables(db)).toEqual(before.filter((t) => !RETIRED.includes(t) && t !== "account_match_prep"));
+      expect((await tables(db)).sort()).toEqual([...before.filter((t) => !RETIRED.includes(t) && t !== "account_match_prep"), ...AFTER_TABLES].sort());
       expect(ownWarnings(o)).toEqual([]);
     } finally {
       await o.close();

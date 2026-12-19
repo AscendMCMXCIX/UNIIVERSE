@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { defaultPaths } from "../build/release-scan.mjs";
 import { COPY_NAME, SEAL_NAME } from "../src/platform/copy-files";
-import { buildMode, CHECK, CHECKS, checksOf, copyNames, diskStoreWithoutOpfs, MODES, mergePatch, ownCopy, refusalLayer, requestKind, runsIn, shellOf, undecided, userAgentOf, userAgentProblems } from "./native-check-modes.mjs";
+import { buildMode, CHECK, CHECKS, checksOf, copyFound, copyNames, diskStoreWithoutOpfs, formSignInProblems, MODES, mergePatch, NO_OPFS, ownCopy, refusalLayer, requestKind, runsIn, shellOf, showsSignIn, signedOutStart, SIGNED_IN_REPLY, undecided, userAgentOf, userAgentProblems } from "./native-check-modes.mjs";
 
 /*
   The native check's two modes (native-check-modes.mjs): which shell each checks, which checks each
@@ -117,6 +117,7 @@ describe("the checks each mode runs", () => {
       "title",
       "external",
       "refused",
+      "apiNavigation",
       "newWindow",
       "imageBranding",
       "imageAvatar",
@@ -127,6 +128,7 @@ describe("the checks each mode runs", () => {
       "imageSignOut",
       "imageSeeded",
       "imageUncached",
+      "credentialGone",
       "download",
       "clipboard",
       "noHooks",
@@ -134,12 +136,20 @@ describe("the checks each mode runs", () => {
       "addressParameters",
       "noDemoImage",
       "copy",
+      "formSignIn",
       "second",
       "reopen",
       "throttle",
       "placement",
       "roundTrip",
+      "attach",
     ]);
+  });
+
+  it("attach mode's probe (F0, K8) runs last in release mode: it starts the app on its own data folder once every session has ended", () => {
+    expect(ids.at(-1)).toBe("attach");
+    expect(CHECKS.attach).toMatchObject({ mode: "release", hooks: false });
+    expect(CHECK.attach).toMatch(/^F0, attach mode: /);
   });
 
   it("the shell's own checks run in both: the session, the policy, the IPC, the commands, the server calls and the User-Agent", () => {
@@ -160,8 +170,11 @@ describe("the checks each mode runs", () => {
       "wrongSignIn",
       "signIn",
       "bearer",
+      "refusedRoutes",
       "outdated",
       "redirect",
+      "attempt",
+      "heldAnswer",
       "expired",
       "signOut",
       "tokenNativeOnly",
@@ -192,7 +205,7 @@ describe("the checks each mode runs", () => {
   });
 });
 
-describe("the local copy the start's checks find (release: copy; test: diskStore)", () => {
+describe("the local copy the start's checks find (test: diskStore; and the release build's, which the local mode's disk pass reads, LM3)", () => {
   const names = { copy: COPY_NAME, seal: SEAL_NAME };
   const both = [COPY_NAME, SEAL_NAME];
 
@@ -225,9 +238,9 @@ describe("the local copy the start's checks find (release: copy; test: diskStore
     expect(ownCopy("test", names, ["uniiverse-prototype-ahp", ...both], "image")).toBe(true);
   });
 
-  it("native-check.mjs judges each mode's copy by it, with the seal it reads", () => {
+  it("native-check.mjs judges the test build's copy by it, with the seal it reads; the release build keeps none in the stub run, signed out (8s)", () => {
     expect(nativeCheck).toMatch(/^import \{[^}]*\bcopyNames\b[^}]*\bownCopy\b[^}]*\} from "\.\/native-check-modes\.mjs";$/m);
-    expect(nativeCheck.match(/\bownCopy\("(release|test)", /g)).toEqual(['ownCopy("release", ', 'ownCopy("test", ']);
+    expect(nativeCheck.match(/\bownCopy\("(release|test)", /g)).toEqual(['ownCopy("test", ']);
     expect(nativeCheck).not.toMatch(/\bTEST_COPY\b|testCopy/);
   });
 });
@@ -242,7 +255,7 @@ describe("the test build's disk store where the web view has no origin-private f
     ["no outcome within 60 s", null, "no outcome within 60 s"],
   ];
 
-  it("is skipped on WebKitGTK when the start at launch showed the unsupported stop screen, as the release build's must, and held on Windows", () => {
+  it("is skipped on WebKitGTK when the start at launch showed the unsupported stop screen, and held on Windows", () => {
     expect(diskStoreWithoutOpfs({ windows: false, launched: unsupported, launchedWith: `the start screen's unsupported stop screen, "${unsupported.title}"` })).toEqual({
       outcome: "skip",
       detail: `WebKitGTK has no origin-private file system, so the start at launch shows the start screen's unsupported stop screen ("${unsupported.title}"); the disk store is held on Windows`,
@@ -272,6 +285,154 @@ describe("the test build's disk store where the web view has no origin-private f
     ]);
     // No other skip of the disk store: with OPFS it is recorded, pass or fail.
     expect(nativeCheck.match(/\bskip\(CHECK\.diskStore\b/g)).toHaveLength(1);
+  });
+});
+
+describe("the release build's start with nobody signed in (release: start, phase 8's N1; copy)", () => {
+  /** The sign-in form, as startState reads a document of the release build: /login, its heading, and nothing else. */
+  const signIn = { path: "/login", heading: "Sign in", alert: null, stop: null, failed: false };
+  const onWindows = { windows: true, outcome: signIn, reach: "NotAllowedError", appScripts: 12, workers: 0, root: { names: [], why: null } };
+  const onLinux = { windows: false, outcome: signIn, reach: "TypeError", appScripts: 0, workers: 0, root: { names: null, why: NO_OPFS } };
+
+  it("shows the sign-in form at /login, with no alert, stop screen or start failure", () => {
+    expect(showsSignIn(signIn)).toBe(true);
+    expect(showsSignIn(null)).toBe(false);
+    // Phase 7's outcome: "/" went to /public, whose router alert showed until the first sync.
+    expect(showsSignIn({ ...signIn, path: "/public", heading: null, alert: "Something went wrong while opening this page." })).toBe(false);
+    expect(showsSignIn({ ...signIn, path: "/" })).toBe(false);
+    expect(showsSignIn({ ...signIn, heading: "Team Hub" })).toBe(false);
+    expect(showsSignIn({ ...signIn, alert: "Something went wrong while opening this page." })).toBe(false);
+    expect(showsSignIn({ ...signIn, stop: "unsupported" })).toBe(false);
+    expect(showsSignIn({ ...signIn, failed: true })).toBe(false);
+  });
+
+  it("finds a copy kept from the root read outside the app: nothing in it is none, anything in it is kept, and a root not read is unsupported only where the web view offers none", () => {
+    expect(copyFound({ names: [], why: null })).toBe("none");
+    expect(copyFound({ names: [COPY_NAME, SEAL_NAME], why: null })).toBe("kept");
+    expect(copyFound({ names: ["uniiverse-copy-control"], why: null })).toBe("kept");
+    expect(copyFound({ names: ["anything else"], why: null })).toBe("kept");
+    expect(copyFound({ names: null, why: NO_OPFS })).toBe("unsupported");
+    expect(copyFound({ names: null, why: "the stylesheet did not open as a document (timed out)" })).toBe("unread");
+  });
+
+  it("passes on Windows only with the guard's refusal, the app's own scripts and no worker in the resource timings, and an empty root", () => {
+    expect(signedOutStart(onWindows)).toBe(true);
+    expect(signedOutStart({ ...onWindows, outcome: null })).toBe(false);
+    expect(signedOutStart({ ...onWindows, outcome: { ...signIn, path: "/public", heading: null, alert: "Something went wrong while opening this page." } })).toBe(false);
+    expect(signedOutStart({ ...onWindows, reach: "reachable" })).toBe(false);
+    expect(signedOutStart({ ...onWindows, reach: "TypeError" })).toBe(false);
+    expect(signedOutStart({ ...onWindows, reach: null })).toBe(false);
+    expect(signedOutStart({ ...onWindows, workers: 1 })).toBe(false);
+    expect(signedOutStart({ ...onWindows, appScripts: 0 })).toBe(false);
+    expect(signedOutStart({ ...onWindows, root: { names: [COPY_NAME, SEAL_NAME], why: null } })).toBe(false);
+    expect(signedOutStart({ ...onWindows, root: { names: null, why: NO_OPFS } })).toBe(false);
+    expect(signedOutStart({ ...onWindows, root: { names: null, why: "the page names no stylesheet of the build" } })).toBe(false);
+  });
+
+  it("passes on WebKitGTK, whose timings list none of the app's loads and which has no private file system, with any refusal; a copy, a page that reaches the file system, or a root not read for another reason fails", () => {
+    expect(signedOutStart(onLinux)).toBe(true);
+    expect(signedOutStart({ ...onLinux, reach: "NotAllowedError" })).toBe(true);
+    expect(signedOutStart({ ...onLinux, root: { names: [], why: null } })).toBe(true);
+    expect(signedOutStart({ ...onLinux, reach: "reachable" })).toBe(false);
+    expect(signedOutStart({ ...onLinux, reach: null })).toBe(false);
+    expect(signedOutStart({ ...onLinux, workers: 1 })).toBe(false);
+    expect(signedOutStart({ ...onLinux, root: { names: [COPY_NAME], why: null } })).toBe(false);
+    expect(signedOutStart({ ...onLinux, root: { names: null, why: "the stylesheet did not open as a document (timed out)" } })).toBe(false);
+    expect(signedOutStart({ ...onLinux, outcome: { ...signIn, stop: "unsupported" } })).toBe(false);
+  });
+
+  it("native-check.mjs records N1 by it, on what the start at / showed, and no longer expects the router's alert at /public", () => {
+    expect(nativeCheck).toMatch(/^import \{[^}]*\bcopyFound\b[^}]*\bshowsSignIn\b[^}]*\bsignedOutStart\b[^}]*\} from "\.\/native-check-modes\.mjs";$/m);
+    expect(nativeCheck.match(/record\(\s*CHECK\.start,\s*signedOutStart\(\{ windows, outcome: launched, /g)).toHaveLength(1);
+    expect(nativeCheck.match(/\bCHECK\.start\b/g)).toHaveLength(1);
+    expect(nativeCheck).not.toContain("Something went wrong while opening this page.");
+    expect(CHECKS.start?.name).toMatch(/\/login/);
+    expect(CHECKS.start?.name).toContain("N1");
+  });
+});
+
+describe("a sign-in typed into the release build's own form (release: formSignIn, phase 8's N2)", () => {
+  const version = "2.0.0";
+  const refusedText = "Wrong username or password.";
+  /** The sign-in request as the native client sends it: the shell's User-Agent, no bearer, nothing a browser adds, the typed username and password in its body. */
+  const post = { method: "POST", path: "/api/desktop/session", userAgent: userAgentOf(version), authorization: null, fetchedAs: [] as string[], typed: true };
+  /** The start's refresh in the new document, with the session's bearer: not a sign-in. */
+  const refresh = { method: "GET", path: "/api/desktop/session", userAgent: userAgentOf(version), authorization: "Bearer x", fetchedAs: [] as string[], typed: false };
+  const wrong = { requests: [{ ...post, typed: false }], alert: refusedText, stayed: true, path: "/login", state: "none" };
+  const right = { requests: [post, refresh], landed: "/privacy", next: "/privacy", reply: { status: 200, body: { ok: true }, restarting: false }, quiet: true, state: "live", member: true, tokenIn: [] as string[] };
+  const seen = { version, refusedText, wrong, right };
+
+  it("passes when each submit made one sign-in request, the refusal showed the server's text and stored nothing, and the sign-in went where it was asked, its token nowhere the page can read", () => {
+    expect(formSignInProblems(seen)).toEqual([]);
+    expect(SIGNED_IN_REPLY).toEqual({ status: 200, body: { ok: true }, restarting: false });
+  });
+
+  it("fails a wrong password that sent no request or two, showed another text or none, left the sign-in or stored a session", () => {
+    const failing = [
+      { ...wrong, requests: [] },
+      { ...wrong, requests: [wrong.requests[0]!, wrong.requests[0]!] },
+      { ...wrong, alert: null },
+      { ...wrong, alert: "Signing in failed. Try again in a few minutes." },
+      { ...wrong, stayed: false },
+      { ...wrong, path: "/privacy" },
+      { ...wrong, state: "live" },
+      { ...wrong, state: null },
+    ];
+    for (const given of failing) expect(formSignInProblems({ ...seen, wrong: given }), JSON.stringify(given)).toHaveLength(1);
+  });
+
+  it("fails a sign-in sent twice or not at all, or with a browser's, a bearer's or another User-Agent's marks, or without what was typed", () => {
+    const failing = [
+      { ...right, requests: [refresh] },
+      { ...right, requests: [post, post, refresh] },
+      { ...right, requests: [{ ...post, userAgent: null }, refresh] },
+      { ...right, requests: [{ ...post, userAgent: "Mozilla/5.0" }, refresh] },
+      { ...right, requests: [{ ...post, authorization: "Bearer x" }, refresh] },
+      { ...right, requests: [{ ...post, fetchedAs: ["fetch-mode cors"] }, refresh] },
+      { ...right, requests: [{ ...post, typed: false }, refresh] },
+    ];
+    for (const given of failing) expect(formSignInProblems({ ...seen, right: given }), JSON.stringify(given.requests)).toHaveLength(1);
+  });
+
+  it("fails a page that went elsewhere or stayed, an outcome the shell would not give again without a request, a session not the member's, and a token the page can read", () => {
+    const failing = [
+      { ...right, landed: null },
+      { ...right, landed: "/" },
+      { ...right, landed: "/login" },
+      { ...right, reply: null },
+      { ...right, reply: { status: 200, body: { ok: true }, restarting: true } },
+      { ...right, reply: { status: 401, body: { ok: false, error: "credentials" }, restarting: false } },
+      { ...right, reply: { status: 200, body: { ok: true, token: "x" }, restarting: false } },
+      { ...right, reply: { status: 200, body: { ok: true }, restarting: false, token: "x" } },
+      { ...right, quiet: false },
+      { ...right, state: "none" },
+      { ...right, member: false },
+      { ...right, tokenIn: ["the document"] },
+    ];
+    for (const given of failing) expect(formSignInProblems({ ...seen, right: given }), JSON.stringify(given)).toHaveLength(1);
+    // Every problem is said, never only the first.
+    expect(formSignInProblems({ ...seen, wrong: { ...wrong, alert: null, state: "live" }, right: { ...right, quiet: false, tokenIn: ["cookies", "the address"] } })).toHaveLength(4);
+  });
+
+  it("says each problem with counts, codes and the page's own texts: never a username, a password or a token", () => {
+    const problems = formSignInProblems({
+      ...seen,
+      wrong: { ...wrong, alert: "Signing in failed. Try again in a few minutes.", requests: [] },
+      right: { ...right, requests: [{ ...post, userAgent: "UNIIVERSE-Desktop/1.0.0", authorization: "Bearer secret-token" }], tokenIn: ["local storage"] },
+    });
+    expect(problems.join(" ")).not.toMatch(/secret-token|check-user|password-/);
+    expect(problems.join(" ")).toContain("local storage");
+  });
+
+  it("native-check.mjs types into the form through WebDriver, sets each submit's attempt id, asks the shell for the outcome again by it, and records N2 by this verdict in release mode", () => {
+    expect(nativeCheck).toMatch(/^import \{[^}]*\bformSignInProblems\b[^}]*\} from "\.\/native-check-modes\.mjs";$/m);
+    expect(nativeCheck.match(/\bCHECK\.formSignIn\b/g)?.length).toBeGreaterThanOrEqual(2);
+    expect(nativeCheck).toMatch(/record\(\s*CHECK\.formSignIn,\s*problems\.length === 0,/);
+    expect(nativeCheck).toContain("/element/${field[ELEMENT]}/value`");
+    expect(nativeCheck).toContain("crypto.randomUUID = () =>");
+    expect(nativeCheck).toMatch(/invoke\("sign_in", \{ attempt, username: USER\.username, password: "" \}\)/);
+    expect(CHECKS.formSignIn).toMatchObject({ mode: "release", hooks: false });
+    expect(CHECKS.formSignIn?.name).toContain("N2");
   });
 });
 

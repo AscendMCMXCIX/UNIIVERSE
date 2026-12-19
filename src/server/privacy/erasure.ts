@@ -2,6 +2,7 @@ import { eq, inArray, sql, type SQL } from "drizzle-orm";
 import type { Db } from "@/server/db/types";
 import { activationCodes, appSettings, auditEvents, dataRefreshStatus, invites, jobRuns, lastKnownRanks, matchDetails, matchupNotes, players, privacyErasures, riotAccounts, users, type MatchParticipantDetail } from "@/server/db/schema";
 import { pruneAuthFailures } from "@/server/auth/throttle";
+import { endAccountSessions } from "@/server/auth/sessions";
 import { accountSyncLeaseKey, figuresCatchUpLeaseKey, viewRefreshLeaseKey } from "@/server/jobs/background";
 import { summariseMatches } from "@/server/accounts/match-summary";
 import { clearMultikillRates } from "@/server/leaderboards/multikill-rates-row";
@@ -15,7 +16,9 @@ import { keyCheckOf, normaliseRiotId, tagged } from "./tokens";
 /*
   PERMANENT ERASURE of one person's personal data (Admin Mode → Users & Permissions → Personal
   data). Distinct from the other three account actions:
-    deactivate  blocks sign-in, keeps everything;
+    deactivate  blocks sign-in, keeps everything on the server; the desktop app removes its data
+                for the member from their PCs at its next contact with the server (the account's
+                sessions end with notes of its desktop sessions: auth/sessions.ts);
     delete      removes the account (and optionally the profile), keeps shared history as it was;
     archive     hides a profile, keeps everything;
     erase       removes the person: account, profile, customisation, the records kept from the
@@ -30,6 +33,10 @@ import { keyCheckOf, normaliseRiotId, tagged } from "./tokens";
     banner, social links, notes), Riot accounts, their games, mastery, rank history and the records
     kept from the retired Ranked Development (objectives, If–Then plans, sessions, games and
     reviews) are deleted;
+  - the account's desktop sessions leave notes (auth/sessions.ts: each token's hash and when the
+    session ended, with no account id once the account is gone), so the desktop app removes its data
+    for the member from their PCs at its next contact; the daily housekeeping deletes each note once
+    its session ended longer ago than a hidden copy may last (30 days);
   - Riot games only they played (no other linked account, bookmark or team record uses them) are
     deleted with their timelines; games shared with others keep the others and replace the person
     with a "Removed player" (server/privacy/redact.ts), their timeline entries removed, and other
@@ -679,7 +686,11 @@ async function applyPlan(tx: Db, plan: Plan): Promise<void> {
   // 5. The account and the profile: sessions, picture, pools, card, banner, Riot accounts with their
   //    games, mastery and rank history, and the retired Ranked Development records all go with
   //    them (foreign keys cascade).
-  if (s.userId) await tx.delete(users).where(eq(users.id, s.userId));
+  if (s.userId) {
+    // The account's sessions end first, noting its desktop sessions (they lose the account's id with its row).
+    await endAccountSessions(tx, s.userId);
+    await tx.delete(users).where(eq(users.id, s.userId));
+  }
   if (s.playerId) await tx.delete(players).where(eq(players.id, s.playerId));
   // Failed sign-ins are kept as keyed hashes for 15 minutes; older ones are pruned now.
   await pruneAuthFailures(tx);

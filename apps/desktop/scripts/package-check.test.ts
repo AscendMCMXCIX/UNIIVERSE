@@ -242,15 +242,25 @@ describe("the package checks' files, as text", () => {
     expect(rust("window_state.rs")).toContain('pub const STATE_FILE: &str = "window-state.json";');
     expect(mjs).toContain('const MARKERS = { shell: "instance.lock", windowState: "window-state.json", webview: join("EBWebView", "Local State") };');
     expect(ps1).toContain("$Markers = [ordered]@{ shell = 'instance.lock'; windowState = 'window-state.json'; webview = 'EBWebView\\Local State' }");
-    // windows-native-keyring-store names a credential <user>.<service>. The service is the running
-    // build's identifier (secure.rs, from lib.rs's config), so the packaged release build's is tauri.conf.json's.
+    // windows-native-keyring-store names a credential <user>.<service>. The service is UNIIVERSE, and
+    // the user names the running build's identifier (lib.rs, from its config) and the server's
+    // authority, its host and any port its origin names (secure.rs). So the packaged release build's,
+    // against the check's server at lib.rs's default origin, http://127.0.0.1:3000, is this one.
     const identifier = (JSON.parse(text(join(desktop, "src-tauri", "tauri.conf.json"))) as { identifier: string }).identifier;
     expect(identifier).toBe("app.uniiverse.desktop");
     expect(rust("lib.rs")).toContain("let identifier = context.config().identifier.clone();");
-    expect(rust("secure.rs")).toContain("service: identifier.to_owned(),");
-    expect(rust("secure.rs")).toContain('format!("desktop-session@{host}")');
-    expect(mjs).toContain(`const SESSION_TARGET = "desktop-session@127.0.0.1.${identifier}";`);
-    expect(ps1).toContain(`[string] $Target = 'desktop-session@127.0.0.1.${identifier}'`);
+    expect(rust("lib.rs")).toContain('None => "http://127.0.0.1:3000",');
+    expect(rust("lib.rs")).toContain("let authority = secure::authority(&origin);");
+    expect(rust("secure.rs")).toContain('pub const SERVICE: &str = "UNIIVERSE";');
+    expect(rust("secure.rs")).toContain('format!("desktop-session:{identifier}@{authority}")');
+    expect(rust("secure.rs")).toContain('format!("desktop-session-end:{identifier}@{authority}")');
+    const target = `desktop-session:${identifier}@127.0.0.1:3000.UNIIVERSE`;
+    expect(mjs).toContain(`const SESSION_TARGET = "${target}";`);
+    expect(ps1).toContain(`[string] $Target = '${target}'`);
+    // The entries counted as like the session's: the record's and the pending end's
+    // (desktop-session-end:), never phase 7's old name.
+    expect(ps1.match(/CountCredentials\('desktop-session\*'\)/g)).toHaveLength(2);
+    for (const script of [mjs, ps1, session]) expect(script).not.toContain("desktop-session@");
     expect(rust("updates.rs")).toContain("this build has no safe update configuration");
     expect(mjs).toContain("/no safe update configuration/");
     // PGlite's pool: its sizes in the verdict module (POOL, pinned to the app's own below), and A7's hint.
@@ -261,7 +271,16 @@ describe("the package checks' files, as text", () => {
     const native = text(join(here, "native-check.mjs"));
     for (const name of ["__desktopDb", "__desktopRouter", "__desktopNavTimings", "__desktopBoot"]) expect(native).toContain(`"${name}"`);
     expect(mjs).toContain('const HOOK_NAMES = ["__desktopDb", "__desktopRouter", "__desktopNavTimings", "__desktopBoot"];');
-    expect(native).toContain('launched.alert === "Something went wrong while opening this page."');
+    // Signed out, the release start shows the sign-in form (8s, phase 8's N1): both judge the first
+    // start by native-check-modes.mjs's showsSignIn, on the heading both read, and the native check
+    // no longer expects phase 7's router alert at /public. D2.11's restart still does, until 8ab's
+    // copy mode lets a signed-in start open a copy on disk (PLAN.md §8).
+    for (const check of [native, mjs]) {
+      expect(check).toMatch(/^import \{[^}]*\bshowsSignIn\b[^}]*\} from "\.\/native-check-modes\.mjs";$/m);
+      expect(check).toContain('heading: document.querySelector("h1")?.textContent.trim() || null');
+    }
+    expect(mjs).toContain("record(D2.opened, showsSignIn(first), describeOutcome(first));");
+    expect(native).not.toContain("Something went wrong while opening this page.");
     expect(mjs).toContain('const RELEASE_ALERT = "Something went wrong while opening this page.";');
     expect(native).toContain('text.startsWith("UNIIVERSE could not start")');
     expect(mjs).toContain('text.startsWith("UNIIVERSE could not start")');
@@ -354,9 +373,14 @@ const windows = process.platform === "win32";
 const shell = windows ? "powershell.exe" : "pwsh";
 const shellEnv = Object.fromEntries(Object.entries(process.env).filter(([key]) => key.toUpperCase() !== "PSMODULEPATH"));
 const powershell = spawnSync(shell, ["-NoProfile", "-NonInteractive", "-Command", "$PSVersionTable.PSVersion.ToString()"], { encoding: "utf8", env: shellEnv }).status === 0;
+// Room for what a script prints: Windows PowerShell 5.1 indents ConvertTo-Json's output deeply, and
+// the BitLocker probe's report test prints its JSON seven times, over 1 MiB in run 48903867832.
+// Node's default (1 MiB) stopped that script there (ENOBUFS), with no exit status.
+const POWERSHELL_OUTPUT = 64 * 1024 * 1024;
 function runPowerShell(script: string, env: Record<string, string>) {
-  const result = spawnSync(shell, ["-NoProfile", "-NonInteractive", "-Command", script], { encoding: "utf8", env: { ...shellEnv, ...env }, timeout: 110_000 });
-  return { status: result.status, output: `${result.stdout ?? ""}${result.stderr ?? ""}`.trim(), stdout: (result.stdout ?? "").trim() };
+  const result = spawnSync(shell, ["-NoProfile", "-NonInteractive", "-Command", script], { encoding: "utf8", env: { ...shellEnv, ...env }, timeout: 110_000, maxBuffer: POWERSHELL_OUTPUT });
+  const error = result.error ? `${result.error.message}\n` : "";
+  return { status: result.status, output: `${error}${result.stdout ?? ""}${result.stderr ?? ""}`.trim(), stdout: (result.stdout ?? "").trim() };
 }
 /** Defines the named top-level functions of a script, read through PowerShell's own parser. */
 const DEFINE = `$tokens = $null; $errors = $null
@@ -395,6 +419,16 @@ function Write-Host { param([Parameter(Position = 0)] $Object) [void]$script:pri
 function Get-Printed { $text = $script:printed -join [char]10; $script:printed.Clear(); return $text }`;
 
 describe.skipIf(!powershell)(`the package checks' PowerShell (${windows ? "Windows PowerShell" : "pwsh"})`, () => {
+  it(
+    "keeps all of a script's output past Node's default of 1 MiB, with its exit status (runPowerShell)",
+    () => {
+      const run = runPowerShell("[Console]::Out.Write('x' * 3MB); exit 0", {});
+      expect(run.status, run.output.slice(0, 400)).toBe(0);
+      expect(run.stdout.length).toBe(3 * 1024 * 1024);
+    },
+    120_000,
+  );
+
   it(
     "parses, with no syntax Windows PowerShell 5.1 lacks",
     () => {
@@ -810,7 +844,8 @@ $result.installTimeouts = @($script:timeouts)
 
 # Invoke-Vhd: the budget runs out after state k; the next state is not read.
 function Get-FreeLetter { 'Q' }
-function Set-Content { [CmdletBinding()] param($LiteralPath, $Encoding, $Value) }
+function Get-FreeGb { 74 }
+function Set-Content { [CmdletBinding()] param($LiteralPath, $Encoding, $Value) $script:diskpart = @($Value) }
 function Invoke-Native([string] $File, [string[]] $Arguments) { [pscustomobject]@{ Code = 0; Lines = @() } }
 function Test-Path { [CmdletBinding()] param($LiteralPath) $true }
 function New-Password { 'x' }
@@ -818,7 +853,8 @@ function ConvertTo-SecureString { [CmdletBinding()] param($String, [switch] $AsP
 function Act([scriptblock] $Block) { $null }
 function Invoke-Bde([string[]] $Arguments) { $null }
 function Wait-Conversion([string] $Letter, [string] $Until, [int] $Seconds) { 'waited' }
-function Add-Snapshot($Steps, [string] $Name, [string] $Letter, [object[]] $Actions) {
+function Write-VhdData([string] $File, [int] $SizeMb) { [ordered]@{ mb = 0; seconds = 0 } }
+function Add-Snapshot($Steps, [string] $Name, [string] $Letter, [object[]] $Actions, [switch] $Hold) {
   [void]$Steps.Add([ordered]@{ step = $Name })
   $script:left = 1000
   if ($Steps.Count -ge $script:stopAfter) { $script:left = 89 }
@@ -828,10 +864,15 @@ $result.vhd = @(1..13 | ForEach-Object {
   $v = Invoke-Vhd
   [ordered]@{ steps = @($v.steps | ForEach-Object { $_.step }); error = [string]$v.error }
 })
+# The VHDX's size, from the work folder's drive's free space; and each state with its class.
+$result.diskpart = [string]$script:diskpart[0]
+$result.sized = [ordered]@{ freeGb = $v.freeGb; sizeMb = $v.sizeMb }
+$result.sizes = @(@($null, 0, 11, 12.5, 20, 26, 500) | ForEach-Object { Get-VhdSize $_ })
+$result.vhdStates = @(Get-VhdStates)
 ConvertTo-Json -Compress -Depth 5 -InputObject $result`;
       const run = runPowerShell(script, {
         SCRIPT_FILE: join(here, "bitlocker-probe.ps1"),
-        FUNCTIONS: "Get-SecondsLeft,Invoke-Reader,Get-ReaderAccount,Wait-Conversion,Install-BitLockerFeature,Test-Budget,Invoke-Vhd,Hex,Fail",
+        FUNCTIONS: "Get-SecondsLeft,Invoke-Reader,Get-ReaderAccount,Wait-Conversion,Install-BitLockerFeature,Test-Budget,Get-VhdStates,Get-VhdSize,Invoke-Vhd,Hex,Fail",
       });
       expect(run.status, run.output).toBe(0);
       const answer = JSON.parse(run.stdout.split("\n").at(-1)!) as {
@@ -842,6 +883,10 @@ ConvertTo-Json -Compress -Depth 5 -InputObject $result`;
         conversion: { at60: string; polls60: number; at62: string };
         installTimeouts: number[];
         vhd: { steps: string[]; error: string }[];
+        diskpart: string;
+        sized: { freeGb: number; sizeMb: number };
+        sizes: number[];
+        vhdStates: [string, string][];
       };
       // The budget: two minutes, just started.
       expect(answer.left).toBeGreaterThan(100);
@@ -890,6 +935,207 @@ ConvertTo-Json -Compress -Depth 5 -InputObject $result`;
           error: k + 1 < states.length ? `stopped before "${states[k + 1]}": the probe's time budget (20 minutes) is spent` : "",
         })),
       );
+      // Each state, in that order, with the state (Get-FveState's) that every reader's own fveapi, and
+      // gate_probe's, must read for the row to count as reached (Get-VhdStates; RV-G1-1, RV-G1-R1):
+      // the state itself, not its class, which the paused and the active conversion share.
+      const fveStates = [
+        "off",
+        "encryption paused",
+        "encrypting",
+        "on",
+        "locked",
+        "on",
+        "decryption paused",
+        "decrypting",
+        "off",
+        "on",
+        "suspended",
+        "clear key, no protector",
+        "on",
+      ];
+      expect(answer.vhdStates).toEqual(states.map((state, k) => [state, fveStates[k]]));
+      // The VHDX's size (Get-VhdSize): as large as the drive allows for the encrypting and
+      // decrypting rows (which 14 GB still did not outlast in run 50453379580), at most 16 GB,
+      // leaving the work folder's drive 10 GB, and at least 2 GB.
+      expect(answer.diskpart).toMatch(/^create vdisk file=".*probe\.vhdx" maximum=16384 type=expandable$/);
+      expect(answer.sized).toEqual({ freeGb: 74, sizeMb: 16384 });
+      expect(answer.sizes).toEqual([2048, 2048, 2048, 2560, 10240, 16384, 16384]);
+    },
+    120_000,
+  );
+
+  it(
+    "holds each converting row while its readers read: data on the new volume before BitLocker, each reading of \"encrypting\" and \"decrypting\" resumed just before it and paused just after it, the conversion resumed before each wait, the data removed before used space only (Invoke-Vhd, Add-Snapshot, Invoke-Held, Write-Report)",
+    () => {
+      // Run 50453379580 (RV-G1-R1): resumed for the whole row, a new volume's conversion ended within
+      // the row (encrypting: 0.4%, 14.7%, 71.9%, then on, within about 4 s), so the conversion is held
+      // paused between readings and has data to work through. BitLocker, the readers and the waits
+      // are stand-ins that record their calls; the second resume fails.
+      const script = `${DEFINE_ALL}
+${PROBE_STATE}
+$script:calls = New-Object 'System.Collections.Generic.List[string]'
+function Get-SecondsLeft { 1000 }
+function Get-FreeLetter { 'Q' }
+function Get-FreeGb { 74 }
+function Set-Content { [CmdletBinding()] param($LiteralPath, $Encoding, $Value) }
+function Invoke-Native([string] $File, [string[]] $Arguments) { [pscustomobject]@{ Code = 0; Lines = @() } }
+function Test-Path { [CmdletBinding()] param($LiteralPath) $true }
+function New-Password { 'x' }
+function ConvertTo-SecureString { [CmdletBinding()] param($String, [switch] $AsPlainText, [switch] $Force) New-Object System.Security.SecureString }
+function Act([scriptblock] $Block) { $script:calls.Add('act ' + ($Block.ToString().Trim() -split '\\s+')[0]); $null }
+$script:resumes = 0
+function Invoke-Bde([string[]] $Arguments) {
+  $script:calls.Add('bde ' + ($Arguments -join ' '))
+  if ($Arguments[0] -eq '-resume') { $script:resumes++; if ($script:resumes -eq 2) { return 'manage-bde -resume: exit 0x80310030 ERROR: stand-in' } }
+  return $null
+}
+function Wait-Conversion([string] $Letter, [string] $Until, [int] $Seconds) { $script:calls.Add(('wait {0} {1}' -f $Until, $Seconds)); return ('{0} after 1 s' -f $Until) }
+function Write-VhdData([string] $File, [int] $SizeMb) { $script:calls.Add(('data {0} {1}' -f $File, $SizeMb)); return [ordered]@{ mb = 4096; seconds = 25 } }
+$script:percent = 0
+function Read-Fve([string] $Letter) { $script:calls.Add('fve ' + $Letter); $script:percent++; return [ordered]@{ flags = '0x002001A1'; percent = $script:percent; state = 'encryption paused' } }
+function Read-Drive([string] $Letter, [switch] $Full) { $script:calls.Add('read ' + $Letter); return [ordered]@{ fve = [ordered]@{ flags = '0x00202121'; percent = 1; state = 'encrypting' } } }
+function Invoke-Reader([string] $How, [string[]] $Letters, [switch] $Full) { $script:calls.Add('reader ' + $How); return [ordered]@{ error = 'stand-in' } }
+$v = Invoke-Vhd
+$out = [ordered]@{ calls = @($script:calls); error = [string]$v.error; data = $v.data }
+$out.steps = @($v.steps | ForEach-Object {
+    [ordered]@{ step = $_.step; actions = $_.actions; holds = @(@($_.holds) | Where-Object { $_ } | ForEach-Object { '{0}: resume {1}; pause {2}; after {3}' -f $_.reading, [string]$_.resume, [string]$_.pause, $_.after.state }) }
+  })
+$out.log = Get-Printed
+Write-Report ([ordered]@{ vhd = $v })
+$out.report = Get-Printed
+# A reading that fails is still paused after, and the error goes on; an unheld row's reading is
+# only read.
+$script:calls.Clear()
+$step = [ordered]@{ holds = (New-Object System.Collections.ArrayList) }
+$out.threw = $(try { Invoke-Held $step 'standard user, logon' 'Q' { throw 'a reading that fails' }; 'no' } catch { [string]$_ })
+$out.threwCalls = @($script:calls)
+$out.threwHolds = $step.holds.Count
+$script:calls.Clear()
+$out.unheld = Invoke-Held ([ordered]@{}) 'administrator' 'Q' { 'read' }
+$out.unheldCalls = @($script:calls)
+ConvertTo-Json -Compress -Depth 6 -InputObject $out`;
+      const run = runPowerShell(script, { SCRIPT_FILE: join(here, "bitlocker-probe.ps1") });
+      expect(run.status, run.output).toBe(0);
+      const answer = JSON.parse(run.stdout.split("\n").at(-1)!) as {
+        calls: string[];
+        error: string;
+        data: { mb: number; seconds: number };
+        steps: { step: string; actions: string; holds: string[] }[];
+        log: string;
+        report: string;
+        threw: string;
+        threwCalls: string[];
+        threwHolds: number;
+        unheld: string;
+        unheldCalls: string[];
+      };
+      const five = ["read Q", "reader admin", "reader filtered", "reader logon", "reader task"];
+      // A row's readings: fveapi before, the five readers (each held where the row is), fveapi after.
+      const row = (held: boolean) => ["fve Q", ...five.flatMap((reading) => (held ? ["bde -resume Q:", reading, "bde -pause Q:", "fve Q"] : [reading])), "fve Q"];
+      expect(answer.calls).toEqual([
+        ...row(false), // off (a new NTFS volume)
+        "data Q:\\blprobe-data.bin 16384",
+        "act Enable-BitLocker",
+        "bde -pause Q:",
+        ...row(false), // encryption paused
+        ...row(true), // encrypting: no resume before the row; each reading held
+        "bde -resume Q:",
+        "wait FullyEncrypted 300",
+        ...row(false), // on
+        "act Lock-BitLocker",
+        ...row(false), // locked
+        "act Unlock-BitLocker",
+        ...row(false), // on (unlocked)
+        "act Disable-BitLocker",
+        "bde -pause Q:",
+        ...row(false), // decryption paused
+        ...row(true), // decrypting: held
+        "bde -resume Q:",
+        "wait FullyDecrypted 300",
+        ...row(false), // off (decrypted)
+        "act Remove-Item",
+        "act Enable-BitLocker",
+        "wait FullyEncrypted 120",
+        ...row(false), // on (used space only)
+        "act Suspend-BitLocker",
+        ...row(false), // suspended
+        "bde -protectors -delete Q:",
+        ...row(false), // clear key, no key protector
+        "act Add-BitLockerKeyProtector",
+        "act Resume-BitLocker",
+        ...row(false), // on (password protector added, resumed)
+      ]);
+      expect(answer.error).toBe("");
+      expect(answer.data).toEqual({ mb: 4096, seconds: 25 });
+      const readings = ["administrator", "administrator, new process", "administrator account, unelevated", "standard user, logon", "standard user, task"];
+      const held = "held: manage-bde -resume just before each reading, -pause just after it";
+      const byStep = Object.fromEntries(answer.steps.map((step) => [step.step, step]));
+      expect(answer.steps.map((step) => step.step)).toHaveLength(13);
+      expect(byStep.encrypting).toEqual({
+        step: "encrypting",
+        actions: held,
+        holds: readings.map((reading, k) => `${reading}: resume ${k === 1 ? "manage-bde -resume: exit 0x80310030 ERROR: stand-in" : ""}; pause ; after encryption paused`),
+      });
+      expect(byStep.decrypting).toEqual({ step: "decrypting", actions: held, holds: readings.map((reading) => `${reading}: resume ; pause ; after encryption paused`) });
+      // Only those two rows are held.
+      expect(answer.steps.filter((step) => step.holds.length > 0).map((step) => step.step)).toEqual(["encrypting", "decrypting"]);
+      expect(byStep.on!.actions).toBe("FullyEncrypted after 1 s");
+      expect(byStep["off (decrypted)"]!.actions).toBe("FullyDecrypted after 1 s");
+      expect(byStep["on (used space only)"]!.actions).toBe("the data removed; Enable-BitLocker -UsedSpaceOnly -PasswordProtector; FullyEncrypted after 1 s");
+      // The log's line for each held row, and the report: what was held, fveapi after each pause, what failed.
+      const heldLine = (text: string, step: string) => text.split("\n").find((line) => line.startsWith(`- Held, "${step}": `)) ?? "";
+      expect(answer.log).toMatch(/VHDX step "encrypting": .*; held: each of the 5 readings resumed just before it and paused just after it, [\d.]+ s in all; fveapi after each pause: (encryption paused \(0x002001A1, \d+%\), ){4}encryption paused \(0x002001A1, \d+%\); failed: resume before administrator, new process: manage-bde -resume: exit 0x80310030 ERROR: stand-in$/m);
+      expect(answer.log).toMatch(/VHDX step "decrypting": .*; held: each of the 5 readings .*; failed: none$/m);
+      expect(answer.log).not.toMatch(/VHDX step "on": .*held/);
+      expect(heldLine(answer.report, "encrypting")).toMatch(
+        /^- Held, "encrypting": each of the 5 readings resumed just before it and paused just after it, [\d.]+ s in all; fveapi after each pause: .*; failed: resume before administrator, new process: manage-bde -resume: exit 0x80310030 ERROR: stand-in$/,
+      );
+      expect(heldLine(answer.report, "decrypting")).toMatch(/^- Held, "decrypting": each of the 5 readings .*; failed: none$/);
+      expect(answer.report).toContain("- Data on it before BitLocker (Write-VhdData), for its conversion to work through: 4096 MB, written in 25 s");
+      // Invoke-Held: a reading that fails is paused after all, its error going on; an unheld one is only read.
+      expect(answer.threw).toBe("a reading that fails");
+      expect(answer.threwCalls).toEqual(["bde -resume Q:", "bde -pause Q:", "fve Q"]);
+      expect(answer.threwHolds).toBe(1);
+      expect(answer.unheld).toBe("read");
+      expect(answer.unheldCalls).toEqual([]);
+    },
+    120_000,
+  );
+
+  it(
+    "writes the VHDX's data through to the disk as non-zero bytes, leaving the volume 1 GB, never past the budget and never over a file (Write-VhdData)",
+    () => {
+      const script = `${DEFINE_ALL}
+${PROBE_STATE}
+$dir = Join-Path ([IO.Path]::GetTempPath()) ('blprobe-data-' + [guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Path $dir -Force | Out-Null
+try {
+  $out = [ordered]@{}
+  function Get-SecondsLeft { 1000 }
+  # A volume of 1,034 MB leaves room for 10 MB: two writes of 4 MB; a third would pass it.
+  $file = Join-Path $dir 'data.bin'
+  $r = Write-VhdData $file 1034 5
+  $out.small = [ordered]@{ mb = $r.mb; error = [string]$r.error; size = (Get-Item -LiteralPath $file).Length; timed = ($r.seconds -ge 0 -and $r.seconds -lt 5) }
+  $bytes = [IO.File]::ReadAllBytes($file)
+  $out.nonZero = @($bytes[0..4095] | Where-Object { $_ -ne 0 }).Count -gt 4000
+  # A file already there is never written over (CreateNew): the error, and the file as it was.
+  $r = Write-VhdData $file 1034 5
+  $out.again = [ordered]@{ mb = $r.mb; error = [string]$r.error; size = (Get-Item -LiteralPath $file).Length }
+  # Under two minutes of the budget left: nothing written, no file made.
+  function Get-SecondsLeft { 100 }
+  $late = Join-Path $dir 'late.bin'
+  $r = Write-VhdData $late 102400 25
+  $out.late = [ordered]@{ mb = $r.mb; error = [string]$r.error; made = (Test-Path -LiteralPath $late) }
+  ConvertTo-Json -Compress -Depth 4 -InputObject $out
+} finally { Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue }`;
+      const run = runPowerShell(script, { SCRIPT_FILE: join(here, "bitlocker-probe.ps1") });
+      expect(run.status, run.output).toBe(0);
+      const answer = JSON.parse(run.stdout.split("\n").at(-1)!) as Record<string, Record<string, unknown> | boolean>;
+      expect(answer.small).toEqual({ mb: 8, error: "", size: 8 * 1024 * 1024, timed: true });
+      expect(answer.nonZero).toBe(true);
+      expect(answer.again).toMatchObject({ mb: 0, size: 8 * 1024 * 1024 });
+      expect((answer.again as { error: string }).error).toMatch(/^IOException 0x[0-9A-F]{8}: The file .*data\.bin' already exists\.?$/);
+      expect(answer.late).toEqual({ mb: 0, error: "not written: the probe's time budget is spent", made: false });
     },
     120_000,
   );
@@ -1102,6 +1348,363 @@ ConvertTo-Json -Compress -InputObject ([ordered]@{ removed = @($script:removed);
 @($env:FLAGS.Split(',') | ForEach-Object { Get-FveState ([uint32] $_) }) -join '|'`;
       const run = runPowerShell(script, { SCRIPT_FILE: join(here, "bitlocker-probe.ps1"), FUNCTIONS: "Get-FveState", FLAGS: table.map(([flags]) => String(flags)).join(",") });
       expect(run.output.split("|")).toEqual(table.map(([, state]) => state));
+    },
+    120_000,
+  );
+
+  it(
+    "takes the gate's class from each of Get-FveState's states, and reads gate_probe's last JSON line or says why there is none (Get-GateClass, Read-Gate)",
+    () => {
+      const states = ["on", "off", "locked", "encryption paused", "encrypting", "decryption paused", "decrypting", "suspended", "clear key, no protector", "unknown", "On", ""];
+      const script = `${DEFINE_ALL}
+${PROBE_STATE}
+$classes = @($env:STATES.Split('|') | ForEach-Object { Get-GateClass $_ })
+$out = [ordered]@{ classes = $classes }
+$out.notBuilt = (Read-Gate 'Q').error
+$script:GateExe = 'gate_probe.exe'
+$script:run = $null
+function Start-GateProbe([string] $Letter) { $script:asked = $Letter; return $script:run }
+$script:run = @{ Code = 0; Lines = @('a line that is not JSON', '{"drive":"Q","class":"suspended","note":null,"fve":{"check":"accepted","flags":"0x00040509","percent":100.0,"hr":"0x00000000","header":{"size":32,"version":1},"tail":true,"form":"letter"}}') }
+$g = Read-Gate 'Q'
+$out.asked = $script:asked
+$out.read = [ordered]@{ class = $g.class; flags = $g.fve.flags; size = $g.fve.header.size }
+$script:run = @{ Code = 2; Lines = @('gate_probe: give one drive letter for each argument, such as Q or Q:') }
+$out.wrong = (Read-Gate 'Q').error
+$script:run = @{ Code = 0; Lines = @() }
+$out.silent = (Read-Gate 'Q').error
+$script:run = @{ Error = 'no answer within 30 s' }
+$out.hung = (Read-Gate 'Q').error
+function Start-GateProbe([string] $Letter) { throw 'The system cannot find the file specified' }
+$out.failed = [string](Read-Gate 'Q').error
+ConvertTo-Json -Compress -Depth 4 -InputObject $out`;
+      const run = runPowerShell(script, { SCRIPT_FILE: join(here, "bitlocker-probe.ps1"), STATES: states.join("|") });
+      expect(run.status, run.output).toBe(0);
+      const answer = JSON.parse(run.stdout.split("\n").at(-1)!) as Record<string, unknown>;
+      expect(answer.classes).toEqual(["on", "off", "locked", "converting", "converting", "decrypting", "decrypting", "suspended", "clearKey", "unknown", "unknown", "unknown"]);
+      expect(answer.notBuilt).toBe("not built");
+      expect(answer.asked).toBe("Q");
+      expect(answer.read).toEqual({ class: "suspended", flags: "0x00040509", size: 32 });
+      expect(answer.wrong).toBe("exit 0x00000002 gate_probe: give one drive letter for each argument, such as Q or Q:");
+      expect(answer.silent).toBe("exit 0x00000000");
+      expect(answer.hung).toBe("no answer within 30 s");
+      expect(answer.failed).toMatch(/^RuntimeException 0x[0-9A-F]{8}: The system cannot find the file specified$/);
+    },
+    120_000,
+  );
+
+  it(
+    "runs gate_probe as each reader: copies it into the work folder, names the copy to each reader's process, and runs without it when it was not built (Copy-GateProbe, Invoke-Reader)",
+    () => {
+      const script = `${DEFINE_ALL}
+${PROBE_STATE}
+$Work = Join-Path ([IO.Path]::GetTempPath()) ('blprobe-test-' + [guid]::NewGuid().ToString('N'))
+$built = Join-Path ([IO.Path]::GetTempPath()) ('blprobe-build-' + [guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Path $Work, $built -Force | Out-Null
+try {
+  Set-Content -LiteralPath (Join-Path $built 'gate_probe.exe') -Value 'a stand-in' -Encoding ASCII
+  function Get-SecondsLeft { 1000 }
+  $script:argvs = @()
+  function Start-ReaderProcess([string] $How, [string[]] $Argv) {
+    $script:argvs += ,@($Argv)
+    $p = New-Object psobject -Property @{ ExitCode = 0 }
+    $p | Add-Member -MemberType ScriptMethod -Name WaitForExit -Value { param($ms) return $true }
+    return $p
+  }
+  $out = [ordered]@{}
+  $GateProbe = Join-Path $built 'gate_probe.exe'
+  $out.copied = Copy-GateProbe
+  $out.exe = $script:GateExe -eq (Join-Path $Work 'gate_probe.exe')
+  $out.copy = [IO.File]::ReadAllText((Join-Path $Work 'gate_probe.exe')).Trim()
+  $null = Invoke-Reader 'admin' @('Q')
+  $GateProbe = Join-Path $built 'missing.exe'
+  $out.missing = Copy-GateProbe
+  $out.missingExe = $null -eq $script:GateExe
+  $null = Invoke-Reader 'admin' @('Q')
+  $out.with = @($script:argvs[0] | Select-Object -Last 2 | ForEach-Object { $_.Replace($Work, '<work>') })
+  $out.without = @($script:argvs[1] | Where-Object { $_ -eq '-GateProbe' }).Count
+  $out.drive = @((Read-Drive 'Q').Keys)
+  ConvertTo-Json -Compress -Depth 4 -InputObject $out
+} finally {
+  Remove-Item -LiteralPath $Work, $built -Recurse -Force -ErrorAction SilentlyContinue
+}`;
+      const run = runPowerShell(script, { SCRIPT_FILE: join(here, "bitlocker-probe.ps1") });
+      expect(run.status, run.output).toBe(0);
+      const answer = JSON.parse(run.stdout.split("\n").at(-1)!) as Record<string, unknown>;
+      expect(answer.copied).toEqual({ copied: true });
+      expect(answer.exe).toBe(true);
+      expect(answer.copy).toBe("a stand-in");
+      expect(answer.with).toEqual(["-GateProbe", `<work>${windows ? "\\" : "/"}gate_probe.exe`]);
+      expect(answer.missing).toEqual({ copied: false, error: "not built" });
+      expect(answer.missingExe).toBe(true);
+      expect(answer.without).toBe(0);
+      // The shipping reader runs just after the reader's own fveapi reading, which its verdict is held to.
+      expect(answer.drive).toEqual(["shell", "requiresAdmin", "shellApp", "fve", "gate"]);
+      // By default the shell's debug build beside the script, which the Windows job's cargo test makes.
+      const probe = text(join(here, "bitlocker-probe.ps1"));
+      expect(probe).toContain("if (-not $source) { $source = Join-Path $PSScriptRoot '..\\src-tauri\\target\\debug\\examples\\gate_probe.exe' }");
+      expect(probe).toContain("$report.gateProbe = Copy-GateProbe");
+    },
+    120_000,
+  );
+
+  it(
+    "holds the shipping reader's verdict to each reader's own fveapi state: the gate's table, MISMATCH, the 13 states' pass, and what the structure checks wait on (Write-Report)",
+    () => {
+      // The 13 states of the VHDX: name, Get-FveState's state, flags, converted percentage, the gate's
+      // class, and the elevated shell's value (the unelevated readers' is VT_EMPTY).
+      const script = `${DEFINE_ALL}
+${PROBE_STATE}
+$filtered = [ordered]@{ administrator = $false; integrity = 'Medium'; elevation = 'Limited'; administrators = 'deny only' }
+$elevated = [ordered]@{ administrator = $true; integrity = 'High'; elevation = 'Full'; administrators = 'enabled' }
+$standard = [ordered]@{ administrator = $false; integrity = 'Medium'; elevation = 'Default'; administrators = 'absent' }
+$states = @(
+  @('off (a new NTFS volume)', 'off', '0x00000004', 0, 'off', 2),
+  @('encryption paused', 'encryption paused', '0x000401A1', 1.6, 'converting', 3),
+  @('encrypting', 'encrypting', '0x00042121', 40.5, 'converting', 3),
+  @('on', 'on', '0x00041109', 100, 'on', 1),
+  @('locked', 'locked', '0x00041909', 100, 'locked', 6),
+  @('on (unlocked)', 'on', '0x00041109', 100, 'on', 1),
+  @('decryption paused', 'decryption paused', '0x00040191', 90.2, 'decrypting', 4),
+  @('decrypting', 'decrypting', '0x00042111', 50, 'decrypting', 4),
+  @('off (decrypted)', 'off', '0x00000004', 0, 'off', 2),
+  @('on (used space only)', 'on', '0x00041109', 100, 'on', 1),
+  @('suspended', 'suspended', '0x00040509', 100, 'suspended', 5),
+  @('clear key, no key protector', 'clear key, no protector', '0x00040409', 100, 'clearKey', 5),
+  @('on (password protector added, resumed)', 'on', '0x00041109', 100, 'on', 1)
+)
+function New-Gate($Flags, $Percent, $Class, $Value) {
+  $shell = [ordered]@{ state = 'value'; vt = 3; value = $Value; hr = '0x00000000' }
+  if ($null -eq $Value) { $shell = [ordered]@{ state = 'value'; vt = 0; value = $null; hr = '0x000401A0' } }
+  $fve = [ordered]@{ check = 'accepted'; flags = $Flags; percent = $Percent; hr = '0x00000000'; header = [ordered]@{ size = 32; version = 1 }; tail = $true; form = 'letter' }
+  [ordered]@{ drive = 'Q'; class = $Class; note = $null; fve = $fve; shell = $shell; forms = [ordered]@{ letter = $fve; guid = $fve; equal = $true }; modulePath = $true; dllSearchHardened = $true; full = $true }
+}
+function New-Drive($State, $Flags, $Percent, $Class, $Value, $Own) {
+  [ordered]@{ shell = [ordered]@{ step = 'done'; hr = '0x00000000'; vt = 3; value = $Own }; fve = [ordered]@{ flags = $Flags; percent = $Percent; state = $State }; gate = (New-Gate $Flags $Percent $Class $Value) }
+}
+function New-Reader([string] $Letter, $Drive, $Account) { [ordered]@{ account = $Account; drives = [ordered]@{ $Letter = $Drive } } }
+$task = [ordered]@{ error = 'no answer within 120 s: the task had not started (0x00041303)' }
+$steps = New-Object System.Collections.ArrayList
+foreach ($s in $states) {
+  [void]$steps.Add([ordered]@{
+      step = $s[0]; actions = ''; fveBefore = [ordered]@{ flags = $s[2]; percent = $s[3]; state = $s[1] }
+      admin = (New-Drive $s[1] $s[2] $s[3] $s[4] $s[5] $s[5])
+      adminProcess = (New-Reader 'Q' (New-Drive $s[1] $s[2] $s[3] $s[4] $s[5] $s[5]) $elevated)
+      adminFiltered = (New-Reader 'Q' (New-Drive $s[1] $s[2] $s[3] $s[4] $null $null) $filtered)
+      userLogon = (New-Reader 'Q' (New-Drive $s[1] $s[2] $s[3] $s[4] $null $null) $standard)
+      userTask = $task
+      fveAfter = [ordered]@{ flags = $s[2]; percent = $s[3]; state = $s[1] }
+    })
+}
+$report = [ordered]@{ gateProbe = [ordered]@{ copied = $true }; vhd = [ordered]@{ letter = 'Q'; freeGb = 74; sizeMb = 16384; steps = $steps } }
+$out = [ordered]@{}
+Write-Report $report
+$out.passed = Get-Printed
+# Run 48912658378 (RV-G1-1): the VHDX finished encrypting, and decrypting, within those rows. The
+# administrator in a new process read encrypting just before gate_probe read on; the administrator
+# account unelevated and the standard user's logon read on in "encrypting" and off in "decrypting",
+# their own fveapi states and the gate alike. Each verdict equals its reader's own state, but those
+# readers never met the row's state: the two rows were reached as the administrator alone.
+$kept = @{}
+foreach ($at in @(2, 7)) { foreach ($who in @('adminProcess', 'adminFiltered', 'userLogon')) { $kept['{0} {1}' -f $at, $who] = $steps[$at].$who.drives.Q } }
+$finished = New-Drive 'encrypting' '0x00202121' 3.5 'converting' 3 3
+$finished.gate = New-Gate '0x00201109' 100 'on' 1
+$steps[2].adminProcess.drives.Q = $finished
+$steps[2].adminFiltered.drives.Q = New-Drive 'on' '0x00201109' 100 'on' $null $null
+$steps[2].userLogon.drives.Q = New-Drive 'on' '0x00201109' 100 'on' $null $null
+$steps[7].adminProcess.drives.Q = New-Drive 'off' '0x00000004' 0 'off' 2 2
+$steps[7].adminFiltered.drives.Q = New-Drive 'off' '0x00000004' 0 'off' $null $null
+$steps[7].userLogon.drives.Q = New-Drive 'off' '0x00000004' 0 'off' $null $null
+Write-Report $report
+$out.run48912658378 = Get-Printed
+foreach ($key in @($kept.Keys)) { $at, $who = $key.Split(' '); $steps[[int]$at].$who.drives.Q = $kept[$key] }
+# Lock-BitLocker failed (RV-G1-1): every reader read on in the "locked" row, and the gate said on.
+$kept = @{ admin = $steps[4].admin; adminProcess = $steps[4].adminProcess.drives.Q; adminFiltered = $steps[4].adminFiltered.drives.Q; userLogon = $steps[4].userLogon.drives.Q }
+$steps[4].admin = New-Drive 'on' '0x00201109' 100 'on' 1 1
+$steps[4].adminProcess.drives.Q = New-Drive 'on' '0x00201109' 100 'on' 1 1
+$steps[4].adminFiltered.drives.Q = New-Drive 'on' '0x00201109' 100 'on' $null $null
+$steps[4].userLogon.drives.Q = New-Drive 'on' '0x00201109' 100 'on' $null $null
+Write-Report $report
+$out.lockFailed = Get-Printed
+$steps[4].admin = $kept.admin
+foreach ($who in @('adminProcess', 'adminFiltered', 'userLogon')) { $steps[4].$who.drives.Q = $kept[$who] }
+# A failed resume (RV-G1-R1): every reader in the "encrypting" row read the paused pattern, which is
+# in the same class (converting), and so did gate_probe. No reader read the active conversion.
+function Set-Row([int] $At, $State, $Flags, $Percent, $Class) {
+  $was = @{ admin = $steps[$At].admin; adminProcess = $steps[$At].adminProcess.drives.Q; adminFiltered = $steps[$At].adminFiltered.drives.Q; userLogon = $steps[$At].userLogon.drives.Q }
+  $steps[$At].admin = New-Drive $State $Flags $Percent $Class 3 3
+  $steps[$At].adminProcess.drives.Q = New-Drive $State $Flags $Percent $Class 3 3
+  $steps[$At].adminFiltered.drives.Q = New-Drive $State $Flags $Percent $Class $null $null
+  $steps[$At].userLogon.drives.Q = New-Drive $State $Flags $Percent $Class $null $null
+  return $was
+}
+function Reset-Row([int] $At, $Was) {
+  $steps[$At].admin = $Was.admin
+  foreach ($who in @('adminProcess', 'adminFiltered', 'userLogon')) { $steps[$At].$who.drives.Q = $Was[$who] }
+}
+$was = Set-Row 2 'encryption paused' '0x002001A1' 0.4 'converting'
+Write-Report $report
+$out.resumeFailed = Get-Printed
+Reset-Row 2 $was
+# A failed pause: the "encryption paused" row read as the active conversion, by every reader.
+$was = Set-Row 1 'encrypting' '0x00202121' 0.4 'converting'
+Write-Report $report
+$out.pauseFailed = Get-Printed
+Reset-Row 1 $was
+# The decryption pair: a failed resume leaves "decrypting" read as "decryption paused".
+$was = Set-Row 7 'decryption paused' '0x00200191' 99.5 'decrypting'
+Write-Report $report
+$out.decryptionResumeFailed = Get-Printed
+Reset-Row 7 $was
+# Each reader's own fveapi read the active conversion, but gate_probe, just after it, read the paused
+# pattern (the same class): the shipping reader itself never read the row's state.
+$gateFve = @($steps[2].admin.gate.fve, $steps[2].adminFiltered.drives.Q.gate.fve, $steps[2].userLogon.drives.Q.gate.fve)
+foreach ($f in $gateFve) { $f.flags = '0x002001A1' }
+Write-Report $report
+$out.gatePaused = Get-Printed
+foreach ($f in $gateFve) { $f.flags = '0x00042121' }
+# The elevated shell still reads 6 (locked) once the volume is unlocked: a veto, the gate refuses.
+$gate = $steps[5].admin.gate
+$gate.class = 'unknown'; $gate.note = 'shellVeto'; $gate.shell.value = 6
+Write-Report $report
+$out.mismatch = Get-Printed
+$gate.class = 'on'; $gate.note = $null; $gate.shell.value = 1
+# The administrator account's token was not the filtered one: none of its readings is an unelevated administrator's.
+foreach ($s in $steps) { $s.adminFiltered.account = $elevated }
+Write-Report $report
+$out.notFiltered = Get-Printed
+foreach ($s in $steps) { $s.adminFiltered.account = $filtered }
+# A state the budget never reached: not passed.
+$steps.RemoveAt(12)
+Write-Report $report
+$out.short = Get-Printed
+# fveapi's header rewritten by the call (check 2 refuses) and an on state below 100% (check 6).
+$steps[3].userLogon.drives.Q.gate.fve.header.size = 40
+$steps[3].userLogon.drives.Q.gate.fve.check = 'header'
+$steps[3].userLogon.drives.Q.gate.class = 'unknown'
+$steps[9].adminFiltered.drives.Q.gate.fve.percent = 99.2
+Write-Report $report
+$out.checks = Get-Printed
+# The fixed drives' table: a column of its own.
+$off = @('off', '0x00004004', 0, 'off')
+$fixed = [ordered]@{ admin = [ordered]@{ C = (New-Drive $off[0] $off[1] $off[2] $off[3] 2 2) }; adminProcess = (New-Reader 'C' (New-Drive $off[0] $off[1] $off[2] $off[3] 2 2) $elevated); adminFiltered = (New-Reader 'C' (New-Drive $off[0] $off[1] $off[2] $off[3] $null $null) $filtered); userLogon = [ordered]@{ error = 'no output; exit or task result 0x00000001' }; userTask = $task }
+Write-Report ([ordered]@{ gateProbe = [ordered]@{ copied = $true }; fixed = $fixed })
+$out.fixed = Get-Printed
+Write-Report ([ordered]@{ gateProbe = [ordered]@{ copied = $false; error = 'not built' }; fixed = $fixed })
+$out.notBuilt = Get-Printed
+ConvertTo-Json -Compress -InputObject $out`;
+      const run = runPowerShell(script, { SCRIPT_FILE: join(here, "bitlocker-probe.ps1") });
+      expect(run.status, run.output).toBe(0);
+      const answer = JSON.parse(run.stdout.split("\n").at(-1)!) as Record<string, string>;
+      const task = "error: no answer within 120 s: the task had not started (0x00041303)";
+      const pass =
+        "- The VHDX's states as the three readers (the administrator, the administrator account unelevated, the standard user's logon), each reader's own fveapi and its gate_probe in the state itself and its verdict against its own fveapi state: ";
+      // The VHDX's size, as Get-VhdSize chose it from the work folder's drive's free space.
+      const lines = answer.passed!.split("\n");
+      expect(lines).toContain("#### A 16 GB VHDX (Q:), NTFS, password protector, through BitLocker's states");
+      expect(lines).toContain("- Its size (Get-VhdSize): 16384 MB, with 74 GB free on the work folder's drive");
+      // The gate's table: one row for each state, one column for each reader.
+      expect(lines).toContain("| State | administrator | administrator, new process | administrator account, unelevated | standard user, logon | standard user, task |");
+      expect(lines).toContain(`| on | on, 0x00041109, shell 1 | on, 0x00041109, shell 1 | on, 0x00041109, shell empty | on, 0x00041109, shell empty | ${task} |`);
+      expect(lines).toContain(`| locked | locked, 0x00041909, shell 6 | locked, 0x00041909, shell 6 | locked, 0x00041909, shell empty | locked, 0x00041909, shell empty | ${task} |`);
+      expect(lines).toContain(`| clear key, no key protector | clearKey, 0x00040409, shell 5 | clearKey, 0x00040409, shell 5 | clearKey, 0x00040409, shell empty | clearKey, 0x00040409, shell empty | ${task} |`);
+      expect(lines.filter((line) => /^\| [a-z].* \| .*, 0x[0-9A-F]{8}, shell /.test(line)).length).toBe(13);
+      expect(answer.passed).toContain(`${pass}passed, 13 of the 13 states reached as all three readers, 39 of 39 equal\n`);
+      expect(answer.passed).toContain("- Every reading with a verdict, the fixed drives and the other readers included: 52 of 52 equal; MISMATCH: none");
+      expect(answer.passed).toContain("- Header after the call (check 2), over 52 runs: size 32, version 1: 52");
+      expect(answer.passed).toContain("- Converted percentage beside 0x8 (check 6): 100: 28; of those, the on states: 100: 16");
+      expect(answer.passed).toContain("- The volume GUID form read as the letter form (fve_guid_path): True: 52; the GUID form's check: accepted: 52");
+      expect(answer.passed).toContain("- SetDefaultDllDirectories in place in 52 of 52 runs; fveapi.dll's path checked in 52 of 52");
+      expect(answer.passed).not.toContain("MISMATCH (");
+      // The pass line alone: the verdict, the states reached as all three readers, and the lists.
+      const passLine = (text: string | undefined) => (text ?? "").split("\n").find((line) => line.startsWith("- The VHDX's states as the three readers")) ?? "";
+      // Run 48912658378's readings (RV-G1-1): every verdict equals its reader's own fveapi state, but
+      // the "encrypting" and "decrypting" rows were reached as the administrator alone: not passed.
+      expect(passLine(answer.run48912658378)).toMatch(/: NOT passed, 11 of the 13 states reached as all three readers, 35 of 39 equal; /);
+      expect(passLine(answer.run48912658378)).toContain(
+        "; state not reached: encrypting, administrator account, unelevated: its fveapi on for encrypting; encrypting, standard user, logon: its fveapi on for encrypting; decrypting, administrator account, unelevated: its fveapi off for decrypting; decrypting, standard user, logon: its fveapi off for decrypting",
+      );
+      // The run's one MISMATCH, the administrator in a new process, as the run printed it.
+      expect(answer.run48912658378).toContain("| encrypting | converting, 0x00042121, shell 3 | on, 0x00201109, shell 1 MISMATCH (its fveapi: converting) | on, 0x00201109, shell empty | on, 0x00201109, shell empty |");
+      expect(answer.run48912658378).toContain("included: 51 of 52 equal; MISMATCH: encrypting, administrator, new process: on for converting");
+      // A step whose action failed (RV-G1-1): Lock-BitLocker did nothing, every reader read on in the
+      // "locked" row and the gate said on. Equal to each reader's own state, and not the row's: not passed.
+      expect(passLine(answer.lockFailed)).toMatch(/: NOT passed, 12 of the 13 states reached as all three readers, 36 of 39 equal; /);
+      expect(passLine(answer.lockFailed)).toContain(
+        "; state not reached: locked, administrator: its fveapi on for locked; locked, administrator account, unelevated: its fveapi on for locked; locked, standard user, logon: its fveapi on for locked",
+      );
+      // A failed resume or pause (RV-G1-R1): each reading's verdict equals its reader's own state, and
+      // the paused and the active conversion are in the same class, but no reader read the row's own
+      // state, so the row is not reached: not passed.
+      expect(passLine(answer.resumeFailed)).toMatch(/: NOT passed, 12 of the 13 states reached as all three readers, 36 of 39 equal; /);
+      expect(passLine(answer.resumeFailed)).toContain(
+        "; state not reached: encrypting, administrator: its fveapi encryption paused for encrypting; encrypting, administrator account, unelevated: its fveapi encryption paused for encrypting; encrypting, standard user, logon: its fveapi encryption paused for encrypting",
+      );
+      expect(passLine(answer.pauseFailed)).toMatch(/: NOT passed, 12 of the 13 states reached as all three readers, 36 of 39 equal; /);
+      expect(passLine(answer.pauseFailed)).toContain(
+        "; state not reached: encryption paused, administrator: its fveapi encrypting for encryption paused; encryption paused, administrator account, unelevated: its fveapi encrypting for encryption paused; encryption paused, standard user, logon: its fveapi encrypting for encryption paused",
+      );
+      expect(passLine(answer.decryptionResumeFailed)).toMatch(/: NOT passed, 12 of the 13 states reached as all three readers, 36 of 39 equal; /);
+      expect(passLine(answer.decryptionResumeFailed)).toContain(
+        "; state not reached: decrypting, administrator: its fveapi decryption paused for decrypting; decrypting, administrator account, unelevated: its fveapi decryption paused for decrypting; decrypting, standard user, logon: its fveapi decryption paused for decrypting",
+      );
+      // gate_probe read the paused pattern though its reader's own fveapi read the active one.
+      expect(passLine(answer.gatePaused)).toMatch(/: NOT passed, 12 of the 13 states reached as all three readers, 36 of 39 equal; /);
+      expect(passLine(answer.gatePaused)).toContain(
+        "; state not reached: encrypting, administrator: its gate_probe read encryption paused for encrypting; encrypting, administrator account, unelevated: its gate_probe read encryption paused for encrypting; encrypting, standard user, logon: its gate_probe read encryption paused for encrypting",
+      );
+      // A verdict that differs from its reader's own fveapi state: marked, and the pass fails.
+      expect(answer.mismatch).toContain("| on (unlocked) | unknown (shellVeto), 0x00041109, shell 6 MISMATCH (its fveapi: on) | on, 0x00041109, shell 1 |");
+      expect(answer.mismatch).toContain(`${pass}NOT passed, 13 of the 13 states reached as all three readers, 38 of 39 equal; MISMATCH: on (unlocked), administrator: unknown for on\n`);
+      expect(answer.mismatch).toContain("included: 51 of 52 equal; MISMATCH: on (unlocked), administrator: unknown for on");
+      // A token that was not the filtered one gives no unelevated verdict.
+      expect(answer.notFiltered).toContain("| on | on, 0x00041109, shell 1 | on, 0x00041109, shell 1 | on, 0x00041109, shell empty [not unelevated] |");
+      expect(answer.notFiltered).toContain(`${pass}NOT passed, 0 of the 13 states reached as all three readers, 26 of 39 equal; no verdict: off (a new NTFS volume), administrator account, unelevated [not unelevated];`);
+      // Twelve states: not passed, though each one read is equal.
+      expect(answer.short).toContain(`${pass}NOT passed, 12 of the 13 states reached as all three readers, 36 of 36 equal\n`);
+      // What the checks wait on, shown as read: a header the call rewrote, an on state below 100%.
+      expect(answer.checks).toContain("| on | on, 0x00041109, shell 1 | on, 0x00041109, shell 1 | on, 0x00041109, shell empty | unknown, fveapi header, 0x00041109, shell empty MISMATCH (its fveapi: on) |");
+      expect(answer.checks).toContain("- Header after the call (check 2), over 48 runs: size 32, version 1: 47; size 40, version 1: 1");
+      expect(answer.checks).toContain("- Converted percentage beside 0x8 (check 6): 100: 23; 99.2: 1; of those, the on states: 100: 11; 99.2: 1");
+      // The fixed drives' table: the shipping reader's column last.
+      expect(answer.fixed).toContain("| Drive | Reader | BitLockerProtection (IShellItem2) | Shell.Application | fveapi | manage-bde (conversion; protection; lock; protectors) | WMI P/C/L | Get-BitLockerVolume | gate_probe |");
+      expect(answer.fixed).toContain("| C: | administrator, this process | 2 | - | off (0x00004004, 0%) | - | - | - | off, 0x00004004, shell 2 |");
+      expect(answer.fixed).toContain("| C: | standard user, interactive logon | error: no output; exit or task result 0x00000001 | | | | | | |");
+      expect(answer.fixed).toContain(`${pass}NOT passed, 0 of the 13 states reached as all three readers, 0 of 0 equal\n`);
+      expect(answer.fixed).toContain("included: 3 of 3 equal; MISMATCH: none");
+      expect(answer.notBuilt).toContain("- gate_probe: not run: not built");
+      expect(answer.notBuilt).not.toContain("- The VHDX's states as the three readers");
+    },
+    120_000,
+  );
+
+  it(
+    "prints the shipping reader's verdicts in each state's log line, marking one that differs from its reader's own fveapi state (Add-Snapshot)",
+    () => {
+      const script = `${DEFINE_ALL}
+${PROBE_STATE}
+$on = [ordered]@{ flags = '0x00041109'; percent = 100; state = 'on' }
+function New-Gate($Class, $Check, $Value) {
+  $shell = [ordered]@{ state = 'value'; vt = 3; value = $Value; hr = '0x00000000' }
+  if ($null -eq $Value) { $shell = [ordered]@{ state = 'value'; vt = 0; value = $null; hr = '0x000401A0' } }
+  [ordered]@{ class = $Class; note = $null; fve = [ordered]@{ check = $Check; flags = '0x00041109'; percent = 100; header = [ordered]@{ size = 32; version = 1 } }; shell = $shell }
+}
+function Read-Fve([string] $Letter) { $on }
+function Read-Drive([string] $Letter, [switch] $Full) { [ordered]@{ shell = [ordered]@{ step = 'done'; hr = '0x00000000'; vt = 3; value = 1 }; fve = $on; gate = (New-Gate 'on' 'accepted' 1) } }
+function Invoke-Reader([string] $How, [string[]] $Letters, [switch] $Full) {
+  if ($How -eq 'task') { return [ordered]@{ error = 'not read: an earlier reading this way got no answer in time' } }
+  $gate = New-Gate 'on' 'accepted' $null
+  if ($How -eq 'admin') { $gate = New-Gate 'on' 'accepted' 1 }
+  if ($How -eq 'logon') { $gate = New-Gate 'unknown' 'notFull' $null }
+  [ordered]@{ account = [ordered]@{ administrator = $false; integrity = 'Medium'; elevation = 'Limited' }; drives = [ordered]@{ Q = [ordered]@{ shell = [ordered]@{ step = 'done'; hr = '0x000401A0'; vt = 0; value = $null }; fve = $on; gate = $gate } } }
+}
+$steps = New-Object System.Collections.ArrayList
+Add-Snapshot $steps 'on' 'Q' @()
+Get-Printed`;
+      const run = runPowerShell(script, { SCRIPT_FILE: join(here, "bitlocker-probe.ps1") });
+      expect(run.status, run.output).toBe(0);
+      expect(run.stdout).toContain(
+        "gate_probe: administrator on, 0x00041109, shell 1, new process on, 0x00041109, shell 1, administrator account unelevated on, 0x00041109, shell empty, standard user (logon) unknown, fveapi notFull, 0x00041109, shell empty MISMATCH (its fveapi: on), (task) error: not read: an earlier reading this way got no answer in time",
+      );
     },
     120_000,
   );

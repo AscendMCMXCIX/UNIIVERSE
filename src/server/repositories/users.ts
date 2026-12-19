@@ -3,7 +3,7 @@ import type { Db } from "@/server/db/types";
 import { invites, players, users } from "@/server/db/schema";
 import { hashPassword, randomToken, temporaryPassword, verifyPassword } from "@/server/auth/password";
 import { sanitiseAccessGroups, sanitiseCapabilities, STANDARD_PLAYER, withAccessGroups, type AccessGroupKey, type AccessRole, type Capability } from "@/server/auth/permissions";
-import { revokeAllSessions } from "@/server/auth/sessions";
+import { endAccountSessions, revokeAllSessions } from "@/server/auth/sessions";
 
 export interface UserRecord {
   id: string;
@@ -202,8 +202,16 @@ export async function updateUser(db: Db, id: string, patch: Partial<{ role: Acce
     if (other && other.id !== id) throw new UserError("That username is already taken.");
     patch = { ...patch, username };
   }
+  if (patch.isActive === false) {
+    // A deactivation ends the account's sessions in the same transaction, noting its desktop sessions
+    // (docs/2.0/PLAN.md, phase 8, K3), as setAccountActive does.
+    await db.transaction(async (tx) => {
+      await tx.update(users).set({ ...patch, updatedAt: new Date() }).where(eq(users.id, id));
+      await endAccountSessions(tx, id);
+    });
+    return;
+  }
   await db.update(users).set({ ...patch, updatedAt: new Date() }).where(eq(users.id, id));
-  if (patch.isActive === false) await revokeAllSessions(db, id);
 }
 
 /** Sets (or replaces) the user's own permanent password, ends any temporary-password state, and signs the user out of every other device. */
@@ -226,10 +234,6 @@ export async function setTemporaryPassword(db: Db, id: string, options: { now?: 
   await db.update(users).set({ passwordHash: await hashPassword(password), mustChangePassword: true, temporaryPasswordExpiresAt: expiresAt, updatedAt: now }).where(eq(users.id, id));
   await revokeAllSessions(db, id);
   return { password, expiresAt };
-}
-
-export async function deleteUser(db: Db, id: string) {
-  await db.delete(users).where(eq(users.id, id));
 }
 
 export interface InviteRecord {

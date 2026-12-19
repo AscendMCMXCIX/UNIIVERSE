@@ -59,6 +59,8 @@ function setUp(overrides: Partial<DbWorkerDeps> = {}) {
     post: (message) => void posted.push(message as Record<string, unknown>),
     prototypes: prototypes(),
     copy: () => standInDb().db as never,
+    memory: () => standInDb().db as never,
+    hideDisk: () => {},
     prepare,
     ...overrides,
   };
@@ -68,6 +70,7 @@ function setUp(overrides: Partial<DbWorkerDeps> = {}) {
 const OPEN: LocalDbMeta = { mode: "open", name: "uniiverse-copy" };
 const CREATE: LocalDbMeta = { mode: "create", name: "uniiverse-copy" };
 const CONTROL: LocalDbMeta = { mode: "control", name: "uniiverse-copy-control" };
+const MEMORY: LocalDbMeta = { mode: "memory", name: "uniiverse-copy" };
 
 const stage = (value: string) => ({ type: "uniiverse:db-stage", stage: value });
 
@@ -252,6 +255,46 @@ describe("the database worker's start", () => {
       { type: "uniiverse:db-runtime", kind: "disk-full", name: "QuotaExceededError" },
       { type: "uniiverse:db-runtime", kind: "damaged", code: "XX001", name: "DatabaseError" },
     ]);
+  });
+});
+
+describe("a database in memory (8s; encryption-gate.md §3.5)", () => {
+  it("takes the private file system away first, then starts PGlite in memory, never the copy's factory, prepared unsealed, ready as memory", async () => {
+    const order: string[] = [];
+    const { db } = standInDb();
+    const { deps, posted, prepare } = setUp({
+      hideDisk: () => void order.push("hideDisk"),
+      memory: (meta) => (order.push(`memory ${meta.seed ? "from the image" : "empty"}`), db as never),
+      copy: () => {
+        throw new Error("the copy's factory is not asked for a database in memory");
+      },
+    });
+    // No access handles at all: memory needs none.
+    deps.prototypes = { access: {}, directory: {}, file: {} } as never;
+    prepare.mockImplementation(async (_client, options) => {
+      order.push(`prepare sealed=${String(options?.sealed)}`);
+      return { applied: ["0076_retire_match_prep"], checkMs: 2.5 };
+    });
+    await expect(startDatabase(MEMORY, deps)).resolves.toBe(db);
+    expect(order).toEqual(["hideDisk", "memory empty", "prepare sealed=false"]);
+    expect(prepare.mock.calls[0]![1]).toMatchObject({ sealed: false, migrations: EMBEDDED_MIGRATIONS });
+    expect(posted).toEqual([stage("creating"), { type: "uniiverse:db-ready", mode: "memory", applied: ["0076_retire_match_prep"], checkMs: 2.5 }]);
+    // Nothing to watch: no file is held, and no disk fills.
+    expect(db.armRuntimeWatch).not.toHaveBeenCalled();
+  });
+
+  it("starts from the empty-schema image when the window sends one", async () => {
+    const seen: Array<Blob | undefined> = [];
+    const { deps } = setUp({ memory: (meta) => (seen.push(meta.seed), standInDb().db as never) });
+    const image = new Blob(["an empty schema"]);
+    await startDatabase({ ...MEMORY, seed: image }, deps);
+    expect(seen).toEqual([image]);
+  });
+
+  it("fails as a new copy does: PGlite's start at create, reported and thrown", async () => {
+    const { deps, posted } = setUp({ memory: () => standInDb(Promise.reject(new Error("PGlite failed to initialize properly"))).db as never });
+    await expect(startDatabase(MEMORY, deps)).rejects.toBeInstanceOf(StageError);
+    expect(posted.at(-1)).toMatchObject({ type: "uniiverse:db-failed", stage: "create", message: "PGlite failed to initialize properly" });
   });
 });
 

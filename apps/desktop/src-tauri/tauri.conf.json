@@ -26,7 +26,8 @@
         "backgroundColor": "#0a0b12",
         "theme": "Dark",
         "useHttpsScheme": true,
-        "dragDropEnabled": false
+        "dragDropEnabled": false,
+        "generalAutofillEnabled": false
       }
     ],
     "security": {

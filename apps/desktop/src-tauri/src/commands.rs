@@ -1,126 +1,990 @@
 //! The commands the web view may call, each granted by name in capabilities/main.json. Nothing
 //! else of the native side is reachable from it: no file system, shell, process, HTTP or updater
 //! plugin permissions are granted.
+//!
+//! The session (docs/2.0/decisions/0006-desktop-auth.md; PLAN-phase8.md 8k, desktop-session
+//! §3.4). The session record (src/session.rs) holds the token; the server client (src/server.rs)
+//! only sends. No reply, status or error carries a token.
+//!   - `session_status` shows the record; its first call in a process makes the members' pictures
+//!     match it, and with `refresh` it asks the server for the session (K6).
+//!   - `sign_in` takes an attempt id: one sign-in runs at a time, and an attempt sent twice gets
+//!     the first one's outcome, with no second request (K11). The pending end goes first.
+//!   - `sign_out` moves the record's token, a live one or one an ended record kept, to the pending
+//!     end before anything touches the network (K2); the server's end is sent in the background.
+//!   - `server_request` sends the action call alone (K6), with the live session's token. A 401
+//!     ends only the session it was sent with: `account-ended` removes the record (K3), any other
+//!     401 ends a live one, keeping its token for the end check.
+//!   - The end check asks the server about an ended record's token: once at each start, after a
+//!     sign-in that did not succeed (at most once a minute), and when the window regains focus (at
+//!     most hourly). Only `account-ended` acts.
+//!   - Any token the shell lets go of while the server may still hold its session goes to the
+//!     pending end (K12), which is sent after the window is built and before any sign-in: an ended
+//!     record's too, because the device's clock alone may have ended it.
+//!
+//! The commands run on `Host`, the app (`AppHandle`) or a test's own (tests/commands.rs).
 
+use std::future::Future;
 use std::path::PathBuf;
-use std::sync::Mutex;
+use std::pin::Pin;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::Serialize;
-use serde_json::Value;
-use tauri::{AppHandle, Manager, State};
+use serde_json::{json, Map, Value};
+use tauri::{AppHandle, Manager, Runtime, Window, WindowEvent};
 use tauri_plugin_updater::Update;
 
 use crate::error::{Error, Result};
 use crate::images::Images;
-use crate::server::{Reply, ServerClient};
+use crate::instance::InstanceLock;
+use crate::server::{image_session, ServerClient, Upstream};
+use crate::session::{
+    self, device_expiry, reduce_facts, retention_days, Facts, Found, Keep, Live, Moved, Sessions,
+    Token, DEFAULT_RETENTION_DAYS, END_CHECK_FOCUS_GAP_MS, END_CHECK_REFUSAL_GAP_MS,
+    MAX_LIFETIME_MS,
+};
 use crate::updates::{self, UpdateInfo};
 use crate::window_state;
 
-/// The native side's state: the server client (None when this build's server address or the
-/// credential store is unusable, with the reason) and an update found but not yet installed.
+/// The longest username a sign-in sends, in bytes; a longer one is refused and nothing is sent.
+pub const MAX_USERNAME_BYTES: usize = 256;
+/// The longest password a sign-in sends, in bytes.
+pub const MAX_PASSWORD_BYTES: usize = 1_024;
+/// How long a sign-out, or an ended account's removal, waits for the members' pictures to leave
+/// the disk (D4 #5).
+pub const EMPTY_TRASH_LIMIT: Duration = Duration::from_secs(5);
+/// The most characters of a refused sign-in's code or text the page gets.
+pub const REFUSAL_TEXT_CHARS: usize = 300;
+
+/// The shell's clocks: the device's time in milliseconds since the epoch, which the session
+/// record's rules read (src/session.rs), and a steady clock for the end check's gaps, which a
+/// change of the device's time cannot move. Tests give their own.
+#[derive(Clone)]
+pub struct Clock {
+    wall: Arc<dyn Fn() -> i64 + Send + Sync>,
+    steady: Arc<dyn Fn() -> Duration + Send + Sync>,
+}
+
+impl Clock {
+    pub fn system() -> Clock {
+        let start = std::time::Instant::now();
+        Clock::new(
+            || {
+                SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
+            },
+            move || start.elapsed(),
+        )
+    }
+
+    pub fn new(
+        wall: impl Fn() -> i64 + Send + Sync + 'static,
+        steady: impl Fn() -> Duration + Send + Sync + 'static,
+    ) -> Clock {
+        Clock {
+            wall: Arc::new(wall),
+            steady: Arc::new(steady),
+        }
+    }
+
+    pub fn now(&self) -> i64 {
+        (self.wall)()
+    }
+
+    pub fn steady(&self) -> Duration {
+        (self.steady)()
+    }
+}
+
+/// An update found by `update_check`, kept until `update_install` takes it, and the session's
+/// generation: each change of the session adds one and drops the update, so no update outlives
+/// the session it was checked with, and a check that was out across a change keeps nothing
+/// (P8D-06).
+pub struct PendingUpdate<U = Update> {
+    generation: u64,
+    update: Option<U>,
+}
+
+impl<U> Default for PendingUpdate<U> {
+    fn default() -> Self {
+        PendingUpdate {
+            generation: 0,
+            update: None,
+        }
+    }
+}
+
+impl<U> PendingUpdate<U> {
+    pub fn generation(&self) -> u64 {
+        self.generation
+    }
+
+    /// The session changed: a new generation, and no update.
+    pub fn changed(&mut self) {
+        self.generation = self.generation.wrapping_add(1);
+        self.update = None;
+    }
+
+    /// Keeps `update`, found with the session of `generation`, unless the session changed since.
+    pub fn keep(&mut self, generation: u64, update: Option<U>) -> Result<()> {
+        if generation != self.generation {
+            return Err(Error::Update(
+                "the session changed during the check; check again".into(),
+            ));
+        }
+        self.update = update;
+        Ok(())
+    }
+
+    pub fn take(&mut self) -> Option<U> {
+        self.update.take()
+    }
+}
+
+/// What started an end check (PLAN-phase8.md K3).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Trigger {
+    /// The process's start, after the window: once.
+    Start,
+    /// A sign-in that did not succeed: at most once a minute.
+    Refused,
+    /// The window regained focus: at most once an hour after any end check.
+    Focus,
+}
+
+/// What an end check did.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EndCheck {
+    /// Not run: stopped for this process, another running, not due, or no session here.
+    Skipped,
+    /// No ended record holds a token: nothing was sent.
+    NoToken,
+    /// Sent, and no answer came back: nothing changes.
+    Unanswered,
+    /// Answered with this status, which changes nothing.
+    Kept(u16),
+    /// Answered `account-ended`: the record that held the token is removed.
+    Removed,
+}
+
+/// The end check's state: one at a time, the start's once, and the times the last ones went out.
+#[derive(Default)]
+struct EndChecks {
+    running: AtomicBool,
+    /// The start failed to end the record: no end check runs in this process (8o sets it).
+    off: AtomicBool,
+    started: AtomicBool,
+    /// When the last end check went out, and the last after a refused sign-in (steady time).
+    last: Mutex<Option<Duration>>,
+    last_refused: Mutex<Option<Duration>>,
+}
+
+/// Clears the running flag when the end check ends, however it ends.
+struct Running<'a>(&'a AtomicBool);
+
+impl Drop for Running<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::SeqCst);
+    }
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+impl EndChecks {
+    fn begin(&self) -> Option<Running<'_>> {
+        self.running
+            .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+            .ok()
+            .map(|_| Running(&self.running))
+    }
+
+    /// Whether an end check of `trigger` may go out at `now`.
+    fn due(&self, trigger: Trigger, now: Duration) -> bool {
+        let gap_passed = |last: Option<Duration>, gap: i64| {
+            let gap = Duration::from_millis(u64::try_from(gap).unwrap_or(u64::MAX));
+            last.is_none_or(|last| now.saturating_sub(last) >= gap)
+        };
+        match trigger {
+            Trigger::Start => !self.started.swap(true, Ordering::SeqCst),
+            Trigger::Refused => gap_passed(*lock(&self.last_refused), END_CHECK_REFUSAL_GAP_MS),
+            Trigger::Focus => gap_passed(*lock(&self.last), END_CHECK_FOCUS_GAP_MS),
+        }
+    }
+
+    fn sent(&self, trigger: Trigger, now: Duration) {
+        *lock(&self.last) = Some(now);
+        if trigger == Trigger::Refused {
+            *lock(&self.last_refused) = Some(now);
+        }
+    }
+}
+
+/// The native side's state: the server client and the session record (each an error when this
+/// build's server address, or the credential store, is unusable), the update found and its
+/// generation, and the sign-in's, the refresh's, the pending end's and the end check's state.
 pub struct Shell {
-    pub server: std::result::Result<ServerClient, String>,
-    pub pending_update: Mutex<Option<Update>>,
+    pub server: std::result::Result<ServerClient, Error>,
+    pub sessions: std::result::Result<Sessions, Error>,
+    pub pending: Mutex<PendingUpdate>,
+    /// One sign-in at a time (K11).
+    pub sign_in_lock: tokio::sync::Mutex<()>,
+    /// The last sign-in's attempt id and its outcome, which holds no token.
+    pub last_attempt: Mutex<Option<(String, Result<SignInReply>)>>,
+    /// One refresh at a time.
+    pub refresh_lock: tokio::sync::Mutex<()>,
+    /// The first `session_status` of the process has made the members' pictures match the record.
+    pub reconciled: AtomicBool,
+    /// One pending-end sender at a time.
+    ends: tokio::sync::Mutex<()>,
+    checks: EndChecks,
+    clock: Clock,
 }
 
 impl Shell {
+    pub fn new(
+        server: std::result::Result<ServerClient, Error>,
+        sessions: std::result::Result<Sessions, Error>,
+        clock: Clock,
+    ) -> Shell {
+        Shell {
+            server,
+            sessions,
+            pending: Mutex::default(),
+            sign_in_lock: tokio::sync::Mutex::new(()),
+            last_attempt: Mutex::new(None),
+            refresh_lock: tokio::sync::Mutex::new(()),
+            reconciled: AtomicBool::new(false),
+            ends: tokio::sync::Mutex::new(()),
+            checks: EndChecks::default(),
+            clock,
+        }
+    }
+
     fn server(&self) -> Result<&ServerClient> {
-        self.server
+        self.server.as_ref().map_err(Clone::clone)
+    }
+
+    /// The session record, in a process that holds the instance lock (`held`): one writer for the
+    /// credential across processes (P8D-08).
+    fn sessions(&self, held: bool) -> Result<&Sessions> {
+        let sessions = self.sessions.as_ref().map_err(Clone::clone)?;
+        if !held {
+            return Err(Error::CredentialStore(
+                "another window of the app may be open; the sign-in is not used here".into(),
+            ));
+        }
+        Ok(sessions)
+    }
+
+    /// What the image scheme may ask of the server (`server::Upstream`): None without a usable
+    /// server; members' pictures are refused in a process that does not hold the instance lock.
+    pub fn upstream(&self, held: bool) -> Option<Upstream<'_>> {
+        let server = self.server.as_ref().ok()?;
+        let sessions = self.sessions.as_ref().ok().filter(|_| held);
+        Some(Upstream::new(server, sessions, &*self.clock.wall))
+    }
+
+    /// No end check runs in this process any more: its start failed to end the record
+    /// (PLAN-phase8.md K3; the start, 8o, calls it).
+    pub fn stop_end_checks(&self) {
+        self.checks.off.store(true, Ordering::SeqCst);
+    }
+
+    fn pending_update(&self) -> MutexGuard<'_, PendingUpdate> {
+        lock(&self.pending)
+    }
+
+    fn cached_attempt(&self, attempt: &str) -> Option<Result<SignInReply>> {
+        lock(&self.last_attempt)
             .as_ref()
-            .map_err(|reason| Error::Origin(reason.clone()))
+            .filter(|(id, _)| id == attempt)
+            .map(|(_, outcome)| outcome.clone())
+    }
+
+    fn remember_attempt(&self, attempt: &str, outcome: &Result<SignInReply>) {
+        *lock(&self.last_attempt) = Some((attempt.to_owned(), outcome.clone()));
+    }
+
+    fn forget_attempt(&self) {
+        *lock(&self.last_attempt) = None;
     }
 }
 
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
+/// A task run in the background: the pending end, an end check.
+pub type Task = Pin<Box<dyn Future<Output = ()> + Send + 'static>>;
+/// The app's cache folder, asked for when the image store first needs it.
+pub type CacheDir = Box<dyn FnOnce() -> Option<PathBuf> + Send + 'static>;
+
+/// What the commands need of the app: its state, its cache folder, whether this process holds the
+/// instance lock, whether it checks for updates, and a runtime for background work.
+pub trait Host: Clone + Send + Sync + 'static {
+    fn shell(&self) -> &Shell;
+    fn images(&self) -> &Images;
+    fn cache_dir(&self) -> CacheDir;
+    /// Whether this process holds the instance lock (src/instance.rs): without it, the session is
+    /// neither read nor written here (P8D-08).
+    fn instance_held(&self) -> bool;
+    fn updates(&self) -> bool;
+    fn spawn(&self, task: Task);
+}
+
+impl<R: Runtime> Host for AppHandle<R> {
+    fn shell(&self) -> &Shell {
+        self.state::<Shell>().inner()
+    }
+
+    fn images(&self) -> &Images {
+        self.state::<Images>().inner()
+    }
+
+    fn cache_dir(&self) -> CacheDir {
+        let app = self.clone();
+        Box::new(move || app.path().app_cache_dir().ok())
+    }
+
+    fn instance_held(&self) -> bool {
+        self.try_state::<InstanceLock>().is_some()
+    }
+
+    fn updates(&self) -> bool {
+        updates::configured(self.config())
+    }
+
+    fn spawn(&self, task: Task) {
+        tauri::async_runtime::spawn(task);
+    }
+}
+
+/// The session as the page sees it: never the token. `state` names the variant.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(tag = "state", rename_all = "camelCase")]
+pub enum SessionState {
+    None,
+    /// A newer app's record, kept as it is.
+    Newer,
+    #[serde(rename_all = "camelCase")]
+    Ended {
+        user_id: String,
+        ended_at: i64,
+    },
+    #[serde(rename_all = "camelCase")]
+    Live {
+        user_id: String,
+        signed_in_at: i64,
+        expires_at: i64,
+        /// The server's snapshot of the session, or null when none is stored.
+        snapshot: Option<Value>,
+        facts: Facts,
+        /// With `refresh`: whether the server's answer updated the record.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        refreshed: Option<bool>,
+        /// With `refresh`: the server refused this version (426); the record is kept.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        outdated: Option<bool>,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct SessionStatus {
-    pub signed_in: bool,
+    #[serde(flatten)]
+    pub session: SessionState,
+    /// The server this build talks to, as an origin.
     pub server: String,
+    /// Whether this build checks for updates.
     pub updates: bool,
 }
 
-#[tauri::command]
-pub fn session_status(app: AppHandle, shell: State<'_, Shell>) -> Result<SessionStatus> {
-    let server = shell.server()?;
-    Ok(SessionStatus {
-        signed_in: server.signed_in()?,
-        server: server.origin().origin().ascii_serialization(),
-        updates: updates::configured(app.config()),
+/// A sign-in's answer for the page: `{ok: true}` after a 200, otherwise the server's refusal,
+/// reduced (`refusal_body`). Never the token.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct SignInReply {
+    pub status: u16,
+    pub body: Value,
+    /// Whether the app restarts now (8p); false until then.
+    pub restarting: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct SignedOut {
+    /// Whether the app restarts now (8p); false until then.
+    pub restarting: bool,
+}
+
+/// A page request's answer: the server's status and body, and whether this answer ended the
+/// stored session.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct PageReply {
+    pub status: u16,
+    pub body: Value,
+    pub ended: bool,
+}
+
+/// Whether an answer's body is the server's `account-ended` refusal (K3).
+fn account_ended(body: &Value) -> bool {
+    body.get("error").and_then(Value::as_str) == Some("account-ended")
+}
+
+/// A sign-in's or a session check's 200, as the shell keeps it (desktop-session §3.1's strict
+/// checks): `ok` true; a `session` object whose `userId` is a UUID; `serverTime` and `expiresAt`
+/// integers, in milliseconds, at most `MAX_LIFETIME_MS` apart. Unknown fields are never a reason
+/// to refuse; facts out of their shape are dropped.
+struct Granted {
+    user_id: String,
+    session: Value,
+    facts: Facts,
+    retention: Option<u32>,
+    expires_at: i64,
+}
+
+fn granted(body: &Value, now: i64) -> Result<Granted> {
+    let fields = body
+        .as_object()
+        .filter(|fields| fields.get("ok") == Some(&Value::Bool(true)))
+        .ok_or(Error::BadResponse)?;
+    let session = fields
+        .get("session")
+        .filter(|session| session.is_object())
+        .ok_or(Error::BadResponse)?;
+    let user_id = session
+        .get("userId")
+        .and_then(Value::as_str)
+        .filter(|id| session::is_uuid(id))
+        .ok_or(Error::BadResponse)?;
+    let time = |name: &str| {
+        fields
+            .get(name)
+            .and_then(Value::as_i64)
+            .ok_or(Error::BadResponse)
+    };
+    let expires_at = device_expiry(now, time("serverTime")?, time("expiresAt")?)?;
+    let facts = fields.get("facts");
+    Ok(Granted {
+        user_id: user_id.to_owned(),
+        session: session.clone(),
+        facts: reduce_facts(facts),
+        retention: retention_days(facts),
+        expires_at,
     })
 }
 
-/// The app's cache folder, asked for when the image store first needs it.
-fn cache_dir(app: &AppHandle) -> impl FnOnce() -> Option<PathBuf> + Send + 'static {
-    let app = app.clone();
-    move || app.path().app_cache_dir().ok()
+/// A text of the server's for the page: control characters removed, at most
+/// `REFUSAL_TEXT_CHARS` characters.
+fn clean(text: &str) -> String {
+    text.chars()
+        .filter(|c| !c.is_control())
+        .take(REFUSAL_TEXT_CHARS)
+        .collect()
 }
 
-/// Signs in. After a sign-in the server accepted, the members' pictures of every other session go
-/// (src/images): the image store keeps the new session's alone. That step never fails the sign-in.
+/// A refused sign-in's body for the page: `{ok: false, error, message?, retryAfter?}`, the code
+/// and the text each `clean`, the code null when there is none, and the wait only as whole
+/// seconds. Nothing else of the answer goes through.
+fn refusal_body(body: &Value) -> Value {
+    let text = |name: &str| body.get(name).and_then(Value::as_str).map(clean);
+    let mut out = Map::new();
+    out.insert("ok".into(), Value::Bool(false));
+    out.insert(
+        "error".into(),
+        text("error").map_or(Value::Null, Value::String),
+    );
+    if let Some(message) = text("message") {
+        out.insert("message".into(), Value::String(message));
+    }
+    if let Some(wait) = body.get("retryAfter").and_then(Value::as_u64) {
+        out.insert("retryAfter".into(), wait.into());
+    }
+    Value::Object(out)
+}
+
+/// A change of the session: a new update generation, no update, and the members' pictures moved
+/// to match (`live_key`, the new live session's key, keeps its folder alone; None keeps none).
+async fn session_changed<H: Host>(host: &H, live_key: Option<String>) {
+    host.shell().pending_update().changed();
+    let images = host.images();
+    match live_key {
+        Some(key) => images.signed_in(Some(key), host.cache_dir()).await,
+        None => images.signed_out(host.cache_dir()).await,
+    };
+}
+
+/// The first status of a process makes the members' pictures match the record, whatever came
+/// before it (P8D-09): a process stopped between a record's change and the pictures' move, a
+/// garbage record, a credential removed outside the app. A live session keeps its own folder
+/// alone; anything else keeps none.
+async fn reconcile<H: Host>(host: &H, sessions: &Sessions) {
+    let live = sessions.live_token(host.shell().clock.now()).await;
+    let key = live.ok().flatten().map(|(token, _)| image_session(&token));
+    let images = host.images();
+    match key {
+        Some(key) => images.signed_in(Some(key), host.cache_dir()).await,
+        None => images.signed_out(host.cache_dir()).await,
+    };
+}
+
+/// K3's removal, until 8p: for an `account-ended` answer to `sent`, the record goes only while it
+/// still holds `sent`; then, as at a sign-out, the cached attempt, the update and the members'
+/// pictures go. Nothing goes to the pending end: the server holds no session to end. Whether the
+/// record was removed.
+async fn end_account<H: Host>(host: &H, sessions: &Sessions, sent: &Token) -> bool {
+    if !matches!(sessions.take_if(sent).await, Ok(true)) {
+        return false;
+    }
+    host.shell().forget_attempt();
+    session_changed(host, None).await;
+    host.images().empty_trash_now(EMPTY_TRASH_LIMIT).await;
+    true
+}
+
+/// A 401 for `sent` on the refresh or the action call (desktop-session §3.3): `account-ended`
+/// removes the record while it holds `sent` (K3); any other 401 ends a live record holding `sent`,
+/// keeping the token for the end check. A 401 for an older token changes nothing. Whether this
+/// answer ended the stored session.
+async fn on_unauthorized<H: Host>(
+    host: &H,
+    sessions: &Sessions,
+    sent: &Token,
+    body: &Value,
+) -> bool {
+    if account_ended(body) {
+        return end_account(host, sessions, sent).await;
+    }
+    let now = host.shell().clock.now();
+    if matches!(sessions.forget_if(sent, now, Keep::Token).await, Ok(true)) {
+        session_changed(host, None).await;
+        return true;
+    }
+    false
+}
+
+/// What a refresh did.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Refreshed {
+    Updated,
+    NotUpdated,
+    /// 426: this version is refused; the record is kept.
+    Outdated,
+    /// The answer ended or removed the session (a 401, or a session for another account).
+    Ended,
+}
+
+/// The refresh (K6): the session check with the live token, applied to the record only while it
+/// still holds that token, for the same member. One at a time.
+async fn refresh<H: Host>(host: &H, server: &ServerClient, sessions: &Sessions) -> Refreshed {
+    let shell = host.shell();
+    let _one = shell.refresh_lock.lock().await;
+    let Ok(Some((token, user_id))) = sessions.live_token(shell.clock.now()).await else {
+        return Refreshed::NotUpdated;
+    };
+    let Ok(answer) = server.session(&token).await else {
+        return Refreshed::NotUpdated;
+    };
+    let now = shell.clock.now();
+    match answer.status {
+        200 => match granted(&answer.body, now) {
+            Ok(fresh) if fresh.user_id == user_id => {
+                let updated = sessions
+                    .update_if(&token, now, move |live: &mut Live| {
+                        live.snapshot = Some(fresh.session);
+                        live.facts = fresh.facts;
+                        if let Some(days) = fresh.retention {
+                            live.retention_days = days;
+                        }
+                        live.expires_at = fresh.expires_at;
+                    })
+                    .await;
+                if matches!(updated, Ok(true)) {
+                    Refreshed::Updated
+                } else {
+                    Refreshed::NotUpdated
+                }
+            }
+            // Another account's session (P8): this one ends, keeping no token.
+            Ok(_) => {
+                if matches!(
+                    sessions.forget_if(&token, now, Keep::Nothing).await,
+                    Ok(true)
+                ) {
+                    session_changed(host, None).await;
+                }
+                Refreshed::Ended
+            }
+            Err(_) => Refreshed::NotUpdated,
+        },
+        401 => {
+            on_unauthorized(host, sessions, &token, &answer.body).await;
+            Refreshed::Ended
+        }
+        426 => Refreshed::Outdated,
+        _ => Refreshed::NotUpdated,
+    }
+}
+
+/// `session_status`: the record as the page may see it, after the clock's rules. The first call in
+/// a process reconciles the members' pictures; a record that left live since changes the session;
+/// with `refresh` and a live record, the server is asked first.
+pub async fn status<H: Host>(host: &H, refresh_first: bool) -> Result<SessionStatus> {
+    let shell = host.shell();
+    let server = shell.server()?;
+    let sessions = shell.sessions(host.instance_held())?;
+    let mut loaded = sessions.load(shell.clock.now()).await?;
+    if !shell.reconciled.swap(true, Ordering::SeqCst) {
+        reconcile(host, sessions).await;
+    }
+    if loaded.left_live {
+        session_changed(host, None).await;
+    }
+    let mut refreshed = None;
+    if refresh_first && matches!(loaded.found, Found::Live(_)) {
+        refreshed = Some(refresh(host, server, sessions).await);
+        loaded = sessions.load(shell.clock.now()).await?;
+        if loaded.left_live {
+            session_changed(host, None).await;
+        }
+    }
+    let session = match loaded.found {
+        Found::None => SessionState::None,
+        Found::Newer => SessionState::Newer,
+        Found::Ended(ended) => SessionState::Ended {
+            user_id: ended.user_id,
+            ended_at: ended.ended_at,
+        },
+        Found::Live(live) => SessionState::Live {
+            user_id: live.user_id,
+            signed_in_at: live.signed_in_at,
+            expires_at: live.expires_at,
+            snapshot: live.snapshot,
+            facts: live.facts,
+            refreshed: refreshed.map(|done| done == Refreshed::Updated),
+            outdated: refreshed
+                .filter(|done| *done == Refreshed::Outdated)
+                .map(|_| true),
+        },
+    };
+    Ok(SessionStatus {
+        session,
+        server: server.origin().origin().ascii_serialization(),
+        updates: host.updates(),
+    })
+}
+
+/// One sign-in request and what follows from its answer.
+async fn sign_in_once<H: Host>(
+    host: &H,
+    server: &ServerClient,
+    sessions: &Sessions,
+    username: &str,
+    password: &str,
+) -> Result<SignInReply> {
+    let answer = server.sign_in(username, password).await?;
+    let now = host.shell().clock.now();
+    if answer.status != 200 {
+        return Ok(SignInReply {
+            status: answer.status,
+            body: refusal_body(&answer.body),
+            restarting: false,
+        });
+    }
+    let mut body = answer.body;
+    // The token comes out of the answer first, and goes nowhere but the record or the pending end.
+    let token = body
+        .as_object_mut()
+        .and_then(|fields| fields.remove("token"))
+        .as_ref()
+        .and_then(Value::as_str)
+        .and_then(Token::parse);
+    let Some(token) = token else {
+        return Err(Error::BadResponse);
+    };
+    let live = granted(&body, now).and_then(|fresh| {
+        Live::new(
+            token.clone(),
+            &fresh.user_id,
+            now,
+            fresh.expires_at,
+            fresh.retention.unwrap_or(DEFAULT_RETENTION_DAYS),
+            Some(fresh.session),
+            fresh.facts,
+        )
+    });
+    let live = match live {
+        Ok(live) => live,
+        Err(error) => {
+            // An answer not understood, with a token that can be read: its session is ended in
+            // the background (K12), for as long as it could last.
+            let until = now.saturating_add(MAX_LIFETIME_MS);
+            let _ = sessions.push_pending(token, until, now).await;
+            spawn_pending_ends(host);
+            return Err(error);
+        }
+    };
+    let expires_at = live.expires_at;
+    match sessions.replace(live, now).await {
+        Ok(moved) => {
+            session_changed(host, Some(image_session(&token))).await;
+            // The previous record's token, if any, is in the pending end (K12): a live one, or one
+            // an ended record kept.
+            if moved != Moved::Nothing {
+                spawn_pending_ends(host);
+            }
+            Ok(SignInReply {
+                status: 200,
+                body: json!({ "ok": true }),
+                restarting: false,
+            })
+        }
+        Err(error) => {
+            // The record could not be written: the new session is ended in the background (K12).
+            let _ = sessions.push_pending(token, expires_at, now).await;
+            spawn_pending_ends(host);
+            Err(error)
+        }
+    }
+}
+
+/// `sign_in`: the attempt id must be a UUID, the username at most `MAX_USERNAME_BYTES` and the
+/// password at most `MAX_PASSWORD_BYTES`; otherwise nothing is sent. One sign-in runs at a time,
+/// and an attempt id sent again gets the first one's outcome with no request (K11). The pending
+/// end goes first, for at most its limit (K2). A sign-in that does not succeed changes nothing
+/// itself; with an ended record's token held, it starts one end check (K3).
+pub async fn sign_in_attempt<H: Host>(
+    host: &H,
+    attempt: &str,
+    username: &str,
+    password: &str,
+) -> Result<SignInReply> {
+    let shell = host.shell();
+    let server = shell.server()?;
+    let sessions = shell.sessions(host.instance_held())?;
+    if !session::is_uuid(attempt) {
+        return Err(Error::Invalid("the sign-in attempt is not a UUID".into()));
+    }
+    if username.len() > MAX_USERNAME_BYTES {
+        return Err(Error::TooLong("username", MAX_USERNAME_BYTES));
+    }
+    if password.len() > MAX_PASSWORD_BYTES {
+        return Err(Error::TooLong("password", MAX_PASSWORD_BYTES));
+    }
+    let _one = shell.sign_in_lock.lock().await;
+    if let Some(outcome) = shell.cached_attempt(attempt) {
+        return outcome;
+    }
+    let _ = tokio::time::timeout(server.timeouts().end, send_pending_ends(host)).await;
+    let outcome = sign_in_once(host, server, sessions, username, password).await;
+    if !matches!(outcome, Ok(SignInReply { status: 200, .. })) {
+        start_end_check(host, Trigger::Refused);
+    }
+    shell.remember_attempt(attempt, &outcome);
+    outcome
+}
+
+/// `sign_out`, until 8p: the record goes before anything touches the network, its token to the
+/// pending end (K2), a live one or one an ended record kept; then the update and the members'
+/// pictures, emptied from the disk before the reply (D4 #5). The server's end is sent in the
+/// background. A record that could not be taken is `credentialStore`, after the rest is done.
+pub async fn sign_out_now<H: Host>(host: &H) -> Result<SignedOut> {
+    let shell = host.shell();
+    let sessions = shell.sessions(host.instance_held())?;
+    shell.forget_attempt();
+    let taken = sessions.take_to_pending(shell.clock.now()).await;
+    session_changed(host, None).await;
+    host.images().empty_trash_now(EMPTY_TRASH_LIMIT).await;
+    spawn_pending_ends(host);
+    taken.map(|_| SignedOut { restarting: false })
+}
+
+/// `server_request`: `PAGE_REQUESTS` alone (K6), with the live session's token; refused with
+/// nothing sent otherwise, and `signedOut` with no live session. A 401 is handled by
+/// `on_unauthorized`; `ended` says whether this answer ended the stored session.
+pub async fn page_request<H: Host>(
+    host: &H,
+    method: &str,
+    path: &str,
+    body: Option<Value>,
+) -> Result<PageReply> {
+    let shell = host.shell();
+    let server = shell.server()?;
+    let sessions = shell.sessions(host.instance_held())?;
+    let call = server.page_call(method, path)?;
+    let Some((token, _)) = sessions.live_token(shell.clock.now()).await? else {
+        return Err(Error::SignedOut);
+    };
+    let answer = server.request(&call, body, &token).await?;
+    let ended = answer.status == 401 && on_unauthorized(host, sessions, &token, &answer.body).await;
+    Ok(PageReply {
+        status: answer.status,
+        body: answer.body,
+        ended,
+    })
+}
+
+/// The pending end (K2): the server's end of each token in it, one at a time; an item goes on a
+/// 200 or a 401 (the server holds no such session), and stays otherwise, for the next start or
+/// sign-in. It stops at the first server it cannot reach. One sender at a time. How many it ended.
+pub async fn send_pending_ends<H: Host>(host: &H) -> usize {
+    let shell = host.shell();
+    let (Ok(server), Ok(sessions)) = (shell.server(), shell.sessions(host.instance_held())) else {
+        return 0;
+    };
+    let _one = shell.ends.lock().await;
+    let Ok(tokens) = sessions.pending(shell.clock.now()).await else {
+        return 0;
+    };
+    let mut ended = 0;
+    for token in tokens {
+        match server.sign_out(&token).await {
+            Ok(200 | 401) => {
+                if matches!(sessions.drop_pending(&token).await, Ok(true)) {
+                    ended += 1;
+                }
+            }
+            Err(Error::Unreachable) => break,
+            _ => {}
+        }
+    }
+    ended
+}
+
+fn spawn_pending_ends<H: Host>(host: &H) {
+    let host_ = host.clone();
+    host.spawn(Box::pin(async move {
+        send_pending_ends(&host_).await;
+    }));
+}
+
+/// The end check (PLAN-phase8.md K3): while an ended record holds a token, the session check with
+/// it; only `account-ended` acts, removing the record while it still holds that token. One runs
+/// at a time, never after `Shell::stop_end_checks`, and only when `trigger` is due.
+pub async fn end_check<H: Host>(host: &H, trigger: Trigger) -> EndCheck {
+    let shell = host.shell();
+    if shell.checks.off.load(Ordering::SeqCst) {
+        return EndCheck::Skipped;
+    }
+    let (Ok(server), Ok(sessions)) = (shell.server(), shell.sessions(host.instance_held())) else {
+        return EndCheck::Skipped;
+    };
+    let Some(_running) = shell.checks.begin() else {
+        return EndCheck::Skipped;
+    };
+    let steady = shell.clock.steady();
+    if !shell.checks.due(trigger, steady) {
+        return EndCheck::Skipped;
+    }
+    let Ok(Some(token)) = sessions.ended_token(shell.clock.now()).await else {
+        return EndCheck::NoToken;
+    };
+    shell.checks.sent(trigger, steady);
+    match server.session(&token).await {
+        Err(_) => EndCheck::Unanswered,
+        Ok(answer) if answer.status == 401 && account_ended(&answer.body) => {
+            if end_account(host, sessions, &token).await {
+                EndCheck::Removed
+            } else {
+                EndCheck::Kept(401)
+            }
+        }
+        Ok(answer) => EndCheck::Kept(answer.status),
+    }
+}
+
+/// Starts an end check of `trigger` in the background.
+pub fn start_end_check<H: Host>(host: &H, trigger: Trigger) {
+    let host_ = host.clone();
+    host.spawn(Box::pin(async move {
+        end_check(&host_, trigger).await;
+    }));
+}
+
+/// After the window is built (lib.rs, `setup`): the pending end, and the start's end check, in the
+/// background.
+pub fn after_window<H: Host>(host: &H) {
+    spawn_pending_ends(host);
+    start_end_check(host, Trigger::Start);
+}
+
+/// The window's events the session follows: the main window regaining focus starts an end check,
+/// at most hourly (K3).
+pub fn on_window_event<R: Runtime>(window: &Window<R>, event: &WindowEvent) {
+    if window.label() == crate::window::MAIN && matches!(event, WindowEvent::Focused(true)) {
+        start_end_check(window.app_handle(), Trigger::Focus);
+    }
+}
+
+#[tauri::command]
+pub async fn session_status(app: AppHandle, refresh: Option<bool>) -> Result<SessionStatus> {
+    status(&app, refresh.unwrap_or(false)).await
+}
+
 #[tauri::command]
 pub async fn sign_in(
     app: AppHandle,
-    shell: State<'_, Shell>,
-    images: State<'_, Images>,
+    attempt: String,
     username: String,
     password: String,
-) -> Result<Reply> {
-    let server = shell.server()?;
-    let reply = server.sign_in(&username, &password).await?;
-    if reply.status == 200 {
-        let session = server.image_session().ok().flatten();
-        images.signed_in(session, cache_dir(&app)).await;
-    }
-    Ok(reply)
+) -> Result<SignInReply> {
+    sign_in_attempt(&app, &attempt, &username, &password).await
 }
 
-/// Signs out, then the members' pictures of every session go, whatever the server or the
-/// credential store answered: the sign-out's own result is returned after.
 #[tauri::command]
-pub async fn sign_out(
-    app: AppHandle,
-    shell: State<'_, Shell>,
-    images: State<'_, Images>,
-) -> Result<()> {
-    let signed_out = match shell.server() {
-        Ok(server) => server.sign_out().await,
-        Err(error) => Err(error),
-    };
-    images.signed_out(cache_dir(&app)).await;
-    signed_out
+pub async fn sign_out(app: AppHandle) -> Result<SignedOut> {
+    sign_out_now(&app).await
 }
 
 #[tauri::command]
 pub async fn server_request(
-    shell: State<'_, Shell>,
+    app: AppHandle,
     method: String,
     path: String,
     body: Option<Value>,
-) -> Result<Reply> {
-    shell.server()?.request(&method, &path, body).await
+) -> Result<PageReply> {
+    page_request(&app, &method, &path, body).await
 }
 
+/// Checks for an update with the live session's token. The generation is read before the token,
+/// and the update is kept only if the session has not changed since (P8D-06).
 #[tauri::command]
-pub async fn update_check(app: AppHandle, shell: State<'_, Shell>) -> Result<Option<UpdateInfo>> {
+pub async fn update_check(app: AppHandle) -> Result<Option<UpdateInfo>> {
+    let shell = app.shell();
     let server = shell.server()?;
-    let token = server.token_for_updates()?;
-    let update = updates::check(&app, server, token).await?;
+    let sessions = shell.sessions(app.instance_held())?;
+    let generation = shell.pending_update().generation();
+    let token = sessions
+        .live_token(shell.clock.now())
+        .await?
+        .map(|(token, _)| token);
+    let update = updates::check(&app, server, token.as_ref()).await?;
     let info = update.as_ref().map(updates::info);
-    *shell
-        .pending_update
-        .lock()
-        .map_err(|_| Error::Update("state unavailable".into()))? = update;
+    shell.pending_update().keep(generation, update)?;
     Ok(info)
 }
 
 #[tauri::command]
-pub async fn update_install(app: AppHandle, shell: State<'_, Shell>) -> Result<()> {
-    let update = shell
-        .pending_update
-        .lock()
-        .map_err(|_| Error::Update("state unavailable".into()))?
+pub async fn update_install(app: AppHandle) -> Result<()> {
+    let shell = app.shell();
+    let server = shell.server()?;
+    let mut update = shell
+        .pending_update()
         .take()
         .ok_or_else(|| Error::Update("no update to install; check first".into()))?;
+    // The download carries the live session's token to the server's own origin alone (P8D-06).
+    let live = match shell.sessions(app.instance_held()) {
+        Ok(sessions) => sessions
+            .live_token(shell.clock.now())
+            .await
+            .ok()
+            .flatten()
+            .map(|(token, _)| token),
+        Err(_) => None,
+    };
+    updates::rewrite_authorization(
+        &mut update.headers,
+        &update.download_url,
+        server.origin(),
+        live.as_ref(),
+    );
     // The window's size and position first: on Windows the installer starts and the process exits
     // inside download_and_install, with no window event or exit handler after it.
     window_state::save_now(&app);
@@ -130,4 +994,119 @@ pub async fn update_install(app: AppHandle, shell: State<'_, Shell>) -> Result<(
         .await
         .map_err(|e| Error::Update(e.to_string()))?;
     app.restart();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn s14_an_update_is_kept_only_with_the_session_it_was_checked_with() {
+        // RC14's generation half (P8D-06).
+        let mut pending = PendingUpdate::<u32>::default();
+        let generation = pending.generation();
+        pending.keep(generation, Some(7)).unwrap();
+        assert_eq!(pending.take(), Some(7));
+        assert_eq!(pending.take(), None);
+
+        // A check that was out across a change keeps nothing.
+        let generation = pending.generation();
+        pending.changed();
+        assert!(matches!(
+            pending.keep(generation, Some(8)),
+            Err(Error::Update(_))
+        ));
+        assert_eq!(pending.take(), None);
+
+        // A change drops an update found before it.
+        let generation = pending.generation();
+        pending.keep(generation, Some(9)).unwrap();
+        pending.changed();
+        assert_eq!(pending.take(), None);
+    }
+
+    #[test]
+    fn a_refused_sign_in_reaches_the_page_reduced() {
+        let long = "x".repeat(400);
+        let body = json!({
+            "ok": false,
+            "error": "credentials\u{0}\n",
+            "message": format!("Wrong\u{7}password {long}"),
+            "retryAfter": 12,
+            "token": "d1.not-for-the-page-0000000000000000000000000",
+            "session": { "userId": "3f2a6c1e-9b4d-4e8f-a1b2-c3d4e5f60718" }
+        });
+        let reduced = refusal_body(&body);
+        assert_eq!(reduced["ok"], json!(false));
+        assert_eq!(reduced["error"], json!("credentials"));
+        let message = reduced["message"].as_str().unwrap();
+        assert!(message.starts_with("Wrongpassword xxx"));
+        assert_eq!(message.chars().count(), REFUSAL_TEXT_CHARS);
+        assert_eq!(reduced["retryAfter"], json!(12));
+        assert_eq!(
+            reduced.as_object().unwrap().keys().collect::<Vec<_>>(),
+            ["error", "message", "ok", "retryAfter"]
+        );
+        // No code, an unreadable body, a wait that is not whole seconds: null, and nothing else.
+        assert_eq!(
+            refusal_body(&Value::Null),
+            json!({ "ok": false, "error": null })
+        );
+        assert_eq!(
+            refusal_body(&json!({ "error": 5, "retryAfter": 1.5 })),
+            json!({ "ok": false, "error": null })
+        );
+    }
+
+    #[test]
+    fn the_status_names_its_state_and_carries_no_token() {
+        let status = SessionStatus {
+            session: SessionState::Live {
+                user_id: "3f2a6c1e-9b4d-4e8f-a1b2-c3d4e5f60718".into(),
+                signed_in_at: 1,
+                expires_at: 2,
+                snapshot: None,
+                facts: Facts::default(),
+                refreshed: None,
+                outdated: Some(true),
+            },
+            server: "https://uniiverse.example".into(),
+            updates: false,
+        };
+        assert_eq!(
+            serde_json::to_value(&status).unwrap(),
+            json!({
+                "state": "live",
+                "userId": "3f2a6c1e-9b4d-4e8f-a1b2-c3d4e5f60718",
+                "signedInAt": 1,
+                "expiresAt": 2,
+                "snapshot": null,
+                "facts": {},
+                "outdated": true,
+                "server": "https://uniiverse.example",
+                "updates": false
+            })
+        );
+        let ended = SessionStatus {
+            session: SessionState::Ended {
+                user_id: "u".into(),
+                ended_at: 3,
+            },
+            server: "s".into(),
+            updates: true,
+        };
+        assert_eq!(
+            serde_json::to_value(&ended).unwrap(),
+            json!({ "state": "ended", "userId": "u", "endedAt": 3, "server": "s", "updates": true })
+        );
+        let none = SessionStatus {
+            session: SessionState::None,
+            server: "s".into(),
+            updates: false,
+        };
+        assert_eq!(
+            serde_json::to_value(&none).unwrap(),
+            json!({ "state": "none", "server": "s", "updates": false })
+        );
+    }
 }

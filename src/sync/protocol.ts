@@ -10,6 +10,20 @@
 
 export const SYNC_PROTOCOL = 1;
 
+/**
+ * How long the server keeps its change log, in days (docs/2.0/PLAN.md, phase 8, K4; ADR 0019's D4 #4
+ * and ADR 0022, decision 6). A cache policy: the change log's size against the cost of fresh
+ * snapshots. The desktop's shell holds the same default, and a test there requires the two to match.
+ */
+export const CHANGE_LOG_RETENTION_DAYS = 30;
+
+/**
+ * The longest a desktop keeps a hidden copy, in days, whatever the server sends (ADR 0022, decision 5).
+ * A hidden copy goes once its hidden time reaches the smaller of this and the change log's retention:
+ * the hidden bound. The shell holds the same constant, and a test there requires the two to match.
+ */
+export const HIDDEN_COPY_MAX_DAYS = 30;
+
 /** Where a client is in the change log: (transaction id, entry id), both decimal strings (64-bit). */
 export interface SyncCursor {
   xid: string;

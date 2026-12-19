@@ -1,0 +1,259 @@
+/*
+  The local mode's scans (PLAN-phase8 8c, applying K8 and local-protection.md §3.13; desktop-session.md
+  §3.19, "Where the D4 #5 scans look"). A check makes markers random per run (newMarker), puts them
+  where a member's data would go (a username, a display name, a visited path, a token), and once
+  every process of the app has exited, scanForMarkers reads every file of the places it names and
+  counts the files that hold each marker in any of four encodings:
+  - UTF-8, as JSON, LevelDB's values and most caches keep text;
+  - UTF-16LE, as Windows APIs, SQLite's UTF-16 databases and Chromium's local storage keep it;
+  - percent-encoding, as an address keeps it (encodeURIComponent's, with lower-case hexadecimal too,
+    and a form's + for a space);
+  - base64url, as a cookie or a token carries bytes, with base64's own alphabet beside it: a marker
+    inside encoded bytes shows as one of three cores, one per offset of its first byte in a group of
+    three, each made of the marker's own bits only (encodedForms).
+  The scan never follows a link (a link may point anywhere on the device; a junction is one, while a
+  volume mounted at a folder is that folder), reads each file once however the places nest, can limit
+  a place to files written since the run started (%TEMP%), and counts a file it cannot read apart:
+  never as holding nothing. What it says is counts and booleans: never a marker, never a path.
+*/
+import { randomBytes } from "node:crypto";
+import { closeSync, lstatSync, openSync, readdirSync, readSync } from "node:fs";
+import { join, resolve } from "node:path";
+
+/** The encodings every marker is searched in, as the plan names them. */
+export const ENCODINGS = Object.freeze(["utf8", "utf16le", "percent", "base64url"]);
+/** The hexadecimal digits of a marker's randomness (96 bits). */
+export const MARKER_LENGTH = 24;
+/** The shortest text a scan searches for: shorter ones could match by chance in a large folder. */
+const SHORTEST = 16;
+/** How much of a file is read at a time. */
+const PIECE = 64 * 1024;
+/** node:fs's own calls, unless a test gives others. */
+const FILE_SYSTEM = Object.freeze({ lstatSync, readdirSync, openSync, readSync, closeSync });
+
+/**
+ * A marker made for the run: `kind` (a few letters, saying what it marks, never printed with it) and
+ * MARKER_LENGTH hexadecimal digits of randomness. Letters and digits only, so that the app and the
+ * server keep it as it is wherever it goes.
+ * @param {string} kind
+ * @param {(size: number) => Buffer} [random]
+ */
+export function newMarker(kind, random = randomBytes) {
+  if (!/^[a-z]{1,12}$/i.test(kind)) throw new Error("a marker's kind is 1 to 12 ASCII letters");
+  return `${kind}${random(MARKER_LENGTH / 2).toString("hex")}`;
+}
+
+/**
+ * The base64 characters that hold `bytes` alone when they start `shift` bytes into a group of
+ * three: base64's character j holds the bits 6j to 6j + 5 of what was encoded, so a character holds
+ * only the marker's bits from ceil(8 * shift / 6) to floor(8 * (shift + length) / 6) - 1.
+ * @param {Buffer} bytes
+ * @param {0 | 1 | 2} shift
+ * @param {"base64" | "base64url"} alphabet
+ */
+function base64Core(bytes, shift, alphabet) {
+  const text = Buffer.concat([Buffer.alloc(shift), bytes]).toString(alphabet);
+  return text.slice(Math.ceil((8 * shift) / 6), Math.floor((8 * (shift + bytes.length)) / 6));
+}
+
+/**
+ * Every form of `text` a scan looks for, each once (a form two encodings share counts under the
+ * first): its UTF-8 and UTF-16LE bytes; encodeURIComponent's percent-encoding, with lower-case
+ * hexadecimal and with a form's + for a space; and base64url's and base64's cores at each of the
+ * three offsets (base64Core).
+ * @param {string} text
+ * @returns {{ encoding: (typeof ENCODINGS)[number], bytes: Buffer }[]}
+ */
+export function encodedForms(text) {
+  if (text.length < SHORTEST) throw new Error(`a scan searches for texts of at least ${SHORTEST} characters`);
+  /** @type {{ encoding: (typeof ENCODINGS)[number], bytes: Buffer }[]} */
+  const forms = [];
+  /** @param {(typeof ENCODINGS)[number]} encoding @param {Buffer} bytes */
+  const add = (encoding, bytes) => {
+    if (bytes.length > 0 && !forms.some((form) => form.bytes.equals(bytes))) forms.push({ encoding, bytes });
+  };
+  const utf8 = Buffer.from(text, "utf8");
+  add("utf8", utf8);
+  add("utf16le", Buffer.from(text, "utf16le"));
+  const percent = encodeURIComponent(text);
+  add("percent", Buffer.from(percent));
+  add("percent", Buffer.from(percent.replace(/%[0-9A-F]{2}/g, (hex) => hex.toLowerCase())));
+  add("percent", Buffer.from(new URLSearchParams({ q: text }).toString().slice(2)));
+  for (const shift of /** @type {const} */ ([0, 1, 2])) {
+    for (const alphabet of /** @type {const} */ (["base64url", "base64"])) add("base64url", Buffer.from(base64Core(utf8, shift, alphabet)));
+  }
+  return forms;
+}
+
+/** A file error's code ("an error" without one). @param {unknown} error */
+const codeOf = (error) => {
+  const code = /** @type {{ code?: unknown } | null} */ (error)?.code;
+  return typeof code === "string" ? code : "an error";
+};
+
+/**
+ * The needles of one file that are in it: read in pieces of PIECE bytes, each after the last
+ * (longest needle - 1) bytes of the one before, so that a needle across two pieces is found.
+ * @param {string} path
+ * @param {Buffer[]} needles
+ * @param {typeof FILE_SYSTEM} fs
+ * @returns {Set<number>} the indexes of the needles found
+ */
+function needlesIn(path, needles, fs) {
+  const longest = Math.max(...needles.map((needle) => needle.length));
+  /** @type {Set<number>} */
+  const found = new Set();
+  const fd = fs.openSync(path, "r");
+  try {
+    const buffer = Buffer.alloc(PIECE + longest - 1);
+    let kept = 0;
+    for (;;) {
+      const read = fs.readSync(fd, buffer, kept, PIECE, null);
+      if (read === 0) return found;
+      const end = kept + read;
+      const window = buffer.subarray(0, end);
+      needles.forEach((needle, i) => {
+        if (!found.has(i) && window.indexOf(needle) >= 0) found.add(i);
+      });
+      if (found.size === needles.length) return found;
+      kept = Math.min(longest - 1, end);
+      buffer.copy(buffer, 0, end - kept, end);
+    }
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
+/**
+ * @typedef {{ path: string, place: string, newerThan?: number }} Place
+ *   a folder to scan, the words that name it in the output (never its path), and, for a place such
+ *   as %TEMP%, the time (ms) before which a file's last write leaves it out
+ * @typedef {{ name: string, text: string }} Marker
+ *   a marker's name, which the output may print, and its text, which it never prints
+ * @typedef {{ marker: string, encoding: string, place: string, files: number }} Found
+ * @typedef {{ files: number, older: number, unreadable: number, codes: Record<string, number>,
+ *   holding: number, found: Found[], byMarker: Record<string, number>, markers: number }} MarkerScan
+ */
+
+/**
+ * Every file under `places` that holds a marker, in any of its forms (encodedForms): each regular
+ * file of each folder, never through a link, each once however the places nest (the first place
+ * that reaches a file names it). A place that is not there holds nothing. A file or folder that
+ * cannot be read is counted in `unreadable`, by its error's code; one that went while the scan ran
+ * is not counted. A file of a place with `newerThan` last written before it is counted in `older`
+ * and not read.
+ * @param {readonly Place[]} places
+ * @param {readonly Marker[]} markers
+ * @param {{ fs?: typeof FILE_SYSTEM }} [options]
+ * @returns {MarkerScan}
+ */
+export function scanForMarkers(places, markers, { fs = FILE_SYSTEM } = {}) {
+  if (markers.length === 0) throw new Error("a scan needs at least one marker");
+  const needles = markers.flatMap((marker, m) => encodedForms(marker.text).map((form) => ({ marker: m, encoding: form.encoding, bytes: form.bytes })));
+  const bytes = needles.map((needle) => needle.bytes);
+  /** @type {Map<string, number>} files by marker, encoding and place */
+  const counts = new Map();
+  /** @type {number[]} files holding each marker */
+  const perMarker = markers.map(() => 0);
+  /** @type {Record<string, number>} */
+  const codes = {};
+  const visited = new Set();
+  let files = 0;
+  let older = 0;
+  let unreadable = 0;
+  let holding = 0;
+  /** @param {unknown} error */
+  const notRead = (error) => {
+    const code = codeOf(error);
+    if (code === "ENOENT") return;
+    unreadable += 1;
+    codes[code] = (codes[code] ?? 0) + 1;
+  };
+  /**
+   * @param {Place} place
+   * @param {string} path
+   * @param {"folder" | "file" | null} known
+   */
+  const visit = (place, path, known) => {
+    const key = resolve(path);
+    if (visited.has(key)) return;
+    visited.add(key);
+    let kind = known;
+    if (kind === null) {
+      try {
+        const stat = fs.lstatSync(path);
+        kind = stat.isDirectory() ? "folder" : stat.isFile() ? "file" : null;
+      } catch (error) {
+        notRead(error);
+        return;
+      }
+      if (kind === null) return;
+    }
+    if (kind === "folder") {
+      let entries;
+      try {
+        entries = fs.readdirSync(path, { withFileTypes: true });
+      } catch (error) {
+        notRead(error);
+        return;
+      }
+      for (const entry of entries) {
+        if (entry.isSymbolicLink()) continue;
+        visit(place, join(path, entry.name), entry.isDirectory() ? "folder" : entry.isFile() ? "file" : null);
+      }
+      return;
+    }
+    try {
+      if (place.newerThan !== undefined && fs.lstatSync(path).mtimeMs < place.newerThan) {
+        older += 1;
+        return;
+      }
+      const found = needlesIn(path, bytes, fs);
+      files += 1;
+      if (found.size === 0) return;
+      holding += 1;
+      /** @type {Set<string>} */
+      const pairs = new Set();
+      /** @type {Set<number>} */
+      const held = new Set();
+      for (const i of found) {
+        const needle = needles[i];
+        if (!needle) continue;
+        held.add(needle.marker);
+        pairs.add(`${needle.marker}\u0000${needle.encoding}`);
+      }
+      for (const pair of pairs) {
+        const countKey = `${pair}\u0000${place.place}`;
+        counts.set(countKey, (counts.get(countKey) ?? 0) + 1);
+      }
+      for (const m of held) perMarker[m] = (perMarker[m] ?? 0) + 1;
+    } catch (error) {
+      notRead(error);
+    }
+  };
+  for (const place of places) visit(place, place.path, null);
+  /** @type {Found[]} */
+  const found = [...counts.entries()].map(([countKey, count]) => {
+    const [m, encoding, place] = countKey.split("\u0000");
+    return { marker: markers[Number(m)]?.name ?? "?", encoding: encoding ?? "?", place: place ?? "?", files: count };
+  });
+  const byMarker = Object.fromEntries(markers.map((marker, m) => [marker.name, perMarker[m] ?? 0]));
+  return { files, older, unreadable, codes, holding, found, byMarker, markers: markers.length };
+}
+
+/**
+ * A scan in words: counts and booleans only, never a marker or a path. Each marker found is named
+ * with how many files held it, and each place and encoding it was found in.
+ * @param {MarkerScan} scan
+ */
+export function describeScan(scan) {
+  const named = Object.entries(scan.byMarker).filter(([, count]) => count > 0);
+  const read = `${scan.files} file(s) read${scan.older ? `, ${scan.older} older than the run left out` : ""}`;
+  const unread = scan.unreadable ? `; ${scan.unreadable} could not be read (${Object.entries(scan.codes).map(([code, count]) => `${code} ${count}`).join(", ")})` : "";
+  if (named.length === 0) return `none of ${scan.markers} marker(s) found in ${read}${unread}`;
+  const where = named.map(([name, count]) => {
+    const at = scan.found.filter((found) => found.marker === name).map((found) => `${found.place} as ${found.encoding} ${found.files}`);
+    return `${name}: ${count} file(s) (${at.join(", ")})`;
+  });
+  return `${named.length} of ${scan.markers} marker(s) found in ${scan.holding} of ${read}${unread}: ${where.join("; ")}`;
+}

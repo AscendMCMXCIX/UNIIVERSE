@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test as base, chromium, expect, type BrowserContext, type Locator, type Page, type Route, type TestInfo } from "@playwright/test";
 import { appliedAsCompared } from "./applied-migrations";
+import { liveStatus, withSessionShell } from "./helpers";
 import { linesOfAQuickStart } from "./start-marks";
 
 /*
@@ -19,7 +20,11 @@ import { linesOfAQuickStart } from "./start-marks";
   profile in which the app made it, once per worker (the fixture made), rather than make its own. The
   address is the project's baseURL, so the same tests run on either flavor: the tests tagged @release
   judge what is visible alone (no test hook), and run on the release build too (playwright.config.ts,
-  project "release"); two of them on the release build alone (RELEASE_ALONE).
+  project "release"); two of them on the release build alone (RELEASE_ALONE). The release build's
+  start reads native's session status first (8s), so there every device has a stand-in for the
+  shell's session commands (e2e/helpers.ts): a synthetic member, live, on a drive the status
+  confirms, the encryption notice already shown; its first page is the privacy notice, which opens
+  on the empty copy (the team's pages need the first sync: phase 9).
 
   Damage is done with the app closed, from a blank page of the app's origin (e2e-files, answered here
   with no page policy), through the private file system's own calls: state.txt and data/ are
@@ -38,8 +43,10 @@ const RECOVERY_KEY = "uniiverse.copy.recovery";
 const FILES_PATH = "/e2e-files";
 /** A start that must end, with its page or a stop screen: a busy copy is asked for four times, each for 10 s. */
 const START_LIMIT = 90_000;
-/** The first page of either flavor at /team: the member's Team Hub in the test flavor; Sign in in the release build, where nobody is signed in. */
-const FIRST_PAGE = /^(Team Hub|Sign in)$/;
+/** The first page of either flavor: the member's Team Hub at /team in the test flavor; the privacy notice in the release build, whose copy is empty (goto). */
+const FIRST_PAGE = /^(Team Hub|Privacy)$/;
+/** The web folder's key for the encryption notice (src/platform/web-folder.ts, NOTICE_KEY). */
+const NOTICE_KEY = "uniiverse:encryption-notice";
 const REPLACED = "Your local copy was replaced";
 /*
   How soon a start finds a copy whose files are gone and begins replacing it (case 7): the handle
@@ -145,6 +152,8 @@ class Device {
     readonly profile: string,
     readonly baseURL: string,
     readonly deviceScaleFactor = 1,
+    /** The release build's: every start gets the stand-in shell's live status, the notice already shown. */
+    readonly release = false,
   ) {}
 
   get context(): BrowserContext {
@@ -161,6 +170,16 @@ class Device {
       ...(process.env.PW_CHROMIUM_PATH ? { executablePath: process.env.PW_CHROMIUM_PATH } : {}),
     });
     this.#context = context;
+    if (this.release) {
+      await withSessionShell(context, liveStatus());
+      await context.addInitScript((key) => {
+        try {
+          localStorage.setItem(key, "shown");
+        } catch {
+          // about:blank has no storage.
+        }
+      }, NOTICE_KEY);
+    }
     await context.addInitScript(watchStart);
     await context.addInitScript(captureClipboard);
     await context.addInitScript(countPersist);
@@ -190,7 +209,8 @@ async function onDevice(testInfo: TestInfo, run: (device: Device) => Promise<voi
   if (!baseURL) throw new Error("the project has no baseURL (playwright.config.ts)");
   const profile = await mkdtemp(join(tmpdir(), "uniiverse-device-"));
   if (from) await cp(from, profile, { recursive: true });
-  const device = new Device(profile, baseURL, deviceScaleFactor);
+  onRelease = isRelease(testInfo);
+  const device = new Device(profile, baseURL, deviceScaleFactor, onRelease);
   try {
     await run(device);
   } finally {
@@ -199,10 +219,13 @@ async function onDevice(testInfo: TestInfo, run: (device: Device) => Promise<voi
   }
 }
 
-const isRelease = (testInfo: TestInfo) => testInfo.project.name === "release";
+const isRelease = (testInfo: { project: { name: string } }) => testInfo.project.name === "release";
 
-/** Starts the app at /team (as the demo member in the test flavor), with the address parameters given. */
-const goto = (page: Page, query = "") => page.goto(`/team?as=member${query ? `&${query}` : ""}`);
+/** Whether this worker's tests run on the release build: set from the project by onDevice and the made fixture (one worker runs its tests in turn). */
+let onRelease = false;
+
+/** Starts the app at /team as the demo member in the test flavor, at /privacy in the release build, with the address parameters given. */
+const goto = (page: Page, query = "") => page.goto(onRelease ? `/privacy${query ? `?${query}` : ""}` : `/team?as=member${query ? `&${query}` : ""}`);
 
 /** Starts the app and waits for its first page. */
 async function openApp(page: Page, query = "", heading: string | RegExp = FIRST_PAGE): Promise<void> {
@@ -496,7 +519,8 @@ const test = base.extend<object, { made: string }>({
       const baseURL = workerInfo.project.use.baseURL;
       if (!baseURL) throw new Error("the project has no baseURL (playwright.config.ts)");
       const profile = await mkdtemp(join(tmpdir(), "uniiverse-made-"));
-      const device = new Device(profile, baseURL);
+      onRelease = isRelease(workerInfo);
+      const device = new Device(profile, baseURL, 1, onRelease);
       try {
         await openApp(await device.launch());
         await device.quit();
@@ -562,17 +586,19 @@ test.describe("the local copy's lifecycle", () => {
     await onDevice(testInfo, async (device) => {
       let page = await device.launch();
       // Made empty, as an older release made it: nobody to sign in as, so /team asks for a sign-in.
-      // The oldest schema this build can make a copy of: its opening check holds every copy to this
-      // build's catalogue, whose tables 0071 and 0073 add (0074 to 0076 drop tables and add columns).
-      await openApp(page, "migrations=upto:73", "Sign in");
+      // This build can make a copy of no older schema: its opening check holds every copy to this
+      // build's catalogue, whose last two tables 0077 adds. So the copy is made with every migration,
+      // then taken back to the schema 0076 left, as an older release's copy has it: 0077's two tables
+      // and two columns dropped (the column's index and check go with it), and its ledger row deleted.
+      await openApp(page, "migrations=upto:77", "Sign in");
       const older = await boot(page);
       expect(older).toMatchObject({ created: true, repaired: null });
-      await exec(page, "BEGIN READ WRITE; INSERT INTO patches (id, ddragon_version, sort_key) VALUES ('99.1', '99.1.1', 990001), ('99.2', '99.2.1', 990002); COMMIT;");
+      await exec(page, "BEGIN READ WRITE; DROP TABLE certification_windows; DROP TABLE ended_desktop_sessions; ALTER TABLE users DROP COLUMN certification; ALTER TABLE sessions DROP COLUMN client; DELETE FROM uniiverse_migrations WHERE tag LIKE '0077%'; INSERT INTO patches (id, ddragon_version, sort_key) VALUES ('99.1', '99.1.1', 990001), ('99.2', '99.2.1', 990002); COMMIT;");
 
       page = await device.restart();
       await openApp(page, "", "Sign in");
       const upgraded = await boot(page);
-      expect(upgraded.applied).toEqual(["0074", "0075", "0076"]);
+      expect(upgraded.applied).toEqual(["0077"]);
       expect(upgraded).toMatchObject({ created: false, repaired: null, copyId: older.copyId });
       expect(await query<{ id: string }>(page, "SELECT id FROM patches WHERE id LIKE '99.%' ORDER BY id")).toEqual([{ id: "99.1" }, { id: "99.2" }]);
     });
@@ -1065,8 +1091,9 @@ test.describe("the local copy's lifecycle", () => {
       expect(await replacing(page)).toEqual([]);
       expect(await sealOf(page)).toEqual(made);
 
-      // The disk fills while the upgrade runs (the quota set once its line shows, while e2e-slow waits):
-      // the upgrade stops, changes nothing, and runs once there is space.
+      // The disk fills while the upgrade runs (the quota set once its line shows, while e2e-slow waits;
+      // the rows it writes next need new space): the upgrade stops, changes nothing, and runs once there
+      // is space.
       page = await device.restart();
       await goto(page, "migrations=extra:e2e-slow,e2e-table");
       await expect(page.getByTestId("start-stage")).toHaveAttribute("data-stage", "updating", { timeout: START_LIMIT });

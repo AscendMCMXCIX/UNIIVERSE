@@ -1,7 +1,7 @@
 import { sql, type SQL } from "drizzle-orm";
 import { PgTransaction } from "drizzle-orm/pg-core";
 import type { Db } from "@/server/db/types";
-import { REPLICATED, replicatedTable, type ReplicatedTable, type UniqueKey } from "./catalogue";
+import { REPLICATED, replicatedTable, syncedColumns, type ReplicatedTable, type UniqueKey } from "./catalogue";
 import { audienceSet } from "./audience";
 import { tableColumns } from "./columns";
 import type { ScopeView, SnapshotPage, TableChanges } from "./protocol";
@@ -66,10 +66,13 @@ export interface ApplyStats {
 
 async function writeRows(db: Db, table: ReplicatedTable, cols: readonly string[], rows: readonly unknown[][]): Promise<number> {
   if (!rows.length) return 0;
-  const local = new Set(await tableColumns(db, table.table));
-  // Only columns both sides know: a newer server's extra columns are ignored; a newer client's get their
-  // default on a new row and keep their value on an existing one, and a write fails where that default
-  // (or NULL) breaks a constraint, which is checked before ON CONFLICT (docs/2.0/SYNC.md §14).
+  // Only columns both sides know, less those the catalogue omits (syncedColumns, as a server picks the
+  // columns it sends): a newer server's extra columns are ignored, and so is an omitted column that a
+  // server built with an older catalogue still sends, which the copy never stores (ADR 0019's D4 #3).
+  // A column not written gets its default on a new row and keeps its value on an existing one, and a
+  // newer client's column fails the write where that default (or NULL) breaks a constraint, which is
+  // checked before ON CONFLICT (docs/2.0/SYNC.md §14).
+  const local = new Set(syncedColumns(table, await tableColumns(db, table.table)));
   const usable = cols.map((c, i) => [c, i] as const).filter(([c]) => local.has(c));
   const objects = JSON.stringify(rows.map((r) => Object.fromEntries(usable.map(([c, i]) => [c, r[i]]))));
   const t = ident(table.table);

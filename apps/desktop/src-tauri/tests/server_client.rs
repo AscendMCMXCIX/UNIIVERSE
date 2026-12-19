@@ -1,80 +1,78 @@
-//! The server client against a local mock server: the session token goes to the credential store
-//! and out only as a bearer header to the build's own server, never back to the web view; nothing
-//! is sent for a refused request; redirects are not followed; a 401 forgets the token, and the
-//! minimum version's 426 does not; every request names the app's version in its User-Agent.
+//! The server client (src/server.rs) against a local mock server. It only sends: the session's
+//! token is given to it for each request and goes out only as a bearer header to the build's own
+//! server; a sign-in carries none; nothing is sent for a request page script may not make;
+//! redirects are not followed; answers come back as they came, within the size limit; every
+//! request names the app's version in its User-Agent. What the answers do to the session (a 401,
+//! the minimum version's 426, a sign-out the server fails) is the commands' (tests/commands.rs).
 
 mod common;
 
 use std::sync::{Arc, Mutex};
 
 use common::mock;
-use keyring_core::CredentialStore;
+use serde_json::json;
 use tokio::io::AsyncReadExt;
 use tokio::net::TcpListener;
 use uniiverse_desktop::error::Error;
-use uniiverse_desktop::secure::TokenStore;
-use uniiverse_desktop::server::{parse_origin, ServerClient};
-
-fn store() -> Arc<CredentialStore> {
-    keyring_core::mock::Store::new().unwrap()
-}
+use uniiverse_desktop::server::{parse_origin, ServerClient, Timeouts};
+use uniiverse_desktop::session::Token;
 
 /// The version the clients here are made with. It is not the package's own, so a client that put
 /// a version of its own in its User-Agent (a constant, or Cargo's) is caught.
 const VERSION: &str = "9.8.7-test.1";
 
-/// The build whose session the clients here keep: the store keeps each build's apart (src/secure.rs).
-const IDENTIFIER: &str = "app.uniiverse.desktop";
-
-fn client_with_version(origin: &str, store: &Arc<CredentialStore>, version: &str) -> ServerClient {
-    ServerClient::new(
-        parse_origin(origin).unwrap(),
-        TokenStore::new(store.clone(), IDENTIFIER, "127.0.0.1"),
-        version,
-    )
-    .unwrap()
+fn client_with_version(origin: &str, version: &str) -> ServerClient {
+    ServerClient::new(parse_origin(origin).unwrap(), version, Timeouts::default()).unwrap()
 }
 
-fn client(origin: &str, store: &Arc<CredentialStore>) -> ServerClient {
-    client_with_version(origin, store, VERSION)
+fn client(origin: &str) -> ServerClient {
+    client_with_version(origin, VERSION)
 }
 
-const TOKEN: &str = "test-token-never-in-the-web-view";
+const TOKEN: &str = "test-token-never-in-the-web-view-0000000000";
+
+fn token() -> Token {
+    Token::parse(TOKEN).unwrap()
+}
+
+fn bearer() -> Option<String> {
+    Some(format!("Bearer {TOKEN}"))
+}
+
+/// The action call, the one request page script may make (K6).
+async fn action(
+    client: &ServerClient,
+    body: serde_json::Value,
+) -> Result<(u16, serde_json::Value), Error> {
+    let call = client.page_call("POST", "/api/desktop/actions/run")?;
+    let answer = client.request(&call, Some(body), &token()).await?;
+    Ok((answer.status, answer.body))
+}
 
 #[tokio::test]
-async fn signs_in_keeps_the_token_from_the_web_view_and_sends_it_only_as_a_bearer() {
+async fn signs_in_with_no_credential_and_sends_the_token_only_as_a_bearer() {
     let server = mock(vec![
         (
             200,
             vec![],
-            format!(r#"{{"token":"{TOKEN}","session":{{"displayName":"Demo"}}}}"#),
+            format!(r#"{{"ok":true,"token":"{TOKEN}","session":{{"label":"Demo"}}}}"#),
         ),
         (200, vec![], r#"{"ok":true}"#.into()),
     ])
     .await;
-    let store = store();
-    let client = client(&server.origin, &store);
-    assert!(!client.signed_in().unwrap());
+    let client = client(&server.origin);
 
-    let reply = client.sign_in("demo", "a password").await.unwrap();
-    assert_eq!(reply.status, 200);
-    assert!(reply.body.get("token").is_none());
-    assert_eq!(reply.body["session"]["displayName"], "Demo");
-    assert!(!serde_json::to_string(&reply).unwrap().contains(TOKEN));
-    assert_eq!(
-        TokenStore::new(store.clone(), IDENTIFIER, "127.0.0.1")
-            .get()
-            .unwrap()
-            .as_deref(),
-        Some(TOKEN)
-    );
+    // The sign-in's answer as it came, its token included, for the commands to take out; its
+    // Debug shows the status alone.
+    let answer = client.sign_in("demo", "a password").await.unwrap();
+    assert_eq!(answer.status, 200);
+    assert_eq!(answer.body["token"], TOKEN);
+    assert!(!format!("{answer:?}").contains(TOKEN));
 
-    let reply = client
-        .request("GET", "/api/desktop/sync/pull?cursor=1.0", None)
+    let (status, _) = action(&client, json!({ "action": "a", "args": [] }))
         .await
         .unwrap();
-    assert_eq!(reply.status, 200);
-    assert!(!serde_json::to_string(&reply).unwrap().contains(TOKEN));
+    assert_eq!(status, 200);
 
     let requests = server.requests.lock().unwrap().clone();
     assert_eq!(requests.len(), 2);
@@ -83,39 +81,36 @@ async fn signs_in_keeps_the_token_from_the_web_view_and_sends_it_only_as_a_beare
         ("POST", "/api/desktop/session")
     );
     assert_eq!(requests[0].authorization, None);
+    assert!(requests[0].header("cookie").is_none());
     let sent: serde_json::Value = serde_json::from_str(&requests[0].body).unwrap();
     assert_eq!(
         sent,
-        serde_json::json!({ "username": "demo", "password": "a password" })
+        json!({ "username": "demo", "password": "a password" })
     );
     assert_eq!(
         (requests[1].method.as_str(), requests[1].path.as_str()),
-        ("GET", "/api/desktop/sync/pull?cursor=1.0")
+        ("POST", "/api/desktop/actions/run")
     );
-    assert_eq!(
-        requests[1].authorization.as_deref(),
-        Some(format!("Bearer {TOKEN}").as_str())
-    );
+    assert_eq!(requests[1].authorization, bearer());
 }
 
 #[tokio::test]
 async fn every_request_names_the_version_it_was_made_with() {
-    // Sign-in, a request with the session and sign-out: each carries UNIIVERSE-Desktop/<version>,
-    // with the version the shell passed in (its package version, from package.json).
+    // Sign-in, the session check, the action call and the end: each carries
+    // UNIIVERSE-Desktop/<version>, with the version the shell passed in (its package version, from
+    // package.json).
     let server = mock(vec![
-        (200, vec![], format!(r#"{{"token":"{TOKEN}"}}"#)),
+        (200, vec![], "{}".into()),
+        (200, vec![], "{}".into()),
         (200, vec![], "{}".into()),
         (200, vec![], "{}".into()),
     ])
     .await;
-    let store = store();
-    let client = client(&server.origin, &store);
+    let client = client(&server.origin);
     client.sign_in("demo", "a password").await.unwrap();
-    client
-        .request("GET", "/api/desktop/sync/pull", None)
-        .await
-        .unwrap();
-    client.sign_out().await.unwrap();
+    client.session(&token()).await.unwrap();
+    action(&client, json!({})).await.unwrap();
+    client.sign_out(&token()).await.unwrap();
     let agents: Vec<Option<String>> = server
         .requests
         .lock()
@@ -125,19 +120,13 @@ async fn every_request_names_the_version_it_was_made_with() {
         .collect();
     assert_eq!(
         agents,
-        vec![Some(format!("UNIIVERSE-Desktop/{VERSION}")); 3]
+        vec![Some(format!("UNIIVERSE-Desktop/{VERSION}")); 4]
     );
 
     // Another version, another agent: no constant can pass both.
     let server = mock(vec![(200, vec![], "{}".into())]).await;
-    TokenStore::new(store.clone(), IDENTIFIER, "127.0.0.1")
-        .set(TOKEN)
-        .unwrap();
-    let client = client_with_version(&server.origin, &store, "2.1.0");
-    client
-        .request("GET", "/api/desktop/sync/pull", None)
-        .await
-        .unwrap();
+    let client = client_with_version(&server.origin, "2.1.0");
+    action(&client, json!({})).await.unwrap();
     let requests = server.requests.lock().unwrap().clone();
     assert_eq!(
         requests[0].user_agent.as_deref(),
@@ -146,128 +135,70 @@ async fn every_request_names_the_version_it_was_made_with() {
 }
 
 #[tokio::test]
-async fn a_refused_sign_in_stores_nothing_and_passes_the_reason_on() {
-    let server = mock(vec![
-        (
-            401,
-            vec![],
-            r#"{"error":"Wrong username or password."}"#.into(),
-        ),
-        (200, vec![], "{}".into()),
-    ])
+async fn a_refused_sign_in_comes_back_as_it_came() {
+    let server = mock(vec![(
+        401,
+        vec![],
+        r#"{"ok":false,"error":"credentials","message":"Wrong username or password."}"#.into(),
+    )])
     .await;
-    let store = store();
-    let client = client(&server.origin, &store);
-    let reply = client.sign_in("demo", "wrong").await.unwrap();
-    assert_eq!(reply.status, 401);
-    assert_eq!(reply.body["error"], "Wrong username or password.");
-    assert!(!client.signed_in().unwrap());
-    // A 200 without a token is not a session either.
-    assert!(matches!(
-        client.sign_in("demo", "pw").await,
-        Err(Error::BadResponse)
-    ));
-    assert!(!client.signed_in().unwrap());
+    let client = client(&server.origin);
+    let answer = client.sign_in("demo", "wrong").await.unwrap();
+    assert_eq!(answer.status, 401);
+    assert_eq!(answer.body["error"], "credentials");
+    assert_eq!(answer.body["message"], "Wrong username or password.");
 }
 
 #[tokio::test]
-async fn sends_nothing_for_a_refused_request() {
+async fn sends_nothing_for_a_request_page_script_may_not_make() {
     let server = mock(vec![]).await;
-    let store = store();
-    let client = client(&server.origin, &store);
-    assert!(matches!(
-        client.request("GET", "/api/desktop/sync/pull", None).await,
-        Err(Error::SignedOut)
-    ));
-    TokenStore::new(store.clone(), IDENTIFIER, "127.0.0.1")
-        .set(TOKEN)
-        .unwrap();
-    assert!(matches!(
-        client.request("GET", "/api/admin/users", None).await,
-        Err(Error::Path(_))
-    ));
-    assert!(matches!(
-        client
-            .request("GET", "https://evil.example/api/desktop/x", None)
-            .await,
-        Err(Error::Path(_))
-    ));
-    assert!(matches!(
-        client
-            .request("DELETE", "/api/desktop/sync/pull", None)
-            .await,
-        Err(Error::Method(_))
-    ));
-    assert!(server.requests.lock().unwrap().is_empty());
+    let client = client(&server.origin);
+    for (method, path) in [
+        ("GET", "/api/admin/users"),
+        ("POST", "https://evil.example/api/desktop/actions/run"),
+        ("POST", "/api/desktop/sync/pull"),
+        ("POST", "/api/desktop/actions/run?x=1"),
+    ] {
+        assert!(
+            matches!(client.page_call(method, path), Err(Error::Path(_))),
+            "{method} {path}"
+        );
+    }
+    for method in ["DELETE", "GET"] {
+        assert!(matches!(
+            client.page_call(method, "/api/desktop/actions/run"),
+            Err(Error::Method(_))
+        ));
+    }
+    assert_eq!(server.connections(), 0);
 }
 
 #[tokio::test]
-async fn forgets_the_token_when_the_server_ends_the_session() {
-    let server = mock(vec![(401, vec![], r#"{"error":"Signed out."}"#.into())]).await;
-    let store = store();
-    TokenStore::new(store.clone(), IDENTIFIER, "127.0.0.1")
-        .set(TOKEN)
-        .unwrap();
-    let client = client(&server.origin, &store);
-    let reply = client
-        .request(
-            "POST",
-            "/api/desktop/sync/pull",
-            Some(serde_json::json!({ "cursor": "1.0" })),
-        )
-        .await
-        .unwrap();
-    assert_eq!(reply.status, 401);
-    assert!(!client.signed_in().unwrap());
-}
-
-#[tokio::test]
-async fn hands_on_the_minimum_version_s_answer_unchanged_and_keeps_the_session() {
-    // The server's minimum desktop version (src/proxy.ts) answers 426 {"ok":false,"error":"outdated"}.
-    // The page reads that answer (src/platform/server-actions.ts), so it passes as it came, and,
-    // unlike a 401, it ends no session: the next request still carries the token.
+async fn hands_on_a_401_and_the_minimum_version_s_answer_unchanged() {
+    // The server's minimum desktop version (src/proxy.ts) answers 426 {"ok":false,"error":"outdated"},
+    // and a session it ended 401. The page reads those answers (src/platform/server-actions.ts),
+    // so they pass as they came; what each does to the session is the commands' (RC2, RC18).
     let server = mock(vec![
         (
             426,
             vec![("Cache-Control", "no-store".into())],
             r#"{"ok":false,"error":"outdated"}"#.into(),
         ),
-        (200, vec![], r#"{"ok":true}"#.into()),
+        (401, vec![], r#"{"ok":false,"error":"signed-out"}"#.into()),
     ])
     .await;
-    let store = store();
-    TokenStore::new(store.clone(), IDENTIFIER, "127.0.0.1")
-        .set(TOKEN)
-        .unwrap();
-    let client = client(&server.origin, &store);
-    let reply = client
-        .request(
-            "POST",
-            "/api/desktop/actions/run",
-            Some(serde_json::json!({ "action": "saveLineupAction", "args": [] })),
-        )
-        .await
-        .unwrap();
-    assert_eq!(reply.status, 426);
+    let client = client(&server.origin);
+    let body = json!({ "action": "saveLineupAction", "args": [] });
     assert_eq!(
-        reply.body,
-        serde_json::json!({ "ok": false, "error": "outdated" })
+        action(&client, body.clone()).await.unwrap(),
+        (426, json!({ "ok": false, "error": "outdated" }))
     );
-    assert!(client.signed_in().unwrap(), "a 426 ends no session");
-
-    let reply = client
-        .request("GET", "/api/desktop/sync/pull", None)
-        .await
-        .unwrap();
-    assert_eq!(reply.status, 200);
-    let requests = server.requests.lock().unwrap().clone();
-    assert_eq!(requests.len(), 2);
-    assert_eq!(requests[1].path, "/api/desktop/sync/pull");
-    for request in &requests {
-        assert_eq!(
-            request.authorization.as_deref(),
-            Some(format!("Bearer {TOKEN}").as_str())
-        );
+    assert_eq!(
+        action(&client, body).await.unwrap(),
+        (401, json!({ "ok": false, "error": "signed-out" }))
+    );
+    for request in server.requests.lock().unwrap().iter() {
+        assert_eq!(request.authorization, bearer());
     }
 }
 
@@ -275,24 +206,17 @@ async fn hands_on_the_minimum_version_s_answer_unchanged_and_keeps_the_session()
 async fn follows_no_redirect() {
     let elsewhere = mock(vec![(200, vec![], "{}".into())]).await;
     let server = mock(vec![(
-        302,
+        307,
         vec![(
             "Location",
-            format!("{}/api/desktop/sync/pull", elsewhere.origin),
+            format!("{}/api/desktop/actions/run", elsewhere.origin),
         )],
         String::new(),
     )])
     .await;
-    let store = store();
-    TokenStore::new(store.clone(), IDENTIFIER, "127.0.0.1")
-        .set(TOKEN)
-        .unwrap();
-    let client = client(&server.origin, &store);
-    let reply = client
-        .request("GET", "/api/desktop/sync/pull", None)
-        .await
-        .unwrap();
-    assert_eq!(reply.status, 302);
+    let client = client(&server.origin);
+    let (status, _) = action(&client, json!({})).await.unwrap();
+    assert_eq!(status, 307);
     assert!(elsewhere.requests.lock().unwrap().is_empty());
 }
 
@@ -304,37 +228,25 @@ async fn refuses_an_answer_over_the_size_limit() {
         "{}".into(),
     )])
     .await;
-    let store = store();
-    TokenStore::new(store.clone(), IDENTIFIER, "127.0.0.1")
-        .set(TOKEN)
-        .unwrap();
-    let client = client(&server.origin, &store);
+    let client = client(&server.origin);
     assert!(matches!(
-        client.request("GET", "/api/desktop/sync/pull", None).await,
+        action(&client, json!({})).await,
         Err(Error::TooLarge(_))
     ));
 }
 
 #[tokio::test]
-async fn signs_out_locally_even_when_the_server_fails() {
+async fn the_end_goes_with_its_token_whatever_the_server_answers() {
     let server = mock(vec![(500, vec![], "<html>proxy error</html>".into())]).await;
-    let store = store();
-    TokenStore::new(store.clone(), IDENTIFIER, "127.0.0.1")
-        .set(TOKEN)
-        .unwrap();
-    let client = client(&server.origin, &store);
-    client.sign_out().await.unwrap();
-    assert!(!client.signed_in().unwrap());
+    let client = client(&server.origin);
+    assert_eq!(client.sign_out(&token()).await.unwrap(), 500);
     let requests = server.requests.lock().unwrap().clone();
     assert_eq!(requests.len(), 1);
     assert_eq!(
         (requests[0].method.as_str(), requests[0].path.as_str()),
         ("POST", "/api/desktop/session/end")
     );
-    assert_eq!(
-        requests[0].authorization.as_deref(),
-        Some(format!("Bearer {TOKEN}").as_str())
-    );
+    assert_eq!(requests[0].authorization, bearer());
 }
 
 #[tokio::test]
@@ -343,25 +255,12 @@ async fn nothing_is_sent_when_no_connection_can_be_made() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let origin = format!("http://{}", listener.local_addr().unwrap());
     drop(listener);
-    let store = store();
-    TokenStore::new(store.clone(), IDENTIFIER, "127.0.0.1")
-        .set(TOKEN)
-        .unwrap();
-    let client = client(&origin, &store);
-    let error = client
-        .request(
-            "POST",
-            "/api/desktop/actions/run",
-            Some(serde_json::json!({})),
-        )
-        .await
-        .unwrap_err();
+    let client = client(&origin);
+    let error = action(&client, json!({})).await.unwrap_err();
     assert!(matches!(error, Error::Unreachable), "{error:?}");
     assert_eq!(serde_json::to_value(&error).unwrap()["kind"], "unreachable");
-    assert!(
-        client.signed_in().unwrap(),
-        "an unreachable server ends no session"
-    );
+    let error = client.sign_out(&token()).await.unwrap_err();
+    assert!(matches!(error, Error::Unreachable), "{error:?}");
 }
 
 #[tokio::test]
@@ -389,17 +288,8 @@ async fn a_request_that_reached_the_server_without_an_answer_is_not_called_unsen
         }
         drop(socket);
     });
-    let store = store();
-    TokenStore::new(store.clone(), IDENTIFIER, "127.0.0.1")
-        .set(TOKEN)
-        .unwrap();
-    let client = client(&origin, &store);
-    let error = client
-        .request(
-            "POST",
-            "/api/desktop/actions/run",
-            Some(serde_json::json!({ "action": "saveLineupAction", "args": [] })),
-        )
+    let client = client(&origin);
+    let error = action(&client, json!({ "action": "saveLineupAction", "args": [] }))
         .await
         .unwrap_err();
     assert!(matches!(error, Error::NoAnswer), "{error:?}");
@@ -409,5 +299,4 @@ async fn a_request_that_reached_the_server_without_an_answer_is_not_called_unsen
         request.starts_with("POST /api/desktop/actions/run "),
         "the server received the call"
     );
-    assert!(client.signed_in().unwrap(), "a lost answer ends no session");
 }

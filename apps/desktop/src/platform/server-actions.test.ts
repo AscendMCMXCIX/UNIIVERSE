@@ -1,9 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { encodeWire } from "@/lib/action-wire";
+import { NATIVE_ON_DESKTOP } from "@/lib/desktop-actions";
 import { registerRouter, type DesktopRouter } from "../router/context";
 import { NotFoundSignal, RedirectSignal } from "../router/signals";
 import { NativeError, serverRequest, type ServerReply } from "./native";
-import { ACTION_ENDPOINT, callServerAction, DesktopActionError, notOnDesktop, SERVER_ERROR_MESSAGE } from "./server-actions";
+import { ACTION_ENDPOINT, callServerAction, DesktopActionError, notOnDesktop, ON_DEVICE, onDevice, SERVER_ERROR_MESSAGE } from "./server-actions";
+import { desktopLoginAction } from "./sign-in";
 
 /*
   The action call on the device (src/platform/server-actions.ts), against a stand-in for the shell:
@@ -14,6 +16,8 @@ import { ACTION_ENDPOINT, callServerAction, DesktopActionError, notOnDesktop, SE
 
 vi.mock("./native", async (original) => ({ ...(await original<typeof import("./native")>()), serverRequest: vi.fn() }));
 const request = vi.mocked(serverRequest);
+// The sign-in itself is sign-in.test.ts's; here only which function the build's stub reaches.
+vi.mock("./sign-in", () => ({ desktopLoginAction: vi.fn(async () => ({ error: "stand-in" })) }));
 
 const WRITE = "setTeamBookmarkAction"; // a write
 const READ = "personActivityAction"; // a read
@@ -21,14 +25,17 @@ const READ = "personActivityAction"; // a read
 let order: string[];
 let router: DesktopRouter;
 
-function answers(reply: ServerReply | NativeError) {
+/** An answer as the server gives it; the shell adds whether it ended the session, which the action call does not read. */
+type Reply = Omit<ServerReply, "ended">;
+
+function answers(reply: Reply | NativeError) {
   request.mockImplementation(async () => {
     if (reply instanceof NativeError) throw reply;
-    return reply;
+    return { ...reply, ended: reply.status === 401 };
   });
 }
 
-const ok = (fields: Record<string, unknown>): ServerReply => ({ status: 200, body: { ok: true, refresh: false, ...fields } });
+const ok = (fields: Record<string, unknown>): Reply => ({ status: 200, body: { ok: true, refresh: false, ...fields } });
 
 /** What a call rejects with. */
 async function failure(name: string, args: unknown[] = []): Promise<unknown> {
@@ -135,7 +142,7 @@ describe("the call", () => {
 });
 
 describe("the failures the web has no counterpart for", () => {
-  const cases: [string, ServerReply | NativeError, string][] = [
+  const cases: [string, Reply | NativeError, string][] = [
     ["no session", { status: 401, body: { ok: false, error: "signed-out" } }, "signed-out"],
     ["no session stored on the device", new NativeError("signedOut", "not signed in"), "signed-out"],
     ["an action the server does not know", { status: 404, body: { ok: false, error: "unknown-action" } }, "outdated"],
@@ -233,7 +240,29 @@ describe("what is never sent", () => {
   });
 
   it("an action the desktop does not use", () => {
-    expect(() => notOnDesktop("loginAction")).toThrow(DesktopActionError);
-    expect(() => notOnDesktop("loginAction")).toThrow("loginAction is not used by the desktop app.");
+    expect(() => notOnDesktop("setupOwnerAction")).toThrow(DesktopActionError);
+    expect(() => notOnDesktop("setupOwnerAction")).toThrow("setupOwnerAction is not used by the desktop app.");
+  });
+});
+
+describe("what the desktop does on the device (NATIVE_ON_DESKTOP)", () => {
+  it("is a fixed map whose names are NATIVE_ON_DESKTOP's: the sign-in, through the shell's sign_in", () => {
+    expect(Object.keys(ON_DEVICE).sort()).toEqual(Object.keys(NATIVE_ON_DESKTOP).sort());
+    expect(ON_DEVICE.loginAction).toBe(desktopLoginAction);
+    expect(Object.isFrozen(ON_DEVICE)).toBe(true);
+  });
+
+  it("runs the action's own function with every argument, and sends nothing through the action call", async () => {
+    const form = new FormData();
+    await expect(onDevice("loginAction", [undefined, form])).resolves.toEqual({ error: "stand-in" });
+    expect(vi.mocked(desktopLoginAction)).toHaveBeenCalledWith(undefined, form);
+    expect(request).not.toHaveBeenCalled();
+  });
+
+  it("refuses every other name, a catalogued action or a property every object has among them", async () => {
+    for (const name of ["setTeamBookmarkAction", "setupOwnerAction", "constructor", "toString", "__proto__", "hasOwnProperty"]) {
+      await expect(onDevice(name, [])).rejects.toMatchObject({ name: "DesktopActionError", failure: "refused", action: name });
+    }
+    expect(request).not.toHaveBeenCalled();
   });
 });
