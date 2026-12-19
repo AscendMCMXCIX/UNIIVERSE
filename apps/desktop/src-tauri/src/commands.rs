@@ -8,12 +8,21 @@
 //!   - `session_status` shows the record; its first call in a process makes the members' pictures
 //!     match it, and with `refresh` it asks the server for the session (K6).
 //!   - `sign_in` takes an attempt id: one sign-in runs at a time, and an attempt sent twice gets
-//!     the first one's outcome, with no second request (K11). The pending end goes first.
-//!   - `sign_out` moves the record's token, a live one or one an ended record kept, to the pending
-//!     end before anything touches the network (K2); the server's end is sent in the background.
+//!     the first one's outcome, with no second request (K11). The pending end goes first. Its
+//!     commit keeps the web folder's one owner (8p; local-protection §3.4): the same member keeps
+//!     the folder, a folder with no owner is claimed, and another member's sign-in writes a new
+//!     folder and restarts the app.
+//!   - `sign_out` is native first and never waits on the network (K2): a new folder with no owner,
+//!     the record's token (a live one or one an ended record kept) to the pending end, the
+//!     members' pictures out, then the restart; the next process sends the server's end.
 //!   - `server_request` sends the action call alone (K6), with the live session's token. A 401
-//!     ends only the session it was sent with: `account-ended` removes the record (K3), any other
-//!     401 ends a live one, keeping its token for the end check.
+//!     ends only the session it was sent with: `account-ended` removes the record and restarts
+//!     the app (K3), any other 401 ends a live one, keeping its token for the end check.
+//!   - Identity changes (a sign-in's commit, a sign-out, a removal) take the `identity` lock and
+//!     write `web-folder.json` before the record, so that a process cut after any step leaves what
+//!     the next start finishes (local-protection §3.5). Once one has asked for the restart, the
+//!     commands send nothing more: the status says `restarting`, and the others answer kind
+//!     `restarting`.
 //!   - The end check asks the server about an ended record's token: once at each start, after a
 //!     sign-in that did not succeed (at most once a minute), and when the window regains focus (at
 //!     most hourly). Only `account-ended` acts.
@@ -24,9 +33,9 @@
 //! The commands run on `Host`, the app (`AppHandle`) or a test's own (tests/commands.rs).
 
 use std::future::Future;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::pin::Pin;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -46,21 +55,23 @@ use crate::session::{
     MAX_LIFETIME_MS,
 };
 use crate::updates::{self, UpdateInfo};
-use crate::web_folder::{owner_tag, FolderCheck, FolderState, Holder, Mode};
+use crate::web_folder::{
+    self, owner_tag, FolderCheck, FolderId, FolderState, Holder, Mode, Notice, Plan, Started,
+};
 use crate::window_state;
 
 /// The longest username a sign-in sends, in bytes; a longer one is refused and nothing is sent.
 pub const MAX_USERNAME_BYTES: usize = 256;
 /// The longest password a sign-in sends, in bytes.
 pub const MAX_PASSWORD_BYTES: usize = 1_024;
-/// How long a sign-out, or an ended account's removal, waits for the members' pictures to leave
-/// the disk (D4 #5).
-pub const EMPTY_TRASH_LIMIT: Duration = Duration::from_secs(5);
 /// The most characters of a refused sign-in's code or text the page gets.
 pub const REFUSAL_TEXT_CHARS: usize = 300;
 /// How long `sign_in` and `session_status` wait for the folder check's result (local-protection
 /// §3.3): with none by then, the folder is unknown.
 pub const FOLDER_CHECK_LIMIT: Duration = Duration::from_secs(5);
+/// How long after an identity change's reply the process restarts (K2): the reply reaches the page
+/// first.
+pub const RESTART_DELAY: Duration = Duration::from_millis(100);
 
 /// The shell's clocks: the device's time in milliseconds since the epoch, which the session
 /// record's rules read (src/session.rs), and a steady clock for the end check's gaps, which a
@@ -276,6 +287,31 @@ impl ProtectionState {
     }
 }
 
+/// The web folder the window uses, as the start settled it (8o; rows 3 to 10), whose state an
+/// identity change writes (8p; local-protection §3.4).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WebFolder {
+    /// The app's local data folder, which holds `web-folder.json`.
+    pub app_folder: PathBuf,
+    /// This build's server, as an origin: the state's `origin`.
+    pub origin: String,
+    /// The window's folder.
+    pub folder: FolderId,
+}
+
+/// The steps of an identity change, in their order (local-protection §3.5): the state first, then
+/// the record, then the members' pictures. A test's host can stop a change after any of them
+/// (`Host::reached`), as a process cut there would stop.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Step {
+    /// `web-folder.json` written (or its write failed).
+    State,
+    /// The record replaced, moved to the pending end or taken (or that failed).
+    Record,
+    /// The members' pictures moved.
+    Pictures,
+}
+
 /// The native side's state: the server client and the session record (each an error when this
 /// build's server address, or the credential store, is unusable), the update found and its
 /// generation, and the sign-in's, the refresh's, the pending end's and the end check's state.
@@ -304,6 +340,18 @@ pub struct Shell {
     newer_state: AtomicBool,
     /// The early check's answer, until the first `session_status` with `refresh` takes it (K6).
     early: Mutex<Option<tokio::sync::oneshot::Receiver<Refreshed>>>,
+    /// One identity change at a time (8p; local-protection §3.4, F3): a sign-in's commit, a
+    /// sign-out, an ended account's removal. Held only around local writes, never across the network.
+    identity: tokio::sync::Mutex<()>,
+    /// One more at every sign-out, removal and sign-in commit: a sign-in whose request was out across
+    /// a change keeps nothing of its answer (K12).
+    identity_epoch: AtomicU64,
+    /// A restart is due (K2): the commands send nothing more.
+    restarting: AtomicBool,
+    /// The window's web folder, once the start has settled it (`after_start`).
+    web_folder: OnceLock<WebFolder>,
+    /// The state's notice as the start found it, until a sign-in claims the folder (K3).
+    notice: Mutex<Option<Notice>>,
 }
 
 impl Shell {
@@ -327,7 +375,51 @@ impl Shell {
             protection: ProtectionState::default(),
             newer_state: AtomicBool::new(false),
             early: Mutex::new(None),
+            identity: tokio::sync::Mutex::new(()),
+            identity_epoch: AtomicU64::new(0),
+            restarting: AtomicBool::new(false),
+            web_folder: OnceLock::new(),
+            notice: Mutex::new(None),
         }
+    }
+
+    /// What the start leaves the commands (src/web_folder.rs, `start`), once it has carried out
+    /// `plan` in `app_folder` for the server `origin`: a start that fell back, or could not end the
+    /// record, makes the folder check unknown before the window exists, so that no session runs in a
+    /// folder its member does not own; a later build's state file makes the status answer `newer`;
+    /// a start that settled the window's folder (rows 3 to 10) gives it, and its state's notice, to
+    /// the identity changes (8p). Rows 1 and 2 give none: nothing writes the state then.
+    pub fn after_start(&self, app_folder: &Path, origin: &str, plan: &Plan, started: &Started) {
+        if started.unchecked() {
+            self.data_folder.set(FolderState::Unknown);
+        }
+        if started.newer {
+            self.mark_newer_state();
+        }
+        if started.fell_back || !plan.sweep {
+            return;
+        }
+        let Some(state) = &plan.state else {
+            return;
+        };
+        let settled = WebFolder {
+            app_folder: app_folder.to_path_buf(),
+            origin: origin.to_owned(),
+            folder: state.folder.clone(),
+        };
+        if self.web_folder.set(settled).is_ok() {
+            *lock(&self.notice) = state.notice;
+        }
+    }
+
+    /// The window's web folder, as the start settled it; none before, or in rows 1 and 2.
+    pub fn web_folder(&self) -> Option<&WebFolder> {
+        self.web_folder.get()
+    }
+
+    /// Whether a restart is due (K2): set once by the identity change that asks for it.
+    pub fn restarting(&self) -> bool {
+        self.restarting.load(Ordering::SeqCst)
     }
 
     /// The start found a later build's state file (row 2): from now on the status answers `newer`.
@@ -406,6 +498,13 @@ pub trait Host: Clone + Send + Sync + 'static {
     fn instance_held(&self) -> bool;
     fn updates(&self) -> bool;
     fn spawn(&self, task: Task);
+    /// The restart an identity change asks for (K2), once a process: the window's size and position
+    /// saved, the window hidden, and the process restarted `RESTART_DELAY` later, after the
+    /// command's reply has gone.
+    fn restart(&self);
+    /// An identity change has reached `step` of its order (local-protection §3.5). The app goes
+    /// on; a test's host may stop there, as a process cut at that point would.
+    fn reached(&self, _step: Step) {}
 }
 
 impl<R: Runtime> Host for AppHandle<R> {
@@ -433,6 +532,24 @@ impl<R: Runtime> Host for AppHandle<R> {
     fn spawn(&self, task: Task) {
         tauri::async_runtime::spawn(task);
     }
+
+    fn restart(&self) {
+        window_state::save_now(self);
+        if let Some(window) = self.get_webview_window(crate::window::MAIN) {
+            let _ = window.hide();
+        }
+        let app = self.clone();
+        let later = std::thread::Builder::new()
+            .name("restart".to_owned())
+            .spawn(move || {
+                std::thread::sleep(RESTART_DELAY);
+                app.request_restart();
+            });
+        // Without its thread, at once: the reply may then not reach the page, the restart does.
+        if later.is_err() {
+            self.request_restart();
+        }
+    }
 }
 
 /// The session as the page sees it: never the token. `state` names the variant.
@@ -440,6 +557,9 @@ impl<R: Runtime> Host for AppHandle<R> {
 #[serde(tag = "state", rename_all = "camelCase")]
 pub enum SessionState {
     None,
+    /// An identity change is restarting the app (K2): nothing of the record is shown, and nothing
+    /// is sent until the next process.
+    Restarting,
     /// A newer app's record, kept as it is.
     Newer,
     #[serde(rename_all = "camelCase")]
@@ -493,6 +613,10 @@ pub struct SessionStatus {
     pub reason: Option<Option<&'static str>>,
     /// The drive letter the reason concerns, such as "D"; null when none.
     pub drive: Option<String>,
+    /// Why there is no session, when the shell knows: `accountEnded` while the folder's state holds
+    /// the notice (K3), until a sign-in claims the folder. Only with `none`; left out otherwise.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub notice: Option<Notice>,
 }
 
 /// A sign-in's answer for the page: `{ok: true}` after a 200, otherwise the server's refusal,
@@ -501,13 +625,14 @@ pub struct SessionStatus {
 pub struct SignInReply {
     pub status: u16,
     pub body: Value,
-    /// Whether the app restarts now (8p); false until then.
+    /// Whether the app restarts now: a sign-in for another member than the folder's owner (8p).
     pub restarting: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct SignedOut {
-    /// Whether the app restarts now (8p); false until then.
+    /// Whether the app restarts now (K2): always, once a sign-out answers; one that could do nothing
+    /// answers an error instead.
     pub restarting: bool,
 }
 
@@ -624,18 +749,82 @@ async fn reconcile<H: Host>(host: &H, sessions: &Sessions) {
     };
 }
 
-/// K3's removal, until 8p: for an `account-ended` answer to `sent`, the record goes only while it
-/// still holds `sent`; then, as at a sign-out, the cached attempt, the update and the members'
-/// pictures go. Nothing goes to the pending end: the server holds no session to end. Whether the
-/// record was removed.
+// --- Identity changes (8p; local-protection §3.4) -------------------------------------------------
+
+/// The state file as the window's folder has it: this build's, for this server. None before the
+/// start settled the folder (`Shell::after_start`), and for any other read.
+fn read_state(shell: &Shell) -> Option<(&WebFolder, web_folder::State)> {
+    let settled = shell.web_folder()?;
+    match web_folder::read(&settled.app_folder) {
+        web_folder::Read::Ok(state) if state.origin == settled.origin => Some((settled, state)),
+        _ => None,
+    }
+}
+
+/// Writes a new folder with no owner as the state (K2, K3), with `notice`: the window's folder,
+/// and every other, is the next start's sweep's. The new folder has held nothing, on the disk or
+/// off it. Fails before the start settled the folder.
+fn write_fresh_state(shell: &Shell, notice: Option<Notice>) -> std::io::Result<()> {
+    let settled = shell
+        .web_folder()
+        .ok_or_else(|| std::io::Error::other("the start settled no web folder"))?;
+    let folder = web_folder::new_folder_id(&settled.app_folder)?;
+    web_folder::write(
+        &settled.app_folder,
+        &web_folder::State {
+            format: web_folder::FORMAT,
+            origin: settled.origin.clone(),
+            folder,
+            owner: None,
+            disk: false,
+            notice,
+        },
+    )
+}
+
+/// Asks for the restart (K2), once a process: `restarting` first, so that from now on the commands
+/// send nothing, then the host's restart (`Host::restart`).
+fn begin_restart<H: Host>(host: &H) {
+    if !host.shell().restarting.swap(true, Ordering::SeqCst) {
+        host.restart();
+    }
+}
+
+/// K3's removal, for an `account-ended` answer to `sent`, under the identity lock: nothing unless
+/// the record still holds `sent`. When the state already has no owner, the folder in use holds
+/// nothing of the member (F1: a start whose end of the record failed, or an earlier change in this
+/// process): the record is taken again, and nothing else is written or asked, no restart. Otherwise
+/// K2's steps: a new folder with no owner and the notice, the record taken (`take_if`, never the
+/// pending end: the server holds no session to end), the cached attempt, the update and the
+/// members' pictures out, and the restart; a state that cannot be written leaves the next start's
+/// row 10 to condemn the folder, and a record that cannot be taken its row 7. When neither could
+/// be done, nothing changed: no restart. Whether the record was removed.
 async fn end_account<H: Host>(host: &H, sessions: &Sessions, sent: &Token) -> bool {
-    if !matches!(sessions.take_if(sent).await, Ok(true)) {
+    let shell = host.shell();
+    let _identity = shell.identity.lock().await;
+    if !matches!(sessions.holds(sent).await, Ok(true)) {
         return false;
     }
-    host.shell().forget_attempt();
+    if matches!(read_state(shell), Some((_, state)) if state.owner.is_none()) {
+        let removed = matches!(sessions.take_if(sent).await, Ok(true));
+        if removed {
+            shell.forget_attempt();
+            session_changed(host, None).await;
+        }
+        return removed;
+    }
+    shell.identity_epoch.fetch_add(1, Ordering::SeqCst);
+    shell.forget_attempt();
+    let written = write_fresh_state(shell, Some(Notice::AccountEnded));
+    host.reached(Step::State);
+    let removed = matches!(sessions.take_if(sent).await, Ok(true));
+    host.reached(Step::Record);
     session_changed(host, None).await;
-    host.images().empty_trash_now(EMPTY_TRASH_LIMIT).await;
-    true
+    host.reached(Step::Pictures);
+    if written.is_ok() || removed {
+        begin_restart(host);
+    }
+    removed
 }
 
 /// A 401 for `sent` on the refresh or the action call (desktop-session §3.3): `account-ended`
@@ -729,11 +918,16 @@ async fn refresh<H: Host>(host: &H, server: &ServerClient, sessions: &Sessions) 
 /// The start's facts come first (8o): after a later build's state file (row 2) the answer is
 /// `newer`, whatever the record; a live or ended record is `blocked` unless the folder check gave
 /// `Own`, waited for up to `FOLDER_CHECK_LIMIT`, and nothing is sent for it. With no record there is
-/// no wait: the answer stays `none`.
+/// no wait: the answer stays `none`, with the folder's notice if it holds one (K3). Once an identity
+/// change has asked for the restart the answer is `restarting`, with nothing read or sent (K2).
 pub async fn status<H: Host>(host: &H, refresh_first: bool) -> Result<SessionStatus> {
     let shell = host.shell();
     let server = shell.server()?;
     let sessions = shell.sessions(host.instance_held())?;
+    // An identity change is restarting the app: nothing is read or sent (K2).
+    if shell.restarting() {
+        return Ok(restarting_status(host, server));
+    }
     // The early check goes to the first status that asks for the check, whatever it finds (K6).
     let early = if refresh_first {
         lock(&shell.early).take()
@@ -759,6 +953,10 @@ pub async fn status<H: Host>(host: &H, refresh_first: bool) -> Result<SessionSta
             None => refresh(host, server, sessions).await,
         };
         refreshed = Some(done);
+        // The refresh's answer removed an ended account's record, which restarts the app (K3).
+        if shell.restarting() {
+            return Ok(restarting_status(host, server));
+        }
         loaded = sessions.load(shell.clock.now()).await?;
         if loaded.left_live {
             session_changed(host, None).await;
@@ -788,6 +986,11 @@ pub async fn status<H: Host>(host: &H, refresh_first: bool) -> Result<SessionSta
         },
     };
     let (reason, drive) = shell.protection.reason_and_drive();
+    // The state's notice, with `none` alone (K3).
+    let notice = match session {
+        SessionState::None => *lock(&shell.notice),
+        _ => None,
+    };
     Ok(SessionStatus {
         reason: (!matches!(session, SessionState::Blocked { .. })).then_some(reason),
         session,
@@ -795,7 +998,23 @@ pub async fn status<H: Host>(host: &H, refresh_first: bool) -> Result<SessionSta
         updates: host.updates(),
         copy: shell.protection.mode(),
         drive,
+        notice,
     })
+}
+
+/// The status while an identity change restarts the app (K2): the state alone, nothing of a record.
+fn restarting_status<H: Host>(host: &H, server: &ServerClient) -> SessionStatus {
+    let shell = host.shell();
+    let (reason, drive) = shell.protection.reason_and_drive();
+    SessionStatus {
+        session: SessionState::Restarting,
+        server: server.origin().origin().ascii_serialization(),
+        updates: host.updates(),
+        copy: shell.protection.mode(),
+        reason: Some(reason),
+        drive,
+        notice: None,
+    }
 }
 
 /// The early check (K6; ADR 0022, decision 1): the refresh, sent by the start before the window
@@ -855,7 +1074,9 @@ pub async fn start_end_record<H: Host>(host: &H) -> bool {
     ended
 }
 
-/// One sign-in request and what follows from its answer.
+/// One sign-in request and what follows from its answer. The identity epoch is read before the
+/// request goes (local-protection §3.4): a change of identity while it is out keeps nothing of the
+/// answer.
 async fn sign_in_once<H: Host>(
     host: &H,
     server: &ServerClient,
@@ -863,6 +1084,7 @@ async fn sign_in_once<H: Host>(
     username: &str,
     password: &str,
 ) -> Result<SignInReply> {
+    let epoch = host.shell().identity_epoch.load(Ordering::SeqCst);
     let answer = server.sign_in(username, password).await?;
     let now = host.shell().clock.now();
     if answer.status != 200 {
@@ -905,25 +1127,115 @@ async fn sign_in_once<H: Host>(
             return Err(error);
         }
     };
+    commit(host, sessions, live, epoch, now).await
+}
+
+/// A sign-in's commit (local-protection §3.4, steps 1 to 7), under the identity lock, after the
+/// strict checks of its 200:
+/// 1. the epoch moved while the request was out (a sign-out or a removal; a restart is due): the
+///    answer is discarded, its token goes to the pending end, and the reply is `sessionChanged`;
+/// 2. the state is read again: it must be this build's, for this server, naming the window's
+///    folder; otherwise nothing is written, the token goes to the pending end, and the reply is
+///    `storage`;
+/// 3. the same owner keeps the folder, and the record is replaced;
+/// 4. a folder with no owner is claimed: the state with the member's tag (and no notice), then the
+///    record, with no restart, the folder being fresh (F1);
+/// 5. another owner's folder is left for a new one: the state with a new folder and the member's
+///    tag, then the record, the pictures, and the restart (`{restarting: true}`); once that state is
+///    written the app restarts, whatever the record's write answered;
+/// 6. a state that cannot be written writes no record: `storage`;
+/// 7. the epoch moves on.
+///
+/// A record that cannot be written sends the new token to the pending end (K12). The previous
+/// record's token, if any, is in the pending end once the record is replaced: sent now unless the
+/// app restarts, in which case the next process sends it.
+async fn commit<H: Host>(
+    host: &H,
+    sessions: &Sessions,
+    live: Live,
+    epoch: u64,
+    now: i64,
+) -> Result<SignInReply> {
+    let shell = host.shell();
+    let token = live.token().clone();
     let expires_at = live.expires_at;
-    match sessions.replace(live, now).await {
+    let _identity = shell.identity.lock().await;
+    if shell.identity_epoch.load(Ordering::SeqCst) != epoch || shell.restarting() {
+        let _ = sessions.push_pending(token, expires_at, now).await;
+        return Err(Error::SessionChanged);
+    }
+    shell.identity_epoch.fetch_add(1, Ordering::SeqCst);
+    let Some((settled, state)) =
+        read_state(shell).filter(|(settled, state)| state.folder == settled.folder)
+    else {
+        let _ = sessions.push_pending(token, expires_at, now).await;
+        return Err(Error::Storage);
+    };
+    let tag = owner_tag(live.user_id());
+    let switch = match &state.owner {
+        Some(owner) if *owner == tag => false,
+        owner => {
+            let switch = owner.is_some();
+            let written = if switch {
+                web_folder::new_folder_id(&settled.app_folder).and_then(|folder| {
+                    web_folder::write(
+                        &settled.app_folder,
+                        &web_folder::State {
+                            folder,
+                            owner: Some(tag),
+                            disk: false,
+                            notice: None,
+                            ..state
+                        },
+                    )
+                })
+            } else {
+                web_folder::write(
+                    &settled.app_folder,
+                    &web_folder::State {
+                        owner: Some(tag),
+                        notice: None,
+                        ..state
+                    },
+                )
+            };
+            if written.is_err() {
+                let _ = sessions.push_pending(token, expires_at, now).await;
+                return Err(Error::Storage);
+            }
+            // The state no longer holds the notice (K3).
+            *lock(&shell.notice) = None;
+            host.reached(Step::State);
+            switch
+        }
+    };
+    let replaced = sessions.replace(live, now).await;
+    host.reached(Step::Record);
+    match replaced {
         Ok(moved) => {
             session_changed(host, Some(image_session(&token))).await;
-            // The previous record's token, if any, is in the pending end (K12): a live one, or one
-            // an ended record kept.
-            if moved != Moved::Nothing {
+            host.reached(Step::Pictures);
+            if switch {
+                begin_restart(host);
+            } else if moved != Moved::Nothing {
+                // The previous record's token, a live one or one an ended record kept (K12).
                 spawn_pending_ends(host);
             }
             Ok(SignInReply {
                 status: 200,
                 body: json!({ "ok": true }),
-                restarting: false,
+                restarting: switch,
             })
         }
         Err(error) => {
-            // The record could not be written: the new session is ended in the background (K12).
+            // The record could not be written: the new session is ended in the background (K12),
+            // by the next process after a switch, whose state names the new folder already.
             let _ = sessions.push_pending(token, expires_at, now).await;
-            spawn_pending_ends(host);
+            if switch {
+                begin_restart(host);
+            } else {
+                spawn_pending_ends(host);
+            }
             Err(error)
         }
     }
@@ -932,9 +1244,10 @@ async fn sign_in_once<H: Host>(
 /// `sign_in`: the attempt id must be a UUID, the username at most `MAX_USERNAME_BYTES` and the
 /// password at most `MAX_PASSWORD_BYTES`, and the folder check must give `Own` (waited for up to
 /// `FOLDER_CHECK_LIMIT`; `dataFolder` otherwise); otherwise nothing is sent. One sign-in runs at a time,
-/// and an attempt id sent again gets the first one's outcome with no request (K11). The pending
-/// end goes first, for at most its limit (K2). A sign-in that does not succeed changes nothing
-/// itself; with an ended record's token held, it starts one end check (K3).
+/// and an attempt id sent again gets the first one's outcome with no request (K11); any other
+/// attempt, once a restart is due, is `restarting` with nothing sent. The pending end goes first,
+/// for at most its limit (K2). The answer's session is kept by `commit`. A sign-in that does not
+/// succeed changes nothing itself; with an ended record's token held, it starts one end check (K3).
 pub async fn sign_in_attempt<H: Host>(
     host: &H,
     attempt: &str,
@@ -961,6 +1274,10 @@ pub async fn sign_in_attempt<H: Host>(
     if let Some(outcome) = shell.cached_attempt(attempt) {
         return outcome;
     }
+    // An identity change is restarting the app: nothing is sent (K2).
+    if shell.restarting() {
+        return Err(Error::Restarting);
+    }
     let _ = tokio::time::timeout(server.timeouts().end, send_pending_ends(host)).await;
     let outcome = sign_in_once(host, server, sessions, username, password).await;
     if !matches!(outcome, Ok(SignInReply { status: 200, .. })) {
@@ -970,24 +1287,43 @@ pub async fn sign_in_attempt<H: Host>(
     outcome
 }
 
-/// `sign_out`, until 8p: the record goes before anything touches the network, its token to the
-/// pending end (K2), a live one or one an ended record kept; then the update and the members'
-/// pictures, emptied from the disk before the reply (D4 #5). The server's end is sent in the
-/// background. A record that could not be taken is `credentialStore`, after the rest is done.
+/// `sign_out` (K2; local-protection §3.4), native first, never waiting on the network, under the
+/// identity lock:
+/// 1. the epoch moves on, and the cached attempt goes;
+/// 2. the state: a new folder with no owner (if it cannot be written, the next start's row 10
+///    reaches the same end);
+/// 3. the record's token to the pending end, a live one or one an ended record kept, and the
+///    record deleted (if that fails, the next start's row 7 finishes it);
+/// 4. the update and the members' pictures, whatever the store answered;
+/// 5. the restart: `restarting`, the window's state saved, the window hidden; the reply
+///    `{restarting: true}`, then the restart `RESTART_DELAY` later (`Host::restart`).
+///
+/// The next process sends the server's end, and empties the pictures' trash. When neither the
+/// state nor the record could be changed, nothing was: the record's error, and no restart. A
+/// sign-out again, before the restart, makes another fresh folder.
 pub async fn sign_out_now<H: Host>(host: &H) -> Result<SignedOut> {
     let shell = host.shell();
     let sessions = shell.sessions(host.instance_held())?;
+    let _identity = shell.identity.lock().await;
+    shell.identity_epoch.fetch_add(1, Ordering::SeqCst);
     shell.forget_attempt();
+    let written = write_fresh_state(shell, None);
+    host.reached(Step::State);
     let taken = sessions.take_to_pending(shell.clock.now()).await;
+    host.reached(Step::Record);
     session_changed(host, None).await;
-    host.images().empty_trash_now(EMPTY_TRASH_LIMIT).await;
-    spawn_pending_ends(host);
-    taken.map(|_| SignedOut { restarting: false })
+    host.reached(Step::Pictures);
+    if let (Err(_), Err(error)) = (&written, taken) {
+        return Err(error);
+    }
+    begin_restart(host);
+    Ok(SignedOut { restarting: true })
 }
 
 /// `server_request`: `PAGE_REQUESTS` alone (K6), with the live session's token; refused with
-/// nothing sent otherwise, and `signedOut` with no live session. A 401 is handled by
-/// `on_unauthorized`; `ended` says whether this answer ended the stored session.
+/// nothing sent otherwise, `signedOut` with no live session, and `restarting` once an identity
+/// change has asked for the restart (K2). A 401 is handled by `on_unauthorized`; `ended` says
+/// whether this answer ended the stored session.
 pub async fn page_request<H: Host>(
     host: &H,
     method: &str,
@@ -997,6 +1333,10 @@ pub async fn page_request<H: Host>(
     let shell = host.shell();
     let server = shell.server()?;
     let sessions = shell.sessions(host.instance_held())?;
+    // An identity change is restarting the app: nothing is sent (K2).
+    if shell.restarting() {
+        return Err(Error::Restarting);
+    }
     let call = server.page_call(method, path)?;
     let Some((token, _)) = sessions.live_token(shell.clock.now()).await? else {
         return Err(Error::SignedOut);
@@ -1046,10 +1386,11 @@ fn spawn_pending_ends<H: Host>(host: &H) {
 
 /// The end check (PLAN-phase8.md K3): while an ended record holds a token, the session check with
 /// it; only `account-ended` acts, removing the record while it still holds that token. One runs
-/// at a time, never after `Shell::stop_end_checks`, and only when `trigger` is due.
+/// at a time, never after `Shell::stop_end_checks` or once a restart is due, and only when
+/// `trigger` is due.
 pub async fn end_check<H: Host>(host: &H, trigger: Trigger) -> EndCheck {
     let shell = host.shell();
-    if shell.checks.off.load(Ordering::SeqCst) {
+    if shell.checks.off.load(Ordering::SeqCst) || shell.restarting() {
         return EndCheck::Skipped;
     }
     let (Ok(server), Ok(sessions)) = (shell.server(), shell.sessions(host.instance_held())) else {
@@ -1133,10 +1474,15 @@ pub async fn server_request(
 }
 
 /// Checks for an update with the live session's token. The generation is read before the token,
-/// and the update is kept only if the session has not changed since (P8D-06).
+/// and the update is kept only if the session has not changed since (P8D-06). Nothing is sent once
+/// an identity change has asked for the restart (K2).
 #[tauri::command]
 pub async fn update_check(app: AppHandle) -> Result<Option<UpdateInfo>> {
     let shell = app.shell();
+    // An identity change is restarting the app: nothing is sent (K2).
+    if shell.restarting() {
+        return Err(Error::Restarting);
+    }
     let server = shell.server()?;
     let sessions = shell.sessions(app.instance_held())?;
     let generation = shell.pending_update().generation();
@@ -1264,6 +1610,7 @@ mod tests {
             copy: Mode::Disk,
             reason: Some(None),
             drive: None,
+            notice: None,
         };
         assert_eq!(
             serde_json::to_value(&status).unwrap(),
@@ -1292,6 +1639,7 @@ mod tests {
             copy: Mode::Memory,
             reason: Some(Some("off")),
             drive: Some("D".into()),
+            notice: None,
         };
         assert_eq!(
             serde_json::to_value(&ended).unwrap(),
@@ -1307,11 +1655,36 @@ mod tests {
             copy: Mode::Memory,
             reason: Some(Some("unknown")),
             drive: None,
+            notice: None,
         };
         assert_eq!(
             serde_json::to_value(&none).unwrap(),
             json!({
                 "state": "none", "server": "s", "updates": false, "copy": "memory",
+                "reason": "unknown", "drive": null
+            })
+        );
+        // After an ended account's removal (K3): the notice, with `none` alone.
+        let notice = SessionStatus {
+            notice: Some(Notice::AccountEnded),
+            ..none.clone()
+        };
+        assert_eq!(
+            serde_json::to_value(&notice).unwrap(),
+            json!({
+                "state": "none", "server": "s", "updates": false, "copy": "memory",
+                "reason": "unknown", "drive": null, "notice": "accountEnded"
+            })
+        );
+        // While an identity change restarts the app (K2): the state alone, nothing of a record.
+        let restarting = SessionStatus {
+            session: SessionState::Restarting,
+            ..none
+        };
+        assert_eq!(
+            serde_json::to_value(&restarting).unwrap(),
+            json!({
+                "state": "restarting", "server": "s", "updates": false, "copy": "memory",
                 "reason": "unknown", "drive": null
             })
         );
@@ -1325,6 +1698,7 @@ mod tests {
             copy: Mode::Memory,
             reason: None,
             drive: Some("C".into()),
+            notice: None,
         };
         let text = serde_json::to_string(&blocked).unwrap();
         assert_eq!(text.matches("\"reason\"").count(), 1, "{text}");

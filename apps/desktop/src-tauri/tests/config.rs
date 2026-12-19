@@ -465,7 +465,16 @@ fn the_window_s_size_and_position_are_saved_before_an_update_installs() {
     let saved = position(install, "window_state::save_now(&app);");
     let downloaded = position(install, ".download_and_install(");
     assert!(saved < downloaded, "the save comes before the installer");
-    assert_eq!(commands.matches("window_state::save_now(").count(), 1);
+    // An identity change's restart (8p, K2) saves it as well, before the window hides and the
+    // process restarts; nothing else saves it from the commands.
+    let restart = position(&commands, "    fn restart(&self) {\n");
+    let restart = &commands[restart..];
+    let restart = &restart[..position(restart, "\n    }\n")];
+    let saved = position(restart, "window_state::save_now(self);");
+    let hidden = position(restart, "let _ = window.hide();");
+    let restarted = position(restart, "app.request_restart();");
+    assert!(saved < hidden && hidden < restarted);
+    assert_eq!(commands.matches("window_state::save_now(").count(), 2);
 }
 
 /// Every print in the shell: the file under src/, the line, and why it holds no address. A print
@@ -675,7 +684,7 @@ fn a_sign_in_and_a_sign_out_move_the_members_pictures_and_never_fail_on_it() {
     assert!(changed.contains("Some(key) => images.signed_in(Some(key), host.cache_dir()).await,"));
     assert!(changed.contains("None => images.signed_out(host.cache_dir()).await,"));
     assert!(!changed.contains('?'));
-    // After a sign-in the server accepted and the record took, and only then.
+    // After a sign-in the server accepted and the record took, and only then (8p: in the commit).
     let sign_in = &commands[position(&commands, "async fn sign_in_once<H: Host>(")..];
     let sign_in = &sign_in[..position(sign_in, "\n}\n")];
     let sent = position(
@@ -683,32 +692,41 @@ fn a_sign_in_and_a_sign_out_move_the_members_pictures_and_never_fail_on_it() {
         "let answer = server.sign_in(username, password).await?;",
     );
     let refused = position(sign_in, "if answer.status != 200 {");
-    let stored = position(sign_in, "match sessions.replace(live, now).await {");
+    let committed = position(sign_in, "commit(host, sessions, live, epoch, now).await");
+    assert!(sent < refused && refused < committed);
+    let commit = &commands[position(&commands, "async fn commit<H: Host>(")..];
+    let commit = &commit[..position(commit, "\n}\n")];
+    let stored = position(commit, "let replaced = sessions.replace(live, now).await;");
+    let took = position(commit, "Ok(moved) => {");
     let moved = position(
-        sign_in,
+        commit,
         "session_changed(host, Some(image_session(&token))).await;",
     );
-    assert!(sent < refused && refused < stored && stored < moved);
+    assert!(stored < took && took < moved);
+    assert_eq!(commit.matches("session_changed(").count(), 1);
     assert!(
-        !sign_in[moved..].contains('?'),
+        !commit[moved..].contains('?'),
         "the move never fails the sign-in"
     );
-    // After a sign-out, whatever the credential store answered: nothing returns before the move
-    // and the trash's emptying.
-    let sign_out = &commands[position(&commands, "pub async fn sign_out_now<H: Host>(")..];
-    let sign_out = &sign_out[..position(sign_out, "\n}\n")];
-    let taken = position(
-        sign_out,
-        "let taken = sessions.take_to_pending(shell.clock.now()).await;",
-    );
-    let moved = position(sign_out, "session_changed(host, None).await;");
-    let emptied = position(
-        sign_out,
-        "host.images().empty_trash_now(EMPTY_TRASH_LIMIT).await;",
-    );
-    assert!(taken < moved && moved < emptied);
-    assert!(!sign_out[taken..emptied].contains('?'));
-    assert!(!sign_out[taken..emptied].contains("return"));
+    // After a sign-out, or an ended account's removal, whatever the credential store answered:
+    // nothing returns before the move. The trash is emptied by the next process (K2).
+    for (name, record) in [
+        (
+            "pub async fn sign_out_now<H: Host>(",
+            "let taken = sessions.take_to_pending(shell.clock.now()).await;",
+        ),
+        (
+            "async fn end_account<H: Host>(",
+            "let removed = matches!(sessions.take_if(sent).await, Ok(true));\n    host.reached(Step::Record);",
+        ),
+    ] {
+        let change = &commands[position(&commands, name)..];
+        let change = &change[..position(change, "\n}\n")];
+        let taken = position(change, record);
+        let moved = taken + position(&change[taken..], "session_changed(host, None).await;");
+        assert!(!change[taken..moved].contains('?'), "{name}");
+        assert!(!change[taken..moved].contains("return"), "{name}");
+    }
 }
 
 #[test]

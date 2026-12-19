@@ -1188,9 +1188,11 @@ impl<R: Runtime> StartSteps for AppSteps<'_, R> {
 /// check among its steps, and the window is built on `Started::folder`. The full reading completes
 /// on its own thread and becomes the status's latest.
 ///
-/// A start that falls back, or that could not end the record, sets the folder check to unknown
-/// before the window exists, so that no session runs in a folder its member does not own; a
-/// later build's state file makes the status answer `newer`.
+/// What the start found and did goes to the commands (`Shell::after_start`): a start that falls
+/// back, or that could not end the record, sets the folder check to unknown before the window
+/// exists, so that no session runs in a folder its member does not own; a later build's state file
+/// makes the status answer `newer`; a settled folder (rows 3 to 10) is the one identity changes
+/// write the state of (8p).
 pub fn start<R: Runtime>(app: &AppHandle<R>, app_folder: Option<&Path>, locked: bool) -> Started {
     let shell = app.state::<Shell>();
     let reading = begin_reading(app, app_folder);
@@ -1229,12 +1231,7 @@ pub fn start<R: Runtime>(app: &AppHandle<R>, app_folder: Option<&Path>, locked: 
     } else {
         carry_out(&plan, live, &mut AppSteps { app, app_folder })
     };
-    if started.unchecked() {
-        shell.data_folder.set(FolderState::Unknown);
-    }
-    if started.newer {
-        shell.mark_newer_state();
-    }
+    shell.after_start(app_folder, &origin, &plan, &started);
     note(&start_line(&plan, &started));
     started
 }

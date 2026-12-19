@@ -39,6 +39,17 @@ pub enum Error {
     /// folder check, src/web_folder.rs): a sign-in is refused, and nothing was sent.
     #[error("the app's web data folder is not the one it chose")]
     DataFolder,
+    /// A sign-out, or an ended account's removal, came while the sign-in was on its way: its
+    /// session is not kept, and its token goes to the pending end (PLAN-phase8.md K12).
+    #[error("the session changed while the sign-in was on its way")]
+    SessionChanged,
+    /// The web folder's state could not be read as this process left it, or written: the sign-in's
+    /// session is not kept, and its token goes to the pending end (K12).
+    #[error("the app's state on this PC could not be written")]
+    Storage,
+    /// The app is restarting for an identity change (K2), and sends nothing until it has.
+    #[error("the app is restarting")]
+    Restarting,
 }
 
 impl Error {
@@ -58,6 +69,9 @@ impl Error {
             Error::Invalid(_) => "invalid",
             Error::TooLong(..) => "tooLarge",
             Error::DataFolder => "dataFolder",
+            Error::SessionChanged => "sessionChanged",
+            Error::Storage => "storage",
+            Error::Restarting => "restarting",
         }
     }
 }
@@ -94,6 +108,9 @@ mod tests {
             (Error::Invalid("the attempt".into()), "invalid"),
             (Error::TooLong("password", 1_024), "tooLarge"),
             (Error::DataFolder, "dataFolder"),
+            (Error::SessionChanged, "sessionChanged"),
+            (Error::Storage, "storage"),
+            (Error::Restarting, "restarting"),
         ];
         for (error, kind) in cases {
             let value = serde_json::to_value(&error).unwrap();
