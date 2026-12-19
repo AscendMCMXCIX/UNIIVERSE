@@ -211,6 +211,13 @@ pub struct PolicyFound {
     pub text: Option<String>,
 }
 
+/// The running executable's file name, if it can be told: a policy's value name, and the residual
+/// places' `LocalDumps` subkey.
+pub fn executable_name() -> Option<String> {
+    let path = std::env::current_exe().ok()?;
+    Some(path.file_name()?.to_string_lossy().into_owned())
+}
+
 /// The value names each policy key is read with: the executable's file name, the AUMID when the
 /// app runs packaged, and `*`.
 pub fn policy_value_names(executable: Option<&str>, aumid: Option<&str>) -> Vec<String> {

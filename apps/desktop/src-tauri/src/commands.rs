@@ -523,6 +523,12 @@ impl Shell {
         changed
     }
 
+    /// `keep_snapshot` now (encryption-gate.md §2.2), without a reading: the start strips a stored
+    /// snapshot when its full reading does not allow it.
+    pub fn keeps_snapshot(&self) -> bool {
+        self.protection.keep_snapshot(self.clock.steady())
+    }
+
     /// Moves the record's stored snapshot into memory (`Sessions::strip_snapshot`), in a process
     /// that holds the instance lock: a start that may not keep it, and `changed`.
     pub fn strip_snapshot(&self, held: bool) {
