@@ -5,7 +5,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { connectSrcProblems, RELEASE_BUDGET, samePolicy, servedPolicy } from "../build/policy.mjs";
 import { RESOURCE_ICON_ASSETS } from "../../../src/domain/resource-entry.ts";
 import { DEFAULT_INSTALLATION_NAME } from "../build/installation-name.ts";
-import { IMAGE_BASE, liveStatus, SIGNED_OUT, STAND_IN_ACCOUNT, STAND_IN_SESSION, withSessionShell } from "./helpers";
+import { IMAGE_BASE, liveStatus, SIGNED_OUT, STAND_IN_ACCOUNT, STAND_IN_SESSION, withSessionShell, type SessionShell } from "./helpers";
 
 /*
   The release flavor (vite.config.ts): dist/, the folder the shell embeds, served by vite preview
@@ -20,7 +20,10 @@ import { IMAGE_BASE, liveStatus, SIGNED_OUT, STAND_IN_ACCOUNT, STAND_IN_SESSION,
   system; the pages that render signed out read through the refusing database, whose refusals name
   their table alone (refusing-db.ts). Live, on a drive the status confirms ("disk"), the encryption
   notice comes before the first copy (row 13), and a copy sealed for another account stops the start
-  with nothing opened or deleted (row 9).
+  with nothing opened or deleted (row 9). The web's sign-in form signs in through the shell's sign_in
+  (src/platform/sign-in.ts, 8t), which the stand-in answers: a wrong password shows the server's own
+  text and changes nothing; a temporary password loads the start again, which opens the password
+  step alone (row 11), with no copy.
 
   Every test here carries @release in its title: the release project runs the tests so tagged, in
   this spec and in any other (playwright.config.ts). This spec's checks hold only for the release
@@ -240,6 +243,77 @@ test("a copy sealed for another account stops the start: nothing opened, nothing
   expect(workerAsked(seen.requests)).toBe(false);
   expect(await originPrivateRoot(page)).toEqual(["uniiverse-copy", "uniiverse-copy.json"]);
   expect(await seal(page)).toEqual(made);
+});
+
+/** A sign-in attempt's id: a UUID the page makes for each submit (K11). */
+const ATTEMPT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+/** The stand-in account's username, as STAND_IN_SESSION names it. */
+const USERNAME = STAND_IN_SESSION.username;
+
+/** Types the username and `password` into the web's sign-in form and submits it with its button. */
+async function submitSignIn(page: Page, password: string): Promise<void> {
+  await page.getByLabel("Username").fill(USERNAME);
+  await page.getByLabel("Password").fill(password);
+  await page.getByTestId("login-form").getByRole("button", { name: "Sign in" }).click();
+}
+
+/** What the page keeps where it can read it again: its storage, its cookies, its address and its document. */
+const pageKeeps = (page: Page) =>
+  page.evaluate(() => JSON.stringify({ local: { ...localStorage }, session: { ...sessionStorage }, cookie: document.cookie, address: location.href, html: document.documentElement.outerHTML }));
+
+/** The one sign_in the stand-in was asked: a new attempt id, the username typed, and a password of the length typed. */
+function expectOneSignIn(shell: SessionShell, password: string): void {
+  expect(shell.signIns).toEqual([{ attempt: expect.stringMatching(ATTEMPT_ID), username: USERNAME, passwordLength: password.length }]);
+}
+
+test("a wrong password typed into the sign-in form shows the server's own text: the page stays, signed out, with nothing stored and nothing of the copy opened (8t) @release", async ({ page }) => {
+  const shell = await withSessionShell(page, SIGNED_OUT);
+  const serverText = "Username or password not recognised. Forgot your password? Ask an admin to issue a temporary one.";
+  shell.signIn = { reply: { status: 401, body: { ok: false, error: "credentials", message: serverText }, restarting: false } };
+  const password = `wrong-${crypto.randomUUID()}`;
+  const seen = watch(page);
+  await page.goto("/login?next=%2Fteam");
+  await signIn(page);
+  await submitSignIn(page, password);
+  await expect(page.getByTestId("login-error")).toHaveText(serverText);
+  await expect(page).toHaveURL(/\/login\?next=%2Fteam$/);
+  // The form as the web leaves it after a refusal: the username kept, the password to type again.
+  await expect(page.getByLabel("Username")).toHaveValue(USERNAME);
+  await expect(page.getByLabel("Password")).toHaveValue("");
+  await expect(page.getByLabel("Password")).toBeFocused();
+
+  expectOneSignIn(shell, password);
+  // The status at the start, then the sign-in: no sign-out, no check, nothing else asked of the shell.
+  expect(shell.calls).toEqual([{ command: "session_status", refresh: false }, { command: "sign_in" }]);
+  expect(shell.status).toEqual(SIGNED_OUT);
+  expect(await pageKeeps(page)).not.toContain(password);
+  expect(workerAsked(seen.requests)).toBe(false);
+  expect(await originPrivateRoot(page)).toEqual([]);
+});
+
+test("a temporary password typed into the sign-in form loads the start again, which opens the password step alone, with nothing of the copy (row 11, 8t) @release", async ({ page }) => {
+  const shell = await withSessionShell(page, SIGNED_OUT);
+  shell.signIn = { reply: { status: 200, body: { ok: true }, restarting: false }, signedIn: liveStatus({ snapshot: { ...STAND_IN_SESSION, mustChangePassword: true } }) };
+  const password = `temporary-${crypto.randomUUID()}`;
+  const seen = watch(page);
+  // The page asked for, /team, is not the password step's: the start sends the member there instead.
+  await page.goto("/login?next=%2Fteam");
+  await signIn(page);
+  await submitSignIn(page, password);
+  await expect(page.getByRole("heading", { level: 1, name: "Choose your password" })).toBeVisible({ timeout: 60_000 });
+  await expect(page).toHaveURL(/\/welcome$/);
+
+  expectOneSignIn(shell, password);
+  // A new document's start: its status, then the check, whose answer it decides from (row 11).
+  expect(shell.calls).toEqual([
+    { command: "session_status", refresh: false },
+    { command: "sign_in" },
+    { command: "session_status", refresh: false },
+    { command: "session_status", refresh: true },
+  ]);
+  expect(await pageKeeps(page)).not.toContain(password);
+  expect(workerAsked(seen.requests)).toBe(false);
+  expect(await originPrivateRoot(page)).toEqual([]);
 });
 
 test("the test migrations an address asks for change nothing: a migration that fails on any database is not run @release", async ({ page }) => {

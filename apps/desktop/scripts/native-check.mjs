@@ -70,7 +70,11 @@
     that asks for them, its address parameters (?as=, ?store=, ?riot=) change nothing, and it holds
     no demo image and asks for none; signed out, its start opens no copy (phase 8's N1, 8s): "/"
     goes to /login and its sign-in form, the page's private file system is refused, no database
-    worker loads, and the origin's private file system, read outside the app, holds nothing;
+    worker loads, and the origin's private file system, read outside the app, holds nothing; and
+    typed into its own sign-in form through WebDriver (phase 8's N2, 8t), a wrong password shows the
+    server's text and stores nothing, and the right one makes one sign-in request, sent by the native
+    client, then loads the page it was asked for, with no token in a command's answer or anywhere
+    the page can read;
   - test mode: the test build has the test flavor's four hooks, starts on its disk store in a copy of
     its own where the web view has OPFS (made from the demo image, as its seal says), or, where it has
     none, shows the start screen's unsupported stop screen, and renders the member's Team Hub on the
@@ -290,7 +294,7 @@ import {
   reset as resetMachine,
   serverMode,
 } from "./native-check-local.mjs";
-import { buildMode, CHECK, CHECKS, copyFound, copyNames, diskStoreWithoutOpfs, NO_OPFS, ownCopy, refusalLayer, requestKind, runsIn, shellOf, showsSignIn, signedOutStart, undecided, userAgentOf, userAgentProblems } from "./native-check-modes.mjs";
+import { buildMode, CHECK, CHECKS, copyFound, copyNames, diskStoreWithoutOpfs, formSignInProblems, NO_OPFS, ownCopy, refusalLayer, requestKind, runsIn, shellOf, showsSignIn, signedOutStart, undecided, userAgentOf, userAgentProblems } from "./native-check-modes.mjs";
 import { buildWin32Tool, centreOn, defaultPlacement, describeEnd, endProcessTree, fitOn, identity, normalOnScreen, outerRect, placedFromWin32, primaryMonitor, processTree, runWin32Tool, webViewDataFolders } from "./native-check-win32.mjs";
 import { describeHandOff, judgeFirstAppearance, noteLook, notSeenYet, onInterrupt, pageStayed, putBack, setAside } from "./native-check-window.mjs";
 
@@ -3327,13 +3331,12 @@ try {
     ).value;
     return now && (now.failed || now.stop !== null || now.alert !== null || now.heading !== null) ? now : null;
   };
-  /** Opens `address` of the app's origin in the session's window, a new document where the app starts again, and waits for an outcome held for a second. */
-  const openedAt = async (address) => {
-    await wd("POST", `/session/${session}/url`, { url: `${page.origin}${address}` });
+  /** Waits for the start's outcome in the window's document, held for a second; null after 60 s. */
+  const settled = (what) => {
     let last = null;
     let since = 0;
     return until(
-      `the start's outcome at ${address}`,
+      `the start's outcome ${what}`,
       async () => {
         const now = await startState();
         const key = now && JSON.stringify([now.path, now.failed, now.stop, now.heading, now.alert]);
@@ -3346,6 +3349,11 @@ try {
       },
       60000,
     ).catch(() => null);
+  };
+  /** Opens `address` of the app's origin in the session's window, a new document where the app starts again, and waits for an outcome held for a second. */
+  const openedAt = async (address) => {
+    await wd("POST", `/session/${session}/url`, { url: `${page.origin}${address}` });
+    return settled(`at ${address}`);
   };
   const describeOutcome = (seen) =>
     seen
@@ -3458,6 +3466,137 @@ try {
     const teamSaid = `/team: ${describeOutcome(plain)}; ${asking}: ${describeOutcome(asked)}; the origin-private file system, read outside the app after them: ${rootSaid(afterTeam)}`;
     if (kept === "unsupported" && !windows) skip(CHECK.copy, `WebKitGTK has no origin-private file system, so no copy could be kept (${teamSaid}); held on Windows, and by e2e/release.spec.ts in Chromium`);
     else record(CHECK.copy, kept === "none" && showsSignIn(plain) && showsSignIn(asked), teamSaid);
+
+    // ---- Phase 8's N2: sign-ins typed into the release build's own form (8t) ----
+    // The page signs in through the shell's sign_in (src/platform/sign-in.ts), from the web's own
+    // form, typed into through WebDriver as a person types: a wrong password first, then the run's.
+    // The page makes each submit's attempt id with crypto.randomUUID, which the check sets in the
+    // page before each submit; asked again with the right one's id, the shell gives the outcome the
+    // page got, with no request (K11). That is the command's answer as the page had it, read without
+    // wrapping the shell's invoke, which Tauri defines unwritable. The run's member has the synthetic
+    // server's snapshot, which the start cannot read (K16), so the new document shows the update
+    // screen (row 8): where the page went is checked, not what the start then decided. The session
+    // is signed out at the end through the shell's own command, so the checks after these start
+    // signed out, as before.
+    const NEXT = "/privacy";
+    /** The synthetic server's text for a wrong password (its POST /api/desktop/session). */
+    const REFUSED_TEXT = "Wrong username or password.";
+    /** An error's message for the tally, with the run's password and tokens taken out. */
+    const hidden = (error) => issued.reduce((text, token) => text.replaceAll(token, "[a token]"), String(error instanceof Error ? error.message : error).replaceAll(USER.password, "[the run's password]"));
+    try {
+      const shown = await openedAt(`/login?next=${encodeURIComponent(NEXT)}`);
+      if (!showsSignIn(shown)) throw new Error(`the sign-in form did not show (${describeOutcome(shown)})`);
+      const formDocument = await markDocument();
+      /** Clears the field and types `text` into it, key by key. */
+      const typeInto = async (selector, text) => {
+        const field = await wd("POST", `/session/${session}/element`, { using: "css selector", value: selector });
+        await wd("POST", `/session/${session}/element/${field[ELEMENT]}/clear`, {});
+        await wd("POST", `/session/${session}/element/${field[ELEMENT]}/value`, { text });
+      };
+      /** Types the run's username and `password` and clicks the form's own button; the page's attempt id is `attempt`. */
+      const submit = async (password, attempt) => {
+        const set = await inPage(`crypto.randomUUID = () => ${JSON.stringify(attempt)}; return crypto.randomUUID() === ${JSON.stringify(attempt)};`);
+        if (set.value !== true) throw new Error(`the page's crypto.randomUUID could not be set (${set.ok ? "it gave another id" : set.error})`);
+        await typeInto("#username", USER.username);
+        await typeInto("#password", password);
+        const button = await wd("POST", `/session/${session}/element`, { using: "css selector", value: '[data-testid="login-form"] button[type="submit"]' });
+        await wd("POST", `/session/${session}/element/${button[ELEMENT]}/click`, {});
+      };
+      /** A request the server saw, by what it carried: whether its body held the run's username and `password`, never the body. */
+      const carried = (password) => (request) => {
+        let body = null;
+        try {
+          body = JSON.parse(request.body || "null");
+        } catch {
+          // Not JSON: it carried neither.
+        }
+        return {
+          method: request.method,
+          path: request.path,
+          userAgent: request.userAgent,
+          authorization: request.authorization,
+          fetchedAs: request.fetchedAs,
+          typed: body?.username === USER.username && body?.password === password,
+        };
+      };
+
+      // A wrong password: the server's text in the form's alert, the page as it was, nothing stored.
+      const wrongPassword = `not-${USER.password}`;
+      let from = seen.length;
+      await submit(wrongPassword, randomUUID());
+      const alert = await until("the form's alert", async () => (await inPage(`return document.querySelector('[data-testid="login-error"]')?.textContent.trim() || null;`)).value, 30_000).catch(() => null);
+      const afterWrong = await where().catch(() => null);
+      const wrong = {
+        requests: seen.slice(from).map(carried(wrongPassword)),
+        alert,
+        stayed: afterWrong?.document === formDocument,
+        path: afterWrong?.path ?? null,
+        state: (await status().catch(() => null))?.state ?? null,
+      };
+
+      // The run's password: one request from the native client, then the page it was asked for.
+      const attempt = randomUUID();
+      from = seen.length;
+      await submit(USER.password, attempt);
+      const landed = await until(
+        "the document the sign-in loads",
+        async () => {
+          const at = await where();
+          return at && at.document === null ? at : null;
+        },
+        60_000,
+      ).catch(() => null);
+      const outcome = landed === null ? null : await settled("after the typed sign-in");
+      const requests = seen.slice(from).map(carried(USER.password));
+      // The page's own attempt, asked again: the shell's outcome for it, and no sign-in request (K11).
+      const askedFrom = seen.length;
+      const again = await invoke("sign_in", { attempt, username: USER.username, password: "" });
+      const quiet = !seen.slice(askedFrom).some((request) => requestKind(request) === "sign_in");
+      const afterSignIn = await status().catch(() => null);
+      const readable =
+        (
+          await inPage(`return { cookies: document.cookie, local: JSON.stringify({ ...localStorage }), session: JSON.stringify({ ...sessionStorage }),
+            address: location.href, document: document.documentElement.outerHTML };`)
+        ).value ?? null;
+      const places = [
+        ["the sign-in's answer", again],
+        ["the session's status", afterSignIn],
+        ["the page's cookies", readable?.cookies],
+        ["its local storage", readable?.local],
+        ["its session storage", readable?.session],
+        ["its address", readable?.address],
+        ["its document", readable?.document],
+      ];
+      const problems = formSignInProblems({
+        version,
+        refusedText: REFUSED_TEXT,
+        wrong,
+        right: {
+          requests,
+          landed: landed?.path ?? null,
+          next: NEXT,
+          reply: again.ok ? again.value : null,
+          quiet,
+          state: afterSignIn?.state ?? null,
+          member: afterSignIn?.userId === MEMBER,
+          tokenIn: places.filter(([, value]) => holdsToken(value)).map(([where]) => where),
+        },
+      });
+      if (readable === null) problems.push("the page's cookies, storage, address and document could not be read");
+      record(
+        CHECK.formSignIn,
+        problems.length === 0,
+        problems.length
+          ? problems.join("; ")
+          : `a wrong password: 1 sign-in request, the server's text in the form's alert, the page kept, nothing stored; the run's: 1 sign-in request from the native client with what was typed, then ${describeOutcome(outcome)}; the shell gave the attempt's outcome again with no request; no token in the ${places.length} places read`,
+      );
+    } catch (error) {
+      failUndecided([CHECK.formSignIn], new Error(hidden(error)));
+    } finally {
+      // Signed out again for the checks after these (the shell sends the end in the background).
+      await invoke("sign_out").catch(() => {});
+      await backHome().catch(() => {});
+    }
   } else {
     // The test shell embeds the test flavor (src/testing/start-inputs.ts): the web app's synthetic
     // demo database, ?as= and ?store=memory, and the hooks the checks read. At launch its start makes

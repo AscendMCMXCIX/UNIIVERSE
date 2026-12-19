@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { defaultPaths } from "../build/release-scan.mjs";
 import { COPY_NAME, SEAL_NAME } from "../src/platform/copy-files";
-import { buildMode, CHECK, CHECKS, checksOf, copyFound, copyNames, diskStoreWithoutOpfs, MODES, mergePatch, NO_OPFS, ownCopy, refusalLayer, requestKind, runsIn, shellOf, showsSignIn, signedOutStart, undecided, userAgentOf, userAgentProblems } from "./native-check-modes.mjs";
+import { buildMode, CHECK, CHECKS, checksOf, copyFound, copyNames, diskStoreWithoutOpfs, formSignInProblems, MODES, mergePatch, NO_OPFS, ownCopy, refusalLayer, requestKind, runsIn, shellOf, showsSignIn, signedOutStart, SIGNED_IN_REPLY, undecided, userAgentOf, userAgentProblems } from "./native-check-modes.mjs";
 
 /*
   The native check's two modes (native-check-modes.mjs): which shell each checks, which checks each
@@ -135,6 +135,7 @@ describe("the checks each mode runs", () => {
       "addressParameters",
       "noDemoImage",
       "copy",
+      "formSignIn",
       "second",
       "reopen",
       "throttle",
@@ -346,6 +347,91 @@ describe("the release build's start with nobody signed in (release: start, phase
     expect(nativeCheck).not.toContain("Something went wrong while opening this page.");
     expect(CHECKS.start?.name).toMatch(/\/login/);
     expect(CHECKS.start?.name).toContain("N1");
+  });
+});
+
+describe("a sign-in typed into the release build's own form (release: formSignIn, phase 8's N2)", () => {
+  const version = "2.0.0";
+  const refusedText = "Wrong username or password.";
+  /** The sign-in request as the native client sends it: the shell's User-Agent, no bearer, nothing a browser adds, the typed username and password in its body. */
+  const post = { method: "POST", path: "/api/desktop/session", userAgent: userAgentOf(version), authorization: null, fetchedAs: [] as string[], typed: true };
+  /** The start's refresh in the new document, with the session's bearer: not a sign-in. */
+  const refresh = { method: "GET", path: "/api/desktop/session", userAgent: userAgentOf(version), authorization: "Bearer x", fetchedAs: [] as string[], typed: false };
+  const wrong = { requests: [{ ...post, typed: false }], alert: refusedText, stayed: true, path: "/login", state: "none" };
+  const right = { requests: [post, refresh], landed: "/privacy", next: "/privacy", reply: { status: 200, body: { ok: true }, restarting: false }, quiet: true, state: "live", member: true, tokenIn: [] as string[] };
+  const seen = { version, refusedText, wrong, right };
+
+  it("passes when each submit made one sign-in request, the refusal showed the server's text and stored nothing, and the sign-in went where it was asked, its token nowhere the page can read", () => {
+    expect(formSignInProblems(seen)).toEqual([]);
+    expect(SIGNED_IN_REPLY).toEqual({ status: 200, body: { ok: true }, restarting: false });
+  });
+
+  it("fails a wrong password that sent no request or two, showed another text or none, left the sign-in or stored a session", () => {
+    const failing = [
+      { ...wrong, requests: [] },
+      { ...wrong, requests: [wrong.requests[0]!, wrong.requests[0]!] },
+      { ...wrong, alert: null },
+      { ...wrong, alert: "Signing in failed. Try again in a few minutes." },
+      { ...wrong, stayed: false },
+      { ...wrong, path: "/privacy" },
+      { ...wrong, state: "live" },
+      { ...wrong, state: null },
+    ];
+    for (const given of failing) expect(formSignInProblems({ ...seen, wrong: given }), JSON.stringify(given)).toHaveLength(1);
+  });
+
+  it("fails a sign-in sent twice or not at all, or with a browser's, a bearer's or another User-Agent's marks, or without what was typed", () => {
+    const failing = [
+      { ...right, requests: [refresh] },
+      { ...right, requests: [post, post, refresh] },
+      { ...right, requests: [{ ...post, userAgent: null }, refresh] },
+      { ...right, requests: [{ ...post, userAgent: "Mozilla/5.0" }, refresh] },
+      { ...right, requests: [{ ...post, authorization: "Bearer x" }, refresh] },
+      { ...right, requests: [{ ...post, fetchedAs: ["fetch-mode cors"] }, refresh] },
+      { ...right, requests: [{ ...post, typed: false }, refresh] },
+    ];
+    for (const given of failing) expect(formSignInProblems({ ...seen, right: given }), JSON.stringify(given.requests)).toHaveLength(1);
+  });
+
+  it("fails a page that went elsewhere or stayed, an outcome the shell would not give again without a request, a session not the member's, and a token the page can read", () => {
+    const failing = [
+      { ...right, landed: null },
+      { ...right, landed: "/" },
+      { ...right, landed: "/login" },
+      { ...right, reply: null },
+      { ...right, reply: { status: 200, body: { ok: true }, restarting: true } },
+      { ...right, reply: { status: 401, body: { ok: false, error: "credentials" }, restarting: false } },
+      { ...right, reply: { status: 200, body: { ok: true, token: "x" }, restarting: false } },
+      { ...right, reply: { status: 200, body: { ok: true }, restarting: false, token: "x" } },
+      { ...right, quiet: false },
+      { ...right, state: "none" },
+      { ...right, member: false },
+      { ...right, tokenIn: ["the document"] },
+    ];
+    for (const given of failing) expect(formSignInProblems({ ...seen, right: given }), JSON.stringify(given)).toHaveLength(1);
+    // Every problem is said, never only the first.
+    expect(formSignInProblems({ ...seen, wrong: { ...wrong, alert: null, state: "live" }, right: { ...right, quiet: false, tokenIn: ["cookies", "the address"] } })).toHaveLength(4);
+  });
+
+  it("says each problem with counts, codes and the page's own texts: never a username, a password or a token", () => {
+    const problems = formSignInProblems({
+      ...seen,
+      wrong: { ...wrong, alert: "Signing in failed. Try again in a few minutes.", requests: [] },
+      right: { ...right, requests: [{ ...post, userAgent: "UNIIVERSE-Desktop/1.0.0", authorization: "Bearer secret-token" }], tokenIn: ["local storage"] },
+    });
+    expect(problems.join(" ")).not.toMatch(/secret-token|check-user|password-/);
+    expect(problems.join(" ")).toContain("local storage");
+  });
+
+  it("native-check.mjs types into the form through WebDriver, sets each submit's attempt id, asks the shell for the outcome again by it, and records N2 by this verdict in release mode", () => {
+    expect(nativeCheck).toMatch(/^import \{[^}]*\bformSignInProblems\b[^}]*\} from "\.\/native-check-modes\.mjs";$/m);
+    expect(nativeCheck.match(/\bCHECK\.formSignIn\b/g)?.length).toBeGreaterThanOrEqual(2);
+    expect(nativeCheck).toMatch(/record\(\s*CHECK\.formSignIn,\s*problems\.length === 0,/);
+    expect(nativeCheck).toContain("/element/${field[ELEMENT]}/value`");
+    expect(nativeCheck).toContain("crypto.randomUUID = () =>");
+    expect(nativeCheck).toMatch(/invoke\("sign_in", \{ attempt, username: USER\.username, password: "" \}\)/);
+    expect(CHECKS.formSignIn).toMatchObject({ mode: "release", hooks: false });
+    expect(CHECKS.formSignIn?.name).toContain("N2");
   });
 });
 
