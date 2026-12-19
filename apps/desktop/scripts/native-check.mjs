@@ -40,18 +40,28 @@
     with the first session's token whose 401 comes after a second sign-in leaves the second
     session live (phase 8's N4); sign-out answers first and ends the session at the server after
     (K2); with its credential deleted behind the app's back while a member's picture is kept, the
-    next start leaves the private pictures' folder empty (phase 8's N13, release mode);
+    next start leaves the private pictures' folder empty (phase 8's N13, release mode; in a Memory
+    process the picture never reached that folder);
+  - the shell starts as the runner is, in Memory (phase 8's N15, its shell's half; 8ab, K18): native's
+    status names the copy memory and the drive's reading (on Windows off, on C; on Linux, with no
+    reader, unknown and no drive), nothing blocks the start (InPrivate read true, the crash reports'
+    folder inside the web folder, no WebView2 policy: each would block a Memory start), and once the
+    start has used the origin's private file system, the web folder holds no File System folder,
+    where WebView2 would keep it on the disk;
   - the session token never reaches the web view: not in a command's answer, not in its storage;
   - every request the server receives carries the shell's User-Agent, UNIIVERSE-Desktop/<the version
     in package.json>: the sign-in, the server calls, the pictures and the sign-out;
   - images go through the image scheme (src-tauri/src/images, ADR 0014), drawn by img elements the
     check makes in the page with the base convertFileSrc('', 'imagecache') gives: the team's
-    branding with no Authorization, a member's picture with the session's bearer and kept in that
-    session's private folder alone, no other file the scan could read in the app's, the web view's or
-    the run's folders holding its bytes (a running web view keeps some files open without read
-    sharing: the detail names each by its size and its path under its folder); both again from the
-    disk after a reload (a new document, which keeps no image of the old one) while the server
-    answers 500, with nothing asked of it; addresses the allowlist refuses fire 'error' and send
+    branding with no Authorization, a member's picture with the session's bearer and kept where the
+    process's copy mode puts it (8ab, by native's status): in a Memory process, as the runner is, in
+    the shell's memory alone, with no session's folder in the private folder; in a Disk process in
+    that session's private folder alone; either way no other file the scan could read in the app's,
+    the web view's or the run's folders holding its bytes (a running web view keeps some files open
+    without read sharing: the detail names each by its size and its path under its folder); both
+    again after a reload (a new document, which keeps no image of the old one) while the server
+    answers 500, with nothing asked of it, the branding from the disk and the member's picture from
+    where its copy mode keeps it; addresses the allowlist refuses fire 'error' and send
     nothing, each named with the layer that refused it (the page's policy, or past it); the page can
     neither fetch() nor go to an image address; sign-out empties the private folder and soon leaves
     no file the scan can read holding the picture, which then fails without a request in a new
@@ -85,8 +95,8 @@
   checks (its first appearance and title, the links it opens, one instance, the throttle, its size and
   position) and the image, download and clipboard checks, all driven by script, in release mode (K14),
   as attach mode's probe (F0), the app's start in the mode of its shell, and the shell's policy, IPC,
-  commands, server calls and User-Agent in both. A check recorded in a mode that does not declare it
-  fails, and so does one of the mode that no branch decided. Pointed at the other shell (--app), each
+  commands, server calls, User-Agent and Memory start (N15) in both. A check recorded in a mode that
+  does not declare it fails, and so does one of the mode that no branch decided. Pointed at the other shell (--app), each
   mode fails: the shell's identity, its policy and the app's own checks tell the two apart.
 
   It answers as the build's server (UNIIVERSE_SERVER_ORIGIN, by default http://127.0.0.1:3000) with
@@ -265,6 +275,7 @@ import {
   describeHolders,
   fileError,
   filesHolding,
+  foldersNamed,
   holderKinds,
   IMAGE_CACHE,
   IMAGE_LAYOUT,
@@ -273,6 +284,8 @@ import {
   imageKey,
   imageSession,
   listable,
+  pictureKept,
+  pictureOnDisk,
   pictureVerdict,
   png,
   removeFiles,
@@ -299,7 +312,7 @@ import {
   reset as resetMachine,
   serverMode,
 } from "./native-check-local.mjs";
-import { buildMode, CHECK, CHECKS, connectionNeededStart, copyFound, copyNames, diskStoreWithoutOpfs, formSignInProblems, NO_OPFS, ownCopy, refusalLayer, requestKind, runsIn, shellOf, showsSignIn, signedOutStart, undecided, userAgentOf, userAgentProblems } from "./native-check-modes.mjs";
+import { buildMode, CHECK, CHECKS, connectionNeededStart, copyFound, copyNames, diskStoreWithoutOpfs, formSignInProblems, memoryStartProblems, NO_OPFS, ownCopy, refusalLayer, requestKind, runsIn, shellOf, showsSignIn, signedOutStart, undecided, userAgentOf, userAgentProblems } from "./native-check-modes.mjs";
 import { buildWin32Tool, centreOn, defaultPlacement, describeEnd, endProcessTree, fitOn, identity, normalOnScreen, outerRect, placedFromWin32, primaryMonitor, processTree, runWin32Tool, webViewDataFolders } from "./native-check-win32.mjs";
 import { describeHandOff, judgeFirstAppearance, noteLook, notSeenYet, onInterrupt, pageStayed, putBack, setAside } from "./native-check-window.mjs";
 
@@ -3039,6 +3052,14 @@ try {
       }
       imagesToken = lastToken();
       const sessionFolder = imageSession(imagesToken);
+      // Where a member's picture is kept follows the process's copy mode (8ab; encryption-gate.md
+      // §3.6), which native's status names: a Memory process keeps it in the shell's memory alone, a
+      // Disk process in its session's private folder alone. The stub check's starts run in Memory, as
+      // the runner is (K18, correction 10); the disk pass's in Disk.
+      const imagesStatus = await invoke("session_status");
+      const imagesCopy = imagesStatus.ok ? (imagesStatus.value?.copy ?? null) : null;
+      const avatarOnDisk = pictureOnDisk(imagesCopy);
+      const copySaid = `the process's copy mode: ${imagesCopy === null ? "not named" : imagesCopy}`;
 
       // The branding: public, fetched with no credential while a session is stored.
       let mark = seen.length;
@@ -3051,15 +3072,18 @@ try {
         `${describeDrawn(branding)}; ${sawSince(mark)}, ${brandingAsked.filter((r) => r.authorization !== null).length} of them with an Authorization header; ${askedNetworkSince(network)}`,
       );
 
-      // A member's picture: through its bearer route, and kept in its session's folder alone. Alone
-      // means no other file holds its bytes, under any name: not among the public images, not in the
-      // image cache's tmp or trash, not in the web view's own caches (WebKitGTK's in the run's XDG
-      // folders; WebView2's profile on Windows, which no other check reads).
+      // A member's picture: through its bearer route, and kept where its copy mode puts it: in a
+      // Disk process in its session's folder alone, in a Memory process in the shell's memory alone
+      // (pictureKept). Alone means no other file holds its bytes, under any name: not among the
+      // public images, not in the image cache's tmp or trash, not in the web view's own caches
+      // (WebKitGTK's in the run's XDG folders; WebView2's profile on Windows, which no other check
+      // reads).
       mark = seen.length;
       network = proxied.length;
       const avatar = await drawImage(`${base}${avatarAt}`);
       const avatarAsked = seen.slice(mark);
-      // The handler keeps a picture once it has answered with it: a moment for the write.
+      // The handler keeps a picture once it has answered with it: a moment for the write, which a
+      // Memory process never makes (it is given the same 5 s, so that one it made would be seen).
       await until("the member's picture in its session's folder", () => existsSync(kept.avatar), 5000).catch(() => null);
       const sessions = namesIn(privateFolder);
       const inSession = namesIn(join(privateFolder, sessionFolder));
@@ -3071,18 +3095,16 @@ try {
           avatarAsked.length === 1 &&
           avatarAsked[0].path === `/api/desktop/images/avatars/${AVATAR}?v=${PICTURE_VERSION}` &&
           avatarAsked[0].authorization === `Bearer ${imagesToken}` &&
-          sessions.length === 1 &&
-          sessions[0] === sessionFolder &&
-          inSession.length === 1 &&
-          inSession[0] === basename(kept.avatar) &&
+          pictureKept({ copy: imagesCopy, sessions, sessionFolder, inSession, entryName: basename(kept.avatar), scan: keptScan }) &&
           !avatarInPublic &&
-          pictureVerdict(keptScan, { holders: "entry" }) &&
           proxied.length === network,
-        `${describeDrawn(avatar)}; ${sawSince(mark)}, ${avatarAsked.filter((r) => r.authorization === `Bearer ${imagesToken}`).length} of them with the session's bearer; the private folder holds ${sessions.length} session folder(s)${sessions.length ? (sessions.includes(sessionFolder) ? ", this session's among them" : ", none of them this session's") : ""}; this session's holds ${inSession.length} entr${inSession.length === 1 ? "y" : "ies"}${inSession.length === 1 && inSession[0] === basename(kept.avatar) ? ", the picture's" : ""}; ${avatarInPublic ? "a copy among the public images" : "none among the public images"}; the app's, the web view's and the run's folders: ${keptScan.said}; ${askedNetworkSince(network)}`,
+        `${copySaid}; ${describeDrawn(avatar)}; ${sawSince(mark)}, ${avatarAsked.filter((r) => r.authorization === `Bearer ${imagesToken}`).length} of them with the session's bearer; the private folder holds ${sessions.length} session folder(s)${sessions.length ? (sessions.includes(sessionFolder) ? ", this session's among them" : ", none of them this session's") : ""}; this session's holds ${inSession.length} entr${inSession.length === 1 ? "y" : "ies"}${inSession.length === 1 && inSession[0] === basename(kept.avatar) ? ", the picture's" : ""}; ${avatarInPublic ? "a copy among the public images" : "none among the public images"}; the app's, the web view's and the run's folders: ${keptScan.said}; ${askedNetworkSince(network)}`,
       );
 
-      // A reload while the server is down: both again, from the disk, with nothing asked of the server.
-      // In a new document: the old one can draw them again from its own memory, asking no one.
+      // A reload while the server is down: both again, with nothing asked of the server: the branding
+      // from the disk, the member's picture from where its copy mode keeps it (the shell's memory in a
+      // Memory process, the disk in a Disk one). In a new document: the old one can draw them again
+      // from its own memory, asking no one.
       await until("the branding in the cache", () => existsSync(kept.branding), 5000).catch(() => null);
       const onDisk = { branding: existsSync(kept.branding), avatar: existsSync(kept.avatar) };
       let again = { branding: null, avatar: null };
@@ -3098,8 +3120,8 @@ try {
       }
       record(
         CHECK.imageFromDisk,
-        onDisk.branding && onDisk.avatar && reloaded && loaded(again.branding, 4, 2) && loaded(again.avatar, 3, 3) && seen.length === mark && proxied.length === network,
-        `kept: the branding ${onDisk.branding ? "in v1/public" : "nowhere"}, the member's picture ${onDisk.avatar ? "in its session's folder" : "nowhere"}; after a reload (${reloaded ? "a new document" : "it left the same document, which keeps what it drew"}), with the server answering 500: the branding ${describeDrawn(again.branding)}, the member's picture ${describeDrawn(again.avatar)}; ${sawSince(mark)}; ${askedNetworkSince(network)}`,
+        onDisk.branding && onDisk.avatar === avatarOnDisk && reloaded && loaded(again.branding, 4, 2) && loaded(again.avatar, 3, 3) && seen.length === mark && proxied.length === network,
+        `${copySaid}; kept: the branding ${onDisk.branding ? "in v1/public" : "nowhere"}, the member's picture ${onDisk.avatar ? "in its session's folder" : "in no session's folder"} (its copy mode keeps it ${avatarOnDisk === null ? "where the check cannot tell" : avatarOnDisk ? "on the disk" : "in the shell's memory"}); after a reload (${reloaded ? "a new document" : "it left the same document, which keeps what it drew"}), with the server answering 500: the branding ${describeDrawn(again.branding)}, the member's picture ${describeDrawn(again.avatar)}; ${sawSince(mark)}; ${askedNetworkSince(network)}`,
       );
 
       // Addresses the allowlist refuses (src-tauri/src/images/route.rs): each fires 'error', and
@@ -3267,17 +3289,22 @@ try {
       );
 
       // ---- Phase 8's N13: the credential deleted behind the app's back while a member's picture is kept ----
-      // Signed in again and the member's picture drawn, so that it is kept in its session's private
-      // folder; then the session record's credential is deleted from outside (CredDeleteW on
-      // Windows, keyctl on Linux), and the app ends without a sign-out. The next start finds no
-      // session, and its first session_status leaves the private folder empty: the first status of
-      // a process reconciles the members' pictures with the record (P20, P8D-09).
+      // Signed in again and the member's picture drawn, so that it is kept: in a Disk process in its
+      // session's private folder, in a Memory process (the stub check's, as the runner is) in the
+      // shell's memory alone, so never in that folder (8ab); then the session record's credential is
+      // deleted from outside (CredDeleteW on Windows, keyctl on Linux), and the app ends without a
+      // sign-out. The next start finds no session, and its first session_status leaves the private
+      // folder empty: the first status of a process reconciles the members' pictures with the record
+      // (P20, P8D-09). Only a Disk process has a kept picture there for it to remove.
       if (windows && !win32.tool) skip(CHECK.credentialGone, noWin32);
       else if (!windows && !installed("keyctl")) skip(CHECK.credentialGone, "needs keyctl (keyutils), and the run's session keyring");
       else {
         const signedAgain = await signIn();
+        const n13Status = await invoke("session_status");
+        const n13Copy = n13Status.ok ? (n13Status.value?.copy ?? null) : null;
         const keptForN13 = imageEntryPath(cacheFolder, imageKey("member", avatarUpstream), imageSession(lastToken()));
         const drawnForN13 = await drawImage(`${base}${avatarAt}`);
+        // A moment for the write, which a Memory process never makes (the same 5 s, so that one it made would be seen).
         const cached = await until("the member's picture in its session's folder", () => existsSync(keptForN13), 5000).then(
           () => true,
           () => false,
@@ -3293,8 +3320,8 @@ try {
         );
         record(
           CHECK.credentialGone,
-          signedAgain.ok && signedAgain.value?.status === 200 && loaded(drawnForN13, 3, 3) && cached && removed.was && removed.gone && restarted.ok && restarted.value.state === "none" && emptied,
-          `sign-in ${signedAgain.ok ? signedAgain.value?.status : signedAgain.error}; the member's picture ${describeDrawn(drawnForN13)}, kept in its session's folder: ${cached}; the record's credential there before: ${removed.was}, gone after: ${removed.gone}; the app ${exited ? "exited" : "still ran"} before the next start; that start's state ${restarted.ok ? restarted.value.state : restarted.error}; the private folder ${emptied ? `empty ${Date.now() - emptiedFrom} ms after its first status answered` : `still holds ${namesIn(privateFolder).length} session folder(s) 5 s after its first status answered`}`,
+          signedAgain.ok && signedAgain.value?.status === 200 && loaded(drawnForN13, 3, 3) && cached === pictureOnDisk(n13Copy) && removed.was && removed.gone && restarted.ok && restarted.value.state === "none" && emptied,
+          `sign-in ${signedAgain.ok ? signedAgain.value?.status : signedAgain.error}; the process's copy mode: ${n13Copy === null ? "not named" : n13Copy}; the member's picture ${describeDrawn(drawnForN13)}, kept in its session's folder: ${cached}; the record's credential there before: ${removed.was}, gone after: ${removed.gone}; the app ${exited ? "exited" : "still ran"} before the next start; that start's state ${restarted.ok ? restarted.value.state : restarted.error}; the private folder ${emptied ? `empty ${Date.now() - emptiedFrom} ms after its first status answered` : `still holds ${namesIn(privateFolder).length} session folder(s) 5 s after its first status answered`}`,
         );
       }
     } catch (error) {
@@ -3454,6 +3481,25 @@ try {
     (await inPage(`const root = await navigator.storage.getDirectory(); const names = []; for await (const name of root.keys()) names.push(name); return names.sort();`)).value ?? [];
   const names = copyNames(root);
   /**
+   * Phase 8's N15, the shell's half (8ab; K18, correction 10): the start ran in Memory, as the runner
+   * is, by native's status, and by the web folder, which holds no File System folder once the start
+   * has used the origin's private file system (memoryStartProblems). On Windows the web folder is
+   * under the app's own folder (web-folder.json's, its EBWebView), with the profile the session's
+   * web view runs on; on Linux the run's root, where WebKitGTK keeps its storage.
+   */
+  const memoryStart = async () => {
+    try {
+      const status = await invoke("session_status");
+      if (windows && webViewFolders === null) webViewFolders = webViewDataFolders(webViewCommandLines(), basename(app));
+      const fileSystems = foldersNamed(windows ? [memberDataFolder, ...webViewFolders] : [scratch], "File System", { caseless: windows });
+      const value = status.ok ? status.value : null;
+      const problems = memoryStartProblems({ windows, status: value, fileSystems });
+      record(CHECK.memoryStart, problems.length === 0, problems.length ? problems.join("; ") : `copy ${value.copy}, the drive's reason ${value.reason}, its drive ${value.drive ?? "none"}; the web folder holds no File System folder`);
+    } catch (error) {
+      record(CHECK.memoryStart, false, `it could not be decided: ${error instanceof Error ? error.message : error}`);
+    }
+  };
+  /**
    * How the copy at the root was made, as its seal says (src/platform/copy-files.ts, createdBy):
    * "empty" by a release build, "image" by the test flavor; null without a seal that reads.
    */
@@ -3521,15 +3567,15 @@ try {
     // and the session's status from native (src/platform/start-inputs.ts, 8s). The run's session was
     // signed out above, so a start opens no copy: "/" goes to /login, whose sign-in form shows with no
     // alert, stop screen or failure (phase 8's N1, signedOutStart; e2e/release.spec.ts holds the
-    // same in Chromium). Native's status names no copy mode yet (8ab), so every start of it is a
-    // Memory start: the page's private file system is refused (src/platform/opfs-guard.ts), no
-    // database worker loads (WebView2's resource timings list the app's own loads; WebKitGTK's list
-    // none of the tauri: scheme's), and the origin's private file system, read from a document of the
-    // origin that runs none of the app's script (the build's stylesheet, opened as a document), holds
-    // nothing, after the start at / and again after /team's two. The test flavor's address
-    // parameters (?as=, ?store=, ?riot=) are not the release build's, so /team ends where
-    // /team?as=member&store=memory&riot=on does; and the release shell holds no demo image, nor does
-    // any document of it ask for one.
+    // same in Chromium). Native's status names the copy mode (8ab): Memory on the runner, as on
+    // Linux (K18, correction 10; N15 below). The page's private file system is refused
+    // (src/platform/opfs-guard.ts), no database worker loads (WebView2's resource timings list the
+    // app's own loads; WebKitGTK's list none of the tauri: scheme's), and the origin's private file
+    // system, read from a document of the origin that runs none of the app's script (the build's
+    // stylesheet, opened as a document), holds nothing, after the start at / and again after /team's
+    // two. The test flavor's address parameters (?as=, ?store=, ?riot=) are not the release build's,
+    // so /team ends where /team?as=member&store=memory&riot=on does; and the release shell holds no
+    // demo image, nor does any document of it ask for one.
     const launched = await openedAt("/");
     /** What the page's own call to the private file system meets: "reachable", or the error's name. */
     const reach = (await inPage(`try { await navigator.storage.getDirectory(); return "reachable"; } catch (error) { return error?.name ?? "error"; }`).catch(() => null))?.value ?? null;
@@ -3618,6 +3664,8 @@ try {
     const teamSaid = `/team: ${describeOutcome(plain)}; ${asking}: ${describeOutcome(asked)}; the origin-private file system, read outside the app after them: ${rootSaid(afterTeam)}`;
     if (kept === "unsupported" && !windows) skip(CHECK.copy, `WebKitGTK has no origin-private file system, so no copy could be kept (${teamSaid}); held on Windows, and by e2e/release.spec.ts in Chromium`);
     else record(CHECK.copy, kept === "none" && showsSignIn(plain) && showsSignIn(asked), teamSaid);
+    // N15, once the starts above have used the origin's private file system (rootOutside).
+    await memoryStart();
 
     // ---- Phase 8's N2: sign-ins typed into the release build's own form (8t) ----
     // The page signs in through the shell's sign_in (src/platform/sign-in.ts), from the web's own
@@ -3861,6 +3909,8 @@ try {
       if (withoutOpfs.outcome === "skip") skip(CHECK.diskStore, withoutOpfs.detail);
       else record(CHECK.diskStore, false, withoutOpfs.detail);
     }
+    // N15, once the start has made its copy in the origin's private file system: in memory, not in the web folder.
+    await memoryStart();
     await wd("POST", `/session/${session}/url`, { url: `${page.origin}/team?as=member&store=memory` });
     const shown = await until(
       "the Team Hub page",

@@ -285,6 +285,44 @@ export function connectionNeededStart({ signedIn, claimed, closed, screen, membe
   return signedIn === 200 && claimed && closed > 0 && screen === "connectionNeeded" && memberTexts === 0 && state === "live";
 }
 
+/** A value as N15's problems name it: none for a missing one, otherwise as JSON writes it. @param {unknown} value */
+const named = (value) => (value === undefined || value === null ? "none" : JSON.stringify(value));
+
+/**
+ * Phase 8's N15, the shell's half (CHECK.memoryStart; 8ab, K18 and correction 10): the stub check's
+ * starts run as the runner is, in Memory. native's session_status names the copy "memory", and the
+ * drive's reading as the platform gives it: on Windows "off" on C (the runner's system drive, which
+ * BitLocker does not protect); on Linux, where no reader runs, "unknown" with no drive. The start is
+ * not blocked: in Memory the shell blocks it when InPrivate does not read true within 5 s, when the
+ * crash reports' folder lies outside the web folder or cannot be read, and when a WebView2 policy
+ * sets browser arguments or an executable folder (its log says each, in a debug build only), so
+ * a start that is not blocked shows them by its behaviour. `changed` is false: only a Disk process
+ * sets it. And after the start used the origin's private file system, the web folder holds no
+ * "File System" folder, where WebView2 would keep it on the disk. The start screen's Memory line
+ * and no notice, N15's page half, are 8w's.
+ * @param {{ windows: boolean, status: unknown, fileSystems: { found: number, unlisted: number } | null }} seen
+ *   whether the platform is Windows; native's session_status as a command's answer gave it; the
+ *   File System folders under the web folder (foldersNamed), or null when it was not looked in
+ * @returns {string[]} what was wrong: none when it passed
+ */
+export function memoryStartProblems({ windows, status, fileSystems }) {
+  if (typeof status !== "object" || status === null) return ["native's status was not read"];
+  const seen = /** @type {Record<string, unknown>} */ (status);
+  if (seen.state === "blocked") return [`the start was blocked (${String(seen.reason)})`];
+  const problems = [];
+  if (seen.copy !== "memory") problems.push(`the copy's mode was ${named(seen.copy)}, not memory`);
+  const [reason, drive] = windows ? ["off", "C"] : ["unknown", null];
+  if (seen.reason !== reason) problems.push(`the drive's reason was ${named(seen.reason)}, not ${named(reason)}`);
+  if (seen.drive !== drive) problems.push(`its drive was ${named(seen.drive)}, not ${named(drive)}`);
+  if (seen.changed !== false) problems.push("changed was not false");
+  if (fileSystems === null) problems.push("the web folder was not looked in");
+  else {
+    if (fileSystems.found > 0) problems.push(`the web folder held ${fileSystems.found} File System folder(s)`);
+    if (fileSystems.unlisted > 0) problems.push(`${fileSystems.unlisted} folder(s) under the web folder could not be listed`);
+  }
+  return problems;
+}
+
 /**
  * @typedef {{ name: string, mode: "release" | "test" | "both", hooks: boolean }} Check
  */
@@ -345,11 +383,15 @@ export const CHECKS = Object.freeze({
   // The image scheme (src-tauri/src/images, ADR 0014), driven by script: release mode.
   imageBranding: { name: "the team's branding loads through the image scheme, and the server received no Authorization for it", mode: "release", hooks: false },
   imageAvatar: {
-    name: "a member's picture loads through the image scheme with the session's bearer, and is kept in its session's private folder alone: no other file the scan could read in the app's, the web view's or the run's folders holds it (the detail names each file it could not read, by its size and its path under its folder)",
+    name: "a member's picture loads through the image scheme with the session's bearer, and is kept where its process's copy mode puts it (8ab): in a Memory process in the shell's memory alone, no session's folder in the private folder and no file the scan could read in the app's, the web view's or the run's folders holding it; in a Disk process kept in its session's private folder alone: no other file the scan could read in the app's, the web view's or the run's folders holds it (the detail names each file it could not read, by its size and its path under its folder)",
     mode: "release",
     hooks: false,
   },
-  imageFromDisk: { name: "after a reload, with the server answering 500, both pictures still load from the disk, and nothing asks the server for them", mode: "release", hooks: false },
+  imageFromDisk: {
+    name: "after a reload, with the server answering 500, both pictures still load, the branding from the disk and the member's picture from where its copy mode keeps it (the shell's memory in a Memory process, the disk in a Disk one), and nothing asks the server for them",
+    mode: "release",
+    hooks: false,
+  },
   imageRefused: { name: "image addresses the allowlist refuses (traversal, another authority, a CommunityDragon file, no version) fire 'error' and send nothing", mode: "release", hooks: false },
   imageFetch: { name: "the page's fetch() of an image address is refused, and sends nothing", mode: "release", hooks: false },
   imageNavigation: { name: "the page cannot go to an image address: it stays, and nothing is sent", mode: "release", hooks: false },
@@ -361,7 +403,7 @@ export const CHECKS = Object.freeze({
   imageSeeded: { name: "a Data Dragon image kept in the cache loads from it with no network request", mode: "release", hooks: false },
   imageUncached: { name: "a Data Dragon image not in the cache fires 'error' within 10 s when the network refuses it, and nothing is kept", mode: "release", hooks: false },
   credentialGone: {
-    name: "with the session's credential deleted behind the app's back while a member's picture is kept, the next start finds no session and leaves the private folder empty (phase 8's N13)",
+    name: "with the session's credential deleted behind the app's back while a member's picture is kept (on the disk in a Disk process, in the shell's memory alone in a Memory one), the next start finds no session and leaves the private folder empty (phase 8's N13)",
     mode: "release",
     hooks: false,
   },
@@ -370,6 +412,11 @@ export const CHECKS = Object.freeze({
   clipboard: { name: "text a page writes to the clipboard on a click reaches the system clipboard: pasted back into the page, and read from outside where a reader is installed", mode: "release", hooks: false },
   tokenNativeOnly: { name: "the server never received the token from anywhere but the native side", mode: "both", hooks: false },
   userAgent: { name: "every request the server receives carries the shell's User-Agent, UNIIVERSE-Desktop/<the package's version>: sign-in, server calls and sign-out", mode: "both", hooks: false },
+  memoryStart: {
+    name: "the shell starts as the runner is, in Memory (phase 8's N15, the shell's half): native's status names the copy memory and the drive's reading as the platform gives it (on Windows off, on C; on Linux, with no reader, unknown and no drive), nothing blocks the start (InPrivate read true, the crash reports' folder inside the web folder, no WebView2 policy), and once the start has used the origin's private file system the web folder holds no File System folder",
+    mode: "both",
+    hooks: false,
+  },
   // The release build in the shell: release mode.
   noHooks: { name: "the release build has none of the test flavor's hooks, at launch or at an address that asks for them", mode: "release", hooks: false },
   start: {
