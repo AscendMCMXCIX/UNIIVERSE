@@ -7,7 +7,7 @@
 export type LogLevel = "debug" | "info" | "warn" | "error";
 
 const SECRET_KEY = /(password|passwd|secret|token|cookie|authorization|api[-_]?key|database_url|connection|session)/i;
-const SECRET_VALUE = /^(RGAPI-[0-9a-f-]{20,}|postgres(ql)?:\/\/|s1\.[A-Za-z0-9_-]{30,}|eyJ[A-Za-z0-9_-]{10,}\.)/i;
+const SECRET_VALUE = /^(RGAPI-[0-9a-f-]{20,}|postgres(ql)?:\/\/|[sd]1\.[A-Za-z0-9_-]{30,}|eyJ[A-Za-z0-9_-]{10,}\.)/i;
 
 export function redact(value: unknown, depth = 0): unknown {
   if (value === null || value === undefined) return value;

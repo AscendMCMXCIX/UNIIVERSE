@@ -19,10 +19,6 @@ export function desktopRequest(): undefined {
   return undefined;
 }
 
-export function bearerToken(_authorization: string | null | undefined): null {
-  return null;
-}
-
 /** The same exports as the web module, checked when the desktop is type-checked. */
 type Provides<T extends typeof Web> = T;
 export type ProvidesWebExports = Provides<typeof Self>;
