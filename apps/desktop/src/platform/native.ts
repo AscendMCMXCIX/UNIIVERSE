@@ -2,8 +2,8 @@
   The native shell's commands, typed, in the only module that calls them (docs/2.0/decisions/0002-desktop-shell.md).
 
   Each command is granted by name in src-tauri/capabilities/main.json and checks its own arguments
-  again (src-tauri/src/server.rs: the server, the paths, the methods, the token), so nothing here is
-  a security boundary. It is the one place where the page's code meets the shell, and the one place
+  again (src-tauri/src/commands.rs and server.rs: the attempt, the paths, the methods, the session),
+  so nothing here is a security boundary. It is the one place where the page's code meets the shell, and the one place
   their contract is written down: a command's arguments and answer here match its Rust signature in
   src-tauri/src/commands.rs.
 
@@ -20,9 +20,11 @@ export type NativeErrorKind =
   | "origin"
   /** Not one of the server's desktop endpoints. */
   | "path"
-  /** A method other than GET or POST. */
+  /** A method other than GET or POST, or one the path does not take. */
   | "method"
-  /** No session is stored on this device. */
+  /** A command's argument is not in the shape it takes (a sign-in's attempt id that is not a UUID): nothing was sent. */
+  | "invalid"
+  /** No live session is stored on this device. */
   | "signedOut"
   | "credentialStore"
   /** No connection could be made: nothing was sent. */
@@ -37,7 +39,7 @@ export type NativeErrorKind =
   /** Not running in the shell. */
   | "unavailable";
 
-const KINDS: ReadonlySet<string> = new Set<NativeErrorKind>(["origin", "path", "method", "signedOut", "credentialStore", "unreachable", "noAnswer", "badResponse", "tooLarge", "update", "refused", "unavailable"]);
+const KINDS: ReadonlySet<string> = new Set<NativeErrorKind>(["origin", "path", "method", "invalid", "signedOut", "credentialStore", "unreachable", "noAnswer", "badResponse", "tooLarge", "update", "refused", "unavailable"]);
 
 export class NativeError extends Error {
   constructor(
@@ -114,9 +116,11 @@ async function command<T>(name: string, args?: Record<string, unknown>): Promise
 }
 
 /*
-  The session's end. The shell forgets the token when the server answers 401, and has none once
-  signed out; either way the page learns of it here, whichever request found out first, so the app
-  can ask for a sign-in (phase 8) rather than fail call by call.
+  The session's end. The shell ends the stored session when the server answers an action call 401
+  for its token (the reply's `ended`), and has none once signed out; either way the page learns of
+  it here, whichever request found out first, so the app can ask for a sign-in rather than fail call
+  by call. A 401 for an older session's token, which a sign-in replaced while the call was out, ends
+  nothing (PLAN-phase8.md K3, RC1): the reply's `ended` is false, and the newer session stays.
 */
 const signedOutListeners = new Set<() => void>();
 
@@ -136,19 +140,56 @@ function reportSignedOut(): void {
   }
 }
 
-/** A server answer as the shell passes it on: the status and the JSON body (null for an empty or unreadable error answer). */
+/** A server answer as the shell passes it on: the status, the JSON body (null for an empty or unreadable error answer), and whether this answer ended the stored session. */
 export interface ServerReply {
   status: number;
   body: unknown;
+  /** True when this answer ended the session the request was sent with, which is still the stored one (a 401). */
+  ended: boolean;
 }
 
-/** session_status. */
-export interface SessionStatus {
-  signedIn: boolean;
+interface StatusOf {
   /** The server this build talks to, as an origin. */
   server: string;
   /** Whether this build checks for updates. */
   updates: boolean;
+}
+
+/** session_status: the session the shell holds, never its token (src-tauri/src/commands.rs, SessionState). */
+export type SessionStatus =
+  /** No session. `notice` says why, when the shell knows (from 8p). */
+  | (StatusOf & { state: "none"; notice?: "accountEnded" })
+  /** A newer app's session, kept as it is. */
+  | (StatusOf & { state: "newer" })
+  /** A session that ended: hidden, with no snapshot. */
+  | (StatusOf & { state: "ended"; userId: string; endedAt: number })
+  | (StatusOf & {
+      state: "live";
+      userId: string;
+      /** The device's times, in milliseconds since the epoch. */
+      signedInAt: number;
+      expiresAt: number;
+      /** The server's session snapshot, or null when none is stored: a refresh then gives it. */
+      snapshot: unknown;
+      facts: unknown;
+      /** With `refresh`: whether the server's answer updated the session. */
+      refreshed?: boolean;
+      /** With `refresh`: the server refused this version (426); the session is kept. */
+      outdated?: boolean;
+    });
+
+/** sign_in's answer: `{ok: true}` after a 200, otherwise the server's refusal, reduced to `{ok: false, error, message?, retryAfter?}`. Never the token. */
+export interface SignInReply {
+  status: number;
+  body: unknown;
+  /** Whether the app restarts now (8p); false until then. */
+  restarting: boolean;
+}
+
+/** sign_out's answer. */
+export interface SignedOut {
+  /** Whether the app restarts now (8p); false until then. */
+  restarting: boolean;
 }
 
 /** update_check: an update found and verified as offered, not yet installed. */
@@ -159,19 +200,25 @@ export interface UpdateInfo {
   date: string | null;
 }
 
-export function sessionStatus(): Promise<SessionStatus> {
-  return command<SessionStatus>("session_status");
+/** The session as the shell holds it; with `refresh`, a live session is first asked of the server. */
+export function sessionStatus(options: { refresh?: boolean } = {}): Promise<SessionStatus> {
+  return command<SessionStatus>("session_status", { refresh: options.refresh === true });
 }
 
-/** Signs in on the server; the answer comes back without the token, which the shell keeps. */
-export function signIn(username: string, password: string): Promise<ServerReply> {
-  return command<ServerReply>("sign_in", { username, password });
+/**
+ * Signs in on the server. `attempt` is a UUID the page makes once for each typed attempt
+ * (crypto.randomUUID()): the shell sends one request for it, and the same attempt sent again gets
+ * the first one's answer (K11). The answer never carries the token, which the shell keeps.
+ */
+export function signIn(attempt: string, username: string, password: string): Promise<SignInReply> {
+  return command<SignInReply>("sign_in", { attempt, username, password });
 }
 
-/** Ends the session on the server when it can be reached, and forgets it on this device either way. */
-export async function signOut(): Promise<void> {
-  await command<null>("sign_out");
+/** Forgets the session on this device before anything touches the network; the shell then ends it on the server. */
+export async function signOut(): Promise<SignedOut> {
+  const reply = await command<SignedOut>("sign_out");
   reportSignedOut();
+  return reply;
 }
 
 /** A request to one of the server's desktop endpoints, with the stored session. */
@@ -183,7 +230,8 @@ export async function serverRequest(method: "GET" | "POST", path: string, body?:
     if (error instanceof NativeError && error.kind === "signedOut") reportSignedOut();
     throw error;
   }
-  if (reply.status === 401) reportSignedOut();
+  // Only an answer that ended the stored session: never a bare 401 (K3).
+  if (reply.ended === true) reportSignedOut();
   return reply;
 }
 
