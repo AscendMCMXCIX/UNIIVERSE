@@ -5,21 +5,21 @@ Each record states one decision: its context, what was decided, the alternatives
 | # | Decision | Status |
 |---|---|---|
 | [0001](0001-monorepo-and-branch.md) | One repository; 2.0 on the `uniiverse-2.0` branch | Accepted |
-| [0002](0002-desktop-shell.md) | Tauri 2 as the desktop shell, with a narrow native surface | Accepted; amended by 0014, 0016, 0018 and 0022 |
+| [0002](0002-desktop-shell.md) | Tauri 2 as the desktop shell, with a narrow native surface | Accepted; amended by 0014, 0016, 0018, 0022 and 0030 |
 | [0003](0003-renderer.md) | The desktop renders the web app's own pages | Accepted; amended by 0013, 0015 and 0022 |
 | [0004](0004-local-database.md) | PGlite in a worker, on the origin-private file system | Accepted; amended by 0017, 0019, 0021 and 0022 |
 | [0005](0005-sync.md) | Hybrid replication, scope decided by the server | Accepted (open items in `docs/2.0/SYNC.md` §14); amended by 0011 and 0022 |
-| [0006](0006-desktop-auth.md) | Desktop sign-in: device sessions, token in the OS store | Accepted with option A by 0019; amended by 0022 |
+| [0006](0006-desktop-auth.md) | Desktop sign-in: device sessions, token in the OS store | Accepted with option A by 0019; amended by 0022 and 0030 |
 | [0007](0007-riot-server-only.md) | Riot's key and Riot's API stay on the server | Accepted; the Riot registration update is the owner's; where the key lives corrected by 0019; amended by 0022 |
 | [0008](0008-updates-and-signing.md) | Signed updates; code-signing and distribution options | Amended by 0018 and 0019; the route settled by 0021: the Microsoft Store |
 | [0009](0009-infrastructure-and-budget.md) | No new paid service; the free plans' limits shape the design | Accepted; one premise corrected by 0011 |
 | [0010](0010-website-preservation.md) | The website stays first-class, with one-to-one parity | Accepted; amended by 0022 |
 | [0011](0011-on-demand-cache-follows-the-log.md) | Cached on-demand data follows the change log | Accepted; amended by 0022 |
-| [0012](0012-desktop-action-call.md) | The desktop's action call: the web's own actions, run on the server through one endpoint | Accepted; amended by 0015, 0018 and 0022 |
-| [0013](0013-platform-differences.md) | Where the desktop differs inside shared code: one platform flag, the server's facts, nine seams | Accepted; amended by 0014, 0015 and 0018 |
-| [0014](0014-desktop-images.md) | Images on the desktop: one URI scheme in front of a disk cache, with no remote image host in the page's policy | Accepted; amended by 0023 and 0025 |
+| [0012](0012-desktop-action-call.md) | The desktop's action call: the web's own actions, run on the server through one endpoint | Accepted; amended by 0015, 0018, 0022 and 0030 |
+| [0013](0013-platform-differences.md) | Where the desktop differs inside shared code: one platform flag, the server's facts, nine seams | Accepted; amended by 0014, 0015, 0018 and 0030 |
+| [0014](0014-desktop-images.md) | Images on the desktop: one URI scheme in front of a disk cache, with no remote image host in the page's policy | Accepted; amended by 0023, 0025 and 0030 |
 | [0015](0015-release-build.md) | The desktop's release build: none of the test flavor's hooks, data or source maps, a scan that refuses them, and a policy within budget | Accepted; amended by 0026 |
-| [0016](0016-window-and-shell.md) | The window and shell: native, with nothing new the web view can call | Accepted; amended by 0022 and 0028 |
+| [0016](0016-window-and-shell.md) | The window and shell: native, with nothing new the web view can call | Accepted; amended by 0022, 0028 and 0030 |
 | [0017](0017-local-copy-lifecycle.md) | The local copy's lifecycle: one sealed copy, migrated, checked, and replaced when it cannot be used | Accepted; amended by 0024 |
 | [0018](0018-build-settings-and-version-gate.md) | Build-time settings from the server's word, and the server's minimum desktop version | Accepted; where the minimum version lives corrected by 0025 |
 | [0019](0019-decisions-under-delegation.md) | Decisions taken under the owner's delegation of 9 Dec 2026 | Accepted; amended by 0020, 0021 and 0022 |
@@ -33,5 +33,6 @@ Each record states one decision: its context, what was decided, the alternatives
 | [0027](0027-two-sentences-restated-after-the-fixes-review.md) | Two sentences restated as the runs and the code bear them out: what the Windows runs show of a navigation to an image address (ADR 0023), and what the failure code's shapes keep out (ADR 0025) | Accepted |
 | [0028](0028-window-state-read-retries-a-missing-file.md) | The window state's read tries a missing file again too, within the same bound of 37 ms | Accepted; one sentence of its Consequences and one of its Evidence corrected by 0029 |
 | [0029](0029-window-state-race-test-bounds-a-rare-windows-absence.md) | The window state's race test allows a rare absence on Windows: at most one read in 10,000 missing the file over the 37 ms; half saves never | Accepted |
+| [0030](0030-desktop-sign-in-and-sessions.md) | Desktop sign-in and sessions: `d1.` bearer tokens on three endpoints, the record in Credential Manager, `account-ended` as the one answer that deletes, and the certification account (as built in phase 8) | Accepted; P8-R's three parts are the owner's, built as recommended |
 
 The plan that ties them together is `docs/2.0/PLAN.md`. The open decisions are in `docs/2.0/DECISION_REGISTER.md`.
