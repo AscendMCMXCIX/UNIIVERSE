@@ -5,8 +5,9 @@
 //! The session (docs/2.0/decisions/0006-desktop-auth.md; PLAN-phase8.md 8k, desktop-session
 //! §3.4). The session record (src/session.rs) holds the token; the server client (src/server.rs)
 //! only sends. No reply, status or error carries a token.
-//!   - `session_status` shows the record; its first call in a process makes the members' pictures
-//!     match it, and with `refresh` it asks the server for the session (K6).
+//!   - `session_status` shows the record, a live one only while its member owns the window's web
+//!     folder (LP1); its first call in a process makes the members' pictures match it, and with
+//!     `refresh` it asks the server for the session (K6).
 //!   - `sign_in` takes an attempt id: one sign-in runs at a time, and an attempt sent twice gets
 //!     the first one's outcome, with no second request (K11). The pending end goes first. Its
 //!     commit keeps the web folder's one owner (8p; local-protection §3.4): the same member keeps
@@ -56,7 +57,7 @@ use crate::session::{
 };
 use crate::updates::{self, UpdateInfo};
 use crate::web_folder::{
-    self, owner_tag, FolderCheck, FolderId, FolderState, Holder, Mode, Notice, Started,
+    self, owner_tag, FolderCheck, FolderId, FolderState, Holder, Mode, Notice, OwnerTag, Started,
 };
 use crate::webview_env::ProtectionCheck;
 use crate::window_state;
@@ -523,6 +524,14 @@ pub struct Shell {
     web_folder: OnceLock<WebFolder>,
     /// The state's notice as the start found it, until a sign-in claims the folder (K3).
     notice: Mutex<Option<Notice>>,
+    /// The owner of the window's web folder (LP1; local-protection F1), held here rather than
+    /// read again from `web-folder.json`: as the start settled it, then as this process's sign-in
+    /// claimed it (`claimed`). A switch, a sign-out and a removal write a new folder for the next
+    /// process and leave the window's folder as it was, with its owner, until the restart. A live
+    /// record runs only in its own member's folder (`owns`, in `status`): a start that read the
+    /// record as absent or unreadable can leave one beside a folder its member does not own
+    /// (RV-F1-1).
+    folder_owner: Mutex<Option<OwnerTag>>,
 }
 
 impl Shell {
@@ -557,14 +566,16 @@ impl Shell {
             restarting: AtomicBool::new(false),
             web_folder: OnceLock::new(),
             notice: Mutex::new(None),
+            folder_owner: Mutex::new(None),
         }
     }
 
     /// The start's step once the state of the window's folder is written or kept (rows 3 to 10;
-    /// `web_folder::carry_out`), in `app_folder` for the server `origin`: the folder, and the
-    /// state's notice, go to the identity changes (8p). It comes before the early check (K6), whose
-    /// answer can remove an ended account's record before the start is done (K3). Rows 1 and 2, and
-    /// a start that falls back, give none: nothing writes the state then.
+    /// `web_folder::carry_out`), in `app_folder` for the server `origin`: the folder, the state's
+    /// notice and its owner go to the identity changes (8p) and the status (LP1). It comes before
+    /// the early check (K6), whose answer can remove an ended account's record before the start is
+    /// done (K3). Rows 1 and 2, and a start that falls back, give none: nothing writes the state
+    /// then, and no record runs in the window's folder.
     pub fn settle(&self, app_folder: &Path, origin: &str, state: &web_folder::State) {
         let settled = WebFolder {
             app_folder: app_folder.to_path_buf(),
@@ -573,7 +584,22 @@ impl Shell {
         };
         if self.web_folder.set(settled).is_ok() {
             *lock(&self.notice) = state.notice;
+            *lock(&self.folder_owner) = state.owner.clone();
         }
+    }
+
+    /// A sign-in's claim of the window's folder (local-protection §3.4, step 4), once its state
+    /// names `owner`: from now on the folder is that member's. `commit` calls it under the identity
+    /// lock, after the state is written and before the record.
+    pub fn claimed(&self, owner: OwnerTag) {
+        *lock(&self.folder_owner) = Some(owner);
+    }
+
+    /// Whether the window's web folder is `user_id`'s (LP1): its owner, as the start settled it or
+    /// this process's sign-in claimed it, is their account's tag. Never before the start settled a
+    /// folder.
+    fn owns(&self, user_id: &str) -> bool {
+        lock(&self.folder_owner).as_ref() == Some(&owner_tag(user_id))
     }
 
     /// What the start leaves the commands once it is done (src/web_folder.rs, `start`): a start
@@ -805,7 +831,8 @@ pub enum SessionState {
         ended_at: i64,
     },
     /// A live or ended record that this process does not use: the web view's folder is not the
-    /// one the start chose, or that could not be told (8o). Nothing of the record is shown.
+    /// one the start chose, or that could not be told (8o); or a live record's member does not own
+    /// the window's folder (LP1). Nothing of the record is shown.
     Blocked {
         reason: Block,
     },
@@ -830,7 +857,8 @@ pub enum SessionState {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Block {
-    /// The folder check did not give `Own` (local-protection §3.3).
+    /// The folder check did not give `Own` (local-protection §3.3), or a live record's member does
+    /// not own the window's folder (LP1; RV-F1-1).
     DataFolder,
     /// The start's protection checks did not pass (encryption-gate.md §3.11): WebView2's
     /// policies, its crash-report folder, or in Memory the InPrivate check.
@@ -997,10 +1025,16 @@ async fn session_changed<H: Host>(host: &H, live_key: Option<String>) {
 /// The first status of a process makes the members' pictures match the record, whatever came
 /// before it (P8D-09): a process stopped between a record's change and the pictures' move, a
 /// garbage record, a credential removed outside the app. A live session keeps its own folder
-/// alone; anything else keeps none.
+/// alone, while its member owns the window's web folder; anything else keeps none, a live record
+/// the status does not use included (LP1; RV-F1-1), as the next start's row 7 or 9 would.
 async fn reconcile<H: Host>(host: &H, sessions: &Sessions) {
-    let live = sessions.live_token(host.shell().clock.now()).await;
-    let key = live.ok().flatten().map(|(token, _)| image_session(&token));
+    let shell = host.shell();
+    let live = sessions.live_token(shell.clock.now()).await;
+    let key = live
+        .ok()
+        .flatten()
+        .filter(|(_, user_id)| shell.owns(user_id))
+        .map(|(token, _)| image_session(&token));
     let images = host.images();
     match key {
         Some(key) => images.signed_in(Some(key), host.cache_dir()).await,
@@ -1051,13 +1085,14 @@ fn begin_restart<H: Host>(host: &H) {
 
 /// K3's removal, for an `account-ended` answer to `sent`, under the identity lock: nothing unless
 /// the record still holds `sent`. When the state already has no owner, the folder in use holds
-/// nothing of the member (F1: a start whose end of the record failed, or an earlier change in this
-/// process): the record is taken again, and nothing else is written or asked, no restart. Otherwise
-/// K2's steps: a new folder with no owner and the notice, the record taken (`take_if`, never the
-/// pending end: the server holds no session to end), the cached attempt, the update and the
-/// members' pictures out, and the restart; a state that cannot be written leaves the next start's
-/// row 10 to condemn the folder, and a record that cannot be taken its row 7. When neither could
-/// be done, nothing changed: no restart. Whether the record was removed.
+/// nothing of the member (F1: a start whose end of the record failed, or that read the record as
+/// absent or unreadable, whose live record the status does not use there; or an earlier change in
+/// this process): the record is taken again, and nothing else is written or asked, no restart.
+/// Otherwise K2's steps: a new folder with no owner and the notice, the record taken (`take_if`,
+/// never the pending end: the server holds no session to end), the cached attempt, the update and
+/// the members' pictures out, and the restart; a state that cannot be written leaves the next
+/// start's row 10 to condemn the folder, and a record that cannot be taken its row 7. When neither
+/// could be done, nothing changed: no restart. Whether the record was removed.
 async fn end_account<H: Host>(host: &H, sessions: &Sessions, sent: &Token) -> bool {
     let shell = host.shell();
     let _identity = shell.identity.lock().await;
@@ -1180,9 +1215,13 @@ async fn refresh<H: Host>(host: &H, server: &ServerClient, sessions: &Sessions) 
 ///
 /// The start's facts come first (8o): after a later build's state file (row 2) the answer is
 /// `newer`, whatever the record; a live or ended record is `blocked` unless the folder check gave
-/// `Own`, waited for up to `FOLDER_CHECK_LIMIT`, and nothing is sent for it. With no record there is
-/// no wait: the answer stays `none`, with the folder's notice if it holds one (K3). Once an identity
-/// change has asked for the restart the answer is `restarting`, with nothing read or sent (K2).
+/// `Own`, waited for up to `FOLDER_CHECK_LIMIT`, and nothing is sent for it. A live record is also
+/// `blocked`, and nothing sent for it, while its member does not own the window's folder (LP1;
+/// RV-F1-1): a start that read it as absent or unreadable left it beside a folder with no owner or
+/// another member's, which the next start settles (rows 7 to 10); or a switch wrote it before its
+/// restart. With no record there is no wait: the answer stays `none`, with the folder's notice if
+/// it holds one (K3). Once an identity change has asked for the restart the answer is
+/// `restarting`, with nothing read or sent (K2).
 pub async fn status<H: Host>(host: &H, refresh_first: bool) -> Result<SessionStatus> {
     let shell = host.shell();
     let server = shell.server()?;
@@ -1206,9 +1245,13 @@ pub async fn status<H: Host>(host: &H, refresh_first: bool) -> Result<SessionSta
     }
     let newer = shell.newer_state.load(Ordering::SeqCst);
     let recorded = !newer && matches!(loaded.found, Found::Live(_) | Found::Ended(_));
+    // LP1 (RV-F1-1): a live record whose member does not own the window's folder is not used here.
+    let foreign = |found: &Found| matches!(found, Found::Live(live) if !shell.owns(&live.user_id));
     let blocked = if !recorded {
         None
-    } else if shell.data_folder.wait(FOLDER_CHECK_LIMIT).await != FolderState::Own {
+    } else if shell.data_folder.wait(FOLDER_CHECK_LIMIT).await != FolderState::Own
+        || foreign(&loaded.found)
+    {
         Some(Block::DataFolder)
     } else if shell
         .protection
@@ -1238,6 +1281,9 @@ pub async fn status<H: Host>(host: &H, refresh_first: bool) -> Result<SessionSta
             session_changed(host, None).await;
         }
     }
+    // The record loaded again can be another member's: a switch's, written while the refresh was
+    // out, before its restart (the window keeps the old member's folder until then).
+    let blocked = blocked.or_else(|| foreign(&loaded.found).then_some(Block::DataFolder));
     let session = match (loaded.found, blocked) {
         _ if newer => SessionState::Newer,
         (_, Some(reason)) => SessionState::Blocked { reason },
@@ -1462,7 +1508,7 @@ async fn commit<H: Host>(
                         &settled.app_folder,
                         &web_folder::State {
                             folder,
-                            owner: Some(tag),
+                            owner: Some(tag.clone()),
                             disk: false,
                             notice: None,
                             ..state
@@ -1473,7 +1519,7 @@ async fn commit<H: Host>(
                 web_folder::write(
                     &settled.app_folder,
                     &web_folder::State {
-                        owner: Some(tag),
+                        owner: Some(tag.clone()),
                         notice: None,
                         ..state
                     },
@@ -1485,6 +1531,12 @@ async fn commit<H: Host>(
             }
             // The state no longer holds the notice (K3).
             *lock(&shell.notice) = None;
+            // A claim makes the window's folder the member's (LP1). A switch leaves it the old
+            // owner's: the window keeps it until the restart, and the new member's record is not
+            // used there meanwhile (`status`).
+            if !switch {
+                shell.claimed(tag);
+            }
             host.reached(Step::State);
             switch
         }

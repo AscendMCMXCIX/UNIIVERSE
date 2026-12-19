@@ -810,8 +810,22 @@ impl Harness {
         fs::write(folder.join(format!("{}.img", "a".repeat(40))), b"picture").unwrap();
     }
 
-    /// A live record of USER holding `token(n)`, as a sign-in leaves it, put in place without one.
+    /// The window's folder claimed for `user`, as a sign-in's commit claims it before it writes
+    /// the record (local-protection §3.4, step 4): its state, then the shell's owner.
+    fn claim_for(&self, user: &str) {
+        let state = State {
+            owner: owned_by(user),
+            notice: None,
+            ..self.state()
+        };
+        web_folder::write(self.app_folder(), &state).unwrap();
+        self.app.0.shell.claimed(owner_tag(user));
+    }
+
+    /// A live record of USER holding `token(n)`, as a sign-in leaves it, put in place without one:
+    /// the window's folder claimed for USER (`claim_for`), then the record.
     async fn plant_live(&self, n: usize) {
+        self.claim_for(USER);
         let now = self.now();
         let live = Live::new(
             Token::parse(&token(n)).unwrap(),
@@ -1777,6 +1791,8 @@ async fn rc16_the_first_status_removes_the_pictures_of_any_session_not_live() {
 #[tokio::test]
 async fn rc16_the_first_status_leaves_the_live_session_s_pictures_alone() {
     let h = harness().await;
+    // A live session as a sign-in leaves it: the folder the member's, then the record.
+    h.claim_for(USER);
     let live = Live::new(
         Token::parse(&token(1)).unwrap(),
         USER,
@@ -3114,9 +3130,15 @@ async fn member_2_after(h: Harness, ending: Ending, n: usize) -> Harness {
 }
 
 /// What went wrong in a case, once member 2's session runs (`member_2_after`): member 2's folder
-/// holds member 1's web data, or member 1's first status (`first`) was not blocked.
-fn verdicts(case: &str, h: &Harness, first: &SessionState) -> Vec<String> {
+/// holds member 1's web data, member 1's first status (`first`) was not blocked, or it left member
+/// 1's pictures (`kept`), which the next start takes out (rows 7 and 9).
+fn verdicts(case: &str, h: &Harness, first: &SessionState, kept: bool) -> Vec<String> {
     let mut wrong = Vec::new();
+    if kept {
+        wrong.push(format!(
+            "{case}: member 1's pictures kept by a status that does not use their record"
+        ));
+    }
     if h.holds_web_data_of(USER) {
         wrong.push(format!(
             "{case}: member 2's session runs in a folder that holds member 1's web data"
@@ -3160,6 +3182,7 @@ async fn a_record_the_start_read_as_absent_never_runs_in_a_folder_it_does_not_ow
             matches!(h.page_start().await, SessionState::Live { .. }),
             "{ending:?}"
         );
+        h.picture_on_disk(&token(1));
         let claimed = h.state();
         h.refusals
             .record_reads_missing
@@ -3178,13 +3201,14 @@ async fn a_record_the_start_read_as_absent_never_runs_in_a_folder_it_does_not_ow
             "{ending:?}: the record left"
         );
         let first = h.page_start().await;
+        let kept = h.private_folders().contains(&key(&token(1)));
         let h = member_2_after(h, ending, 2).await;
         assert_eq!(
             h.state().owner,
             owned_by(OTHER_USER),
             "{ending:?}: member 2's folder"
         );
-        wrong.extend(verdicts(&format!("{ending:?}"), &h, &first));
+        wrong.extend(verdicts(&format!("{ending:?}"), &h, &first, kept));
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
@@ -3211,6 +3235,7 @@ async fn a_record_the_start_could_not_read_never_runs_in_a_folder_it_does_not_ow
             matches!(h.page_start().await, SessionState::Live { .. }),
             "{case}"
         );
+        h.picture_on_disk(&token(1));
         match case {
             "a damaged state" => {
                 fs::write(h.app_folder().join(web_folder::STATE_FILE), b"{").unwrap();
@@ -3243,8 +3268,9 @@ async fn a_record_the_start_could_not_read_never_runs_in_a_folder_it_does_not_ow
         }
         assert_eq!(h.live().await, Some(token(1)), "{case}: the record left");
         let first = h.page_start().await;
+        let kept = h.private_folders().contains(&key(&token(1)));
         let h = member_2_after(h, Ending::SignedOut, 3).await;
-        wrong.extend(verdicts(case, &h, &first));
+        wrong.extend(verdicts(case, &h, &first, kept));
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
@@ -3318,7 +3344,9 @@ impl Draws {
 
 /// local-protection §4's invariant, once nothing runs: the folder's owner is the record's member;
 /// or the folder has no owner and there is no record; or it has one and there is no record (the
-/// next start condemns it). A record in a folder with no owner is allowed only after a cut.
+/// next start condemns it). A record in a folder with no owner is allowed only after a cut, or
+/// after a start that read the record as absent or unreadable, whose live record the status then
+/// does not use (RV-F1-1); neither happens here.
 async fn invariant(h: &Harness, seed: u64) {
     let owner = h.state().owner;
     match (owner, start_holder(&h.app).await) {
