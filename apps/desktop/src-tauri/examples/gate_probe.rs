@@ -11,6 +11,14 @@
 //!
 //! Usage: `gate_probe Q [C D …]`. Exits 0 once every drive has been read, whatever its class; 2 on a
 //! wrong argument, or off Windows.
+//!
+//! `gate_probe --app <folder>` reads instead the gate list the app's start reads for its folder
+//! (src/protection.rs, gate_paths: the folder, its `webview` and `image-cache` folders, and `%TEMP%`
+//! as this process has it), with the start's own reader, and prints one JSON line: `copy`, "disk"
+//! when the gate confirms and "memory" when not, the reason and drive letter of the first volume
+//! not confirmed, the volumes' counts, and the reading's own flags. The native check's disk pass
+//! (PLAN-phase8 8c, K18) reads it, with `TEMP` as the app's launches have it, until the app's own
+//! status says it (8ab). It prints no path.
 
 fn main() {
     #[cfg(windows)]
@@ -31,7 +39,8 @@ mod probe {
         self, compare_forms, Fve, FveOutcome, Judgement, Protection, Request, Shell, Windows,
     };
 
-    const USAGE: &str = "gate_probe: give one drive letter for each argument, such as Q or Q:";
+    const USAGE: &str =
+        "gate_probe: give one drive letter for each argument, such as Q or Q:, or --app <folder>";
 
     fn hex(value: i32) -> String {
         format!("0x{:08X}", value.cast_unsigned())
@@ -73,7 +82,39 @@ mod probe {
         }
     }
 
+    /// The status of the app's places, for the app's folder `app` (its cache folder is the same on
+    /// Windows): the gate list as the start builds it before a web folder is chosen.
+    fn app_status(app: PathBuf) -> i32 {
+        // As the app's main does, first.
+        let hardened = protection::harden_dll_search();
+        let reader = Protection::new(Windows::new());
+        let places = protection::places(app.clone(), app, None, None);
+        let reading = reader.read(Request::gate(protection::gate_paths(&places)));
+        let decision = reading.decision;
+        let line = json!({
+            "copy": if decision.confirmed { "disk" } else { "memory" },
+            "reason": decision.reason.map(|reason| reason.name()),
+            "drive": decision.drive.map(|drive| drive.to_string()),
+            "volumes": decision.volumes,
+            "confirmedVolumes": decision.confirmed_volumes,
+            "full": reading.full,
+            "modulePath": reading.module_checked,
+            "dllSearchHardened": hardened,
+        });
+        println!("{line}");
+        0
+    }
+
     pub fn run(arguments: Vec<String>) -> i32 {
+        if arguments.first().map(String::as_str) == Some("--app") {
+            return match arguments.as_slice() {
+                [_, folder] if !folder.is_empty() => app_status(PathBuf::from(folder)),
+                _ => {
+                    eprintln!("{USAGE}");
+                    2
+                }
+            };
+        }
         let Some(letters) = arguments
             .iter()
             .map(|argument| letter(argument))
