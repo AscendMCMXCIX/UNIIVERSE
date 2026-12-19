@@ -101,7 +101,7 @@ export interface LocalServer {
   output(): string;
   requests(): RecordedRequest[];
   restart(): Promise<void>;
-  /** Stops the server as a member's PC meets a stopped one: the proxy closed, next start ended; the database stays. */
+  /** Stops the server as a member's PC meets a stopped one: the proxy closed, next start ended; the database stays (LM14, LM18). */
   halt(): Promise<void>;
   /** Starts both again after halt, on the same ports and database; the recording goes on. */
   resume(): Promise<void>;

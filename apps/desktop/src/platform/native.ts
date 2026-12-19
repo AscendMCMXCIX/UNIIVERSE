@@ -43,9 +43,8 @@ export type NativeErrorKind =
   /** Not running in the shell. */
   | "unavailable"
   /*
-    The kinds of the identity changes (local-protection §3.3-3.4), which the shell sends from 8p.
-    The page's sign-in has a message for each already (platform/sign-in.ts, 8t), so they are known
-    here, rather than read as "refused", from the first build that sends them.
+    The kinds of the identity changes (local-protection §3.3-3.4; the shell's commit, sign-out and
+    restart, 8p). The page's sign-in has a message for each (platform/sign-in.ts, 8t).
   */
   /** A sign-out or another sign-in on this PC came while the sign-in was on its way, so its session was not kept (8p). */
   | "sessionChanged"
@@ -234,8 +233,10 @@ interface ProtectionOf {
 
 /** session_status: the session the shell holds, never its token (src-tauri/src/commands.rs, SessionState). */
 export type SessionStatus =
-  /** No session. `notice` says why, when the shell knows (from 8p). */
+  /** No session. `notice` says why, when the shell knows: the account ended (K3), until a sign-in claims the folder. */
   | (StatusOf & ProtectionOf & { state: "none"; notice?: "accountEnded" })
+  /** A sign-out, a member switch or an ended account's removal is restarting the app (K2): nothing else is read or sent until it has. */
+  | (StatusOf & ProtectionOf & { state: "restarting" })
   /** A newer app's session, or a newer app's web folder, kept as it is. */
   | (StatusOf & ProtectionOf & { state: "newer" })
   /**
@@ -265,13 +266,13 @@ export type SessionStatus =
 export interface SignInReply {
   status: number;
   body: unknown;
-  /** Whether the app restarts now (8p); false until then. */
+  /** Whether the app restarts now: true after another member's sign-in, which leaves the previous member's folder for a new one (8p). */
   restarting: boolean;
 }
 
 /** sign_out's answer. */
 export interface SignedOut {
-  /** Whether the app restarts now (8p); false until then. */
+  /** Whether the app restarts now: true once the sign-out is made on this PC (K2). */
   restarting: boolean;
 }
 
@@ -320,7 +321,11 @@ export function signIn(attempt: string, username: string, password: string): Pro
   return command<SignInReply>("sign_in", { attempt, username, password });
 }
 
-/** Forgets the session on this device before anything touches the network; the shell then ends it on the server. */
+/**
+ * Forgets the session on this device before anything touches the network (K2): the shell leaves the
+ * member's folder for a new one with no owner, keeps the token only to end it, moves the members'
+ * pictures out and restarts the app; the next process ends the session on the server.
+ */
 export async function signOut(): Promise<SignedOut> {
   const reply = await command<SignedOut>("sign_out");
   reportSignedOut();

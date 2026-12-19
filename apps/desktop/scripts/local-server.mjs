@@ -34,10 +34,10 @@
   `sql` is a connection to the run's database, for the checks' own rows. output() is everything the
   server printed, kept for the leak search and never printed whole (printableOutput is what may be
   printed). restart() ends the server and starts it again on the same database and port. halt()
-  stops the server as a member's PC meets a stopped one (LM18, 8v): the proxy closed, so nothing
-  listens at `origin`, and next start ended; the database stays. resume() starts both again, on the
-  same ports and database, and the recording goes on where it stopped. stop() ends it, drops its
-  database and closes every connection; a second stop() does nothing more.
+  stops the server as a member's PC meets a stopped one (LM14, 8p; LM18, 8v): the proxy closed, so
+  nothing listens at `origin`, and next start ended; the database stays. resume() starts both
+  again, on the same ports and database, and the recording goes on where it stopped. stop() ends
+  it, drops its database and closes every connection; a second stop() does nothing more.
 
   The server's processes end as the native check ends the app's (scripts/native-check-win32.mjs).
   On Windows, by id and creation time through the check's Win32 tool, which the harness builds once
@@ -611,7 +611,7 @@ export async function startLocalServer({ databaseUrl, port, host = "127.0.0.1", 
         chunks.push("\n[the harness restarted the server]\n");
         await start();
       },
-      // A stopped server, as a member's PC meets one (LM18): nothing listens at `origin` (the proxy closed too) or at the server's own port; the database stays.
+      // A stopped server, as a member's PC meets one (LM14, LM18): nothing listens at `origin` (the proxy closed too) or at the server's own port; the database stays.
       halt: async () => {
         if (proxy) await proxy.close();
         proxy = null;
