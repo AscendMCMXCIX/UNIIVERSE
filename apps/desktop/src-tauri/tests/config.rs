@@ -414,7 +414,15 @@ fn the_window_s_size_and_position_are_saved_before_an_update_installs() {
 
 /// Every print in the shell: the file under src/, the line, and why it holds no address. A print
 /// that is not here fails the_shell_prints_no_address until it is listed with its reason.
-const PRINTS: [(&str, &str, &str); 10] = [
+const PRINTS: [(&str, &str, &str); 11] = [
+    (
+        "protection.rs",
+        "eprintln!(\"{}\", describe(reading));",
+        "the protection reader's note in development builds: classes, counts, drive letters and \
+         fveapi's flags in hex, never a path beyond a drive letter or a volume GUID (K17, \
+         encryption-gate.md section 1.10; src/protection.rs, describe, and its test \
+         read_through_both_readers)",
+    ),
     (
         "links.rs",
         "eprintln!(\"{}\", describe(request, kind, opened, url));",
