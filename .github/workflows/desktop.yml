@@ -550,11 +550,14 @@ jobs:
         run: pnpm build
       # The server check against next start on that PostgreSQL, through the harness: the harness's own
       # checks (the database migrated as this checkout's migrations, compared by idx and hash; the four
-      # synthetic members; the recording proxy; a restart; what the server printed; the processes
-      # ended and the database dropped) and SC1, phase 7's server checks (the action call through the
-      # website's proxy, the members' pictures, the 426 for an outdated app), each check's requests from
-      # an address of its own in 198.51.100.0/24, the throttle checks last (P8-ATK-6). Its database
-      # URL is the image's documented account on loopback, not a secret.
+      # synthetic members; the recording proxy; a restart; the processes ended and the database
+      # dropped), SC1, phase 7's server checks (the action call through the website's proxy, the
+      # members' pictures, the 426 for an outdated app), SC2-SC5 (0077; the two kinds of token;
+      # browsers refused, on the session's paths too; "Sign out of other devices"), SC6-SC9 (the
+      # desktop's sign-in, its refusals, the refresh, the sign-out), then SC13, the sign-in's throttle,
+      # last, and SC12 on everything the server printed. Each check's requests come from an address of
+      # its own in 198.51.100.0/24 (P8-ATK-6). Its database URL is the image's documented account on
+      # loopback, not a secret.
       - id: server-check
         name: "Server check (next start on the image's PostgreSQL 17, by hand only)"
         if: ${{ !cancelled() && env.LOCAL_SERVER == 'true' && steps.postgres.outcome == 'success' && steps.web-build.outcome == 'success' }}
