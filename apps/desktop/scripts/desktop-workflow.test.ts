@@ -44,6 +44,10 @@ import { databaseHostProblem } from "./local-server.mjs";
     ticked, never on a pull request: D4's probe alone, on GitHub's windows-11-arm runner, with a time
     limit of its own and no permission wider than the workflow's. It builds nothing, no job needs it,
     and the other jobs' conditions and order are as they were.
+  - the registry proxy tests (src-tauri/tests/proxy_windows.rs, PLAN-phase8.md 8l) run on every
+    Windows run, in a step right after the shell's tests that alone sets UNIIVERSE_REGISTRY_PROXY_TEST,
+    their consent to change the current user's proxy settings; the step after it puts those settings
+    back whatever happened (if: always()).
 */
 
 const repo = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
@@ -187,6 +191,10 @@ const GATES = [
 const JOB_LIMIT = "    timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && inputs.memory_prototype && 180 || 100 }}";
 /** A gate's line in the Windows job's env: true only on a run by hand with its input ticked. */
 const gateLine = (gate: (typeof GATES)[number]) => `      ${gate.variable}: \${{ github.event_name == 'workflow_dispatch' && inputs.${gate.input} }}`;
+/** The Windows job's registry proxy test (PLAN-phase8.md 8l), then the step that puts the proxy settings back. */
+const REGISTRY_PROXY = ["      - id: registry-proxy", "      - id: registry-proxy-restore"] as const;
+/** The one line that lets tests/proxy_windows.rs change the current user's proxy settings. */
+const REGISTRY_CONSENT = '          UNIIVERSE_REGISTRY_PROXY_TEST: "1"';
 /** Files only the website, its tests or the docs read, each with what reads it: a change to them alone runs no Desktop job. */
 const NOT_INPUTS: Record<string, string> = {
   "docs/2.0/PLAN.md": "the plan, read by people",
@@ -528,6 +536,48 @@ describe("the Desktop workflow", () => {
     // Nothing built or installed: no Node, pnpm, Rust, Tauri or Playwright, no cache and no upload.
     expect(own.filter((line) => /\b(pnpm|npm|npx|node|setup-node|cargo|rustup|rustc|tauri|playwright)\b|actions\/cache|upload-artifact/i.test(line))).toEqual([]);
     expect(own.filter((line) => /^\s*(- )?uses: /.test(line))).toEqual(["      - uses: actions/checkout@v7"]);
+  });
+
+  it("runs the registry proxy test on every Windows run, as the one step that lets it change the proxy settings, and puts them back whatever happens", () => {
+    const windows = lineOf("  windows:", JOBS);
+    const steps = stepsOf(windows);
+    const order = steps.map((step) => step.first);
+    // Right after the shell's tests, whose build it reuses, and before any step that reaches the network.
+    const shellTests = order.indexOf("      - name: Shell tests (cargo test; Credential Manager for real)");
+    expect(shellTests).toBeGreaterThan(-1);
+    expect(REGISTRY_PROXY.map((first) => order.indexOf(first))).toEqual([shellTests + 1, shellTests + 2]);
+    const [run, restore] = REGISTRY_PROXY.map((first) => steps.find((step) => step.first === first)!.lines) as [string[], string[]];
+    // On every run, on the shell tests' own condition: no input and no event gates it.
+    expect(run).toContain("        if: ${{ !cancelled() && steps.typecheck.outcome == 'success' }}");
+    expect(run).toContain("        working-directory: apps/desktop/src-tauri");
+    expect(run).toContain("        shell: pwsh");
+    expect(run).toContain(REGISTRY_CONSENT);
+    expect(run.filter((line) => line.includes("cargo "))).toEqual(["          cargo test --locked --test proxy_windows -- --ignored"]);
+    // The settings are put back whatever happened before, a failure, a time limit or a cancelled run.
+    expect(restore.filter((line) => line.trimStart().startsWith("if: "))).toEqual(["        if: always()"]);
+    expect(restore).toContain("        shell: pwsh");
+    expect(restore.filter((line) => line.includes("cargo "))).toEqual([]);
+    // Both steps read and write the same file in the runner's temp folder, which no upload takes.
+    for (const lines of [run, restore]) expect(lines.join("\n")).toContain("Join-Path $env:RUNNER_TEMP 'internet-settings.json'");
+    const paths = under(lineOf("          path: |", lineOf("      - uses: actions/upload-artifact@v7", windows))).filter(isContent);
+    expect(paths.filter((line) => line.includes("internet-settings"))).toEqual([]);
+    // Each a limit of its own, minutes long.
+    for (const lines of [run, restore]) {
+      const limit = Number(lines.find((line) => line.startsWith("        timeout-minutes: "))?.slice("        timeout-minutes: ".length));
+      expect(limit).toBeGreaterThan(0);
+      expect(limit).toBeLessThanOrEqual(10);
+    }
+    // The consent is that step's alone: no other step, job or the workflow sets it (comments aside).
+    expect(LINES.filter(isContent).filter((line) => line.includes("UNIIVERSE_REGISTRY_PROXY_TEST"))).toEqual([REGISTRY_CONSENT]);
+    // The tests: Windows only, each ignored, and each refusing to run without the consent.
+    const source = read("apps/desktop/src-tauri/tests/proxy_windows.rs");
+    expect(source).toContain("\n#![cfg(windows)]\n");
+    expect(source).toContain('std::env::var("UNIIVERSE_REGISTRY_PROXY_TEST").as_deref(),\n        Ok("1"),');
+    const tests = source.match(/\n#\[tokio::test\]\n/g) ?? [];
+    const guarded = source.match(/\n#\[tokio::test\]\n#\[ignore = "[^"\n]+"\]\nasync fn \w+\(\) \{\n {4}consent\(\);\n/g) ?? [];
+    expect(tests.length).toBeGreaterThan(0);
+    expect(guarded).toHaveLength(tests.length);
+    expect(source).not.toContain("#[test]");
   });
 
   it("restores CI's entry of Playwright's Chromium and saves none of its own; its one saved entry is tauri-driver's", () => {

@@ -12,6 +12,7 @@
 //! that holds the instance lock reads or writes the session. The window is
 //! placed while hidden, where it was last left, its size and position are recorded from its first
 //! show on, and they are saved before an update's installer starts. The shell prints no address.
+//! The server client's reqwest declares the system proxy itself.
 
 use serde_json::Value;
 
@@ -678,6 +679,26 @@ fn release_builds_have_no_developer_tools() {
             assert!(!source.contains(call), "{path} calls {call}");
         }
     }
+}
+
+#[test]
+fn the_server_client_names_the_system_proxy_itself() {
+    // desktop-session §3.5 (PLAN-phase8.md, correction 2): Windows' own proxy settings reach the
+    // server client through reqwest's system-proxy feature. The updater's default features turn it
+    // on as well, but the shell declares it on reqwest itself, so the server client's proxy does not
+    // rest on the updater's defaults (tests/proxy.rs and tests/proxy_windows.rs test what it does).
+    let manifest = text("Cargo.toml");
+    let dependencies = &manifest[position(&manifest, "\n[dependencies]\n")..];
+    let dependencies = &dependencies[..position(&dependencies[1..], "\n[") + 1];
+    let reqwest = dependencies
+        .lines()
+        .find(|line| line.starts_with("reqwest = "))
+        .expect("reqwest is one of [dependencies]");
+    let features = &reqwest[position(reqwest, "features = [")..];
+    assert!(
+        features.contains("\"system-proxy\""),
+        "reqwest's features name system-proxy: {reqwest}"
+    );
 }
 
 #[test]
