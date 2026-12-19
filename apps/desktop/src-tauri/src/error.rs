@@ -1,7 +1,8 @@
 use serde::ser::{Serialize, SerializeStruct, Serializer};
 
-/// Errors the commands return to the web view. Their text never holds a token or a password.
-#[derive(Debug, thiserror::Error)]
+/// Errors the commands return to the web view. Their text never holds a token or a password. A
+/// sign-in's outcome is kept with its attempt id (src/commands.rs), so an error is `Clone`.
+#[derive(Clone, Debug, thiserror::Error)]
 pub enum Error {
     #[error("this build has no valid server address: {0}")]
     Origin(String),
@@ -26,6 +27,14 @@ pub enum Error {
     TooLarge(usize),
     #[error("update: {0}")]
     Update(String),
+    /// A command's argument has not the shape it must have (a sign-in's attempt id that is not a
+    /// UUID): nothing was sent.
+    #[error("not a valid argument: {0}")]
+    Invalid(String),
+    /// A command's argument is longer than the shell takes (a sign-in's username or password):
+    /// nothing was sent.
+    #[error("the {0} is longer than {1} bytes")]
+    TooLong(&'static str, usize),
 }
 
 impl Error {
@@ -42,6 +51,8 @@ impl Error {
             Error::BadResponse => "badResponse",
             Error::TooLarge(_) => "tooLarge",
             Error::Update(_) => "update",
+            Error::Invalid(_) => "invalid",
+            Error::TooLong(..) => "tooLarge",
         }
     }
 }
@@ -75,6 +86,8 @@ mod tests {
             (Error::BadResponse, "badResponse"),
             (Error::TooLarge(16), "tooLarge"),
             (Error::Update("no key".into()), "update"),
+            (Error::Invalid("the attempt".into()), "invalid"),
+            (Error::TooLong("password", 1_024), "tooLarge"),
         ];
         for (error, kind) in cases {
             let value = serde_json::to_value(&error).unwrap();
@@ -83,5 +96,10 @@ mod tests {
                 serde_json::json!({ "kind": kind, "message": error.to_string() })
             );
         }
+        // An argument's message names the argument and the limit, never its value.
+        assert_eq!(
+            Error::TooLong("password", 1_024).to_string(),
+            "the password is longer than 1024 bytes"
+        );
     }
 }

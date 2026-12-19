@@ -242,15 +242,25 @@ describe("the package checks' files, as text", () => {
     expect(rust("window_state.rs")).toContain('pub const STATE_FILE: &str = "window-state.json";');
     expect(mjs).toContain('const MARKERS = { shell: "instance.lock", windowState: "window-state.json", webview: join("EBWebView", "Local State") };');
     expect(ps1).toContain("$Markers = [ordered]@{ shell = 'instance.lock'; windowState = 'window-state.json'; webview = 'EBWebView\\Local State' }");
-    // windows-native-keyring-store names a credential <user>.<service>. The service is the running
-    // build's identifier (secure.rs, from lib.rs's config), so the packaged release build's is tauri.conf.json's.
+    // windows-native-keyring-store names a credential <user>.<service>. The service is UNIIVERSE, and
+    // the user names the running build's identifier (lib.rs, from its config) and the server's
+    // authority, its host and any port its origin names (secure.rs). So the packaged release build's,
+    // against the check's server at lib.rs's default origin, http://127.0.0.1:3000, is this one.
     const identifier = (JSON.parse(text(join(desktop, "src-tauri", "tauri.conf.json"))) as { identifier: string }).identifier;
     expect(identifier).toBe("app.uniiverse.desktop");
     expect(rust("lib.rs")).toContain("let identifier = context.config().identifier.clone();");
-    expect(rust("secure.rs")).toContain("service: identifier.to_owned(),");
-    expect(rust("secure.rs")).toContain('format!("desktop-session@{host}")');
-    expect(mjs).toContain(`const SESSION_TARGET = "desktop-session@127.0.0.1.${identifier}";`);
-    expect(ps1).toContain(`[string] $Target = 'desktop-session@127.0.0.1.${identifier}'`);
+    expect(rust("lib.rs")).toContain('None => "http://127.0.0.1:3000",');
+    expect(rust("lib.rs")).toContain("let authority = secure::authority(&origin);");
+    expect(rust("secure.rs")).toContain('pub const SERVICE: &str = "UNIIVERSE";');
+    expect(rust("secure.rs")).toContain('format!("desktop-session:{identifier}@{authority}")');
+    expect(rust("secure.rs")).toContain('format!("desktop-session-end:{identifier}@{authority}")');
+    const target = `desktop-session:${identifier}@127.0.0.1:3000.UNIIVERSE`;
+    expect(mjs).toContain(`const SESSION_TARGET = "${target}";`);
+    expect(ps1).toContain(`[string] $Target = '${target}'`);
+    // The entries counted as like the session's: the record's and the pending end's
+    // (desktop-session-end:), never phase 7's old name.
+    expect(ps1.match(/CountCredentials\('desktop-session\*'\)/g)).toHaveLength(2);
+    for (const script of [mjs, ps1, session]) expect(script).not.toContain("desktop-session@");
     expect(rust("updates.rs")).toContain("this build has no safe update configuration");
     expect(mjs).toContain("/no safe update configuration/");
     // PGlite's pool: its sizes in the verdict module (POOL, pinned to the app's own below), and A7's hint.

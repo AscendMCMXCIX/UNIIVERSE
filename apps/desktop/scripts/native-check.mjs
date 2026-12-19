@@ -30,9 +30,16 @@
     state is damaged or off every screen; a new size and position is saved within a second, and the
     next launch opens there; closing the window saves it at once (src-tauri/src/window_state.rs);
   - the commands capabilities/main.json grants answer, and every other native command is refused;
-  - server calls go through the native side only: signed out nothing is sent, other methods and
-    paths are refused, redirects are not followed, a 401 forgets the session, and a 426 (the
+  - server calls go through the native side only, to the one route page script may use (POST
+    /api/desktop/actions/run, K6): signed out nothing is sent; other methods, paths, the session's
+    own routes, a query and a trailing slash are refused, sending nothing (phase 8's N9);
+    redirects are not followed; a 401 signed-out ends the session and says so (ended); a 426 (the
     server's version gate, K17) reaches the page with its body while the session stays;
+  - a sign-in sent twice with one attempt id makes one request (phase 8's N3, K11); a request held
+    with the first session's token whose 401 comes after a second sign-in leaves the second
+    session live (phase 8's N4); sign-out answers first and ends the session at the server after
+    (K2); with its credential deleted behind the app's back while a member's picture is kept, the
+    next start leaves the private pictures' folder empty (phase 8's N13, release mode);
   - the session token never reaches the web view: not in a command's answer, not in its storage;
   - every request the server receives carries the shell's User-Agent, UNIIVERSE-Desktop/<the version
     in package.json>: the sign-in, the server calls, the pictures and the sign-out;
@@ -78,10 +85,11 @@
   mode fails: the shell's identity, its policy and the app's own checks tell the two apart.
 
   It answers as the build's server (UNIIVERSE_SERVER_ORIGIN, by default http://127.0.0.1:3000) with
-  a synthetic sign-in service of its own: a made-up user and token, no real account or data, and
-  synthetic pictures (PNGs of a few pixels it makes, each of its own size): the branding, public, and
-  a member's picture, only with the session's bearer. It keeps each request's method, path,
-  Authorization header and User-Agent; the output never prints the token. Before the first launch it
+  a synthetic sign-in service of its own, in the server's own shapes (server.md §3.9-3.12): a
+  made-up user and member id, a token made for each sign-in, no real account or data; and synthetic
+  pictures (PNGs of a few pixels it makes, each of its own size): the branding, public, and a
+  member's picture, only with a live session's bearer. It keeps each request's method, path,
+  Authorization header and User-Agent; the output never prints a token. Before the first launch it
   seeds one Data Dragon entry in the app's image cache (v1/public), its key and header made by the
   formulas the shell documents (scripts/native-check-files.mjs).
   As it ends, whatever ended it, it signs the session's app out (best effort), since the platform's
@@ -676,6 +684,35 @@ const noWin32 = `the check's Win32 tool could not be built: ${win32.problem}`;
  * the call fails, saying so; output a process the tool started still holds is noted, not waited for.
  */
 const win = (args, { env, timeout } = {}) => runWin32Tool(win32.tool, args, { env, timeout, note: info });
+/**
+ * The session record's credential (src-tauri/src/secure.rs): its user is
+ * desktop-session:<identifier>@<the server's authority>, its service UNIIVERSE. Credential Manager's
+ * target is <user>.<service>; the kernel keyring's key is keyring:<user>@<service>
+ * (linux-keyutils-keyring-store's description).
+ */
+const RECORD_USER = `desktop-session:${IDENTIFIER}@${serverOrigin.host}`;
+const RECORD_TARGET = `${RECORD_USER}.UNIIVERSE`;
+const RECORD_KEY = `keyring:${RECORD_USER}@UNIIVERSE`;
+/**
+ * Deletes the session record's credential behind the app's back (phase 8's N13): through the Win32 tool's
+ * CredDeleteW on Windows; through keyctl on Linux, where the key is in the run's session keyring and
+ * linked into the user's persistent keyring, and invalidated goes from both. Whether it was there,
+ * and whether it is gone; never its value.
+ */
+async function deleteRecordCredential() {
+  if (windows) {
+    const before = await win(["cred-read", RECORD_TARGET]);
+    const deleted = await win(["cred-delete", RECORD_TARGET]);
+    const after = await win(["cred-read", RECORD_TARGET]);
+    return { was: before.present === true, gone: deleted.deleted === true && after.present === false };
+  }
+  const search = () => spawnSync("keyctl", ["search", "@s", "user", RECORD_KEY], { encoding: "utf8", timeout: 10_000 });
+  const found = search();
+  const id = found.status === 0 ? found.stdout.trim() : "";
+  if (!/^\d+$/.test(id)) return { was: false, gone: false };
+  const invalidated = spawnSync("keyctl", ["invalidate", id], { encoding: "utf8", timeout: 10_000 });
+  return { was: true, gone: invalidated.status === 0 && search().status !== 0 };
+}
 /** The processes of the build under test, youngest first, each with its id and creation time (Windows reuses ids). */
 const appProcessesOnWindows = async () => (await win(["processes", app])).sort((a, b) => (a.age ?? Number.POSITIVE_INFINITY) - (b.age ?? Number.POSITIVE_INFINITY));
 /** Process `pid` of the build under test, named by its id and creation time; null once it has gone. Asked while the check still holds the process (a launch of its own), so its id cannot have passed on. */
@@ -738,8 +775,37 @@ async function giveBackDataFolder(why) {
 }
 
 // ---- The synthetic server ------------------------------------------------------------------
-const TOKEN = `synthetic-session-${randomUUID()}`;
+/** The run's own mark in its tokens, so that no token of an earlier run is one of this run's. */
+const RUN = randomUUID();
+/**
+ * The token of the server's n-th session: 40 characters or more of a token's alphabet, as the
+ * shell takes them (src-tauri/src/session.rs, Token), and one of its own for each sign-in, so that
+ * the check tells which session a request carried (phase 8's N4).
+ */
+const tokenOf = (n) => `synthetic-session-${RUN}-${n}`;
 const USER = { username: "check-user", password: `check-password-${randomUUID()}` };
+/** The synthetic member's id, a UUID as the server's are. */
+const MEMBER = randomUUID();
+/** The tokens the server gave, in order, and those it still holds a session for. */
+const issued = [];
+const liveTokens = new Set();
+/** The token of the last sign-in the server granted: the one the shell holds after it. */
+const lastToken = () => issued.at(-1) ?? null;
+/** A session's lifetime as the server grants it (the shell takes at most 24 h and 5 min). */
+const SESSION_LIFETIME = 24 * 60 * 60 * 1000;
+/**
+ * A sign-in's or a refresh's grant, as the server sends it (server.md §3.9, §3.10): the session's
+ * snapshot, the facts and the times in milliseconds since the epoch (K5).
+ */
+const grant = () => {
+  const now = Date.now();
+  return {
+    session: { userId: MEMBER, username: USER.username, label: "Check User", role: "member" },
+    facts: { riotConfigured: false, publicRiotData: false, timeZone: "UTC", defaultRiotPlatform: "EUW1", changeLogRetentionDays: 30 },
+    serverTime: now,
+    expiresAt: now + SESSION_LIFETIME,
+  };
+};
 /**
  * The synthetic pictures the server answers with, each of a size of its own (scripts/native-check-files.mjs,
  * png), so the page tells which one it was shown. The member's picture is of a colour made for the
@@ -758,8 +824,21 @@ const PICTURE_VERSION = String(randomInt(1, 2 ** 31));
 const BRANDING_ASSET = /^\/api\/branding\/(?:logo|logo-static|background|background-static|appBackground|appBackground-static)\?v=\d{1,15}$/;
 /** A member's picture through its bearer route (/api/desktop/images/<folder>/<uuid>?v=). */
 const MEMBER_PICTURE = /^\/api\/desktop\/images\/(?:avatars|card-banners)\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\?v=\d{1,15}$/;
+/** The one route page script may reach through server_request (K6), the action call's. */
+const ACTION_ROUTE = "/api/desktop/actions/run";
 /** While set, the server answers its picture routes with 500, as a server that is down would. */
 let picturesFail = false;
+/** The action calls the server holds unanswered (the action "hold", N4), until the check answers them. */
+const held = [];
+/** Answers every held action call with `status` and `value`. */
+const answerHeld = (status, value) => {
+  for (const answer of held.splice(0)) answer(status, value);
+};
+/** The bearer's token when it is one the server gave, or null. */
+const tokenIn = (authorization) => {
+  const token = typeof authorization === "string" && authorization.startsWith("Bearer ") ? authorization.slice("Bearer ".length) : null;
+  return token !== null && issued.includes(token) ? token : null;
+};
 const seen = [];
 const mock = createServer(async (req, res) => {
   let body = "";
@@ -779,24 +858,59 @@ const mock = createServer(async (req, res) => {
     res.writeHead(200, { "content-type": "image/png", "content-length": String(bytes.length) });
     res.end(bytes);
   };
-  const bearer = req.headers.authorization === `Bearer ${TOKEN}`;
+  const parsed = (() => {
+    try {
+      return JSON.parse(body || "{}");
+    } catch {
+      return {};
+    }
+  })();
+  const token = tokenIn(req.headers.authorization);
+  const live = token !== null && liveTokens.has(token);
+  // The bearer refusal (server.md §3.12): 401 signed-out for a token the server holds no session for.
+  const signedOut = () => send(401, { ok: false, error: "signed-out" });
   if (req.method === "POST" && req.url === "/api/desktop/session") {
-    const { username, password } = JSON.parse(body || "{}");
-    return username === USER.username && password === USER.password
-      ? send(200, { token: TOKEN, user: { username: USER.username } })
-      : send(401, { error: "Wrong username or password." });
+    if (parsed.username !== USER.username || parsed.password !== USER.password) {
+      return send(401, { ok: false, error: "credentials", message: "Wrong username or password." });
+    }
+    const given = tokenOf(issued.length + 1);
+    issued.push(given);
+    liveTokens.add(given);
+    return send(200, { ok: true, token: given, ...grant() });
   }
-  if (req.method === "POST" && req.url === "/api/desktop/session/end") return send(bearer ? 200 : 401, { ok: bearer });
+  // The end is idempotent: 200 whether or not the server still held the session (K2).
+  if (req.method === "POST" && req.url === "/api/desktop/session/end") {
+    if (token !== null) liveTokens.delete(token);
+    return send(200, { ok: true });
+  }
+  // The session check: the refresh, and K3's end check (GET /api/desktop/session, server.md §3.10).
+  if (req.method === "GET" && req.url === "/api/desktop/session") return live ? send(200, { ok: true, ...grant() }) : signedOut();
   // The branding is public, as the web's route is (the sign-in page shows it): answered whatever was sent.
   if (req.method === "GET" && BRANDING_ASSET.test(req.url ?? "")) return picture(PICTURES.branding);
-  if (!bearer) return send(401, { error: "Sign in again." });
+  if (!live) return signedOut();
   if (req.method === "GET" && MEMBER_PICTURE.test(req.url ?? "")) return picture(PICTURES.avatar);
-  if (req.url === "/api/desktop/echo") return send(200, { ok: true, method: req.method, received: body ? JSON.parse(body) : null });
-  // The server's version gate (K17, src/proxy.ts): its answer to a desktop older than it accepts.
-  if (req.url === "/api/desktop/outdated") return send(426, { ok: false, error: "outdated" });
-  if (req.url === "/api/desktop/expire") return send(401, { error: "Session ended." });
-  if (req.url === "/api/desktop/redirect") return send(302, undefined, { location: `${serverOrigin.origin}/api/desktop/echo?followed=1` });
-  return send(404, { error: "Not found." });
+  if (req.method === "POST" && req.url === ACTION_ROUTE) {
+    // The check's own actions, named as the page names an action ({ action, args }).
+    switch (parsed.action) {
+      case "echo":
+        return send(200, { ok: true, method: req.method, received: parsed.args ?? null });
+      // The server's version gate (K17, src/proxy.ts): its answer to a desktop older than it accepts.
+      case "outdated":
+        return send(426, { ok: false, error: "outdated" });
+      // The session ended at the server (an expiry, an end elsewhere): the bearer refusal.
+      case "expire":
+        liveTokens.delete(token);
+        return signedOut();
+      case "redirect":
+        return send(302, undefined, { location: `${serverOrigin.origin}${ACTION_ROUTE}?followed=1` });
+      // Held until the check answers it (phase 8's N4).
+      case "hold":
+        return void held.push((status, value) => send(status, value));
+      default:
+        return send(400, { ok: false, error: "unknown-action" });
+    }
+  }
+  return send(404, { ok: false, error: "not-found" });
 });
 /** The requests the server saw since `from` (an index into `seen`): how many, then each one's method, path and what a browser said it was for. Only the check's own synthetic paths reach it, never a token or a password. */
 const sawSince = (from) => {
@@ -832,12 +946,17 @@ const SEEDED = championImage(`NativeCheckSeeded${PICTURE_VERSION}`);
 const UNCACHED = championImage(`NativeCheckUncached${PICTURE_VERSION}`);
 /** Where the shell fetches the member's picture from: the server's bearer route (src-tauri/src/images/route.rs). */
 const avatarUpstream = `${serverOrigin.origin}/api/desktop/images/avatars/${AVATAR}?v=${PICTURE_VERSION}`;
+/** The token of the image checks' own sign-in, once it is made: its session's private folder is where the member's picture is kept. */
+let imagesToken = null;
 /** Where each image the image checks ask for is kept, if the app keeps it. */
 const kept = {
   seeded: imageEntryPath(cacheFolder, imageKey("ddragon", SEEDED.upstream)),
   uncached: imageEntryPath(cacheFolder, imageKey("ddragon", UNCACHED.upstream)),
   branding: imageEntryPath(cacheFolder, imageKey("branding", `${serverOrigin.origin}/api/branding/logo?v=${PICTURE_VERSION}`)),
-  avatar: imageEntryPath(cacheFolder, imageKey("member", avatarUpstream), imageSession(TOKEN)),
+  /** The member's picture in the private folder of the image checks' session. */
+  get avatar() {
+    return imageEntryPath(cacheFolder, imageKey("member", avatarUpstream), imageSession(imagesToken ?? "no session yet"));
+  },
   /** The member's picture under its key among the public images, where it must never be: sign-out would leave it there. */
   avatarInPublic: imageEntryPath(cacheFolder, imageKey("member", avatarUpstream)),
 };
@@ -1712,8 +1831,8 @@ try {
   const first = await invoke("session_status");
   record(
     CHECK.granted,
-    first.ok && first.value.signedIn === false && first.value.server === serverOrigin.origin && first.value.updates === false,
-    first.ok ? JSON.stringify(first.value) : first.error,
+    first.ok && first.value.state === "none" && first.value.server === serverOrigin.origin && first.value.updates === false,
+    first.ok ? `state ${first.value.state}; the server ${first.value.server === serverOrigin.origin ? "the build's" : "another"}; updates ${first.value.updates}` : first.error,
   );
   const refusedCommands = [
     ["plugin:window|set_title", { label: "main", value: "changed" }],
@@ -1745,13 +1864,24 @@ try {
   const update = await invoke("update_check");
   record(CHECK.updateCheck, !update.ok && update.kind === "update" && typeof update.error === "string", update.ok ? "answered" : `${update.kind}: ${update.error}`);
 
-  // ---- Server calls through the native side ----
+  // ---- Server calls through the native side (K6: page script reaches the action call's route alone) ----
+  /** A sign-in through the shell's command, with an attempt id of its own unless one is given (K11). */
+  const signIn = (password = USER.password, attempt = randomUUID()) => invoke("sign_in", { attempt, username: USER.username, password });
+  /** An action call through server_request, as the page makes one (src/platform/server-actions.ts: { action, args }). */
+  const action = (name, args = null) => invoke("server_request", { method: "POST", path: ACTION_ROUTE, body: { action: name, args } });
+  /** Whether a token the server gave is anywhere in `value`, as JSON. */
+  const holdsToken = (value) => {
+    const text = JSON.stringify(value) ?? "";
+    return issued.some((token) => text.includes(token));
+  };
+  /** The requests since `mark` that carried `token` as their bearer. */
+  const bearing = (mark, token) => seen.slice(mark).filter((request) => token !== null && request.authorization === `Bearer ${token}`);
   const quiet = seen.length;
-  const signedOut = await invoke("server_request", { method: "GET", path: "/api/desktop/echo" });
-  const method = await invoke("server_request", { method: "DELETE", path: "/api/desktop/echo" });
-  const outside = await invoke("server_request", { method: "GET", path: "/api/auth/session" });
-  const elsewhere = await invoke("server_request", { method: "GET", path: "https://example.com/api/desktop/echo" });
-  const climbing = await invoke("server_request", { method: "GET", path: "/api/desktop/../auth/session" });
+  const signedOut = await action("echo");
+  const method = await invoke("server_request", { method: "DELETE", path: ACTION_ROUTE });
+  const outside = await invoke("server_request", { method: "POST", path: "/api/auth/session" });
+  const elsewhere = await invoke("server_request", { method: "POST", path: `https://example.com${ACTION_ROUTE}` });
+  const climbing = await invoke("server_request", { method: "POST", path: "/api/desktop/../auth/session" });
   // Native errors reach the page as { kind, message } (src-tauri/src/error.rs): the kind for code, the message for people.
   record(
     CHECK.refusedCalls,
@@ -1762,63 +1892,184 @@ try {
     `signed out: ${signedOut.kind}; DELETE: ${method.kind}; outside: ${outside.kind}; other host: ${elsewhere.kind}; "..": ${climbing.kind}; ${sawSince(quiet)}`,
   );
 
-  const wrong = await invoke("sign_in", { username: USER.username, password: "not-the-password" });
-  record(CHECK.wrongSignIn, wrong.ok && wrong.value.status === 401 && (await status()).signedIn === false, wrong.ok ? `status ${wrong.value.status}` : wrong.error);
+  // A refused sign-in reaches the page as the server's code and text, and changes nothing (K3).
+  const wrong = await signIn("not-the-password");
+  const afterWrong = await status();
+  record(
+    CHECK.wrongSignIn,
+    wrong.ok && wrong.value.status === 401 && wrong.value.body?.ok === false && wrong.value.body?.error === "credentials" && wrong.value.restarting === false && afterWrong?.state === "none",
+    wrong.ok ? `status ${wrong.value.status}; code ${wrong.value.body?.error}; state after ${afterWrong?.state}` : wrong.error,
+  );
 
-  const signIn = await invoke("sign_in", USER);
+  // The 200's token goes to the credential store alone: the page gets { ok: true } and the state.
+  const signedIn = await signIn();
   const afterSignIn = await status();
   const stored = (await inPage("return JSON.stringify({ cookie: document.cookie, local: { ...localStorage }, session: { ...sessionStorage } });")).value ?? "";
   record(
     CHECK.signIn,
-    signIn.ok && signIn.value.status === 200 && signIn.value.body?.user?.username === USER.username && !JSON.stringify(signIn).includes(TOKEN) && !stored.includes(TOKEN) && afterSignIn.signedIn === true,
-    signIn.ok ? `status ${signIn.value.status}; answer fields ${Object.keys(signIn.value.body ?? {}).join(", ")}; signed in ${afterSignIn.signedIn}` : signIn.error,
+    signedIn.ok &&
+      signedIn.value.status === 200 &&
+      JSON.stringify(signedIn.value.body) === JSON.stringify({ ok: true }) &&
+      signedIn.value.restarting === false &&
+      afterSignIn?.state === "live" &&
+      afterSignIn.userId === MEMBER &&
+      issued.length > 0 &&
+      !holdsToken([signedIn, afterSignIn, stored]),
+    signedIn.ok
+      ? `status ${signedIn.value.status}; answer fields ${Object.keys(signedIn.value.body ?? {}).join(", ")}; state after ${afterSignIn?.state}${afterSignIn?.userId === MEMBER ? ", the member's" : ""}; a token in the answer, the state or the page's storage: ${holdsToken([signedIn, afterSignIn, stored])}`
+      : signedIn.error,
   );
 
-  const mark = seen.length;
-  const get = await invoke("server_request", { method: "GET", path: "/api/desktop/echo" });
-  const post = await invoke("server_request", { method: "POST", path: "/api/desktop/echo", body: { probe: 1 } });
+  // The action call's route, POST alone, with the session's bearer; GET on it sends nothing.
+  let mark = seen.length;
+  const post = await action("echo", { probe: 1 });
+  const get = await invoke("server_request", { method: "GET", path: ACTION_ROUTE });
   const calls = seen.slice(mark);
   record(
     CHECK.bearer,
-    get.ok && get.value.status === 200 && post.ok && post.value.body?.received?.probe === 1 && calls.length === 2 && calls.every((c) => c.authorization === `Bearer ${TOKEN}`) && !JSON.stringify([get, post]).includes(TOKEN),
-    `GET ${get.value?.status ?? get.error}, POST ${post.value?.status ?? post.error}, bearer on ${calls.filter((c) => c.authorization === `Bearer ${TOKEN}`).length} of ${calls.length}`,
+    post.ok && post.value.status === 200 && post.value.body?.received?.probe === 1 && post.value.ended === false && !get.ok && get.kind === "method" && calls.length === 1 && bearing(mark, lastToken()).length === 1 && !holdsToken([post, get]),
+    `POST ${post.value?.status ?? post.error}; GET ${get.ok ? `answered ${get.value?.status}` : `refused (${get.kind})`}; bearer on ${bearing(mark, lastToken()).length} of ${calls.length}`,
+  );
+
+  // ---- Phase 8's N9: the session's own routes, and the action call's other forms, are refused and send nothing (K6) ----
+  // Signed in, so that only the allowlist can refuse them: the path and its query (a path the
+  // allowlist does not name, a query, a trailing slash), then the method.
+  const routes = [
+    ["GET", "/api/desktop/session"],
+    ["POST", "/api/desktop/session"],
+    ["GET", "/api/desktop/session?x=1"],
+    ["POST", "/api/desktop/session?x=1"],
+    ["GET", "/api/desktop/session/"],
+    ["POST", "/api/desktop/session/"],
+    ["POST", "/api/desktop/session/end"],
+    ["POST", "/api/desktop/session/end?x"],
+    ["POST", `${ACTION_ROUTE}?x=1`],
+    ["POST", `${ACTION_ROUTE}/`],
+    ["GET", ACTION_ROUTE],
+  ];
+  mark = seen.length;
+  const notRefused = [];
+  for (const [verb, path] of routes) {
+    const result = await invoke("server_request", { method: verb, path, body: { action: "echo", args: null } });
+    const expected = verb === "GET" && path === ACTION_ROUTE ? "method" : "path";
+    if (result.ok || result.kind !== expected) notRefused.push(`${verb} ${path}: ${result.ok ? `answered ${result.value?.status}` : result.kind}`);
+  }
+  const afterRoutes = await status();
+  record(
+    CHECK.refusedRoutes,
+    notRefused.length === 0 && seen.length === mark && afterRoutes?.state === "live",
+    `${routes.length - notRefused.length} of ${routes.length} refused by their kind${notRefused.length ? ` (not: ${notRefused.join("; ")})` : ""}; ${sawSince(mark)}; the session ${afterRoutes?.state === "live" ? "stayed live" : `is ${afterRoutes?.state}`}`,
   );
 
   // ---- N2: the server's version gate (K17) ----
   // The server refuses a desktop older than it accepts with 426 and { ok: false, error: "outdated" },
   // the body being the authority (src/proxy.ts). server_request hands both to the page as any other
-  // answer, and keeps the session: only a 401 ends it (src-tauri/src/server.rs).
+  // answer, and keeps the session: only a 401 ends it (src-tauri/src/commands.rs).
   const gate = seen.length;
-  const gatedGet = await invoke("server_request", { method: "GET", path: "/api/desktop/outdated" });
-  const gatedPost = await invoke("server_request", { method: "POST", path: "/api/desktop/outdated", body: { probe: 2 } });
+  const gatedPost = await action("outdated", { probe: 2 });
   const gated = seen.slice(gate);
   const afterGate = await status();
-  /** Whether a server_request's outcome is the gate's answer, its status and its body as the server sent them. */
-  const gateAnswer = (result) => result.ok && result.value?.status === 426 && JSON.stringify(Object.entries(result.value.body ?? {}).sort()) === JSON.stringify([["error", "outdated"], ["ok", false]]);
-  const describeGated = (result) => (result.ok ? `${result.value.status} ${JSON.stringify(result.value.body)}` : `${result.kind}: ${result.error}`);
+  /** Whether a server_request's outcome is the gate's answer, its status and its body as the server sent them, the session kept. */
+  const gateAnswer = (result) =>
+    result.ok && result.value?.status === 426 && result.value.ended === false && JSON.stringify(Object.entries(result.value.body ?? {}).sort()) === JSON.stringify([["error", "outdated"], ["ok", false]]);
+  const describeGated = (result) => (result.ok ? `${result.value.status} ${JSON.stringify(result.value.body)}, ended ${result.value.ended}` : `${result.kind}: ${result.error}`);
   record(
     CHECK.outdated,
-    gateAnswer(gatedGet) && gateAnswer(gatedPost) && gated.length === 2 && gated.every((c) => c.authorization === `Bearer ${TOKEN}`) && afterGate?.signedIn === true,
-    `GET ${describeGated(gatedGet)}, POST ${describeGated(gatedPost)}; bearer on ${gated.filter((c) => c.authorization === `Bearer ${TOKEN}`).length} of ${gated.length}; signed in after: ${afterGate?.signedIn}`,
+    gateAnswer(gatedPost) && gated.length === 1 && bearing(gate, lastToken()).length === 1 && afterGate?.state === "live",
+    `POST ${describeGated(gatedPost)}; bearer on ${bearing(gate, lastToken()).length} of ${gated.length}; state after: ${afterGate?.state}`,
   );
   // A gate that ended the session has failed above: signed in again, so the checks after it still run.
-  if (afterGate?.signedIn !== true) await invoke("sign_in", USER);
+  if (afterGate?.state !== "live") await signIn();
 
   const hop = seen.length;
-  const redirect = await invoke("server_request", { method: "GET", path: "/api/desktop/redirect" });
+  const redirect = await action("redirect");
   record(CHECK.redirect, redirect.ok && redirect.value.status === 302 && seen.length - hop === 1, `status ${redirect.value?.status ?? redirect.error}, requests ${seen.length - hop}`);
 
-  const expired = await invoke("server_request", { method: "GET", path: "/api/desktop/expire" });
-  record(CHECK.expired, expired.ok && expired.value.status === 401 && (await status()).signedIn === false, `status ${expired.value?.status ?? expired.error}`);
+  // ---- Phase 8's N3: one attempt id, one sign-in (K11) ----
+  // Two sign_in calls with one attempt id at once, and a third with it after them: the server sees
+  // one sign-in (one at a time, and the repeated attempt gets the first one's outcome), and each
+  // call gets that outcome.
+  mark = seen.length;
+  const attempt = randomUUID();
+  const attemptArgs = JSON.stringify({ attempt, username: USER.username, password: USER.password });
+  const atOnce = await inPage(`const call = () => window.__TAURI_INTERNALS__.invoke("sign_in", ${attemptArgs}).then((value) => ({ ok: true, value }), (error) => ({ ok: false, error: String(error && error.message ? error.message : error) }));
+    return await Promise.all([call(), call()]);`);
+  const after = await signIn(USER.password, attempt);
+  const outcomes = [...(atOnce.ok && Array.isArray(atOnce.value) ? atOnce.value : [{ ok: false, error: atOnce.error }]), after];
+  const signIns = seen.slice(mark).filter((request) => requestKind(request) === "sign_in");
+  const afterAttempt = await status();
+  record(
+    CHECK.attempt,
+    signIns.length === 1 && outcomes.length === 3 && outcomes.every((o) => o.ok && o.value?.status === 200 && o.value.body?.ok === true) && afterAttempt?.state === "live" && !holdsToken(outcomes),
+    `${signIns.length} sign-in request(s) for three calls with one attempt id; their outcomes ${outcomes.map((o) => (o.ok ? o.value?.status : `an error (${o.error})`)).join(", ")}; state after ${afterAttempt?.state}`,
+  );
 
-  await invoke("sign_in", USER);
+  // ---- Phase 8's N4: a 401 for an earlier session's token changes nothing (K12, forget_if) ----
+  // An action call is held at the server with the session's token; a second sign-in replaces the
+  // session (the earlier token goes to the pending end); then the held call gets its 401. The
+  // second session stays live, and the next request carries its token.
+  try {
+    // The earlier sessions' ends, which sign-in sends in the background (K12), first.
+    const holder = lastToken();
+    await until("the earlier sessions' ends at the server", () => issued.every((token) => token === holder || !liveTokens.has(token)), 10_000).catch(() => null);
+    mark = seen.length;
+    await inPage(`window.__nativeCheckHeld = window.__TAURI_INTERNALS__.invoke("server_request", ${JSON.stringify({ method: "POST", path: ACTION_ROUTE, body: { action: "hold", args: null } })})
+      .then((value) => ({ ok: true, value }), (error) => ({ ok: false, kind: error && typeof error.kind === "string" ? error.kind : null, error: String(error && error.message ? error.message : error) }));`);
+    await until("the held action call at the server", () => held.length === 1, 15_000);
+    const heldWith = bearing(mark, holder).length === 1;
+    const again = await signIn();
+    const second = lastToken();
+    answerHeld(401, { ok: false, error: "signed-out" });
+    const heldReply = (await inPage("return await window.__nativeCheckHeld;")).value;
+    const refreshMark = seen.length;
+    const refreshed = await invoke("session_status", { refresh: true });
+    const refreshedWith = bearing(refreshMark, second).filter((request) => request.method === "GET" && request.path === "/api/desktop/session").length;
+    record(
+      CHECK.heldAnswer,
+      heldWith &&
+        again.ok &&
+        again.value?.status === 200 &&
+        second !== holder &&
+        heldReply?.ok === true &&
+        heldReply.value?.status === 401 &&
+        heldReply.value.ended === false &&
+        refreshed.ok &&
+        refreshed.value.state === "live" &&
+        refreshedWith === 1,
+      `held with the first session's token: ${heldWith}; the second sign-in ${again.ok ? again.value?.status : again.error}; the held call's answer ${heldReply?.ok ? `${heldReply.value?.status}, ended ${heldReply.value?.ended}` : `an error (${heldReply?.kind ?? heldReply?.error})`}; then the state ${refreshed.ok ? refreshed.value.state : refreshed.error}, its refresh with the second session's token: ${refreshedWith === 1}`,
+    );
+  } catch (error) {
+    failUndecided([CHECK.heldAnswer], error);
+  } finally {
+    answerHeld(401, { ok: false, error: "signed-out" });
+    await inPage("delete window.__nativeCheckHeld;").catch(() => {});
+  }
+
+  // A 401 signed-out on the action call ends the session: the page is told (ended), and the record
+  // is kept ended, its token for the end check alone (K3).
+  if ((await status())?.state !== "live") await signIn();
+  const expired = await action("expire");
+  const afterExpiry = await status();
+  record(
+    CHECK.expired,
+    expired.ok && expired.value.status === 401 && expired.value.ended === true && afterExpiry?.state === "ended" && afterExpiry.userId === MEMBER,
+    `status ${expired.value?.status ?? expired.error}; ended ${expired.value?.ended}; state after ${afterExpiry?.state}`,
+  );
+
+  // Sign-out answers before any network (K2), then ends the session at the server in the background.
+  await signIn();
+  const leaving = lastToken();
   const end = seen.length;
   const signOut = await invoke("sign_out");
-  const ended = seen.slice(end);
+  const afterSignOut = await status();
+  const endedAtServer = await until("the session's end at the server", () => bearing(end, leaving).some((c) => c.method === "POST" && c.path === "/api/desktop/session/end"), 10_000).then(
+    () => true,
+    () => false,
+  );
   record(
     CHECK.signOut,
-    signOut.ok && ended.some((c) => c.path === "/api/desktop/session/end" && c.authorization === `Bearer ${TOKEN}`) && (await status()).signedIn === false,
-    signOut.ok ? `server told: ${ended.length === 1}` : signOut.error,
+    signOut.ok && JSON.stringify(signOut.value) === JSON.stringify({ restarting: false }) && afterSignOut?.state === "none" && endedAtServer,
+    signOut.ok ? `answered ${JSON.stringify(signOut.value)}; state after ${afterSignOut?.state}; the server told within 10 s: ${endedAtServer}` : signOut.error,
   );
 
   // ---- Images through the image scheme (src-tauri/src/images, ADR 0014; images.md §6): release mode ----
@@ -1826,7 +2077,7 @@ try {
   // gives (convertFileSrc('', 'imagecache'): imagecache://localhost/ on Linux, https://imagecache.localhost/
   // on Windows). The check's server answers the branding and the member's picture (synthetic PNGs,
   // each of a size of its own), and the run's proxy shows whether the network was asked at all.
-  const imageIds = ["imageBranding", "imageAvatar", "imageFromDisk", "imageRefused", "imageFetch", "imageNavigation", "imageSignOut", "imageSeeded", "imageUncached"];
+  const imageIds = ["imageBranding", "imageAvatar", "imageFromDisk", "imageRefused", "imageFetch", "imageNavigation", "imageSignOut", "imageSeeded", "imageUncached", "credentialGone"];
   /**
    * Opens the page again, with the policy's refusals watched and the document marked. Whether that
    * made a new document, which carries none of the old one's marks: only a new document has
@@ -1937,12 +2188,13 @@ try {
       info(`the image scheme's base in this web view: ${base}`);
       const brandingAt = `server/api/branding/logo?v=${PICTURE_VERSION}`;
       const avatarAt = `server/api/avatars/${AVATAR}?v=${PICTURE_VERSION}`;
-      const sessionFolder = imageSession(TOKEN);
       // Signed in, so that a bearer sent with the branding would be seen.
-      const signedInForImages = await invoke("sign_in", USER);
+      const signedInForImages = await signIn();
       if (!signedInForImages.ok || signedInForImages.value?.status !== 200) {
         throw new Error(`the image checks' sign-in failed (${signedInForImages.ok ? signedInForImages.value?.status : signedInForImages.error})`);
       }
+      imagesToken = lastToken();
+      const sessionFolder = imageSession(imagesToken);
 
       // The branding: public, fetched with no credential while a session is stored.
       let mark = seen.length;
@@ -1974,7 +2226,7 @@ try {
         loaded(avatar, 3, 3) &&
           avatarAsked.length === 1 &&
           avatarAsked[0].path === `/api/desktop/images/avatars/${AVATAR}?v=${PICTURE_VERSION}` &&
-          avatarAsked[0].authorization === `Bearer ${TOKEN}` &&
+          avatarAsked[0].authorization === `Bearer ${imagesToken}` &&
           sessions.length === 1 &&
           sessions[0] === sessionFolder &&
           inSession.length === 1 &&
@@ -1982,7 +2234,7 @@ try {
           !avatarInPublic &&
           pictureVerdict(keptScan, { holders: "entry" }) &&
           proxied.length === network,
-        `${describeDrawn(avatar)}; ${sawSince(mark)}, ${avatarAsked.filter((r) => r.authorization === `Bearer ${TOKEN}`).length} of them with the session's bearer; the private folder holds ${sessions.length} session folder(s)${sessions.length ? (sessions.includes(sessionFolder) ? ", this session's among them" : ", none of them this session's") : ""}; this session's holds ${inSession.length} entr${inSession.length === 1 ? "y" : "ies"}${inSession.length === 1 && inSession[0] === basename(kept.avatar) ? ", the picture's" : ""}; ${avatarInPublic ? "a copy among the public images" : "none among the public images"}; the app's, the web view's and the run's folders: ${keptScan.said}; ${askedNetworkSince(network)}`,
+        `${describeDrawn(avatar)}; ${sawSince(mark)}, ${avatarAsked.filter((r) => r.authorization === `Bearer ${imagesToken}`).length} of them with the session's bearer; the private folder holds ${sessions.length} session folder(s)${sessions.length ? (sessions.includes(sessionFolder) ? ", this session's among them" : ", none of them this session's") : ""}; this session's holds ${inSession.length} entr${inSession.length === 1 ? "y" : "ies"}${inSession.length === 1 && inSession[0] === basename(kept.avatar) ? ", the picture's" : ""}; ${avatarInPublic ? "a copy among the public images" : "none among the public images"}; the app's, the web view's and the run's folders: ${keptScan.said}; ${askedNetworkSince(network)}`,
       );
 
       // A reload while the server is down: both again, from the disk, with nothing asked of the server.
@@ -2114,6 +2366,9 @@ try {
       const signedOutForImages = await invoke("sign_out");
       const leftInPrivate = namesIn(privateFolder);
       const leftInPublic = existsSync(kept.avatarInPublic);
+      // Sign-out ends the session at the server after it answers (K2): that end first, so that the
+      // requests counted below are the picture's alone.
+      await until("the image checks' session's end at the server", () => !liveTokens.has(imagesToken), 10_000).catch(() => null);
       mark = seen.length;
       const inLeftDocument = await drawImage(`${base}${avatarAt}`);
       info(
@@ -2166,6 +2421,38 @@ try {
         uncached?.outcome === "error" && uncached.ms < 10_000 && askedFor.length > 0 && askedFor.every((request) => request.target === "ddragon.leagueoflegends.com:443") && !keptUncached && seen.length === mark,
         `${describeDrawn(uncached)} (due within 10 s); ${askedNetworkSince(network)}; ${keptUncached ? "an entry was kept" : "nothing was kept"}; ${sawSince(mark)}`,
       );
+
+      // ---- Phase 8's N13: the credential deleted behind the app's back while a member's picture is kept ----
+      // Signed in again and the member's picture drawn, so that it is kept in its session's private
+      // folder; then the session record's credential is deleted from outside (CredDeleteW on
+      // Windows, keyctl on Linux), and the app ends without a sign-out. The next start finds no
+      // session, and its first session_status leaves the private folder empty: the first status of
+      // a process reconciles the members' pictures with the record (P20, P8D-09).
+      if (windows && !win32.tool) skip(CHECK.credentialGone, noWin32);
+      else if (!windows && !installed("keyctl")) skip(CHECK.credentialGone, "needs keyctl (keyutils), and the run's session keyring");
+      else {
+        const signedAgain = await signIn();
+        const keptForN13 = imageEntryPath(cacheFolder, imageKey("member", avatarUpstream), imageSession(lastToken()));
+        const drawnForN13 = await drawImage(`${base}${avatarAt}`);
+        const cached = await until("the member's picture in its session's folder", () => existsSync(keptForN13), 5000).then(
+          () => true,
+          () => false,
+        );
+        const removed = await deleteRecordCredential();
+        const exited = await endSession();
+        await nextSession();
+        const restarted = await invoke("session_status");
+        const emptiedFrom = Date.now();
+        const emptied = await until("an empty private folder", () => namesIn(privateFolder).length === 0, 5000).then(
+          () => true,
+          () => false,
+        );
+        record(
+          CHECK.credentialGone,
+          signedAgain.ok && signedAgain.value?.status === 200 && loaded(drawnForN13, 3, 3) && cached && removed.was && removed.gone && restarted.ok && restarted.value.state === "none" && emptied,
+          `sign-in ${signedAgain.ok ? signedAgain.value?.status : signedAgain.error}; the member's picture ${describeDrawn(drawnForN13)}, kept in its session's folder: ${cached}; the record's credential there before: ${removed.was}, gone after: ${removed.gone}; the app ${exited ? "exited" : "still ran"} before the next start; that start's state ${restarted.ok ? restarted.value.state : restarted.error}; the private folder ${emptied ? `empty ${Date.now() - emptiedFrom} ms after its first status answered` : `still holds ${namesIn(privateFolder).length} session folder(s) 5 s after its first status answered`}`,
+        );
+      }
     } catch (error) {
       failUndecided(
         imageIds.map((id) => CHECK[id]),
@@ -2297,7 +2584,9 @@ try {
     }
   }
 
-  record(CHECK.tokenNativeOnly, seen.every((c) => !c.body.includes(TOKEN)), `${seen.length} requests`);
+  // No request carried a token but in its Authorization header: not in its body, not in its address.
+  const carriedElsewhere = seen.filter((c) => issued.some((token) => c.body.includes(token) || String(c.path).includes(token))).length;
+  record(CHECK.tokenNativeOnly, issued.length > 0 && carriedElsewhere === 0, `${seen.length} requests, ${issued.length} sessions; a token in a body or an address: ${carriedElsewhere}`);
   // ---- The User-Agent (K15): every request the server received names the app and its version ----
   // The native client sends UNIIVERSE-Desktop/<the version in package.json> with each request
   // (src-tauri/src/server.rs), by which the server can refuse an outdated app: sign-in, the server

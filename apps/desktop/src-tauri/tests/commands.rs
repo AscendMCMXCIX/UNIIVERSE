@@ -1,0 +1,1409 @@
+//! The session commands (src/commands.rs) against a synthetic server (tests/common) and the mock
+//! credential store: RC1–RC16 (desktop-session's S1–S16, PLAN-phase8.md K10), RC18 and RC19 (K3).
+//! RC14's two halves are also units in src/commands.rs and src/updates.rs, and RC17 is in
+//! tests/images.rs. Synthetic accounts and tokens only; nothing here prints a token.
+
+mod common;
+
+use std::collections::VecDeque;
+use std::fs;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use common::{serve_fn, Answer, Mock, Recorded};
+use serde_json::{json, Value};
+use tokio::sync::Semaphore;
+use uniiverse_desktop::commands::{
+    after_window, end_check, page_request, send_pending_ends, sign_in_attempt, sign_out_now,
+    status, CacheDir, Clock, EndCheck, Host, PageReply, SessionState, Shell, SignInReply, Task,
+    Trigger,
+};
+use uniiverse_desktop::error::Error;
+use uniiverse_desktop::images::Images;
+use uniiverse_desktop::secure::SessionStore;
+use uniiverse_desktop::server::{image_session, parse_origin, ServerClient, Timeouts};
+use uniiverse_desktop::session::{
+    decode, Decoded, Facts, Live, Record, Sessions, Token, MAX_LIFETIME_MS,
+};
+
+const VERSION: &str = "9.8.7-test.1";
+const IDENTIFIER: &str = "app.uniiverse.desktop.test";
+const USER: &str = "3f2a6c1e-9b4d-4e8f-a1b2-c3d4e5f60718";
+const OTHER_USER: &str = "5b0e2c4a-1d3f-4a6b-8c7d-9e0f1a2b3c4d";
+const HOUR: i64 = 3_600_000;
+/// The device's time at the start of each test (1 Dec 2026, in milliseconds).
+const T0: i64 = 1_796_083_200_000;
+/// The server's time, an hour off the device's: only differences between its times count (K5).
+const SERVER_T0: i64 = T0 + HOUR;
+const ATTEMPT: &str = "0d6f4a52-8c1b-4e7a-9f3d-2b5c6e7f8a90";
+
+/// The `n`th synthetic token: 49 characters of the token's alphabet.
+fn token(n: usize) -> String {
+    format!("d1.synthetic-token-{n:0>30}")
+}
+
+fn attempt(n: usize) -> String {
+    format!("0d6f4a52-8c1b-4e7a-9f3d-{n:012x}")
+}
+
+fn bearer(n: usize) -> Option<String> {
+    Some(format!("Bearer {}", token(n)))
+}
+
+fn json_answer(status: u16, body: Value) -> Answer {
+    Answer::new(status, "application/json", body.to_string())
+}
+
+/// A session snapshot of `user`, as `sessionFromUser` gives it.
+fn snapshot(user: &str, label: &str) -> Value {
+    json!({
+        "userId": user, "role": "player", "label": label, "playerId": null, "username": "demo",
+        "hasPassword": true, "mustChangePassword": false, "setupComplete": true,
+        "capabilities": { "viewTeam": true }, "avatarVersion": 0, "teamMember": true, "admin": false
+    })
+}
+
+fn facts() -> Value {
+    json!({
+        "riotConfigured": true, "publicRiotData": false, "timeZone": "Europe/Paris",
+        "defaultRiotPlatform": "EUW1", "changeLogRetentionDays": 30
+    })
+}
+
+/// A sign-in's 200 for `user`, with `token`, for 24 hours (K5: times in milliseconds).
+fn granted(token: &str, user: &str) -> Value {
+    json!({
+        "ok": true, "token": token, "session": snapshot(user, "Demo"), "facts": facts(),
+        "serverTime": SERVER_T0, "expiresAt": SERVER_T0 + 24 * HOUR
+    })
+}
+
+/// A session check's 200 for `user`.
+fn session_answer(user: &str, label: &str) -> Value {
+    json!({
+        "ok": true, "session": snapshot(user, label), "facts": facts(),
+        "serverTime": SERVER_T0, "expiresAt": SERVER_T0 + 24 * HOUR
+    })
+}
+
+fn refused(error: &str) -> Value {
+    json!({ "ok": false, "error": error })
+}
+
+/// What the synthetic server answers next, by request: the front of each queue first, then its
+/// default. A sign-in's default is a 200 with the next token (`token(1)`, `token(2)`, …).
+#[derive(Default)]
+struct Script {
+    sign_in: Mutex<VecDeque<Answer>>,
+    session: Mutex<VecDeque<Answer>>,
+    end: Mutex<VecDeque<Answer>>,
+    action: Mutex<VecDeque<Answer>>,
+    issued: AtomicUsize,
+}
+
+impl Script {
+    fn next(queue: &Mutex<VecDeque<Answer>>) -> Option<Answer> {
+        queue.lock().unwrap().pop_front()
+    }
+
+    fn answer(&self, request: &Recorded) -> Answer {
+        match (request.method.as_str(), request.path.as_str()) {
+            ("POST", "/api/desktop/session") => Self::next(&self.sign_in).unwrap_or_else(|| {
+                let n = self.issued.fetch_add(1, Ordering::SeqCst) + 1;
+                json_answer(200, granted(&token(n), USER))
+            }),
+            ("GET", "/api/desktop/session") => Self::next(&self.session)
+                .unwrap_or_else(|| json_answer(200, session_answer(USER, "Demo"))),
+            ("POST", "/api/desktop/session/end") => {
+                Self::next(&self.end).unwrap_or_else(|| json_answer(200, json!({ "ok": true })))
+            }
+            ("POST", "/api/desktop/actions/run") => Self::next(&self.action)
+                .unwrap_or_else(|| json_answer(200, json!({ "ok": true, "value": 1 }))),
+            _ => Answer::untyped(404, Vec::new()),
+        }
+    }
+
+    fn queue(queue: &Mutex<VecDeque<Answer>>, answer: Answer) {
+        queue.lock().unwrap().push_back(answer);
+    }
+}
+
+/// The app as the commands see it (`Host`): the shell, the images, a cache folder, whether the
+/// instance lock is held, and the background tasks it started, which `settle` waits for.
+#[derive(Clone)]
+struct App(Arc<Inner>);
+
+struct Inner {
+    shell: Shell,
+    images: Images,
+    cache: tempfile::TempDir,
+    held: AtomicBool,
+    tasks: Mutex<Vec<tokio::task::JoinHandle<()>>>,
+}
+
+impl Host for App {
+    fn shell(&self) -> &Shell {
+        &self.0.shell
+    }
+    fn images(&self) -> &Images {
+        &self.0.images
+    }
+    fn cache_dir(&self) -> CacheDir {
+        let dir = self.0.cache.path().to_path_buf();
+        Box::new(move || Some(dir))
+    }
+    fn instance_held(&self) -> bool {
+        self.0.held.load(Ordering::SeqCst)
+    }
+    fn updates(&self) -> bool {
+        false
+    }
+    fn spawn(&self, task: Task) {
+        self.0.tasks.lock().unwrap().push(tokio::spawn(task));
+    }
+}
+
+impl App {
+    /// Waits for every background task started so far, and for those they start.
+    async fn settle(&self) {
+        loop {
+            let tasks: Vec<_> = std::mem::take(&mut *self.0.tasks.lock().unwrap());
+            if tasks.is_empty() {
+                return;
+            }
+            for task in tasks {
+                task.await.unwrap();
+            }
+        }
+    }
+}
+
+struct Harness {
+    app: App,
+    server: Mock,
+    script: Arc<Script>,
+    /// The device's time and the steady clock, in milliseconds, which the test moves.
+    wall: Arc<AtomicI64>,
+    steady: Arc<AtomicU64>,
+    /// The session's credentials, as the shell's own thread sees them.
+    credentials: SessionStore,
+}
+
+/// Small limits, so a server that never answers costs a test well under a second.
+fn quick() -> Timeouts {
+    let limit = Duration::from_millis(400);
+    Timeouts {
+        connect: Duration::from_secs(2),
+        sign_in: limit,
+        end: limit,
+        refresh: limit,
+        action: limit,
+        image: limit,
+        branding: limit,
+    }
+}
+
+async fn harness() -> Harness {
+    let script = Arc::new(Script::default());
+    let route = script.clone();
+    let server = serve_fn(Arc::new(move |request: &Recorded| route.answer(request))).await;
+    let store = keyring_core::mock::Store::new().unwrap();
+    let authority = server.origin.trim_start_matches("http://").to_owned();
+    let sessions = Sessions::start(SessionStore::new(store.clone(), IDENTIFIER, &authority));
+    let client = ServerClient::new(parse_origin(&server.origin).unwrap(), VERSION, quick());
+    let wall = Arc::new(AtomicI64::new(T0));
+    let steady = Arc::new(AtomicU64::new(0));
+    let clock = {
+        let (wall, steady) = (wall.clone(), steady.clone());
+        Clock::new(
+            move || wall.load(Ordering::SeqCst),
+            move || Duration::from_millis(steady.load(Ordering::SeqCst)),
+        )
+    };
+    let app = App(Arc::new(Inner {
+        shell: Shell::new(client, sessions, clock),
+        images: Images::new(VERSION),
+        cache: tempfile::tempdir().unwrap(),
+        held: AtomicBool::new(true),
+        tasks: Mutex::default(),
+    }));
+    Harness {
+        app,
+        server,
+        script,
+        wall,
+        steady,
+        credentials: SessionStore::new(store, IDENTIFIER, &authority),
+    }
+}
+
+/// The test's own token equal to `held`: a Token has no Display, and its Debug shows nothing.
+fn known(held: &Token) -> String {
+    assert_eq!(format!("{held:?}"), "Token(..)");
+    (1..=64)
+        .map(token)
+        .find(|candidate| Token::parse(candidate).as_ref() == Some(held))
+        .expect("one of the test's tokens")
+}
+
+fn key(token: &str) -> String {
+    image_session(&Token::parse(token).unwrap())
+}
+
+fn gate() -> Arc<Semaphore> {
+    Arc::new(Semaphore::new(0))
+}
+
+async fn wait_until(mut done: impl FnMut() -> bool) {
+    for _ in 0..500 {
+        if done() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("timed out");
+}
+
+impl Harness {
+    async fn sign_in(&self, n: usize) -> Result<SignInReply, Error> {
+        sign_in_attempt(&self.app, &attempt(n), "demo", "a synthetic password").await
+    }
+
+    async fn status(&self) -> SessionState {
+        status(&self.app, false).await.unwrap().session
+    }
+
+    async fn refresh(&self) -> SessionState {
+        status(&self.app, true).await.unwrap().session
+    }
+
+    async fn action(&self) -> Result<PageReply, Error> {
+        let body = json!({ "action": "a", "args": [] });
+        page_request(&self.app, "POST", "/api/desktop/actions/run", Some(body)).await
+    }
+
+    /// The action call, in the background.
+    fn action_later(&self) -> tokio::task::JoinHandle<Result<PageReply, Error>> {
+        let app = self.app.clone();
+        tokio::spawn(async move {
+            page_request(&app, "POST", "/api/desktop/actions/run", Some(json!({}))).await
+        })
+    }
+
+    fn sessions(&self) -> &Sessions {
+        self.app.0.shell.sessions.as_ref().unwrap()
+    }
+
+    fn now(&self) -> i64 {
+        self.wall.load(Ordering::SeqCst)
+    }
+
+    /// The record as stored, decoded.
+    fn record(&self) -> Option<Record> {
+        match self
+            .credentials
+            .record
+            .get()
+            .unwrap()
+            .map(|bytes| decode(&bytes))
+        {
+            None => None,
+            Some(Decoded::Record(record)) => Some(record),
+            Some(other) => panic!("not a record: {other:?}"),
+        }
+    }
+
+    async fn live(&self) -> Option<String> {
+        let live = self.sessions().live_token(self.now()).await.unwrap();
+        live.map(|(token, _)| known(&token))
+    }
+
+    async fn ended_token(&self) -> Option<String> {
+        let ended = self.sessions().ended_token(self.now()).await.unwrap();
+        ended.map(|token| known(&token))
+    }
+
+    async fn pending(&self) -> Vec<String> {
+        let tokens = self.sessions().pending(self.now()).await.unwrap();
+        tokens.iter().map(known).collect()
+    }
+
+    /// The bearer of each request the server saw with `method` to `path`.
+    fn sent(&self, method: &str, path: &str) -> Vec<Option<String>> {
+        self.server
+            .recorded()
+            .into_iter()
+            .filter(|r| r.method == method && r.path == path)
+            .map(|r| r.authorization)
+            .collect()
+    }
+
+    fn sign_ins(&self) -> usize {
+        self.sent("POST", "/api/desktop/session").len()
+    }
+
+    fn checks(&self) -> Vec<Option<String>> {
+        self.sent("GET", "/api/desktop/session")
+    }
+
+    fn ends(&self) -> Vec<Option<String>> {
+        self.sent("POST", "/api/desktop/session/end")
+    }
+
+    fn actions(&self) -> Vec<Option<String>> {
+        self.sent("POST", "/api/desktop/actions/run")
+    }
+
+    fn advance(&self, ms: i64) {
+        self.wall.fetch_add(ms, Ordering::SeqCst);
+        self.steady
+            .fetch_add(u64::try_from(ms).unwrap(), Ordering::SeqCst);
+    }
+
+    fn private_dir(&self) -> PathBuf {
+        let cache = self.app.0.cache.path();
+        cache.join("image-cache").join("v1").join("private")
+    }
+
+    /// The session folders of members' pictures.
+    fn private_folders(&self) -> Vec<String> {
+        let mut found: Vec<String> = fs::read_dir(self.private_dir())
+            .map(|entries| {
+                entries
+                    .flatten()
+                    .map(|entry| entry.file_name().to_string_lossy().into_owned())
+                    .collect()
+            })
+            .unwrap_or_default();
+        found.sort();
+        found
+    }
+
+    /// A member's picture on disk in `token`'s session folder, as an earlier run left it.
+    fn picture_on_disk(&self, token: &str) {
+        let folder = self.private_dir().join(key(token));
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(folder.join(format!("{}.img", "a".repeat(40))), b"picture").unwrap();
+    }
+
+    /// An ended record holding `token(1)`: signed in, then a `signed-out` 401 on an action call.
+    async fn ended_with_token(&self) {
+        self.sign_in(1).await.unwrap();
+        Script::queue(&self.script.action, json_answer(401, refused("signed-out")));
+        assert!(self.action().await.unwrap().ended);
+        assert_eq!(self.ended_token().await, Some(token(1)));
+    }
+}
+
+// ---- RC1–RC3 ----------------------------------------------------------------------------------
+
+#[tokio::test]
+async fn rc1_a_late_401_leaves_a_newer_session() {
+    let h = harness().await;
+    h.sign_in(1).await.unwrap();
+    let held = gate();
+    Script::queue(
+        &h.script.action,
+        json_answer(401, refused("signed-out")).gated(held.clone()),
+    );
+    let late = h.action_later();
+    wait_until(|| h.actions().len() == 1).await;
+    // A sign-in while the action call is out: token 2 replaces token 1, which goes to the
+    // pending end (K12).
+    h.sign_in(2).await.unwrap();
+    held.add_permits(1);
+    let reply = late.await.unwrap().unwrap();
+    assert_eq!((reply.status, reply.ended), (401, false));
+    assert_eq!(h.live().await, Some(token(2)));
+    assert_eq!(h.actions(), vec![bearer(1)]);
+    // Token 1's session was ended on the server, in the background, and the list is empty again.
+    h.app.settle().await;
+    assert_eq!(h.ends(), vec![bearer(1)]);
+    assert!(h.pending().await.is_empty());
+}
+
+#[tokio::test]
+async fn rc2_a_401_for_the_stored_token_ends_the_session_and_keeps_the_token() {
+    let h = harness().await;
+    h.sign_in(1).await.unwrap();
+    h.picture_on_disk(&token(1));
+    Script::queue(&h.script.action, json_answer(401, refused("signed-out")));
+    let reply = h.action().await.unwrap();
+    assert_eq!((reply.status, reply.ended), (401, true));
+    assert_eq!(reply.body, refused("signed-out"));
+    match h.status().await {
+        SessionState::Ended { user_id, ended_at } => {
+            assert_eq!((user_id.as_str(), ended_at), (USER, T0));
+        }
+        other => panic!("not ended: {other:?}"),
+    }
+    // The token stays for the end check alone (K3): nothing goes to the pending end, and the
+    // session's pictures are gone.
+    assert_eq!(h.ended_token().await, Some(token(1)));
+    assert!(h.pending().await.is_empty());
+    assert!(h.private_folders().is_empty());
+    // No other request carries it.
+    assert_eq!(h.action().await.unwrap_err().kind(), "signedOut");
+    assert_eq!(h.actions().len(), 1);
+}
+
+#[tokio::test]
+async fn rc3_an_attempt_sent_twice_signs_in_once() {
+    let h = harness().await;
+    let held = gate();
+    Script::queue(
+        &h.script.sign_in,
+        json_answer(200, granted(&token(50), USER)).gated(held.clone()),
+    );
+    let sign_in = |id: String| {
+        let app = h.app.clone();
+        tokio::spawn(async move { sign_in_attempt(&app, &id, "demo", "pw").await })
+    };
+    let first = sign_in(ATTEMPT.to_owned());
+    let again = sign_in(ATTEMPT.to_owned());
+    // Another attempt waits for the first: one sign-in at a time.
+    let other = sign_in(attempt(9));
+    wait_until(|| h.sign_ins() == 1).await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(h.sign_ins(), 1, "one sign-in request at a time");
+    held.add_permits(1);
+    let (first, again) = (first.await.unwrap().unwrap(), again.await.unwrap().unwrap());
+    assert_eq!(first, again);
+    assert_eq!((first.status, first.body), (200, json!({ "ok": true })));
+    other.await.unwrap().unwrap();
+    assert_eq!(
+        h.sign_ins(),
+        2,
+        "the repeat sent nothing; the other attempt sent its own"
+    );
+
+    // A refusal is kept too: the same attempt again sends nothing.
+    Script::queue(&h.script.sign_in, json_answer(401, refused("credentials")));
+    let refusal = sign_in_attempt(&h.app, &attempt(10), "demo", "wrong")
+        .await
+        .unwrap();
+    let repeat = sign_in_attempt(&h.app, &attempt(10), "demo", "wrong")
+        .await
+        .unwrap();
+    assert_eq!(refusal.status, 401);
+    assert_eq!(refusal, repeat);
+    assert_eq!(h.sign_ins(), 3);
+}
+
+#[tokio::test]
+async fn rc3_the_arguments_are_checked_before_anything_is_sent() {
+    let h = harness().await;
+    let not_uuids = [
+        "",
+        "not-a-uuid",
+        "0d6f4a52-8c1b-4e7a-9f3d-2b5c6e7f8a9",
+        "0d6f4a52x8c1b-4e7a-9f3d-2b5c6e7f8a90",
+        "0d6f4a52-8c1b-4e7a-9f3d-2b5c6e7f8a90 ",
+    ];
+    for bad in not_uuids {
+        let error = sign_in_attempt(&h.app, bad, "demo", "pw")
+            .await
+            .unwrap_err();
+        assert_eq!(error.kind(), "invalid", "{bad:?}");
+    }
+    let long_name = "n".repeat(257);
+    let error = sign_in_attempt(&h.app, ATTEMPT, &long_name, "pw")
+        .await
+        .unwrap_err();
+    assert_eq!(error.kind(), "tooLarge");
+    assert!(!error.to_string().contains(&long_name));
+    let long_password = "p".repeat(1_025);
+    let error = sign_in_attempt(&h.app, ATTEMPT, "demo", &long_password)
+        .await
+        .unwrap_err();
+    assert_eq!(error.kind(), "tooLarge");
+    assert!(!error.to_string().contains(&long_password));
+    assert_eq!(h.server.connections(), 0);
+    // At the limits, it is sent.
+    let reply = sign_in_attempt(&h.app, ATTEMPT, &"n".repeat(256), &"p".repeat(1_024)).await;
+    assert_eq!(reply.unwrap().status, 200);
+}
+
+// ---- RC4: sign-out ------------------------------------------------------------------------------
+
+#[tokio::test]
+async fn rc4_sign_out_answers_before_any_network() {
+    let h = harness().await;
+    h.sign_in(1).await.unwrap();
+    h.picture_on_disk(&token(1));
+    let never = gate();
+    Script::queue(
+        &h.script.end,
+        Answer::untyped(200, Vec::new()).gated(never.clone()),
+    );
+    let started = Instant::now();
+    let reply = sign_out_now(&h.app).await.unwrap();
+    // When it answers, before this test lets anything else run: no record, nothing sent, and no
+    // member's picture on the disk.
+    assert!(h.ends().is_empty());
+    assert!(h.record().is_none());
+    assert!(h.private_folders().is_empty());
+    assert!(started.elapsed() < Duration::from_secs(2));
+    assert!(!reply.restarting);
+    assert_eq!(h.pending().await, vec![token(1)]);
+    assert_eq!(h.status().await, SessionState::None);
+
+    // The end the server never answered stays in the list, for the next start or sign-in.
+    h.app.settle().await;
+    assert_eq!(h.ends(), vec![bearer(1)]);
+    assert_eq!(h.pending().await, vec![token(1)]);
+    // A sign-in sends it first, then signs in.
+    h.sign_in(2).await.unwrap();
+    assert_eq!(h.ends(), vec![bearer(1), bearer(1)]);
+    assert!(h.pending().await.is_empty());
+    let sent = h.server.recorded();
+    let end = sent
+        .iter()
+        .rposition(|r| r.path == "/api/desktop/session/end");
+    let sign_in = sent.iter().rposition(|r| r.path == "/api/desktop/session");
+    assert!(
+        end.unwrap() < sign_in.unwrap(),
+        "the pending end goes before the sign-in"
+    );
+}
+
+#[tokio::test]
+async fn rc4_the_pending_end_keeps_an_item_until_a_200_or_a_401() {
+    let h = harness().await;
+    for n in 1..=3 {
+        h.sign_in(n).await.unwrap();
+    }
+    sign_out_now(&h.app).await.unwrap();
+    h.app.settle().await;
+    // Tokens 1 and 2 were ended after the sign-ins that replaced them, and 3 after the sign-out.
+    assert_eq!(h.ends(), vec![bearer(1), bearer(2), bearer(3)]);
+    assert!(h.pending().await.is_empty());
+
+    for n in [4, 5, 6] {
+        let token = Token::parse(&token(n)).unwrap();
+        assert!(h
+            .sessions()
+            .push_pending(token, T0 + HOUR, T0)
+            .await
+            .unwrap());
+    }
+    for answer in [
+        json_answer(503, json!(null)),
+        json_answer(401, refused("signed-out")),
+        json_answer(200, json!({ "ok": true })),
+    ] {
+        Script::queue(&h.script.end, answer);
+    }
+    assert_eq!(send_pending_ends(&h.app).await, 2);
+    assert_eq!(h.pending().await, vec![token(4)]);
+}
+
+// ---- RC5–RC7: what the server answers -------------------------------------------------------------
+
+#[tokio::test]
+async fn rc5_a_malformed_sign_in_answer_stores_nothing() {
+    let h = harness().await;
+    let without = |n: usize, field: &str| {
+        let mut body = granted(&token(n), USER);
+        body.as_object_mut().unwrap().remove(field);
+        body
+    };
+    let with = |n: usize, field: &str, value: Value| {
+        let mut body = granted(&token(n), USER);
+        body[field] = value;
+        body
+    };
+    // With no token that can be read: nothing goes anywhere.
+    let unreadable = [
+        ("no token", json_answer(200, without(1, "token"))),
+        (
+            "a short token",
+            json_answer(200, with(1, "token", json!("d1.short"))),
+        ),
+        (
+            "a token with a space",
+            json_answer(200, with(1, "token", json!(format!("{} x", token(1))))),
+        ),
+        (
+            "not JSON",
+            Answer::new(200, "application/json", "{not json"),
+        ),
+        (
+            "an array",
+            json_answer(200, json!([granted(&token(1), USER)])),
+        ),
+    ];
+    for (n, (label, answer)) in (1..).zip(unreadable) {
+        Script::queue(&h.script.sign_in, answer);
+        let error = h.sign_in(n).await.unwrap_err();
+        assert_eq!(error.kind(), "badResponse", "{label}");
+        assert!(h.record().is_none(), "{label}");
+        assert!(h.pending().await.is_empty(), "{label}");
+    }
+    assert_eq!(h.sign_ins(), 5);
+
+    // With a token that can be read: it goes to the pending end, which ends it (K12).
+    let readable = [
+        ("ok false", with(20, "ok", json!(false))),
+        ("no session", without(21, "session")),
+        (
+            "a session that is no object",
+            with(22, "session", json!("x")),
+        ),
+        (
+            "a user id that is no UUID",
+            with(23, "session", json!({ "userId": "admin" })),
+        ),
+        ("no server time", without(24, "serverTime")),
+        (
+            "a server time as text",
+            with(25, "serverTime", json!(SERVER_T0.to_string())),
+        ),
+        ("a fractional expiry", with(26, "expiresAt", json!(1.5e12))),
+        (
+            "an expiry at the server's time",
+            with(27, "expiresAt", json!(SERVER_T0)),
+        ),
+        (
+            "an expiry before it",
+            with(28, "expiresAt", json!(SERVER_T0 - 1)),
+        ),
+        (
+            "a lifetime over the limit",
+            with(29, "expiresAt", json!(SERVER_T0 + MAX_LIFETIME_MS + 1)),
+        ),
+    ];
+    for (n, (label, body)) in (20..).zip(readable) {
+        Script::queue(&h.script.sign_in, json_answer(200, body));
+        let error = h.sign_in(n).await.unwrap_err();
+        assert_eq!(error.kind(), "badResponse", "{label}");
+        assert!(h.record().is_none(), "{label}");
+        h.app.settle().await;
+        assert_eq!(h.ends().last(), Some(&bearer(n)), "{label}");
+        assert!(h.pending().await.is_empty(), "{label}");
+    }
+    assert_eq!(h.ends().len(), 10);
+    assert_eq!(h.status().await, SessionState::None);
+}
+
+#[tokio::test]
+async fn rc6_unknown_fields_and_a_large_snapshot_never_refuse_a_sign_in() {
+    let h = harness().await;
+    let mut body = granted(&token(1), USER);
+    body["somethingNew"] = json!({ "nested": [1, 2, 3] });
+    body["facts"] = json!({
+        "riotConfigured": "yes", "publicRiotData": true, "timeZone": "Europe/Paris; drop",
+        "defaultRiotPlatform": "EUW1", "changeLogRetentionDays": 45, "unknownFact": 1
+    });
+    body["session"]["biography"] = json!("x".repeat(3_000));
+    Script::queue(&h.script.sign_in, json_answer(200, body));
+    assert_eq!(h.sign_in(1).await.unwrap().status, 200);
+    match h.status().await {
+        SessionState::Live {
+            user_id,
+            snapshot,
+            facts,
+            signed_in_at,
+            expires_at,
+            ..
+        } => {
+            assert_eq!(user_id, USER);
+            assert_eq!(snapshot, None, "too large for the record: kept as null");
+            assert_eq!(
+                serde_json::to_value(&facts).unwrap(),
+                json!({ "publicRiotData": true, "defaultRiotPlatform": "EUW1" })
+            );
+            // The device's time plus the lifetime the server granted (K5).
+            assert_eq!((signed_in_at, expires_at), (T0, T0 + 24 * HOUR));
+        }
+        other => panic!("not live: {other:?}"),
+    }
+    let Some(Record::Live(live)) = h.record() else {
+        panic!("not live");
+    };
+    assert_eq!(live.retention_days, 45);
+}
+
+#[tokio::test]
+async fn rc7_a_refresh_updates_the_record_for_the_same_member_only() {
+    let h = harness().await;
+    h.sign_in(1).await.unwrap();
+    Script::queue(
+        &h.script.session,
+        json_answer(200, session_answer(USER, "Renamed")),
+    );
+    match h.refresh().await {
+        SessionState::Live {
+            snapshot,
+            refreshed,
+            ..
+        } => {
+            assert_eq!(refreshed, Some(true));
+            assert_eq!(snapshot.unwrap()["label"], json!("Renamed"));
+        }
+        other => panic!("not live: {other:?}"),
+    }
+    assert_eq!(h.checks(), vec![bearer(1)]);
+
+    // A refresh never extends the session.
+    let mut longer = session_answer(USER, "Renamed");
+    longer["serverTime"] = json!(SERVER_T0 + HOUR);
+    longer["expiresAt"] = json!(SERVER_T0 + 25 * HOUR);
+    h.advance(HOUR);
+    Script::queue(&h.script.session, json_answer(200, longer));
+    match h.refresh().await {
+        SessionState::Live { expires_at, .. } => assert_eq!(expires_at, T0 + 24 * HOUR),
+        other => panic!("not live: {other:?}"),
+    }
+
+    // Unanswered, refused or not understood: nothing changes.
+    for answer in [
+        json_answer(503, json!(null)),
+        json_answer(403, refused("browser")),
+        json_answer(429, refused("throttled")),
+        json_answer(200, json!({ "ok": true })),
+        json_answer(200, json!({ "ok": true, "session": { "userId": "x" } })),
+    ] {
+        Script::queue(&h.script.session, answer);
+        match h.refresh().await {
+            SessionState::Live {
+                refreshed,
+                outdated,
+                ..
+            } => assert_eq!((refreshed, outdated), (Some(false), None)),
+            other => panic!("not live: {other:?}"),
+        }
+    }
+    // 426: kept, and outdated.
+    Script::queue(&h.script.session, json_answer(426, refused("outdated")));
+    match h.refresh().await {
+        SessionState::Live { outdated, .. } => assert_eq!(outdated, Some(true)),
+        other => panic!("not live: {other:?}"),
+    }
+
+    // Another member's session: this one ends, and keeps no token (P8).
+    Script::queue(
+        &h.script.session,
+        json_answer(200, session_answer(OTHER_USER, "Other")),
+    );
+    match h.refresh().await {
+        SessionState::Ended { user_id, .. } => assert_eq!(user_id, USER),
+        other => panic!("not ended: {other:?}"),
+    }
+    assert_eq!(h.ended_token().await, None);
+}
+
+#[tokio::test]
+async fn rc7_a_late_refresh_answer_revives_nothing_and_overwrites_nothing() {
+    let refreshing = |h: &Harness| {
+        let app = h.app.clone();
+        tokio::spawn(async move { status(&app, true).await })
+    };
+    // After a sign-out.
+    let h = harness().await;
+    h.sign_in(1).await.unwrap();
+    let held = gate();
+    let late = json_answer(200, session_answer(USER, "Late")).gated(held.clone());
+    Script::queue(&h.script.session, late);
+    let refresh = refreshing(&h);
+    wait_until(|| h.checks().len() == 1).await;
+    sign_out_now(&h.app).await.unwrap();
+    held.add_permits(1);
+    assert_eq!(refresh.await.unwrap().unwrap().session, SessionState::None);
+    assert!(h.record().is_none());
+
+    // After a newer sign-in: the newer record keeps its own snapshot.
+    let h = harness().await;
+    h.sign_in(1).await.unwrap();
+    let held = gate();
+    let late = json_answer(200, session_answer(USER, "Late")).gated(held.clone());
+    Script::queue(&h.script.session, late);
+    let refresh = refreshing(&h);
+    wait_until(|| h.checks().len() == 1).await;
+    h.sign_in(2).await.unwrap();
+    held.add_permits(1);
+    match refresh.await.unwrap().unwrap().session {
+        SessionState::Live {
+            snapshot,
+            refreshed,
+            ..
+        } => {
+            assert_eq!(refreshed, Some(false));
+            assert_eq!(snapshot.unwrap()["label"], json!("Demo"));
+        }
+        other => panic!("not live: {other:?}"),
+    }
+    assert_eq!(h.live().await, Some(token(2)));
+}
+
+// ---- RC8, RC9: what page script may send, and with which session -----------------------------------
+
+#[tokio::test]
+async fn rc8_page_script_reaches_the_action_call_alone() {
+    let h = harness().await;
+    h.sign_in(1).await.unwrap();
+    let before = h.server.recorded().len();
+    let refused_calls = [
+        ("POST", "/api/desktop/session", "path"),
+        ("GET", "/api/desktop/session", "path"),
+        ("POST", "/api/desktop/session?x=1", "path"),
+        ("POST", "/api/desktop/session/", "path"),
+        ("POST", "/api/desktop/session/end", "path"),
+        ("POST", "/api/desktop/session/end?x", "path"),
+        ("POST", "/api/desktop/actions/run?x=1", "path"),
+        ("POST", "/api/desktop/actions/run?", "path"),
+        ("POST", "/api/desktop/actions/run/", "path"),
+        ("POST", "/api/desktop/actions/other", "path"),
+        ("POST", "/api/desktop/sync/pull", "path"),
+        ("POST", "/api/desktop/%61ctions/run", "path"),
+        ("POST", "/api/desktop/actions/../session", "path"),
+        ("POST", "/api/admin/users", "path"),
+        (
+            "POST",
+            "https://elsewhere.example/api/desktop/actions/run",
+            "path",
+        ),
+        ("GET", "/api/desktop/actions/run", "method"),
+        ("DELETE", "/api/desktop/actions/run", "method"),
+        ("post", "/api/desktop/actions/run", "method"),
+        ("PUT", "/api/desktop/session", "method"),
+    ];
+    for (method, path, kind) in refused_calls {
+        let error = page_request(&h.app, method, path, Some(json!({})))
+            .await
+            .unwrap_err();
+        assert_eq!(error.kind(), kind, "{method} {path}");
+    }
+    assert_eq!(
+        h.server.recorded().len(),
+        before,
+        "nothing reached the server"
+    );
+    let reply = h.action().await.unwrap();
+    assert_eq!((reply.status, reply.ended), (200, false));
+    assert_eq!(h.actions(), vec![bearer(1)]);
+}
+
+#[tokio::test]
+async fn rc9_without_a_live_session_nothing_is_sent() {
+    let h = harness().await;
+    assert_eq!(h.action().await.unwrap_err().kind(), "signedOut");
+    // An expired session: ended by the clock, its token kept for the end check alone.
+    h.sign_in(1).await.unwrap();
+    h.advance(24 * HOUR);
+    assert_eq!(h.action().await.unwrap_err().kind(), "signedOut");
+    assert!(matches!(h.status().await, SessionState::Ended { .. }));
+    // A newer app's record.
+    h.credentials
+        .record
+        .set(br#"{"v":2,"state":"live"}"#)
+        .unwrap();
+    assert_eq!(h.action().await.unwrap_err().kind(), "signedOut");
+    assert_eq!(h.status().await, SessionState::Newer);
+    // The image scheme gets no member's session either.
+    let upstream = h.app.0.shell.upstream(true).unwrap();
+    assert_eq!(upstream.member_session().await.unwrap(), None);
+    assert!(h.actions().is_empty());
+}
+
+// ---- RC10: a refused sign-in ------------------------------------------------------------------------
+
+#[tokio::test]
+async fn rc10_a_refused_sign_in_changes_nothing_and_starts_one_end_check() {
+    let h = harness().await;
+    h.ended_with_token().await;
+    let stored = h.record();
+    let refusals = [
+        json_answer(403, refused("browser")),
+        json_answer(
+            401,
+            json!({ "ok": false, "error": "credentials", "message": "Wrong username or password." }),
+        ),
+        json_answer(
+            429,
+            json!({ "ok": false, "error": "throttled", "message": "Try later.", "retryAfter": 30 }),
+        ),
+        json_answer(503, refused("unavailable")),
+        json_answer(400, refused("bad-request")),
+        Answer::untyped(502, Vec::new()),
+    ];
+    for (n, answer) in (100..).zip(refusals) {
+        Script::queue(&h.script.sign_in, answer);
+        let reply = h.sign_in(n).await.unwrap();
+        assert_ne!(reply.status, 200);
+        assert_eq!(reply.body["ok"], json!(false));
+        assert!(!reply.restarting);
+        assert_eq!(h.record(), stored, "a refusal changes nothing itself");
+    }
+    h.app.settle().await;
+    // One end check, with the ended record's token, for all of them within the minute.
+    assert_eq!(h.checks(), vec![bearer(1)]);
+    assert_eq!(h.record(), stored);
+
+    // A sign-in the server did not answer counts as one that did not succeed, a minute later.
+    h.advance(60_000);
+    let slow = Answer::untyped(200, Vec::new()).delayed(Duration::from_secs(2));
+    Script::queue(&h.script.sign_in, slow);
+    assert_eq!(h.sign_in(200).await.unwrap_err().kind(), "noAnswer");
+    h.app.settle().await;
+    assert_eq!(h.checks(), vec![bearer(1), bearer(1)]);
+
+    // With no ended token held, a refusal starts no check.
+    let h = harness().await;
+    Script::queue(&h.script.sign_in, json_answer(401, refused("credentials")));
+    h.sign_in(1).await.unwrap();
+    h.app.settle().await;
+    assert!(h.checks().is_empty());
+}
+
+// ---- RC11, RC12: the requests themselves ---------------------------------------------------------------
+
+#[tokio::test]
+async fn rc11_every_request_names_the_version_and_a_sign_in_carries_no_credential() {
+    let h = harness().await;
+    h.sign_in(1).await.unwrap();
+    h.action().await.unwrap();
+    h.refresh().await;
+    sign_out_now(&h.app).await.unwrap();
+    h.app.settle().await;
+    let sent = h.server.recorded();
+    assert_eq!(sent.len(), 4);
+    let agent = format!("UNIIVERSE-Desktop/{VERSION}");
+    for request in &sent {
+        assert_eq!(
+            request.user_agent.as_deref(),
+            Some(agent.as_str()),
+            "{}",
+            request.path
+        );
+        assert!(request.header("cookie").is_none());
+        assert!(request.header("origin").is_none());
+    }
+    let sign_in = &sent[0];
+    assert_eq!(
+        (sign_in.method.as_str(), sign_in.path.as_str()),
+        ("POST", "/api/desktop/session")
+    );
+    assert_eq!(sign_in.authorization, None);
+    assert_eq!(
+        serde_json::from_str::<Value>(&sign_in.body).unwrap(),
+        json!({ "username": "demo", "password": "a synthetic password" })
+    );
+    for request in &sent[1..] {
+        assert_eq!(request.authorization, bearer(1), "{}", request.path);
+    }
+}
+
+#[tokio::test]
+async fn rc12_every_request_gives_up_at_its_own_limit() {
+    let h = harness().await;
+    let slow = || Answer::untyped(200, Vec::new()).delayed(Duration::from_secs(3));
+    let within = |started: Instant| started.elapsed() < Duration::from_millis(1_500);
+    // The sign-in.
+    Script::queue(&h.script.sign_in, slow());
+    let started = Instant::now();
+    assert_eq!(h.sign_in(1).await.unwrap_err().kind(), "noAnswer");
+    assert!(within(started));
+    // The action call.
+    h.sign_in(2).await.unwrap();
+    Script::queue(&h.script.action, slow());
+    let started = Instant::now();
+    assert_eq!(h.action().await.unwrap_err().kind(), "noAnswer");
+    assert!(within(started));
+    // A lost answer ends no session.
+    assert_eq!(h.live().await, Some(token(1)));
+    // The refresh: no answer is no change.
+    Script::queue(&h.script.session, slow());
+    let started = Instant::now();
+    assert!(matches!(
+        h.refresh().await,
+        SessionState::Live {
+            refreshed: Some(false),
+            ..
+        }
+    ));
+    assert!(within(started));
+    // The end: kept for later.
+    Script::queue(&h.script.end, slow());
+    sign_out_now(&h.app).await.unwrap();
+    let started = Instant::now();
+    h.app.settle().await;
+    assert!(within(started));
+    assert_eq!(h.pending().await.len(), 1);
+}
+
+// ---- RC13: no token in any reply or error --------------------------------------------------------------
+
+#[tokio::test]
+async fn rc13_no_reply_status_or_error_carries_a_token() {
+    let h = harness().await;
+    let mut shown: Vec<String> = Vec::new();
+
+    let reply = h.sign_in(1).await.unwrap();
+    shown.push(serde_json::to_string(&reply).unwrap());
+    shown.push(format!("{reply:?}"));
+    // A refusal that carries a token among its fields: none of them but its own go through.
+    let mut echo = refused("credentials");
+    echo["token"] = json!(token(1));
+    echo["session"] = json!({ "token": token(1) });
+    Script::queue(&h.script.sign_in, json_answer(401, echo));
+    let reply = h.sign_in(2).await.unwrap();
+    shown.push(serde_json::to_string(&reply).unwrap());
+    // An answer not understood, with a token that can be read.
+    let mut bad = granted(&token(3), USER);
+    bad["serverTime"] = json!("now");
+    Script::queue(&h.script.sign_in, json_answer(200, bad));
+    let error = h.sign_in(3).await.unwrap_err();
+    shown.push(serde_json::to_string(&error).unwrap());
+    shown.push(format!("{error:?} {error}"));
+    // The live session's status, refreshed.
+    let live = status(&h.app, true).await.unwrap();
+    shown.push(serde_json::to_string(&live).unwrap());
+    shown.push(format!("{live:?}"));
+    let reply = h.action().await.unwrap();
+    shown.push(serde_json::to_string(&reply).unwrap());
+    for (method, path) in [("GET", "/api/desktop/session"), ("DELETE", "/x")] {
+        let error = page_request(&h.app, method, path, None).await.unwrap_err();
+        shown.push(serde_json::to_string(&error).unwrap());
+    }
+    // An ended session, which keeps its token.
+    Script::queue(&h.script.action, json_answer(401, refused("signed-out")));
+    let reply = h.action().await.unwrap();
+    shown.push(format!("{reply:?}"));
+    let ended = status(&h.app, true).await.unwrap();
+    shown.push(serde_json::to_string(&ended).unwrap());
+    shown.push(format!("{ended:?}"));
+    let error = h.action().await.unwrap_err();
+    shown.push(serde_json::to_string(&error).unwrap());
+    // A sign-out.
+    h.sign_in(4).await.unwrap();
+    let out = sign_out_now(&h.app).await.unwrap();
+    shown.push(serde_json::to_string(&out).unwrap());
+    h.app.settle().await;
+
+    assert_eq!(shown.len(), 15);
+    for text in &shown {
+        assert!(!text.contains("synthetic-token"), "a token in a reply");
+    }
+}
+
+// ---- RC14: the update's generation --------------------------------------------------------------------
+
+#[tokio::test]
+async fn rc14_each_change_of_the_session_starts_a_new_update_generation() {
+    let h = harness().await;
+    let generation = || h.app.0.shell.pending.lock().unwrap().generation();
+    let start = generation();
+    h.sign_in(1).await.unwrap();
+    assert_eq!(generation(), start + 1);
+    // The first status matches the pictures to the record, and changes no session.
+    h.status().await;
+    assert_eq!(generation(), start + 1);
+    sign_out_now(&h.app).await.unwrap();
+    assert_eq!(generation(), start + 2);
+    // An end by the server, and a session that expires while the app runs.
+    h.sign_in(2).await.unwrap();
+    Script::queue(&h.script.action, json_answer(401, refused("signed-out")));
+    h.action().await.unwrap();
+    assert_eq!(generation(), start + 4);
+    h.sign_in(3).await.unwrap();
+    h.advance(24 * HOUR);
+    h.status().await;
+    assert_eq!(generation(), start + 6);
+    // A refused sign-in changes nothing.
+    Script::queue(&h.script.sign_in, json_answer(401, refused("credentials")));
+    h.sign_in(4).await.unwrap();
+    assert_eq!(generation(), start + 6);
+}
+
+// ---- RC15: one process per credential --------------------------------------------------------------------
+
+#[tokio::test]
+async fn rc15_without_the_instance_lock_the_session_is_neither_read_nor_written() {
+    let h = harness().await;
+    h.sign_in(1).await.unwrap();
+    let stored = h.credentials.record.get().unwrap();
+    let sent = h.server.recorded().len();
+    h.app.0.held.store(false, Ordering::SeqCst);
+    assert_eq!(
+        status(&h.app, true).await.unwrap_err().kind(),
+        "credentialStore"
+    );
+    assert_eq!(h.sign_in(2).await.unwrap_err().kind(), "credentialStore");
+    assert_eq!(
+        sign_out_now(&h.app).await.unwrap_err().kind(),
+        "credentialStore"
+    );
+    assert_eq!(h.action().await.unwrap_err().kind(), "credentialStore");
+    assert_eq!(send_pending_ends(&h.app).await, 0);
+    assert_eq!(end_check(&h.app, Trigger::Start).await, EndCheck::Skipped);
+    // The image scheme gets no session either: refused, never another process's.
+    let upstream = h.app.0.shell.upstream(false).unwrap();
+    assert_eq!(
+        upstream.member_session().await.unwrap_err().kind(),
+        "credentialStore"
+    );
+    assert_eq!(h.credentials.record.get().unwrap(), stored);
+    assert_eq!(h.server.recorded().len(), sent);
+}
+
+// ---- RC16: the start's reconcile -----------------------------------------------------------------------
+
+#[tokio::test]
+async fn rc16_the_first_status_removes_the_pictures_of_any_session_not_live() {
+    // A credential deleted behind the app's back (N13), with a picture still cached.
+    let h = harness().await;
+    h.picture_on_disk(&token(1));
+    assert_eq!(h.private_folders(), vec![key(&token(1))]);
+    assert_eq!(h.status().await, SessionState::None);
+    assert!(h.private_folders().is_empty());
+    // Only the first status in a process reconciles.
+    h.picture_on_disk(&token(2));
+    h.status().await;
+    assert_eq!(h.private_folders(), vec![key(&token(2))]);
+}
+
+#[tokio::test]
+async fn rc16_the_first_status_leaves_the_live_session_s_pictures_alone() {
+    let h = harness().await;
+    let live = Live::new(
+        Token::parse(&token(1)).unwrap(),
+        USER,
+        T0,
+        T0 + HOUR,
+        30,
+        None,
+        Facts::default(),
+    )
+    .unwrap();
+    h.sessions().replace(live, T0).await.unwrap();
+    h.picture_on_disk(&token(1));
+    h.picture_on_disk(&token(2));
+    assert!(matches!(h.status().await, SessionState::Live { .. }));
+    assert_eq!(h.private_folders(), vec![key(&token(1))]);
+}
+
+// ---- RC18: account-ended ------------------------------------------------------------------------------
+
+#[tokio::test]
+async fn rc18_account_ended_on_the_action_call_removes_the_record() {
+    let h = harness().await;
+    h.sign_in(1).await.unwrap();
+    h.picture_on_disk(&token(1));
+    Script::queue(&h.script.action, json_answer(401, refused("account-ended")));
+    let reply = h.action().await.unwrap();
+    assert_eq!((reply.status, reply.ended), (401, true));
+    assert!(h.record().is_none());
+    assert!(h.private_folders().is_empty());
+    assert_eq!(h.status().await, SessionState::None);
+    // The server holds no session to end: nothing goes to the pending end.
+    assert!(h.pending().await.is_empty());
+    h.app.settle().await;
+    assert!(h.ends().is_empty());
+}
+
+#[tokio::test]
+async fn rc18_account_ended_on_the_refresh_and_the_end_check_removes_the_record() {
+    let h = harness().await;
+    h.sign_in(1).await.unwrap();
+    Script::queue(
+        &h.script.session,
+        json_answer(401, refused("account-ended")),
+    );
+    assert_eq!(h.refresh().await, SessionState::None);
+    assert!(h.record().is_none());
+
+    let h = harness().await;
+    h.ended_with_token().await;
+    Script::queue(
+        &h.script.session,
+        json_answer(401, refused("account-ended")),
+    );
+    assert_eq!(end_check(&h.app, Trigger::Start).await, EndCheck::Removed);
+    assert!(h.record().is_none());
+    assert_eq!(h.checks(), vec![bearer(1)]);
+}
+
+#[tokio::test]
+async fn rc18_account_ended_for_an_older_token_removes_nothing() {
+    let h = harness().await;
+    h.sign_in(1).await.unwrap();
+    let held = gate();
+    Script::queue(
+        &h.script.action,
+        json_answer(401, refused("account-ended")).gated(held.clone()),
+    );
+    let late = h.action_later();
+    wait_until(|| h.actions().len() == 1).await;
+    h.sign_in(2).await.unwrap();
+    held.add_permits(1);
+    assert!(!late.await.unwrap().unwrap().ended);
+    assert_eq!(h.live().await, Some(token(2)));
+}
+
+#[tokio::test]
+async fn rc18_no_other_answer_removes_anything() {
+    let others = || {
+        [
+            ("signed-out", json_answer(401, refused("signed-out"))),
+            ("a bare 401", Answer::untyped(401, Vec::new())),
+            (
+                "an unknown code",
+                json_answer(401, refused("something-new")),
+            ),
+            ("403", json_answer(403, refused("browser"))),
+            ("426", json_answer(426, refused("outdated"))),
+            ("429", json_answer(429, refused("throttled"))),
+            ("500", json_answer(500, json!(null))),
+            ("503", json_answer(503, refused("unavailable"))),
+            ("200", json_answer(200, session_answer(USER, "Demo"))),
+        ]
+    };
+    // The end check: the ended record and its token stay, whatever else it answers.
+    let h = harness().await;
+    h.ended_with_token().await;
+    let stored = h.record();
+    for (label, answer) in others() {
+        Script::queue(&h.script.session, answer);
+        h.advance(HOUR);
+        let done = end_check(&h.app, Trigger::Focus).await;
+        assert!(matches!(done, EndCheck::Kept(_)), "{label}: {done:?}");
+        assert_eq!(h.record(), stored, "{label}");
+    }
+    // No answer at all.
+    let slow = Answer::untyped(200, Vec::new()).delayed(Duration::from_secs(3));
+    Script::queue(&h.script.session, slow);
+    h.advance(HOUR);
+    assert_eq!(
+        end_check(&h.app, Trigger::Focus).await,
+        EndCheck::Unanswered
+    );
+    assert_eq!(h.record(), stored);
+    assert_eq!(h.checks().len(), 10);
+
+    // The action call: a 401 ends a live session, keeping its token; nothing removes it.
+    for (label, answer) in others() {
+        let h = harness().await;
+        h.sign_in(1).await.unwrap();
+        Script::queue(&h.script.action, answer);
+        let reply = h.action().await.unwrap();
+        assert_eq!(reply.ended, reply.status == 401, "{label}");
+        if reply.ended {
+            assert_eq!(h.ended_token().await, Some(token(1)), "{label}");
+        } else {
+            assert_eq!(h.live().await, Some(token(1)), "{label}");
+        }
+    }
+}
+
+// ---- RC19: when the end check runs -------------------------------------------------------------------------
+
+#[tokio::test]
+async fn rc19_the_end_check_runs_once_at_start() {
+    let h = harness().await;
+    h.ended_with_token().await;
+    after_window(&h.app);
+    h.app.settle().await;
+    assert_eq!(h.checks(), vec![bearer(1)]);
+    assert_eq!(end_check(&h.app, Trigger::Start).await, EndCheck::Skipped);
+    assert_eq!(h.checks().len(), 1);
+}
+
+#[tokio::test]
+async fn rc19_after_refused_sign_ins_at_most_once_a_minute() {
+    let h = harness().await;
+    h.ended_with_token().await;
+    assert_eq!(
+        end_check(&h.app, Trigger::Refused).await,
+        EndCheck::Kept(200)
+    );
+    h.advance(59_999);
+    assert_eq!(end_check(&h.app, Trigger::Refused).await, EndCheck::Skipped);
+    h.advance(1);
+    assert_eq!(
+        end_check(&h.app, Trigger::Refused).await,
+        EndCheck::Kept(200)
+    );
+    assert_eq!(h.checks().len(), 2);
+}
+
+#[tokio::test]
+async fn rc19_on_focus_at_most_once_an_hour() {
+    let h = harness().await;
+    h.ended_with_token().await;
+    // The start's check counts: the window's first focus comes right after it.
+    assert_eq!(end_check(&h.app, Trigger::Start).await, EndCheck::Kept(200));
+    assert_eq!(end_check(&h.app, Trigger::Focus).await, EndCheck::Skipped);
+    h.advance(HOUR - 1);
+    assert_eq!(end_check(&h.app, Trigger::Focus).await, EndCheck::Skipped);
+    h.advance(1);
+    assert_eq!(end_check(&h.app, Trigger::Focus).await, EndCheck::Kept(200));
+    assert_eq!(end_check(&h.app, Trigger::Focus).await, EndCheck::Skipped);
+    assert_eq!(h.checks().len(), 2);
+}
+
+#[tokio::test]
+async fn rc19_never_two_at_once() {
+    let h = harness().await;
+    h.ended_with_token().await;
+    let held = gate();
+    let answer = json_answer(200, session_answer(USER, "Demo")).gated(held.clone());
+    Script::queue(&h.script.session, answer);
+    let first = {
+        let app = h.app.clone();
+        tokio::spawn(async move { end_check(&app, Trigger::Start).await })
+    };
+    wait_until(|| h.checks().len() == 1).await;
+    assert_eq!(end_check(&h.app, Trigger::Refused).await, EndCheck::Skipped);
+    assert_eq!(end_check(&h.app, Trigger::Focus).await, EndCheck::Skipped);
+    held.add_permits(1);
+    assert_eq!(first.await.unwrap(), EndCheck::Kept(200));
+    assert_eq!(h.checks().len(), 1);
+}
+
+#[tokio::test]
+async fn rc19_none_after_a_start_that_failed_to_end_the_record() {
+    let h = harness().await;
+    h.ended_with_token().await;
+    h.app.0.shell.stop_end_checks();
+    for trigger in [Trigger::Start, Trigger::Refused, Trigger::Focus] {
+        assert_eq!(end_check(&h.app, trigger).await, EndCheck::Skipped);
+    }
+    Script::queue(&h.script.sign_in, json_answer(401, refused("credentials")));
+    h.sign_in(5).await.unwrap();
+    h.app.settle().await;
+    assert!(h.checks().is_empty());
+}
+
+#[tokio::test]
+async fn rc19_without_an_ended_token_nothing_is_sent() {
+    let h = harness().await;
+    assert_eq!(end_check(&h.app, Trigger::Start).await, EndCheck::NoToken);
+    h.sign_in(1).await.unwrap();
+    // A live record's token never goes to the end check.
+    assert_eq!(end_check(&h.app, Trigger::Refused).await, EndCheck::NoToken);
+    assert!(h.checks().is_empty());
+}
+
+// ---- The image scheme's session ---------------------------------------------------------------------------
+
+#[tokio::test]
+async fn the_image_scheme_s_session_follows_the_live_record() {
+    let h = harness().await;
+    let upstream = h.app.0.shell.upstream(true).unwrap();
+    assert_eq!(upstream.member_session().await.unwrap(), None);
+    h.sign_in(1).await.unwrap();
+    assert_eq!(
+        upstream.member_session().await.unwrap(),
+        Some(key(&token(1)))
+    );
+    h.sign_in(2).await.unwrap();
+    assert_eq!(
+        upstream.member_session().await.unwrap(),
+        Some(key(&token(2)))
+    );
+    h.advance(24 * HOUR);
+    assert_eq!(upstream.member_session().await.unwrap(), None);
+}

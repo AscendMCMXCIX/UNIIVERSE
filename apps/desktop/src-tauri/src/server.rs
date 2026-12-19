@@ -1,26 +1,27 @@
 //! Requests from the desktop to the UNIIVERSE server (docs/2.0/decisions/0006-desktop-auth.md).
 //!
 //! The web view never holds the session token and never talks to the server itself (its content
-//! security policy allows no remote connections). It asks this module, which:
+//! security policy allows no remote connections). It asks the commands (src/commands.rs), which
+//! send through this module. This module holds no token and no store: the session record
+//! (src/session.rs) keeps the token, and each request here is given the one it sends. It:
 //!   - sends only to the one server this build was made for (https, or a loopback address in
 //!     development), fixed at build time and never settable from the web view;
-//!   - sends only to the server's desktop endpoints (`/api/desktop/...`), GET or POST, and, for the
-//!     image scheme (src/images), two kinds of GET without any credential: the team's branding
-//!     (`/api/branding/...`) and public lineup pictures (`/api/public/...`);
-//!   - attaches the token from the operating system's credential store, and forgets it when the
-//!     server says the session is over (401). A member picture's 401 is the exception: the token is
-//!     left alone (an image can race a newer sign-in), and the image scheme stops asking for that
-//!     session's pictures instead;
-//!   - names a session to the image scheme only by a hash of its token (`image_session`), so the
-//!     token never leaves this module;
-//!   - follows no redirects and accepts answers up to a size limit;
+//!   - sends the session's own requests (sign-in, its end, the session check) to their fixed
+//!     paths, and page script's requests only where `PAGE_REQUESTS` allows (K6: the action call,
+//!     POST with no query), checked on the joined URL before anything is sent;
+//!   - for the image scheme (src/images), sends a member's picture with the live session's token
+//!     (`Upstream`), and two kinds of GET without any credential: the team's branding
+//!     (`/api/branding/...`) and public lineup pictures (`/api/public/...`). No header of the web
+//!     view's request is copied upstream (server.md §3.16.6);
+//!   - names a session to the image scheme only by a hash of its token (`image_session`);
+//!   - gives each request its own time limit (`Timeouts`), follows no redirects and accepts
+//!     answers up to a size limit;
 //!   - tells "nothing was sent" (no connection) apart from "sent, but no answer came back" (the
 //!     server may have acted), so the web view never takes an unanswered change for an unsent one.
 
 use std::time::Duration;
 
 use reqwest::{redirect::Policy, Method};
-use serde::Serialize;
 use serde_json::{json, Value};
 use url::{Host, Url};
 
@@ -28,7 +29,7 @@ use crate::error::{Error, Result};
 use crate::images::fetch::Sent;
 use crate::images::store::{digest_hex, SESSION_CHARS};
 use crate::images::Target;
-use crate::secure::TokenStore;
+use crate::session::{Sessions, Token};
 
 /// TLS for the whole process: rustls with ring, the provider the updater plugin installs too, so the
 /// app carries one. rustls 0.23.48 deprecates ring's provider for its lack of post-quantum key
@@ -44,7 +45,12 @@ pub const MAX_RESPONSE_BYTES: usize = 16 * 1024 * 1024;
 const PREFIX: &str = "/api/desktop/";
 /// The action call (docs/2.0/decisions/0012-desktop-action-call.md).
 const ACTIONS: &str = "/api/desktop/actions/";
-/// How long a request may take, from connecting to the end of the answer.
+/// The requests page script may send through `server_request` (PLAN-phase8.md K6, P8D-05): the
+/// method and the joined URL's path must equal an entry, with no query. The session's own paths
+/// are never on it: the shell sends those itself. Phase 9 adds its sync paths here, in its record.
+pub const PAGE_REQUESTS: &[(&str, &str)] = &[("POST", "/api/desktop/actions/run")];
+/// How long any other desktop request may take, from connecting to the end of the answer: the
+/// client's limit for a request that names none of its own.
 pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
 /// An action call may run as long as the server lets an action run (the route's maxDuration,
 /// 300 s, as long as the web's own pages allow), and a little more for the answer to arrive. A
@@ -60,10 +66,58 @@ pub const BRANDING_TIMEOUT: Duration = Duration::from_secs(120);
 /// member pictures with it (src/images/store.rs).
 const IMAGE_SESSION: &[u8] = b"uniiverse-image-session";
 
+/// The time limits of the server's requests (desktop-session §3.5), from connecting to the end of
+/// the answer; a connection must be made within `connect`. Tests give small ones.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Timeouts {
+    pub connect: Duration,
+    pub sign_in: Duration,
+    /// A session's end (`/session/end`), sent from the pending end.
+    pub end: Duration,
+    /// The session check (GET `/api/desktop/session`): the refresh, and the end check.
+    pub refresh: Duration,
+    /// The action call.
+    pub action: Duration,
+    pub image: Duration,
+    pub branding: Duration,
+}
+
+impl Default for Timeouts {
+    fn default() -> Self {
+        Timeouts {
+            connect: Duration::from_secs(10),
+            sign_in: Duration::from_secs(30),
+            end: Duration::from_secs(10),
+            refresh: Duration::from_secs(15),
+            action: ACTION_TIMEOUT,
+            image: IMAGE_TIMEOUT,
+            branding: BRANDING_TIMEOUT,
+        }
+    }
+}
+
+impl Timeouts {
+    /// The limit of a page request to `path`: the action call's for the action endpoint's own
+    /// path, the client's for any other.
+    pub fn page(&self, path: &str) -> Duration {
+        if path.starts_with(ACTIONS) {
+            self.action
+        } else {
+            REQUEST_TIMEOUT
+        }
+    }
+}
+
 /// The session key of `token`: 32 hexadecimal characters of SHA-256("uniiverse-image-session",
-/// NUL, token). Computed here, so the token never leaves this module.
+/// NUL, token).
 fn session_key(token: &str) -> String {
     digest_hex(&[IMAGE_SESSION, token.as_bytes()], SESSION_CHARS)
+}
+
+/// The session key the image scheme keeps and serves `token`'s member pictures under: a hash, so
+/// no token ever reaches the image store.
+pub fn image_session(token: &Token) -> String {
+    session_key(token.secret())
 }
 
 /// The path and query of `url`, as `endpoint` takes them.
@@ -77,10 +131,10 @@ fn path_and_query(url: &Url) -> String {
 /// The address of a branding or public lineup picture on the origin, and its time limit, checked
 /// again after it is rebuilt: on the origin, under /api/branding/ or /api/public/, with a query of
 /// exactly `v=` and digits. Anything else is refused.
-fn public_image(origin: &Url, target: &Target) -> Result<(Url, Duration)> {
+fn public_image(origin: &Url, target: &Target, timeouts: &Timeouts) -> Result<(Url, Duration)> {
     let (prefix, timeout) = match target {
-        Target::Branding { .. } => ("/api/branding/", BRANDING_TIMEOUT),
-        Target::Public { .. } => ("/api/public/", IMAGE_TIMEOUT),
+        Target::Branding { .. } => ("/api/branding/", timeouts.branding),
+        Target::Public { .. } => ("/api/public/", timeouts.image),
         _ => return Err(Error::Path("not a public image".into())),
     };
     let url = target
@@ -94,15 +148,6 @@ fn public_image(origin: &Url, target: &Target) -> Result<(Url, Duration)> {
         return Err(Error::Path("not a public image".into()));
     }
     Ok((url, timeout))
-}
-
-/// The time limit for a request to this path.
-pub fn timeout_for(path: &str) -> Duration {
-    if path.starts_with(ACTIONS) {
-        ACTION_TIMEOUT
-    } else {
-        REQUEST_TIMEOUT
-    }
 }
 
 /// A failed send: before a connection was made nothing was sent; after, the server may have acted.
@@ -162,29 +207,46 @@ pub fn endpoint(origin: &Url, path: &str) -> Result<Url> {
     Ok(url)
 }
 
-/// A server answer as the web view receives it.
-#[derive(Debug, Serialize)]
-pub struct Reply {
+/// A server's answer as it came: its status and its JSON body (null for an empty or unreadable
+/// error answer). Not for the page as it is: a sign-in's holds the token, which the commands take
+/// out first. Its Debug shows the status alone.
+pub struct Answer {
     pub status: u16,
     pub body: Value,
+}
+
+impl std::fmt::Debug for Answer {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Answer")
+            .field("status", &self.status)
+            .finish_non_exhaustive()
+    }
+}
+
+/// A page request that `PAGE_REQUESTS` allows: its method, its address and its time limit.
+#[derive(Debug)]
+pub struct PageCall {
+    method: Method,
+    url: Url,
+    timeout: Duration,
 }
 
 pub struct ServerClient {
     origin: Url,
     http: reqwest::Client,
-    tokens: TokenStore,
+    timeouts: Timeouts,
 }
 
 impl ServerClient {
     /// A client for the build's server. `version` is the app's own version, which every request
     /// names in its User-Agent (`UNIIVERSE-Desktop/<version>`): the shell passes its package
     /// version, read from apps/desktop/package.json through tauri.conf.json, so the server sees the
-    /// version the build was made from.
-    pub fn new(origin: Url, tokens: TokenStore, version: &str) -> Result<Self> {
+    /// version the build was made from. `timeouts` are each request's limits.
+    pub fn new(origin: Url, version: &str, timeouts: Timeouts) -> Result<Self> {
         install_crypto_provider();
         let http = reqwest::Client::builder()
             .redirect(Policy::none())
-            .connect_timeout(Duration::from_secs(10))
+            .connect_timeout(timeouts.connect)
             .timeout(REQUEST_TIMEOUT)
             .https_only(origin.scheme() == "https")
             .user_agent(format!("UNIIVERSE-Desktop/{version}"))
@@ -193,7 +255,7 @@ impl ServerClient {
         Ok(Self {
             origin,
             http,
-            tokens,
+            timeouts,
         })
     }
 
@@ -201,26 +263,105 @@ impl ServerClient {
         &self.origin
     }
 
-    pub fn signed_in(&self) -> Result<bool> {
-        Ok(self.tokens.get()?.is_some())
+    pub fn timeouts(&self) -> &Timeouts {
+        &self.timeouts
     }
 
-    /// The token, for the update check alone (sent to this same server's update endpoint).
-    pub(crate) fn token_for_updates(&self) -> Result<Option<String>> {
-        self.tokens.get()
+    /// Signs in with a username and password, with no bearer and no cookie: the server's answer as
+    /// it came, its token included, for the commands to store and take out (src/commands.rs).
+    pub async fn sign_in(&self, username: &str, password: &str) -> Result<Answer> {
+        let url = endpoint(&self.origin, "/api/desktop/session")?;
+        let response = self
+            .http
+            .post(url)
+            .timeout(self.timeouts.sign_in)
+            .json(&json!({ "username": username, "password": password }))
+            .send()
+            .await
+            .map_err(send_error)?;
+        answer(response).await
     }
 
-    /// The session key of the stored token (`session_key`), or None when signed out: the image
-    /// scheme keeps and serves a session's member pictures under it.
-    pub(crate) fn image_session(&self) -> Result<Option<String>> {
-        Ok(self.tokens.get()?.map(|token| session_key(&token)))
+    /// Ends `token`'s session on the server (the pending end, K2): the status it answered. The
+    /// server's end is idempotent, so a retry is safe.
+    pub async fn sign_out(&self, token: &Token) -> Result<u16> {
+        let url = endpoint(&self.origin, "/api/desktop/session/end")?;
+        let response = self
+            .http
+            .post(url)
+            .timeout(self.timeouts.end)
+            .bearer_auth(token.secret())
+            .send()
+            .await
+            .map_err(send_error)?;
+        Ok(response.status().as_u16())
+    }
+
+    /// The session check, GET `/api/desktop/session` with `token`: the refresh of a live session,
+    /// and the end check of an ended one (K3).
+    pub async fn session(&self, token: &Token) -> Result<Answer> {
+        let url = endpoint(&self.origin, "/api/desktop/session")?;
+        let response = self
+            .http
+            .get(url)
+            .timeout(self.timeouts.refresh)
+            .bearer_auth(token.secret())
+            .send()
+            .await
+            .map_err(send_error)?;
+        answer(response).await
+    }
+
+    /// The page request of `method` to `path`, if `PAGE_REQUESTS` allows it: checked on the URL
+    /// that `endpoint` joins, so neither a query, a trailing slash nor an encoding reaches another
+    /// path. Nothing is sent here. A method that is not GET or POST, or a path the list allows
+    /// with another method, is refused as `method`; any other path as `path`.
+    pub fn page_call(&self, method: &str, path: &str) -> Result<PageCall> {
+        let verb = match method {
+            "GET" => Method::GET,
+            "POST" => Method::POST,
+            other => return Err(Error::Method(other.chars().take(20).collect())),
+        };
+        let url = endpoint(&self.origin, path)?;
+        let listed = |(_, listed): &&(&str, &str)| url.path() == *listed;
+        let entry = PAGE_REQUESTS
+            .iter()
+            .find(listed)
+            .filter(|_| url.query().is_none())
+            .ok_or_else(|| Error::Path(path.chars().take(200).collect()))?;
+        if entry.0 != method {
+            return Err(Error::Method(method.to_owned()));
+        }
+        Ok(PageCall {
+            timeout: self.timeouts.page(url.path()),
+            method: verb,
+            url,
+        })
+    }
+
+    /// Sends an allowed page request with `token`.
+    pub async fn request(
+        &self,
+        call: &PageCall,
+        body: Option<Value>,
+        token: &Token,
+    ) -> Result<Answer> {
+        let mut request = self
+            .http
+            .request(call.method.clone(), call.url.clone())
+            .timeout(call.timeout)
+            .bearer_auth(token.secret());
+        if let Some(body) = body {
+            request = request.json(&body);
+        }
+        answer(request.send().await.map_err(send_error)?).await
     }
 
     /// A member's picture through the server's bearer route (`/api/desktop/images/...?v=`, through
-    /// `endpoint`), with the stored token, and the session key of the token it sent. The token is
-    /// never deleted here, whatever the answer: an image can race a newer sign-in, so a 401 only
-    /// stops the image scheme asking for that session's pictures.
-    pub(crate) async fn fetch_member_image(&self, target: &Target) -> Result<(String, Sent)> {
+    /// `endpoint`), with `token`. Nothing here touches the session, whatever the answer: an image
+    /// can race a newer sign-in, so a 401 only stops the image scheme asking for that session's
+    /// pictures.
+    pub(crate) async fn fetch_member_image(&self, target: &Target, token: &Token) -> Result<Sent> {
         let Target::Member { .. } = target else {
             return Err(Error::Path("not a member's picture".into()));
         };
@@ -228,91 +369,89 @@ impl ServerClient {
             .upstream(&self.origin)
             .ok_or_else(|| Error::Path("not a member's picture".into()))?;
         let url = endpoint(&self.origin, &path_and_query(&upstream))?;
-        let token = self.tokens.get()?.ok_or(Error::SignedOut)?;
-        let session = session_key(&token);
         let sent = self
             .http
             .get(url)
-            .timeout(IMAGE_TIMEOUT)
-            .bearer_auth(token)
+            .timeout(self.timeouts.image)
+            .bearer_auth(token.secret())
             .send()
             .await;
-        Ok((session, Sent::from(sent)))
+        Ok(Sent::from(sent))
     }
 
     /// The team's branding or a public lineup's picture through its public route, with no token
     /// and no other credential (this client keeps no cookies), as the web's own pages fetch them.
     pub(crate) async fn fetch_public_image(&self, target: &Target) -> Result<Sent> {
-        let (url, timeout) = public_image(&self.origin, target)?;
+        let (url, timeout) = public_image(&self.origin, target, &self.timeouts)?;
         Ok(Sent::from(self.http.get(url).timeout(timeout).send().await))
     }
+}
 
-    /// Signs in with a username and password: the server's answer goes back to the web view
-    /// without the token, which goes to the credential store.
-    pub async fn sign_in(&self, username: &str, password: &str) -> Result<Reply> {
-        let url = endpoint(&self.origin, "/api/desktop/session")?;
-        let response = self
-            .http
-            .post(url)
-            .json(&json!({ "username": username, "password": password }))
-            .send()
-            .await
-            .map_err(send_error)?;
-        let status = response.status().as_u16();
-        let mut body = read_body(response).await?;
-        if status == 200 {
-            let token = body
-                .get("token")
-                .and_then(Value::as_str)
-                .filter(|t| !t.is_empty())
-                .ok_or(Error::BadResponse)?
-                .to_owned();
-            self.tokens.set(&token)?;
+/// What the image scheme may ask of the server (src/images): the server's origin, members'
+/// pictures with the token of the session that is live when each is asked for, read from the
+/// session record each time (so an ended session serves no private picture), and the public
+/// pictures. It never gives the scheme the token. `sessions` is None when this process may not
+/// read the record (it holds no instance lock, or the store could not be opened): then members'
+/// pictures are refused.
+#[derive(Clone, Copy)]
+pub struct Upstream<'a> {
+    server: &'a ServerClient,
+    sessions: Option<&'a Sessions>,
+    now: &'a (dyn Fn() -> i64 + Send + Sync),
+}
+
+impl<'a> Upstream<'a> {
+    pub fn new(
+        server: &'a ServerClient,
+        sessions: Option<&'a Sessions>,
+        now: &'a (dyn Fn() -> i64 + Send + Sync),
+    ) -> Self {
+        Upstream {
+            server,
+            sessions,
+            now,
         }
-        if let Some(fields) = body.as_object_mut() {
-            fields.remove("token");
-        }
-        Ok(Reply { status, body })
     }
 
-    /// Ends the session on the server when it can be reached, and forgets the token either way.
-    pub async fn sign_out(&self) -> Result<()> {
-        if let Some(token) = self.tokens.get()? {
-            if let Ok(url) = endpoint(&self.origin, "/api/desktop/session/end") {
-                let _ = self.http.post(url).bearer_auth(token).send().await;
-            }
-        }
-        self.tokens.delete()
+    pub fn origin(&self) -> &'a Url {
+        self.server.origin()
     }
 
-    /// A request to a desktop endpoint with the stored session.
-    pub async fn request(&self, method: &str, path: &str, body: Option<Value>) -> Result<Reply> {
-        let method = match method {
-            "GET" => Method::GET,
-            "POST" => Method::POST,
-            other => return Err(Error::Method(other.chars().take(20).collect())),
-        };
-        let url = endpoint(&self.origin, path)?;
-        let token = self.tokens.get()?.ok_or(Error::SignedOut)?;
-        let mut request = self
-            .http
-            .request(method, url)
-            .timeout(timeout_for(path))
-            .bearer_auth(token);
-        if let Some(body) = body {
-            request = request.json(&body);
-        }
-        let response = request.send().await.map_err(send_error)?;
-        let status = response.status().as_u16();
-        if status == 401 {
-            // The server ended or refused the session: the token is no use any more.
-            self.tokens.delete()?;
-        }
-        Ok(Reply {
-            status,
-            body: read_body(response).await?,
-        })
+    async fn live_token(&self) -> Result<Option<Token>> {
+        let sessions = self
+            .sessions
+            .ok_or_else(|| Error::CredentialStore("the session is not available here".into()))?;
+        Ok(sessions
+            .live_token((self.now)())
+            .await?
+            .map(|(token, _)| token))
     }
+
+    /// The live session's key (`image_session`), None when no session is live.
+    pub async fn member_session(&self) -> Result<Option<String>> {
+        Ok(self.live_token().await?.map(|token| image_session(&token)))
+    }
+
+    /// A member's picture with the session live now, and the key of the session it was sent
+    /// with: `SignedOut` when none is live.
+    pub async fn fetch_member_image(&self, target: &Target) -> Result<(String, Sent)> {
+        let token = self.live_token().await?.ok_or(Error::SignedOut)?;
+        let sent = self.server.fetch_member_image(target, &token).await?;
+        Ok((image_session(&token), sent))
+    }
+
+    pub async fn fetch_public_image(&self, target: &Target) -> Result<Sent> {
+        self.server.fetch_public_image(target).await
+    }
+}
+
+/// The answer's status and JSON body.
+async fn answer(response: reqwest::Response) -> Result<Answer> {
+    let status = response.status().as_u16();
+    Ok(Answer {
+        status,
+        body: read_body(response).await?,
+    })
 }
 
 /// The answer's JSON, within the size limit; an empty or non-JSON error answer (a proxy's error page) is null.
@@ -430,15 +569,16 @@ mod tests {
     #[test]
     fn public_images_go_to_their_public_routes_on_the_origin_only() {
         let origin = parse_origin("https://uniiverse.example").unwrap();
+        let timeouts = Timeouts::default();
         let (url, timeout) =
-            public_image(&origin, &target("server/api/branding/logo?v=3")).unwrap();
+            public_image(&origin, &target("server/api/branding/logo?v=3"), &timeouts).unwrap();
         assert_eq!(
             url.as_str(),
             "https://uniiverse.example/api/branding/logo?v=3"
         );
         assert_eq!(timeout, BRANDING_TIMEOUT);
         let lineup = target(&format!("server/api/public/card-banners/{UUID}?v=4"));
-        let (url, timeout) = public_image(&origin, &lineup).unwrap();
+        let (url, timeout) = public_image(&origin, &lineup, &timeouts).unwrap();
         assert_eq!(
             url.as_str(),
             format!("https://uniiverse.example/api/public/card-banners/{UUID}?v=4")
@@ -450,20 +590,23 @@ mod tests {
             "ddragon/cdn/img/champion/tiles/Aatrox_0.jpg".into(),
             "cdragon/latest/plugins/rcp-fe-lol-static-assets/global/default/images/ranked-mini-crests/iron.svg".into(),
         ] {
-            assert!(public_image(&origin, &target(&other)).is_err(), "{other}");
+            assert!(
+                public_image(&origin, &target(&other), &timeouts).is_err(),
+                "{other}"
+            );
         }
         // A target built by hand is checked again: the version must be digits.
         let forged = Target::Branding {
             asset: "logo",
             version: "1&x=2".into(),
         };
-        assert!(public_image(&origin, &forged).is_err());
+        assert!(public_image(&origin, &forged, &timeouts).is_err());
         let empty = Target::Public {
             picture: crate::images::Picture::Avatar,
             id: UUID.into(),
             version: String::new(),
         };
-        assert!(public_image(&origin, &empty).is_err());
+        assert!(public_image(&origin, &empty, &timeouts).is_err());
     }
 
     #[test]
@@ -486,15 +629,86 @@ mod tests {
 
     #[test]
     fn gives_an_action_call_as_long_as_the_server_gives_an_action() {
-        assert_eq!(timeout_for("/api/desktop/actions/run"), ACTION_TIMEOUT);
+        let timeouts = Timeouts::default();
+        assert_eq!(timeouts.page("/api/desktop/actions/run"), ACTION_TIMEOUT);
         assert!(ACTION_TIMEOUT > Duration::from_secs(300));
         for other in [
             "/api/desktop/session",
-            "/api/desktop/sync/pull?cursor=1.0",
+            "/api/desktop/sync/pull",
             "/api/desktop/actionsrun",
             "/api/desktop/action/run",
         ] {
-            assert_eq!(timeout_for(other), REQUEST_TIMEOUT, "{other}");
+            assert_eq!(timeouts.page(other), REQUEST_TIMEOUT, "{other}");
+        }
+    }
+
+    #[test]
+    fn each_request_has_its_own_time_limit() {
+        // desktop-session §3.5: sign-in 30 s, the end 10 s, the session check 15 s, the action call
+        // 310 s, pictures 30 s and branding 120 s; a connection within 10 s.
+        let timeouts = Timeouts::default();
+        let secs = |d: Duration| d.as_secs();
+        assert_eq!(
+            [
+                secs(timeouts.connect),
+                secs(timeouts.sign_in),
+                secs(timeouts.end),
+                secs(timeouts.refresh),
+                secs(timeouts.action),
+                secs(timeouts.image),
+                secs(timeouts.branding)
+            ],
+            [10, 30, 10, 15, 310, 30, 120]
+        );
+    }
+
+    #[test]
+    fn page_script_may_send_the_action_call_alone() {
+        // K6 and P8D-05: one entry, checked on the joined URL, with no query (N9's cases).
+        let origin = parse_origin("https://uniiverse.example").unwrap();
+        let client = ServerClient::new(origin, "1.0.0", Timeouts::default()).unwrap();
+        let call = client
+            .page_call("POST", "/api/desktop/actions/run")
+            .unwrap();
+        assert_eq!(
+            call.url.as_str(),
+            "https://uniiverse.example/api/desktop/actions/run"
+        );
+        assert_eq!(call.method, Method::POST);
+        assert_eq!(call.timeout, ACTION_TIMEOUT);
+        for path in [
+            "/api/desktop/session",
+            "/api/desktop/session?x=1",
+            "/api/desktop/session/",
+            "/api/desktop/session/end",
+            "/api/desktop/session/end?x",
+            "/api/desktop/actions/run?x=1",
+            "/api/desktop/actions/run/",
+            "/api/desktop/actions/run?",
+            "/api/desktop/actions/other",
+            "/api/desktop/sync/pull",
+            "/api/desktop/images/avatars/3f2a6c1e-9b4d-4e8f-a1b2-c3d4e5f60718?v=1",
+            "/api/desktop/update/windows/x86_64/1.0.0",
+            "/api/admin/users",
+        ] {
+            for method in ["GET", "POST"] {
+                let refused = client.page_call(method, path).unwrap_err();
+                assert!(
+                    matches!(refused, Error::Path(_)),
+                    "{method} {path}: {refused:?}"
+                );
+            }
+        }
+        // The action call's own path with another method, and any other method anywhere.
+        assert!(matches!(
+            client.page_call("GET", "/api/desktop/actions/run"),
+            Err(Error::Method(_))
+        ));
+        for method in ["DELETE", "PUT", "post", ""] {
+            assert!(matches!(
+                client.page_call(method, "/api/desktop/actions/run"),
+                Err(Error::Method(_))
+            ));
         }
     }
 }

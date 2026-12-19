@@ -21,14 +21,17 @@ const READ = "personActivityAction"; // a read
 let order: string[];
 let router: DesktopRouter;
 
-function answers(reply: ServerReply | NativeError) {
+/** An answer as the server gives it; the shell adds whether it ended the session, which the action call does not read. */
+type Reply = Omit<ServerReply, "ended">;
+
+function answers(reply: Reply | NativeError) {
   request.mockImplementation(async () => {
     if (reply instanceof NativeError) throw reply;
-    return reply;
+    return { ...reply, ended: reply.status === 401 };
   });
 }
 
-const ok = (fields: Record<string, unknown>): ServerReply => ({ status: 200, body: { ok: true, refresh: false, ...fields } });
+const ok = (fields: Record<string, unknown>): Reply => ({ status: 200, body: { ok: true, refresh: false, ...fields } });
 
 /** What a call rejects with. */
 async function failure(name: string, args: unknown[] = []): Promise<unknown> {
@@ -135,7 +138,7 @@ describe("the call", () => {
 });
 
 describe("the failures the web has no counterpart for", () => {
-  const cases: [string, ServerReply | NativeError, string][] = [
+  const cases: [string, Reply | NativeError, string][] = [
     ["no session", { status: 401, body: { ok: false, error: "signed-out" } }, "signed-out"],
     ["no session stored on the device", new NativeError("signedOut", "not signed in"), "signed-out"],
     ["an action the server does not know", { status: 404, body: { ok: false, error: "unknown-action" } }, "outdated"],
