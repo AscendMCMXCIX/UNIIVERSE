@@ -669,6 +669,9 @@ export async function lm19(context) {
   reader) shows no notice and keeps its copy in memory only, its window's private file system taken
   away: the checks then pass on the rest of their rows, and say the copy's part is a Disk start's.
   In the disk pass a Memory start fails each check, since none of the copy's parts could be read.
+  Passed on Windows as Disk starts, in the disk pass, in Desktop run 50523062484 (19 Dec 2026, at
+  334e5e1): each through the notice where it was due, with the copy's parts read on disk. Their
+  Memory path, as reworked there, is tested locally (the unit test's stand-in) and not yet on Windows.
 
   What a check says is paths, counts, booleans, and the start's kinds and statuses: never a name,
   a username, a password, a token, a copy's id or account, or a heading that is not the app's own.
