@@ -7,11 +7,15 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { inspect } from "node:util";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { CERTIFICATION_DISPLAY_NAME, CERTIFICATION_PASSWORD_ALPHABET, CERTIFICATION_USERNAME, WINDOW_DAYS } from "@/server/auth/certification-account";
+import { SESSION_MAX_AGE_MS } from "@/server/auth/config";
 import { verifyPassword } from "@/server/auth/password";
 import { EMBEDDED_MIGRATIONS } from "@/server/db/migrations.generated";
 import { USERNAME_PATTERN } from "@/server/repositories/users";
 import { expectSameList } from "../build/migration-checks";
 import {
+  CERTIFICATION_ACCOUNT,
+  closeSyntheticWindow,
   createSyntheticMember,
   databaseHostProblem,
   endLaunched,
@@ -206,11 +210,19 @@ function fakeSql(rows: (text: string) => Array<Record<string, unknown>>) {
 describe("the synthetic members", () => {
   const rows = (text: string) =>
     text.startsWith("SELECT id FROM teams") ? [] : text.startsWith("INSERT INTO teams") ? [{ id: "team-id" }] : text.startsWith("INSERT INTO players") ? [{ id: "player-id" }] : text.startsWith("INSERT INTO users") ? [{ id: "user-id" }] : [];
+  /** The kinds that are members of the team: each but the certification account (8z), which has no profile. */
+  const MEMBERS = ["normal", "temporary", "unfinished", "inactive", "administrator"] as const;
 
-  it("makes the four kinds, each a player with a profile, as the website makes one, and with a password of its own", async () => {
-    expect(Object.keys(MEMBER_KINDS)).toEqual(["normal", "temporary", "unfinished", "inactive"]);
+  it("has six kinds: the four of 8b, an administrator and the certification account (8w)", () => {
+    expect(Object.keys(MEMBER_KINDS)).toEqual([...MEMBERS, "certification"]);
+    expect(MEMBER_KINDS.administrator).toEqual({ active: true, temporary: false, setUp: true, admin: true, certification: false });
+    expect(MEMBER_KINDS.certification).toEqual({ active: true, temporary: false, setUp: true, admin: false, certification: true });
+    for (const kind of MEMBERS) expect(MEMBER_KINDS[kind].certification, kind).toBe(false);
+  });
+
+  it("makes each member kind a player with a profile, as the website makes one, the administrator with is_admin, and each with a password of its own", async () => {
     const seen = new Set<string>();
-    for (const kind of Object.keys(MEMBER_KINDS) as Array<keyof typeof MEMBER_KINDS>) {
+    for (const kind of MEMBERS) {
       const { sql, calls } = fakeSql(rows);
       const member = await createSyntheticMember(sql, { kind });
       expect(member).toMatchObject({ id: "user-id", playerId: "player-id", kind });
@@ -218,17 +230,18 @@ describe("the synthetic members", () => {
       expect(calls.map((c) => c.text.split(" (")[0]!.split(" VALUES")[0])).toEqual(["SELECT id FROM teams ORDER BY created_at, id LIMIT 1", "INSERT INTO teams", "INSERT INTO players", "INSERT INTO users"]);
       const users = calls[3]!;
       expect(users.text).toBe(
-        "INSERT INTO users (username, display_name, password_hash, role, player_id, is_active, must_change_password, temporary_password_expires_at, setup_completed_at) VALUES ($, $, $, 'player', $, $, $, $, $) RETURNING id",
+        "INSERT INTO users (username, display_name, password_hash, role, player_id, is_active, must_change_password, temporary_password_expires_at, setup_completed_at, is_admin) VALUES ($, $, $, 'player', $, $, $, $, $, $) RETURNING id",
       );
-      const [username, displayName, hash, playerId, active, temporary, expires, setUp] = users.values as [string, string, string, string, boolean, boolean, Date | null, Date | null];
+      const [username, displayName, hash, playerId, active, temporary, expires, setUp, admin] = users.values as [string, string, string, string, boolean, boolean, Date | null, Date | null, boolean];
       expect(username).toBe(member.username);
       expect(displayName).toBe(member.username);
       expect(username).toMatch(USERNAME_PATTERN);
       expect(playerId).toBe("player-id");
       expect(calls[2]!.values).toEqual(["team-id", member.username]);
-      // The kind's account, as the website stores it.
+      // The kind's account, as the website stores it: never the certification account's mark (NULL for every other account, migration 0077).
       const shape = MEMBER_KINDS[kind];
-      expect({ active, temporary, setUp: setUp !== null }).toEqual(shape);
+      expect({ active, temporary, setUp: setUp !== null, admin, certification: false }).toEqual(shape);
+      expect(users.text).not.toContain("certification");
       if (shape.temporary) {
         // A temporary password lasts TEMPORARY_PASSWORD_DAYS, 7 (src/server/repositories/users.ts).
         expect(Math.abs(expires!.getTime() - (Date.now() + 7 * 86_400_000))).toBeLessThan(60_000);
@@ -242,7 +255,44 @@ describe("the synthetic members", () => {
       seen.add(member.username).add(member.password);
     }
     // A username and a password of their own for each.
-    expect(seen.size).toBe(8);
+    expect(seen.size).toBe(2 * MEMBERS.length);
+  });
+
+  it("makes the certification account as 8z's module does, switched on: one statement, the account and an open window of 7 days by the database's clock, with the window's password random per run, in the module's format, as its hash alone", async () => {
+    const passwords = new Set<string>();
+    for (let run = 0; run < 3; run += 1) {
+      const { sql, calls } = fakeSql((text) => (text.startsWith("WITH account AS") ? [{ id: "certification-id" }] : []));
+      const member = await createSyntheticMember(sql, { kind: "certification" });
+      expect(member).toMatchObject({ id: "certification-id", playerId: null, kind: "certification" });
+      // No team and no profile: the account is no member's (users_certification_plain).
+      expect(calls).toHaveLength(1);
+      const [made] = calls;
+      expect(made!.text).toBe(
+        [
+          "WITH account AS ( INSERT INTO users (username, display_name, password_hash, role, player_id, is_active, must_change_password, temporary_password_expires_at, setup_completed_at, permission_preset_id, custom_capabilities, access_groups, is_admin, certification)",
+          "VALUES ($, $, NULL, 'player', NULL, true, false, NULL, now(), NULL, '[]'::jsonb, '[]'::jsonb, false, true) RETURNING id ),",
+          "opened AS ( INSERT INTO certification_windows (user_id, password_hash, opened_at, ends_at) SELECT id, $, now(), now() + $::double precision * interval '1 day' FROM account )",
+          "SELECT id FROM account",
+        ].join(" "),
+      );
+      const [username, displayName, hash, days] = made!.values as [string, string, string, number];
+      expect({ username, displayName, days }).toEqual({ username: CERTIFICATION_USERNAME, displayName: CERTIFICATION_DISPLAY_NAME, days: WINDOW_DAYS });
+      expect(member.username).toBe(CERTIFICATION_USERNAME);
+      // XXXXX-XXXXX-XXXXX-XXXXX from the module's alphabet (certificationPassword), checked against the window's hash, in the website's format.
+      const letter = `[${CERTIFICATION_PASSWORD_ALPHABET}]`;
+      expect(member.password).toMatch(new RegExp(`^${letter}{5}-${letter}{5}-${letter}{5}-${letter}{5}$`));
+      expect(hash).toMatch(/^scrypt\$16384\$/);
+      expect(await verifyPassword(member.password, hash)).toBe(true);
+      expect(made!.text).not.toContain(member.password);
+      expect(made!.values).not.toContain(member.password);
+      for (const printed of [JSON.stringify(member), inspect(member), String(Object.keys(member)), `${member}`]) expect(printed).not.toContain(member.password);
+      passwords.add(member.password);
+    }
+    expect(passwords.size).toBe(3);
+  });
+
+  it("names the certification account and its window as 8z's module does (src/server/auth/certification-account.ts)", () => {
+    expect(CERTIFICATION_ACCOUNT).toEqual({ username: CERTIFICATION_USERNAME, displayName: CERTIFICATION_DISPLAY_NAME, windowDays: WINDOW_DAYS, alphabet: CERTIFICATION_PASSWORD_ALPHABET, sessionMaxAgeMs: SESSION_MAX_AGE_MS });
   });
 
   it("uses the team there is, and keeps the username and the password out of anything that prints the member", async () => {
@@ -262,6 +312,45 @@ describe("the synthetic members", () => {
     const { sql, calls } = fakeSql(rows);
     await expect(createSyntheticMember(sql, { kind: "owner" as never })).rejects.toThrow(/no synthetic member of kind "owner"/);
     expect(calls).toEqual([]);
+  });
+});
+
+/** The fake sql tag with postgres.js's begin: the transaction's queries are marked as its own. */
+function fakeSqlWithBegin(rows: (text: string) => Array<Record<string, unknown>>) {
+  const outside = fakeSql(rows);
+  const inside = fakeSql(rows);
+  const sql = Object.assign(outside.sql, { begin: async <T,>(work: (tx: typeof inside.sql) => Promise<T>) => work(inside.sql) });
+  return { sql, outside: outside.calls, inside: inside.calls };
+}
+
+describe("the certification window's close by SQL (8w; 8z's Switch off now)", () => {
+  const LOCK = "SELECT id, is_active AS active FROM users WHERE certification = true FOR UPDATE";
+  const WINDOWS = "SELECT count(*)::int AS n FROM certification_windows WHERE user_id = $";
+  const ENDED = [
+    "WITH gone AS ( DELETE FROM sessions WHERE user_id = $ RETURNING token_hash, user_id, client, created_at, expires_at ),",
+    "noted AS ( INSERT INTO ended_desktop_sessions (token_hash, user_id, ended_at) SELECT token_hash, user_id, least(expires_at, created_at + $::double precision * interval '1 millisecond') FROM gone WHERE client = 'desktop' ON CONFLICT (token_hash) DO NOTHING )",
+    "SELECT count(*)::int AS deleted FROM gone",
+  ].join(" ");
+
+  it("does what closeCertificationWindow does, in one transaction: the account's row locked first; the account inactive; its sessions deleted, each desktop one noted with the end of its 24 hours; the window's row deleted", async () => {
+    const { sql, outside, inside } = fakeSqlWithBegin((text) =>
+      text === LOCK ? [{ id: "certification-id", active: true }] : text === WINDOWS ? [{ n: 1 }] : text.startsWith("WITH gone AS") ? [{ deleted: 2 }] : [],
+    );
+    expect(await closeSyntheticWindow(sql)).toEqual({ closed: true, ended: 2 });
+    expect(outside).toEqual([]);
+    expect(inside.map((call) => call.text)).toEqual([LOCK, WINDOWS, "UPDATE users SET is_active = false, updated_at = now() WHERE id = $", ENDED, "DELETE FROM certification_windows WHERE user_id = $"]);
+    expect(inside.slice(1).map((call) => call.values)).toEqual([["certification-id"], ["certification-id"], ["certification-id", SESSION_MAX_AGE_MS], ["certification-id"]]);
+  });
+
+  it("closes an account left active with no window, and changes nothing when there is no account, or one already off", async () => {
+    const active = fakeSqlWithBegin((text) => (text === LOCK ? [{ id: "certification-id", active: true }] : text === WINDOWS ? [{ n: 0 }] : text.startsWith("WITH gone AS") ? [{ deleted: 0 }] : []));
+    expect(await closeSyntheticWindow(active.sql)).toEqual({ closed: true, ended: 0 });
+    const none = fakeSqlWithBegin(() => []);
+    expect(await closeSyntheticWindow(none.sql)).toEqual({ closed: false, ended: 0 });
+    expect(none.inside.map((call) => call.text)).toEqual([LOCK]);
+    const off = fakeSqlWithBegin((text) => (text === LOCK ? [{ id: "certification-id", active: false }] : text === WINDOWS ? [{ n: 0 }] : []));
+    expect(await closeSyntheticWindow(off.sql)).toEqual({ closed: false, ended: 0 });
+    expect(off.inside.map((call) => call.text)).toEqual([LOCK, WINDOWS]);
   });
 });
 

@@ -127,6 +127,10 @@ export const LOCAL_CHECKS = Object.freeze({
     name: "LM21c (K3): deactivated and reactivated before the launch, the end check gets 401 (signed-out) and nothing is deleted: no restart, the same folder and owner, no accountEnded, the credential present, the marker still in that folder",
     step: "B",
   }),
+  lm22: Object.freeze({
+    name: "LM22 (8z, 8v): the certification account signs in through the form: the session live in a claimed folder, its one row a desktop row; a save on Settings shows the read-only message and leaves the account's row unchanged; the harness closes the window; at the relaunch the refresh gets 401, a new process within 15 s shows accountEnded; no owner, a new folder id, the old folder gone within 60 s; the main credential and the pending entry absent",
+    step: "B",
+  }),
   // 8v's: the session while the app is open, against the website's own server. The status's copy
   // (8o) says where the start keeps the copy: in the disk pass (K18) every start is a Disk start,
   // which goes through the encryption notice once in each fresh web folder, as a member does, and
@@ -1161,6 +1165,65 @@ export function lm21c(context) {
     await context.close();
     const kept = await context.markersIn(who, folder);
     t.check(kept.found > 0, `once the app closed, the marker still in that folder: ${yesNo(kept.found > 0)} (${kept.said})`);
+  });
+}
+
+// ---- 8w: the certification account (LM22) --------------------------------------------------------
+/*
+  LM22 (8w; the account is 8z's, its message 8v's, the restart and the folder's removal 8p's, the form
+  8s's). The harness's certification kind (local-server.mjs) is the account switched on by SQL, as 8z's
+  module switches it on, with a window's password random per run: the check signs it in through the
+  page's own form, as a tester does. The save is the one its Settings page offers it, the password
+  panel (it has no name or links there, and no password of its own: "Set a password"); the server
+  refuses it (403 certification, 8z) and the page shows 8v's message for a refused write, as a toast,
+  its fields as typed. The window's close is the harness's, by SQL, as the Owner's "Switch off now" does
+  (closeSyntheticWindow): the account inactive and its session noted, so the relaunch's refresh is
+  told account-ended. The recording keeps statuses alone: the 401's kind is seen in what follows it,
+  the restart, the accountEnded screen and web-folder.json's notice.
+*/
+/** What the page shows for a refused write of the certification account (8v: apps/desktop/src/platform/server-actions.ts; 8z's CERTIFICATION_VIEW_ONLY). */
+export const READ_ONLY_MESSAGE = "This account can only view. Nothing was changed.";
+
+/**
+ * LM22 (8z, 8v): the certification account. Signed in through the form: the session live in a claimed
+ * folder, and its one row a desktop row. A save on Settings shows the read-only message, and the account's
+ * row is unchanged (compared as a boolean). The app closes; the harness closes the window. At the relaunch
+ * the refresh gets 401 (account-ended): a new process within 15 s shows accountEnded; web-folder.json has
+ * no owner, the notice accountEnded and a new folder; the old folder is gone within 60 s; the main
+ * credential and the pending entry are absent.
+ * @param {import("./native-check-local.d.mts").CertificationContext} context
+ */
+export function lm22(context) {
+  return fromReset(context, async (t) => {
+    const who = "certification";
+    const launched = await context.launch();
+    needed(launched.attached, `the launch: no session attached (${launched.why ?? "no reason given"})`);
+    const signedIn = await formSignIn(context, who, t);
+    needed(signedIn.ok && signedIn.state !== null, "the sign-in did not give a live session in a claimed folder");
+    const folder = /** @type {import("./native-check-local.d.mts").WebState} */ (signedIn.state).folder;
+    const rows = await context.rows(who);
+    t.check(rows === 1, `the account's desktop session rows (client desktop): ${rows}`);
+    const before = await context.accountRow(who);
+    const saved = await context.save();
+    const after = await context.accountRow(who);
+    t.check(saved.shown, `a save on Settings: the read-only message ${saved.shown ? "shown" : "NOT SHOWN"}`);
+    const unchanged = before !== null && before === after;
+    t.check(unchanged, `the account's row unchanged by the save: ${yesNo(unchanged)}`);
+    await context.close();
+    const close = await context.closeWindow();
+    if (!t.check(close.closed && close.ended === 1, `the harness closed the window: ${close.closed ? `its ${close.ended} session${close.ended === 1 ? "" : "s"} ended and noted` : "NO"}`)) return;
+    const mark = context.mark();
+    const relaunched = await context.launch({ keep: true, restarts: true });
+    const refresh = context.refreshes(mark);
+    t.check(refresh.includes(401), `the relaunch's refresh: ${refresh.length ? refresh.join(", ") : "none recorded"}`);
+    t.check(restartedWell(relaunched.restart ?? null), `the restart: ${describeRestartSeen(relaunched.restart ?? null)}`);
+    const attached = await context.attach();
+    needed(attached.attached, `the restarted app: no session attached (${attached.why ?? "no reason given"})`);
+    const shown = await context.page();
+    t.check(shown.screen === "accountEnded", `the new process shows ${shown.screen ?? "no start screen"}`);
+    await leftFolder(context, folder, { notice: "accountEnded" }, t);
+    const credentials = await context.credentials();
+    t.check(!credentials.pending, `the pending entry ${credentials.pending ? "PRESENT" : "absent"}`);
   });
 }
 

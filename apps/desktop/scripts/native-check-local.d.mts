@@ -242,6 +242,19 @@ export declare function lm21(context: IdentityContext): LocalVerdict;
 export declare function lm21b(context: IdentityContext): LocalVerdict;
 export declare function lm21c(context: IdentityContext): LocalVerdict;
 
+// ---- 8w: the certification account (LM22) ----
+/** LM22's harness (native-check.mjs, local mode, on Windows): the identity harness, with what the certification account adds. */
+export interface CertificationContext extends IdentityContext {
+  /** Opens Settings at its password panel, types a new password (random per run, never printed) and saves it: whether the read-only message showed. */
+  save(): Promise<{ shown: boolean }>;
+  /** A fingerprint of the account's row in users (never printed: compared before and after), or null when there is none. */
+  accountRow(who: string): Promise<string | null>;
+  /** Closes the certification account's window by SQL, as 8z's "Switch off now" does (local-server.mjs, closeSyntheticWindow). */
+  closeWindow(): Promise<{ closed: boolean; ended: number }>;
+}
+export declare const READ_ONLY_MESSAGE: string;
+export declare function lm22(context: CertificationContext): LocalVerdict;
+
 // ---- 8v: the session while the app is open (LM6, LM7, LM8, LM10, LM11, LM18) ----
 /** A synthetic member as a check holds it: its username and password are not enumerable, and never printed. */
 export interface CheckMember {
