@@ -269,6 +269,23 @@ export function formSignInProblems({ version, refusedText, wrong, right }) {
 }
 
 /**
+ * Phase 8's N14 (CHECK.connectionNeeded; 8o, ADR 0022 decision 1): signed in, the app ended without
+ * a sign-out and its web folder claimed for the member, the next start, with the server absent,
+ * keeps the record (the start's row 8) and sends its early check, which meets no server; the page
+ * shows connectionNeeded, its document holding nothing of the member; and native's record is still
+ * live.
+ * @param {{ signedIn: number | null, claimed: boolean, closed: number, screen: string | null, memberTexts: number | null, state: string | null }} seen
+ *   the sign-in's status; whether the check claimed the folder (web-folder.json read as a fresh
+ *   folder's state); how many connections the absent server closed; the session screen the page
+ *   showed (data-kind); how many of the member's texts the document held (null when not read);
+ *   native's state for the record then
+ * @returns {boolean}
+ */
+export function connectionNeededStart({ signedIn, claimed, closed, screen, memberTexts, state }) {
+  return signedIn === 200 && claimed && closed > 0 && screen === "connectionNeeded" && memberTexts === 0 && state === "live";
+}
+
+/**
  * @typedef {{ name: string, mode: "release" | "test" | "both", hooks: boolean }} Check
  */
 
@@ -365,6 +382,11 @@ export const CHECKS = Object.freeze({
   copy: { name: "signed out, the release build keeps no copy: /team and its address-parameter twin ask for a sign-in, and after their starts the origin's private file system still holds nothing", mode: "release", hooks: false },
   formSignIn: {
     name: "typed into the release build's own sign-in form, a wrong password shows the server's text and stores nothing, and the right one makes one POST /api/desktop/session with the shell's User-Agent and no bearer, then loads the page it was asked for; the token is in no command's answer, nor in the page's storage, cookies, address or document (phase 8's N2)",
+    mode: "release",
+    hooks: false,
+  },
+  connectionNeeded: {
+    name: "with the server absent, the start of a live record the start keeps (its folder claimed for the member) shows connectionNeeded, with nothing of the member in the document, and the record stays live (phase 8's N14)",
     mode: "release",
     hooks: false,
   },

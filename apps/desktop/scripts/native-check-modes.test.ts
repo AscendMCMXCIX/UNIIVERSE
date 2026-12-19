@@ -4,7 +4,8 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { defaultPaths } from "../build/release-scan.mjs";
 import { COPY_NAME, SEAL_NAME } from "../src/platform/copy-files";
-import { buildMode, CHECK, CHECKS, checksOf, copyFound, copyNames, diskStoreWithoutOpfs, formSignInProblems, MODES, mergePatch, NO_OPFS, ownCopy, refusalLayer, requestKind, runsIn, shellOf, showsSignIn, signedOutStart, SIGNED_IN_REPLY, undecided, userAgentOf, userAgentProblems } from "./native-check-modes.mjs";
+import { readSession } from "../src/platform/session-snapshot";
+import { buildMode, CHECK, CHECKS, checksOf, connectionNeededStart, copyFound, copyNames, diskStoreWithoutOpfs, formSignInProblems, MODES, mergePatch, NO_OPFS, ownCopy, refusalLayer, requestKind, runsIn, shellOf, showsSignIn, signedOutStart, SIGNED_IN_REPLY, undecided, userAgentOf, userAgentProblems } from "./native-check-modes.mjs";
 
 /*
   The native check's two modes (native-check-modes.mjs): which shell each checks, which checks each
@@ -137,6 +138,7 @@ describe("the checks each mode runs", () => {
       "noDemoImage",
       "copy",
       "formSignIn",
+      "connectionNeeded",
       "second",
       "reopen",
       "throttle",
@@ -436,6 +438,62 @@ describe("a sign-in typed into the release build's own form (release: formSignIn
   });
 });
 
+describe("phase 8's N14: a live record's start with the server absent (8o; ADR 0022 decision 1)", () => {
+  const seen = { signedIn: 200, claimed: true, closed: 2, screen: "connectionNeeded", memberTexts: 0, state: "live" };
+
+  it("passes when the start kept the record, its check met no server, and the page shows connectionNeeded with nothing of the member", () => {
+    expect(connectionNeededStart(seen)).toBe(true);
+  });
+
+  it("fails on anything else: no sign-in, a folder the check could not claim, no connection tried, another screen or none, any of the member's texts or none read, a record not live", () => {
+    expect(connectionNeededStart({ ...seen, signedIn: null })).toBe(false);
+    expect(connectionNeededStart({ ...seen, signedIn: 401 })).toBe(false);
+    expect(connectionNeededStart({ ...seen, claimed: false })).toBe(false);
+    expect(connectionNeededStart({ ...seen, closed: 0 })).toBe(false);
+    expect(connectionNeededStart({ ...seen, screen: null })).toBe(false);
+    expect(connectionNeededStart({ ...seen, screen: "accountEnded" })).toBe(false);
+    expect(connectionNeededStart({ ...seen, memberTexts: 1 })).toBe(false);
+    expect(connectionNeededStart({ ...seen, memberTexts: null })).toBe(false);
+    expect(connectionNeededStart({ ...seen, state: "none" })).toBe(false);
+    expect(connectionNeededStart({ ...seen, state: "blocked" })).toBe(false);
+    expect(connectionNeededStart({ ...seen, state: null })).toBe(false);
+  });
+
+  it("runs in release mode, after the signed-out start's checks, and native-check.mjs records it by connectionNeededStart", () => {
+    expect(CHECKS.connectionNeeded).toMatchObject({ mode: "release", hooks: false });
+    expect(CHECK.connectionNeeded).toContain("N14");
+    expect(nativeCheck).toMatch(/^import \{[^}]*\bconnectionNeededStart\b[^}]*\} from "\.\/native-check-modes\.mjs";$/m);
+    expect(nativeCheck.match(/record\(\s*CHECK\.connectionNeeded,\s*connectionNeededStart\(/g)).toHaveLength(1);
+    expect(nativeCheck.indexOf("CHECK.connectionNeeded")).toBeGreaterThan(nativeCheck.indexOf("record(CHECK.copy, "));
+    expect(nativeCheck.indexOf("CHECK.connectionNeeded")).toBeLessThan(nativeCheck.indexOf("const secondName = CHECK.second;"));
+  });
+
+  it("signs in with a snapshot the page reads (the web's Session, as server.md §3.9 sends it), so its start goes on to the check; every other sign-in keeps the synthetic one", () => {
+    const literal = /const webSession = \(\) => \((\{[^}]*\})\);/.exec(nativeCheck)?.[1];
+    expect(literal, "webSession's literal").toBeDefined();
+    const session: unknown = new Function("MEMBER", "USER", `return ${literal};`)("00000000-0000-4000-8000-000000000001", { username: "check-user" });
+    expect(readSession(session)).toEqual(session);
+    expect(nativeCheck).toMatch(/session: webSnapshot \? webSession\(\) : \{ userId: MEMBER, /);
+    expect(nativeCheck.match(/\bwebSnapshot = true;/g)).toHaveLength(1);
+    expect(nativeCheck).toMatch(/webSnapshot = true;\n\s+try \{\n\s+signedIn = await signIn\(\);\n\s+\} finally \{\n\s+webSnapshot = false;\n/);
+  });
+
+  it("makes the server absent by closing each connection at once, counted, and always brings it back", () => {
+    expect(nativeCheck).toMatch(/mock\.on\("connection", \(socket\) => \{\n\s+if \(!serverAbsent\) return;\n\s+closedWhileAbsent \+= 1;\n\s+socket\.destroy\(\);/);
+    expect(nativeCheck.match(/\bserverAbsent = true;/g)).toHaveLength(1);
+    expect(nativeCheck).toMatch(/finally \{\n\s+serverAbsent = false;\n/);
+  });
+
+  it("relaunches on the same web folder: the profile kept on Windows, and the claim planted only in a fresh folder's state", () => {
+    expect(nativeCheck).toContain("await endSession({ keepProfile: true });");
+    expect(nativeCheck).toContain("(await startSession({ keepProfile: true })).sessionId;");
+    expect(nativeCheck).toMatch(/const claim = fresh === null \? null : claimedState\(fresh, ownerTag\(MEMBER\)\);/);
+    expect(nativeCheck.match(/\bremoveProfile\("before an attached start"\)/g)).toHaveLength(1);
+    expect(nativeCheck).toMatch(/if \(!keepProfile\) removeProfile\("before an attached start"\);/);
+    expect(nativeCheck).toMatch(/if \(!keepProfile\) removeProfile\("once its session ended"\);/);
+  });
+});
+
 describe("the end of a run", () => {
   /** A top-level block of native-check.mjs, from the line that opens it to its closing brace at the margin. */
   const blockFrom = (opening: string) => {
@@ -648,5 +706,24 @@ describe("which layer refused an image address (imageRefused, R5A-5)", () => {
     expect(refusalLayer(address, [{ directive: "img-src", blocked: "https://imagecache.localhost" }])).toBe("past the page's policy");
     expect(refusalLayer("https://imagecache.localhost:4999/x.png", [{ directive: "img-src", blocked: "https://imagecache.localhost" }])).toBe("past the page's policy");
     expect(refusalLayer(address, [{ directive: "img-src", blocked: "" }])).toBe("past the page's policy");
+  });
+});
+
+describe("the native title check after the start's outcome (release: title; 8s renders the router once native's status answered)", () => {
+  const titleCheck = nativeCheck.slice(nativeCheck.indexOf('if (runs("title")) {'), nativeCheck.indexOf("// ---- The page's policy"));
+  const helper = nativeCheck.slice(nativeCheck.indexOf("const startSettled = "), nativeCheck.indexOf('if (runs("title")) {'));
+
+  it("sets no title before the start came to an outcome, since the router sets the page's title when it renders", () => {
+    expect(titleCheck).toContain("document.title = ");
+    const settled = titleCheck.indexOf("await startSettled()");
+    expect(settled).toBeGreaterThan(-1);
+    expect(settled).toBeLessThan(titleCheck.indexOf("document.title = "));
+  });
+
+  it("holds the outcome with the page's title for a second: the router applies its metadata after it renders", () => {
+    expect(nativeCheck.indexOf("const startSettled = ")).toBeGreaterThan(-1);
+    expect(nativeCheck.indexOf("const startSettled = ")).toBeLessThan(nativeCheck.indexOf('if (runs("title")) {'));
+    expect(helper).toContain("title: document.title");
+    expect(helper).toContain("Date.now() - since >= 1000");
   });
 });

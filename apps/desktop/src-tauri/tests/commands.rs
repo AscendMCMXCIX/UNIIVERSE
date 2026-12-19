@@ -17,16 +17,20 @@ use serde_json::{json, Value};
 use tokio::sync::Semaphore;
 use uniiverse_desktop::commands::{
     after_window, end_check, page_request, send_pending_ends, sign_in_attempt, sign_out_now,
-    status, CacheDir, Clock, EndCheck, Host, PageReply, SessionState, Shell, SignInReply, Task,
-    Trigger,
+    start_early_check, start_end_record, start_holder, status, Block, CacheDir, Clock, EndCheck,
+    Host, PageReply, SessionState, SessionStatus, Shell, SignInReply, Task, Trigger,
+    FOLDER_CHECK_LIMIT,
 };
 use uniiverse_desktop::error::Error;
 use uniiverse_desktop::images::Images;
+use uniiverse_desktop::protection::{Decision, Reading, Reason};
 use uniiverse_desktop::secure::SessionStore;
 use uniiverse_desktop::server::{image_session, parse_origin, ServerClient, Timeouts};
 use uniiverse_desktop::session::{
-    decode, Decoded, Facts, Live, Record, Sessions, Token, MAX_LIFETIME_MS,
+    decode, reduce_facts, Decoded, Facts, Live, Record, Sessions, Token, DEFAULT_RETENTION_DAYS,
+    MAX_LIFETIME_MS,
 };
+use uniiverse_desktop::web_folder::{owner_tag, FolderState, Holder, Mode};
 
 const VERSION: &str = "9.8.7-test.1";
 const IDENTIFIER: &str = "app.uniiverse.desktop.test";
@@ -232,11 +236,23 @@ fn gave_up_at(what: &str, started: Instant, limit: Duration) {
     );
 }
 
+/// The harness, with the folder check answered `Own`, as on a start that chose its folder and
+/// found WebView2 on it (8o).
 async fn harness() -> Harness {
     harness_with(quick()).await
 }
 
+/// The harness with `timeouts`, the folder check answered `Own`.
 async fn harness_with(timeouts: Timeouts) -> Harness {
+    harness_of(timeouts, Some(FolderState::Own)).await
+}
+
+/// The harness, with the folder check answered `folder`, or not answered (8o).
+async fn harness_folder(folder: Option<FolderState>) -> Harness {
+    harness_of(quick(), folder).await
+}
+
+async fn harness_of(timeouts: Timeouts, folder: Option<FolderState>) -> Harness {
     let script = Arc::new(Script::default());
     let route = script.clone();
     let server = serve_fn(Arc::new(move |request: &Recorded| route.answer(request))).await;
@@ -260,6 +276,9 @@ async fn harness_with(timeouts: Timeouts) -> Harness {
         held: AtomicBool::new(true),
         tasks: Mutex::default(),
     }));
+    if let Some(folder) = folder {
+        assert!(app.0.shell.data_folder.set(folder));
+    }
     Harness {
         app,
         server,
@@ -417,6 +436,22 @@ impl Harness {
         let folder = self.private_dir().join(key(token));
         fs::create_dir_all(&folder).unwrap();
         fs::write(folder.join(format!("{}.img", "a".repeat(40))), b"picture").unwrap();
+    }
+
+    /// A live record of USER holding `token(n)`, as a sign-in leaves it, put in place without one.
+    async fn plant_live(&self, n: usize) {
+        let now = self.now();
+        let live = Live::new(
+            Token::parse(&token(n)).unwrap(),
+            USER,
+            now,
+            now + 24 * HOUR,
+            DEFAULT_RETENTION_DAYS,
+            Some(snapshot(USER, "Demo")),
+            reduce_facts(Some(&facts())),
+        )
+        .unwrap();
+        self.sessions().replace(live, now).await.unwrap();
     }
 
     /// An ended record holding `token(1)`: signed in, then a `signed-out` 401 on an action call.
@@ -1578,4 +1613,322 @@ async fn the_image_scheme_s_session_follows_the_live_record() {
     );
     h.advance(24 * HOUR);
     assert_eq!(upstream.member_session().await.unwrap(), None);
+}
+
+// ---- 8o: the folder check, the copy's mode and the drive's protection, the early check --------------
+
+/// A reading of the drive's protection as the start's reader gives it.
+fn reading(confirmed: bool, reason: Option<Reason>, drive: Option<char>) -> Reading {
+    Reading {
+        full: true,
+        decision: Decision {
+            confirmed,
+            reason,
+            drive,
+            refused: !confirmed && reason.is_some_and(|reason| reason != Reason::Unknown),
+            volumes: 1,
+            confirmed_volumes: usize::from(confirmed),
+        },
+        profile_confirmed: Some(confirmed),
+        residual: Vec::new(),
+        volumes: Vec::new(),
+        module_checked: true,
+        fve_ms: Some(1),
+        shell_ms: Some(1),
+        waited_ms: 1,
+    }
+}
+
+fn shown(status: &SessionStatus) -> Value {
+    serde_json::to_value(status).unwrap()
+}
+
+#[tokio::test]
+async fn o8_a_record_is_blocked_unless_the_folder_is_the_app_s_own() {
+    for folder in [FolderState::Elsewhere, FolderState::Unknown] {
+        let h = harness_folder(Some(folder)).await;
+        // No record: none, so the sign-in page shows, and the form's sign-in is refused with
+        // nothing sent.
+        assert_eq!(h.status().await, SessionState::None, "{folder:?}");
+        let refusal = h.sign_in(1).await.unwrap_err();
+        assert_eq!(refusal.kind(), "dataFolder", "{folder:?}");
+        assert_eq!(h.sign_ins(), 0, "{folder:?}");
+        assert!(h.record().is_none(), "{folder:?}");
+        // A live record: blocked, with or without the check, and nothing sent.
+        h.plant_live(1).await;
+        let blocked = SessionState::Blocked {
+            reason: Block::DataFolder,
+        };
+        assert_eq!(h.status().await, blocked, "{folder:?}");
+        assert_eq!(h.refresh().await, blocked, "{folder:?}");
+        assert!(h.checks().is_empty(), "{folder:?}");
+        let text = serde_json::to_string(&status(&h.app, false).await.unwrap()).unwrap();
+        assert_eq!(text.matches("\"reason\"").count(), 1, "{text}");
+        let value: Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(value["state"], "blocked");
+        assert_eq!(value["reason"], "dataFolder");
+        for member in ["userId", "snapshot", "facts", "expiresAt"] {
+            assert!(value.get(member).is_none(), "{member}: {text}");
+        }
+        // An ended record: blocked too.
+        Script::queue(&h.script.action, json_answer(401, refused("signed-out")));
+        assert!(h.action().await.unwrap().ended);
+        assert_eq!(h.status().await, blocked, "{folder:?}");
+        // Sign-out still works.
+        sign_out_now(&h.app).await.unwrap();
+        assert!(h.record().is_none());
+        assert_eq!(h.status().await, SessionState::None, "{folder:?}");
+    }
+}
+
+#[tokio::test]
+async fn o8_sign_in_and_status_wait_for_the_folder_check() {
+    assert_eq!(FOLDER_CHECK_LIMIT, Duration::from_secs(5));
+    // No record: the status does not wait.
+    let h = harness_folder(None).await;
+    let started = Instant::now();
+    assert_eq!(h.status().await, SessionState::None);
+    assert!(started.elapsed() < Duration::from_secs(2));
+    // A live record and a sign-in: both wait, then go on once the check answers `Own`.
+    h.plant_live(1).await;
+    let app = h.app.clone();
+    let status_later = tokio::spawn(async move { status(&app, false).await.unwrap().session });
+    let app = h.app.clone();
+    let sign_in_later = tokio::spawn(async move {
+        sign_in_attempt(&app, &attempt(2), "demo", "a synthetic password").await
+    });
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(
+        !status_later.is_finished(),
+        "the status waits for the check"
+    );
+    assert!(
+        !sign_in_later.is_finished(),
+        "the sign-in waits for the check"
+    );
+    assert_eq!(h.sign_ins(), 0);
+    assert!(h.app.0.shell.data_folder.set(FolderState::Own));
+    assert!(matches!(
+        status_later.await.unwrap(),
+        SessionState::Live { .. }
+    ));
+    assert_eq!(sign_in_later.await.unwrap().unwrap().status, 200);
+    assert_eq!(h.sign_ins(), 1);
+}
+
+#[tokio::test]
+async fn o8_the_status_names_the_copy_s_mode_and_the_drive_s_protection() {
+    // Nothing read yet (as on Linux, which has no reader): Memory, not confirmed.
+    let h = harness().await;
+    let value = shown(&status(&h.app, false).await.unwrap());
+    assert_eq!(value["copy"], "memory");
+    assert_eq!(value["reason"], "unknown");
+    assert_eq!(value["drive"], Value::Null);
+    // A Disk start, its reading confirmed: no reason, no drive.
+    let shell = &h.app.0.shell;
+    assert!(shell.protection.set_mode(Mode::Disk));
+    shell.record_reading(reading(true, None, None));
+    let value = shown(&status(&h.app, false).await.unwrap());
+    assert_eq!(value["copy"], "disk");
+    assert_eq!(value["reason"], Value::Null);
+    assert_eq!(value["drive"], Value::Null);
+    // The mode never changes within a process; the reason and the drive follow the latest reading.
+    assert!(!shell.protection.set_mode(Mode::Memory));
+    shell.record_reading(reading(false, Some(Reason::Suspended), Some('D')));
+    let value = shown(&status(&h.app, false).await.unwrap());
+    assert_eq!(value["copy"], "disk");
+    assert_eq!(value["reason"], "suspended");
+    assert_eq!(value["drive"], "D");
+    // A Memory start, the drive off; a reading with no reason reads unknown.
+    let h = harness().await;
+    let shell = &h.app.0.shell;
+    assert!(shell.protection.set_mode(Mode::Memory));
+    shell.record_reading(reading(false, Some(Reason::Off), Some('C')));
+    let value = shown(&status(&h.app, false).await.unwrap());
+    assert_eq!(
+        (&value["copy"], &value["reason"], &value["drive"]),
+        (&json!("memory"), &json!("off"), &json!("C"))
+    );
+    shell.record_reading(reading(false, None, None));
+    assert_eq!(
+        shown(&status(&h.app, false).await.unwrap())["reason"],
+        "unknown"
+    );
+    // A live record's status carries them too.
+    h.plant_live(1).await;
+    let value = shown(&status(&h.app, false).await.unwrap());
+    assert_eq!(value["state"], "live");
+    assert_eq!(value["copy"], "memory");
+    assert_eq!(value["reason"], "unknown");
+}
+
+#[tokio::test]
+async fn o8_a_newer_state_file_answers_newer() {
+    let h = harness().await;
+    h.plant_live(1).await;
+    h.app.0.shell.mark_newer_state();
+    assert_eq!(h.status().await, SessionState::Newer);
+    assert_eq!(h.refresh().await, SessionState::Newer);
+    assert!(
+        h.checks().is_empty(),
+        "no check for a session the page will not open"
+    );
+}
+
+#[tokio::test]
+async fn o8_the_first_refresh_joins_the_early_check() {
+    let h = harness().await;
+    h.plant_live(1).await;
+    let held = gate();
+    let answer = json_answer(200, session_answer(USER, "Fresh")).gated(held.clone());
+    Script::queue(&h.script.session, answer);
+    start_early_check(&h.app);
+    wait_until(|| h.checks().len() == 1).await;
+    // A status without the check neither waits for it nor takes it.
+    assert!(matches!(
+        h.status().await,
+        SessionState::Live {
+            refreshed: None,
+            ..
+        }
+    ));
+    let app = h.app.clone();
+    let joined = tokio::spawn(async move { status(&app, true).await.unwrap().session });
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(
+        h.checks(),
+        vec![bearer(1)],
+        "the page's check sends nothing of its own"
+    );
+    held.add_permits(1);
+    match joined.await.unwrap() {
+        SessionState::Live {
+            refreshed,
+            snapshot,
+            ..
+        } => {
+            assert_eq!(refreshed, Some(true));
+            assert_eq!(snapshot.unwrap()["label"], "Fresh");
+        }
+        other => panic!("not live: {other:?}"),
+    }
+    assert_eq!(h.checks().len(), 1);
+    // A later check sends anew.
+    assert!(matches!(
+        h.refresh().await,
+        SessionState::Live {
+            refreshed: Some(true),
+            ..
+        }
+    ));
+    assert_eq!(h.checks().len(), 2);
+}
+
+#[tokio::test]
+async fn o8_an_early_check_answered_before_the_page_asks_is_taken_once() {
+    let h = harness().await;
+    h.plant_live(1).await;
+    start_early_check(&h.app);
+    h.app.settle().await;
+    assert_eq!(h.checks().len(), 1);
+    assert!(matches!(
+        h.refresh().await,
+        SessionState::Live {
+            refreshed: Some(true),
+            ..
+        }
+    ));
+    assert_eq!(h.checks().len(), 1, "taken, not sent again");
+    h.refresh().await;
+    assert_eq!(h.checks().len(), 2);
+}
+
+#[tokio::test]
+async fn o8_without_an_answer_the_joined_check_says_not_refreshed() {
+    let h = harness().await;
+    h.plant_live(1).await;
+    Script::queue(&h.script.session, Answer::untyped(503, Vec::new()));
+    start_early_check(&h.app);
+    h.app.settle().await;
+    assert!(matches!(
+        h.refresh().await,
+        SessionState::Live {
+            refreshed: Some(false),
+            ..
+        }
+    ));
+    assert_eq!(h.checks().len(), 1);
+}
+
+#[tokio::test]
+async fn o8_an_early_check_that_ends_the_session_is_seen_by_the_page() {
+    let h = harness().await;
+    h.plant_live(1).await;
+    Script::queue(&h.script.session, json_answer(401, refused("signed-out")));
+    start_early_check(&h.app);
+    h.app.settle().await;
+    assert!(matches!(h.refresh().await, SessionState::Ended { .. }));
+    assert_eq!(h.checks().len(), 1);
+}
+
+#[tokio::test]
+async fn o8_a_change_of_session_drops_the_early_check() {
+    let h = harness().await;
+    h.plant_live(1).await;
+    let held = gate();
+    let answer = json_answer(200, session_answer(USER, "Old")).gated(held.clone());
+    Script::queue(&h.script.session, answer);
+    start_early_check(&h.app);
+    wait_until(|| h.checks().len() == 1).await;
+    sign_out_now(&h.app).await.unwrap();
+    held.add_permits(1);
+    h.app.settle().await;
+    // The planted record's token was not the server's: the new sign-in's is named explicitly.
+    Script::queue(
+        &h.script.sign_in,
+        json_answer(200, granted(&token(2), USER)),
+    );
+    h.sign_in(2).await.unwrap();
+    match h.refresh().await {
+        SessionState::Live {
+            refreshed,
+            snapshot,
+            ..
+        } => {
+            assert_eq!(refreshed, Some(true));
+            assert_eq!(snapshot.unwrap()["label"], "Demo");
+        }
+        other => panic!("not live: {other:?}"),
+    }
+    assert_eq!(h.checks(), vec![bearer(1), bearer(2)]);
+}
+
+#[tokio::test]
+async fn o8_the_start_reads_and_ends_the_record() {
+    let h = harness().await;
+    assert_eq!(start_holder(&h.app).await, Holder::None);
+    h.plant_live(1).await;
+    let tag = owner_tag(USER);
+    assert_eq!(
+        start_holder(&h.app).await,
+        Holder::Member {
+            tag: tag.clone(),
+            live: true
+        }
+    );
+    // Ended: still the member's, hidden.
+    Script::queue(&h.script.action, json_answer(401, refused("signed-out")));
+    assert!(h.action().await.unwrap().ended);
+    assert_eq!(
+        start_holder(&h.app).await,
+        Holder::Member { tag, live: false }
+    );
+    // Ending it moves its token to the pending end; the end check stays on.
+    assert!(start_end_record(&h.app).await);
+    assert!(h.record().is_none());
+    assert_eq!(h.pending().await, vec![token(1)]);
+    assert_eq!(start_holder(&h.app).await, Holder::None);
+    // Without the instance lock, the record is not read: unreadable here.
+    h.app.0.held.store(false, Ordering::SeqCst);
+    assert_eq!(start_holder(&h.app).await, Holder::StoreError);
 }
