@@ -124,6 +124,12 @@ pub fn run() {
             commands::update_check,
             commands::update_install,
         ])
-        .run(context)
-        .expect("error while running the UNIIVERSE desktop app");
+        .build(context)
+        .expect("error while running the UNIIVERSE desktop app")
+        // At exit: in Memory, the last deletion of WebView2's crash reports (src/webview_env.rs).
+        .run(|app, event| {
+            if let tauri::RunEvent::Exit = event {
+                webview_env::at_exit(app);
+            }
+        });
 }

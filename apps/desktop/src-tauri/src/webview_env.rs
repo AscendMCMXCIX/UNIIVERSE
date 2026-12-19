@@ -25,13 +25,14 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::OnceLock;
-use std::time::Duration;
+use std::sync::{Arc, Condvar, Mutex, OnceLock, PoisonError};
+use std::thread;
+use std::time::{Duration, Instant};
 
 use tauri::utils::config::WindowConfig;
 use tokio::sync::Notify;
 
-use crate::web_folder::{lies_inside, Mode, Swept};
+use crate::web_folder::{lies_inside, note, Mode, Swept};
 
 /// What wry passes to WebView2 when a window sets no arguments of its own (wry-0.58.2
 /// `src/webview2/mod.rs:343-350`): its default features, and the autoplay policy (autoplay is on by
@@ -65,11 +66,16 @@ pub const POLICY_KEY: &str = r"Software\Policies\Microsoft\Edge\WebView2";
 
 /// The context menu's items kept, by WebView2's item names (`ICoreWebView2ContextMenuItem::Name`):
 /// cut, copy, paste, paste as plain text, select all, undo, redo, and the spelling suggestions.
-pub const MENU_ITEMS_KEPT: [&str; 8] = [
+/// The names are WebView2's English labels in lower camel case, its spelling suggestions
+/// `spellCheck` (as recalled from ICoreWebView2ContextMenuItem's page; LM23 reads the menu on
+/// Windows). Paste as plain text is kept under both of the names it may carry: Chromium's command
+/// (`pasteAndMatchStyle`) and its label (`pasteAsPlainText`). A name missed only removes an item.
+pub const MENU_ITEMS_KEPT: [&str; 9] = [
     "cut",
     "copy",
     "paste",
     "pasteAndMatchStyle",
+    "pasteAsPlainText",
     "selectAll",
     "undo",
     "redo",
@@ -531,16 +537,620 @@ impl Stopped {
     }
 }
 
+fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+// --- The running process's guards (window.rs) -------------------------------------------------------
+
+/// The web view's guards in the running process (src/window.rs, in Tauri's managed state): the
+/// attempts stopped, and, in Memory, the deletion of what lies under the crash-report folder.
+#[derive(Debug, Default)]
+pub struct Guards {
+    pub stopped: Stopped,
+    reports: OnceLock<Reports>,
+}
+
+/// In Memory: the crash-report folder whose contents are deleted, and when.
+#[derive(Debug)]
+struct Reports {
+    folder: PathBuf,
+    started: Instant,
+    schedule: Mutex<Cleanup>,
+    wake: Condvar,
+}
+
+impl Reports {
+    fn now(&self) -> Duration {
+        self.started.elapsed()
+    }
+}
+
+impl Guards {
+    /// In Memory, once the window exists: what lies under `folder` (inside the web folder) is
+    /// deleted every `CLEANUP_EVERY`, after each failed web view process (`process_failed`), and at
+    /// exit (`at_exit`). The schedule's thread runs for the life of the process. Whether this call
+    /// started it: once per process, and false if its thread could not start (the deletion at exit
+    /// still runs).
+    pub fn delete_reports_in(self: &Arc<Self>, folder: PathBuf) -> bool {
+        let reports = Reports {
+            folder,
+            started: Instant::now(),
+            schedule: Mutex::new(Cleanup::new(Duration::ZERO)),
+            wake: Condvar::new(),
+        };
+        if self.reports.set(reports).is_err() {
+            return false;
+        }
+        let guards = Arc::clone(self);
+        thread::Builder::new()
+            .name("crash-reports".to_owned())
+            .spawn(move || guards.deletions())
+            .is_ok()
+    }
+
+    /// A web view process failed (`ProcessFailed`): deletions at +5 s, +30 s and +120 s.
+    pub fn process_failed(&self) {
+        if let Some(reports) = self.reports.get() {
+            lock(&reports.schedule).failed(reports.now());
+            reports.wake.notify_all();
+        }
+    }
+
+    /// At the app's exit (`RunEvent::Exit`): the last deletion, then the counts, for the log.
+    pub fn at_exit(&self) {
+        if let Some(reports) = self.reports.get() {
+            self.delete(reports);
+        }
+        note(&self.stopped.line());
+    }
+
+    fn delete(&self, reports: &Reports) {
+        let swept = delete_reports(&reports.folder);
+        Stopped::count(&self.stopped.reports_deleted, swept.removed);
+    }
+
+    /// The schedule's thread: waits for the next deadline (or a failure's), deletes when one is due.
+    fn deletions(&self) {
+        let Some(reports) = self.reports.get() else {
+            return;
+        };
+        loop {
+            let due = {
+                let mut schedule = lock(&reports.schedule);
+                let now = reports.now();
+                let due = schedule.due(now);
+                if !due {
+                    let wait = schedule.next(now);
+                    drop(
+                        reports
+                            .wake
+                            .wait_timeout(schedule, wait)
+                            .unwrap_or_else(PoisonError::into_inner),
+                    );
+                }
+                due
+            };
+            if due {
+                self.delete(reports);
+            }
+        }
+    }
+}
+
+/// `Guards::at_exit` for the app's own guards, if setup made them (src/lib.rs, `RunEvent::Exit`).
+pub fn at_exit<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
+    use tauri::Manager;
+    if let Some(guards) = app.try_state::<Arc<Guards>>() {
+        guards.at_exit();
+    }
+}
+
+/// The WebView2 calls (Windows): the policies, the environment, the crash-report folder, and, once
+/// the window exists, the handlers and the InPrivate check. Each runs on the main thread in setup,
+/// as wry's own environment and Tauri's `with_webview` do.
+#[cfg(windows)]
+pub mod win {
+    use std::ffi::c_void;
+    use std::path::{Path, PathBuf};
+    use std::sync::{mpsc, Arc};
+    use std::thread;
+
+    use tauri::utils::config::WindowConfig;
+    use tauri::{Manager, Runtime, WebviewWindow};
+    use webview2_com::Microsoft::Web::WebView2::Win32::{
+        CreateCoreWebView2EnvironmentWithOptions, ICoreWebView2AcceleratorKeyPressedEventArgs,
+        ICoreWebView2AcceleratorKeyPressedEventArgs2, ICoreWebView2ContextMenuRequestedEventArgs,
+        ICoreWebView2Controller, ICoreWebView2Environment, ICoreWebView2EnvironmentOptions,
+        ICoreWebView2_11, ICoreWebView2_13, ICoreWebView2_25, COREWEBVIEW2_KEY_EVENT_KIND,
+        COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN, COREWEBVIEW2_KEY_EVENT_KIND_SYSTEM_KEY_DOWN,
+        COREWEBVIEW2_SCROLLBAR_STYLE_DEFAULT,
+    };
+    use webview2_com::{
+        take_pwstr, AcceleratorKeyPressedEventHandler, ContextMenuRequestedEventHandler,
+        CoreWebView2EnvironmentOptions, CreateCoreWebView2EnvironmentCompletedHandler,
+        ProcessFailedEventHandler, SaveAsUIShowingEventHandler,
+    };
+    use windows::Win32::Foundation::{
+        ERROR_FILE_NOT_FOUND, ERROR_INSUFFICIENT_BUFFER, ERROR_PATH_NOT_FOUND, ERROR_SUCCESS,
+        E_POINTER, E_UNEXPECTED, WIN32_ERROR,
+    };
+    use windows::Win32::Globalization::{
+        GetUserDefaultUILanguage, LCIDToLocaleName, LOCALE_ALLOW_NEUTRAL_NAMES, MAX_LOCALE_NAME,
+    };
+    use windows::Win32::Storage::Packaging::Appx::GetCurrentApplicationUserModelId;
+    use windows::Win32::System::Registry::{
+        RegGetValueW, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, REG_EXPAND_SZ, REG_SZ, REG_VALUE_TYPE,
+        RRF_NOEXPAND, RRF_RT_ANY,
+    };
+    use windows::Win32::UI::Input::KeyboardAndMouse::{
+        GetKeyState, VIRTUAL_KEY, VK_CONTROL, VK_MENU, VK_SHIFT,
+    };
+    use windows_core::{Interface, BOOL, HSTRING, PCWSTR, PWSTR};
+
+    use super::{
+        browser_args, executable_name, inprivate_verdict, judge_crash_folder, judge_policies,
+        keeps_menu_item, policies_line, policy_value_names, read_policies, stops_key, CrashReports,
+        Guard, Guards, Hive, InPrivate, ProtectionCheck, RegistryValue, Stopped, INPRIVATE_LIMIT,
+    };
+    use crate::commands::Shell;
+    use crate::protection::Item;
+    use crate::web_folder::{self, note, Mode};
+
+    /// What the builder gets: the environment, and the crash-report folder where the start may go
+    /// on with it (inside the web folder, or, in Disk, on a confirmed volume); none where it blocks.
+    pub struct Prepared {
+        pub environment: ICoreWebView2Environment,
+        pub reports: Option<PathBuf>,
+    }
+
+    /// Step 6 of the start (encryption-gate.md §2.4): WebView2's policies are read and judged, the
+    /// environment is made on `folder` (the window's web folder) with the window's arguments, and
+    /// its crash-report folder is judged (§3.4). What blocks sets `check` (the first block stays);
+    /// the window is still built, so that the page can say the session is blocked. An environment
+    /// that cannot be made fails the start, as wry's own would, and so does a window with a proxy
+    /// and no arguments of its own.
+    pub fn prepare(
+        mode: Mode,
+        folder: Option<&Path>,
+        window: &WindowConfig,
+        check: &ProtectionCheck,
+    ) -> Result<Prepared, String> {
+        let arguments = browser_args(window)?;
+        let names = policy_value_names(executable_name().as_deref(), aumid().as_deref());
+        let found = read_policies(&names, read_value);
+        note(&policies_line(&found));
+        if let Err(guard) = judge_policies(mode, &found) {
+            block(check, guard);
+        }
+        let environment = environment(folder, &arguments)?;
+        let reports = web_folder::webview2::crash_reports(&environment);
+        let verdict = match folder {
+            Some(folder) => judge_crash_folder(mode, folder, reports.as_deref(), |existing| {
+                web_folder::volume_confirmed(Item::CrashReports, existing)
+            }),
+            None => Err(Guard::CrashReports),
+        };
+        let reports = match verdict {
+            Ok(CrashReports::Inside) => {
+                note("[webview] crash reports: inside the web folder");
+                reports
+            }
+            Ok(CrashReports::OnConfirmedVolume) => {
+                // Item 7 joins the gate list of the readings before writes (§2.1).
+                note("[webview] crash reports: outside the web folder, on a confirmed volume");
+                if let Some(reports) = &reports {
+                    web_folder::gate_crash_reports(reports.clone());
+                }
+                reports
+            }
+            Err(guard) => {
+                block(check, guard);
+                None
+            }
+        };
+        Ok(Prepared {
+            environment,
+            reports,
+        })
+    }
+
+    fn block(check: &ProtectionCheck, guard: Guard) {
+        note(&format!("[webview] blocked: {}", guard.name()));
+        check.set(Err(guard));
+    }
+
+    /// Once the window is built (§3.2, §3.4, §3.10): Save As and Print off on every PC (the keys,
+    /// the context menu and Save As itself); in Memory, the crash reports' deletion, moved by each
+    /// failed process, and the InPrivate check, whose verdict sets `Shell.protection.check` (in
+    /// Disk the check is passed here, unless something before the window blocked it). A web view
+    /// that could not be given its handlers fails the start: Save As would stay open.
+    pub fn attach_guards<R: Runtime>(
+        window: &WebviewWindow<R>,
+        mode: Mode,
+        guards: &Arc<Guards>,
+        reports: Option<PathBuf>,
+    ) -> Result<(), String> {
+        let deletes = match (mode, reports) {
+            (Mode::Memory, Some(folder)) => {
+                guards.delete_reports_in(folder);
+                true
+            }
+            _ => false,
+        };
+        let (sent, attached) = mpsc::channel();
+        let handlers = Arc::clone(guards);
+        window
+            .with_webview(move |webview| {
+                let outcome = attach(&webview.controller(), &handlers, deletes);
+                let _ = sent.send(outcome.map_err(|error| error.to_string()));
+            })
+            .map_err(|error| error.to_string())?;
+        attached.try_recv().unwrap_or_else(|_| {
+            Err("the web view was not given its Save As and Print handlers in setup".to_owned())
+        })?;
+        let app = window.app_handle().clone();
+        if mode == Mode::Disk {
+            app.state::<Shell>().protection.check.set(Ok(()));
+            return Ok(());
+        }
+        // Memory: the InPrivate check. Tauri runs `with_webview` before it returns in setup, so the
+        // answer is normally there at once; otherwise a thread waits for it up to INPRIVATE_LIMIT,
+        // and no answer blocks.
+        let (sent, read) = mpsc::channel();
+        let asked = window.with_webview(move |webview| {
+            let _ = sent.send(inprivate(&webview.controller()));
+        });
+        if asked.is_err() {
+            settle_inprivate(&app, None);
+            return Ok(());
+        }
+        if let Ok(answer) = read.try_recv() {
+            settle_inprivate(&app, Some(answer));
+            return Ok(());
+        }
+        let waiting = app.clone();
+        let waited = thread::Builder::new()
+            .name("inprivate-check".to_owned())
+            .spawn(move || settle_inprivate(&waiting, read.recv_timeout(INPRIVATE_LIMIT).ok()));
+        if waited.is_err() {
+            settle_inprivate(&app, None);
+        }
+        Ok(())
+    }
+
+    fn settle_inprivate<R: Runtime>(app: &tauri::AppHandle<R>, answer: Option<InPrivate>) {
+        note(&format!("[webview] InPrivate: {answer:?}"));
+        let verdict = inprivate_verdict(answer);
+        if let Err(guard) = verdict {
+            note(&format!("[webview] blocked: {}", guard.name()));
+        }
+        app.state::<Shell>().protection.check.set(verdict);
+    }
+
+    /// The handlers, on the web view's own thread (the main thread, inside `with_webview`).
+    fn attach(
+        controller: &ICoreWebView2Controller,
+        guards: &Arc<Guards>,
+        deletes: bool,
+    ) -> windows_core::Result<()> {
+        let keys = Arc::clone(guards);
+        let keys = AcceleratorKeyPressedEventHandler::create(Box::new(move |_, args| match args {
+            Some(args) => stop_key(&args, &keys.stopped),
+            None => Ok(()),
+        }));
+        let menus = Arc::clone(guards);
+        let menus = ContextMenuRequestedEventHandler::create(Box::new(move |_, args| match args {
+            Some(args) => filter_menu(&args, &menus.stopped),
+            None => Ok(()),
+        }));
+        let saves = Arc::clone(guards);
+        let saves = SaveAsUIShowingEventHandler::create(Box::new(move |_, args| match args {
+            Some(args) => cancel_save_as(&args, &saves.stopped),
+            None => Ok(()),
+        }));
+        let failures = Arc::clone(guards);
+        let failures = ProcessFailedEventHandler::create(Box::new(move |_, _| {
+            failures.process_failed();
+            Ok(())
+        }));
+        let mut token = 0i64;
+        // SAFETY: COM calls on the web view's own thread (the main thread, where Tauri runs
+        // `with_webview`), on the controller Tauri hands over, which is alive while it runs; the
+        // handlers are COM objects the calls keep, and the token is a local each call writes.
+        unsafe {
+            // The keys: wry installs no handler of its own (§3.2).
+            controller.add_AcceleratorKeyPressed(&keys, &mut token)?;
+            let webview = controller.CoreWebView2()?;
+            match webview.cast::<ICoreWebView2_11>() {
+                Ok(webview) => webview.add_ContextMenuRequested(&menus, &mut token)?,
+                Err(_) => {
+                    note("[webview] no ICoreWebView2_11: the default context menus are off");
+                    webview
+                        .Settings()?
+                        .SetAreDefaultContextMenusEnabled(false)?;
+                }
+            }
+            match webview.cast::<ICoreWebView2_25>() {
+                Ok(webview) => webview.add_SaveAsUIShowing(&saves, &mut token)?,
+                Err(_) => note(
+                    "[webview] no ICoreWebView2_25: Save As is stopped at its keys and in the menu",
+                ),
+            }
+            if deletes {
+                webview.add_ProcessFailed(&failures, &mut token)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Whether a modifier key is down, by this thread's keyboard state.
+    fn key_down(key: VIRTUAL_KEY) -> bool {
+        // SAFETY: reads the calling thread's keyboard state; no pointer is passed.
+        unsafe { GetKeyState(i32::from(key.0)) < 0 }
+    }
+
+    /// AcceleratorKeyPressed: takes the browser's action away from Ctrl+P, Ctrl+Shift+P, Ctrl+S and
+    /// Ctrl+Shift+S (`stops_key`); the page still gets the key. `Handled` where
+    /// `IsBrowserAcceleratorKeyEnabled` is missing.
+    fn stop_key(
+        args: &ICoreWebView2AcceleratorKeyPressedEventArgs,
+        stopped: &Stopped,
+    ) -> windows_core::Result<()> {
+        // SAFETY: COM calls on the web view's thread, inside the event, with the arguments WebView2
+        // passes to it, into locals they write.
+        unsafe {
+            let mut kind = COREWEBVIEW2_KEY_EVENT_KIND::default();
+            args.KeyEventKind(&mut kind)?;
+            if kind != COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN
+                && kind != COREWEBVIEW2_KEY_EVENT_KIND_SYSTEM_KEY_DOWN
+            {
+                return Ok(());
+            }
+            let mut key = 0u32;
+            args.VirtualKey(&mut key)?;
+            if !stops_key(
+                key,
+                key_down(VK_CONTROL),
+                key_down(VK_SHIFT),
+                key_down(VK_MENU),
+            ) {
+                return Ok(());
+            }
+            match args.cast::<ICoreWebView2AcceleratorKeyPressedEventArgs2>() {
+                Ok(args) => args.SetIsBrowserAcceleratorKeyEnabled(false)?,
+                Err(_) => args.SetHandled(true)?,
+            }
+        }
+        Stopped::count(&stopped.keys, 1);
+        note(&stopped.line());
+        Ok(())
+    }
+
+    /// ContextMenuRequested: keeps only `MENU_ITEMS_KEPT`, by name. A menu that cannot be read
+    /// through is not shown at all (`Handled`).
+    fn filter_menu(
+        args: &ICoreWebView2ContextMenuRequestedEventArgs,
+        stopped: &Stopped,
+    ) -> windows_core::Result<()> {
+        let mut removed = 0;
+        // SAFETY: COM calls on the web view's thread, inside the event, with the arguments WebView2
+        // passes to it; each name WebView2 allocates is taken (and freed) by take_pwstr.
+        let filtered: windows_core::Result<()> = unsafe {
+            (|| {
+                let items = args.MenuItems()?;
+                let mut count = 0u32;
+                items.Count(&mut count)?;
+                for index in (0..count).rev() {
+                    let mut name = PWSTR::null();
+                    items.GetValueAtIndex(index)?.Name(&mut name)?;
+                    if !keeps_menu_item(&take_pwstr(name)) {
+                        items.RemoveValueAtIndex(index)?;
+                        removed += 1;
+                    }
+                }
+                Ok(())
+            })()
+        };
+        if removed > 0 {
+            Stopped::count(&stopped.menu_items, removed);
+            note(&stopped.line());
+        }
+        if filtered.is_err() {
+            // SAFETY: as above.
+            unsafe { args.SetHandled(true)? };
+        }
+        Ok(())
+    }
+
+    /// SaveAsUIShowing: cancelled every time (§3.10).
+    fn cancel_save_as(
+        args: &webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2SaveAsUIShowingEventArgs,
+        stopped: &Stopped,
+    ) -> windows_core::Result<()> {
+        // SAFETY: a COM call on the web view's thread, inside the event, with its arguments.
+        unsafe { args.SetCancel(true)? };
+        Stopped::count(&stopped.save_as, 1);
+        note(&stopped.line());
+        Ok(())
+    }
+
+    /// The InPrivate check's reading: `ICoreWebView2_13::Profile()`, then `IsInPrivateModeEnabled`.
+    fn inprivate(controller: &ICoreWebView2Controller) -> InPrivate {
+        // SAFETY: COM calls on the web view's own thread, on the controller Tauri hands over, into
+        // a local BOOL.
+        unsafe {
+            let Ok(webview) = controller.CoreWebView2() else {
+                return InPrivate::Failed;
+            };
+            let Ok(webview) = webview.cast::<ICoreWebView2_13>() else {
+                return InPrivate::NoInterface;
+            };
+            let Ok(profile) = webview.Profile() else {
+                return InPrivate::Failed;
+            };
+            let mut enabled = BOOL::default();
+            match profile.IsInPrivateModeEnabled(&mut enabled) {
+                Ok(()) => InPrivate::Read(enabled.as_bool()),
+                Err(_) => InPrivate::Failed,
+            }
+        }
+    }
+
+    /// The environment, as wry-0.58.2's `create_environment` makes it (`src/webview2/mod.rs:332-410`),
+    /// with the shell's arguments, extensions off, the user's language, the default scroll bar
+    /// style, and custom crash reporting on: WebView2's crash reports stay on the PC.
+    fn environment(
+        folder: Option<&Path>,
+        arguments: &str,
+    ) -> Result<ICoreWebView2Environment, String> {
+        let folder = folder.map(HSTRING::from).unwrap_or_default();
+        let (sent, made) = mpsc::channel();
+        let options = CoreWebView2EnvironmentOptions::default();
+        let handler = CreateCoreWebView2EnvironmentCompletedHandler::create(Box::new(
+            move |error, environment| {
+                let made = error
+                    .and_then(|()| environment.ok_or_else(|| windows_core::Error::from(E_POINTER)));
+                sent.send(made)
+                    .map_err(|_| windows_core::Error::from(E_UNEXPECTED))
+            },
+        ));
+        // SAFETY: the options' setters write cells nothing reads until the call below; the call
+        // runs on the main thread (setup), with a folder string that outlives it, and its handler
+        // only sends what WebView2 gives it. wait_with_pump pumps this thread's messages until it
+        // has.
+        unsafe {
+            options.set_additional_browser_arguments(arguments.to_owned());
+            options.set_are_browser_extensions_enabled(false);
+            options.set_language(user_language());
+            options.set_scroll_bar_style(COREWEBVIEW2_SCROLLBAR_STYLE_DEFAULT);
+            options.set_is_custom_crash_reporting_enabled(true);
+            CreateCoreWebView2EnvironmentWithOptions(
+                PCWSTR::null(),
+                &folder,
+                &ICoreWebView2EnvironmentOptions::from(options),
+                &handler,
+            )
+            .map_err(|error| error.to_string())?;
+        }
+        webview2_com::wait_with_pump(made)
+            .map_err(|error| error.to_string())?
+            .map_err(|error| error.to_string())
+    }
+
+    /// The user's interface language, as wry gives WebView2 (`GetUserDefaultUILanguage`, then
+    /// `LCIDToLocaleName`), without the buffer's trailing NULs.
+    fn user_language() -> String {
+        let mut name = [0u16; MAX_LOCALE_NAME as usize];
+        // SAFETY: a buffer of MAX_LOCALE_NAME units, which the call writes within its length.
+        unsafe {
+            LCIDToLocaleName(
+                u32::from(GetUserDefaultUILanguage()),
+                Some(&mut name),
+                LOCALE_ALLOW_NEUTRAL_NAMES,
+            );
+        }
+        let end = name
+            .iter()
+            .position(|&unit| unit == 0)
+            .unwrap_or(name.len());
+        String::from_utf16_lossy(&name[..end])
+    }
+
+    /// The app's AUMID when it runs packaged; none otherwise.
+    fn aumid() -> Option<String> {
+        let mut length = 0u32;
+        // SAFETY: a writable length and no buffer: asks for the length.
+        let error = unsafe { GetCurrentApplicationUserModelId(&mut length, None) };
+        if error != ERROR_INSUFFICIENT_BUFFER || length == 0 {
+            return None;
+        }
+        let mut buffer = vec![0u16; length as usize];
+        // SAFETY: a buffer of the length asked for.
+        let error = unsafe {
+            GetCurrentApplicationUserModelId(&mut length, Some(PWSTR(buffer.as_mut_ptr())))
+        };
+        if error != ERROR_SUCCESS {
+            return None;
+        }
+        let end = buffer
+            .iter()
+            .position(|&unit| unit == 0)
+            .unwrap_or(buffer.len());
+        String::from_utf16(&buffer[..end])
+            .ok()
+            .filter(|aumid| !aumid.is_empty())
+    }
+
+    /// One policy value, under `hive`: absent, its text (a string value), or unreadable (any other
+    /// type, or an error), which counts as set.
+    fn read_value(hive: Hive, key: &str, name: &str) -> RegistryValue {
+        let root = match hive {
+            Hive::LocalMachine => HKEY_LOCAL_MACHINE,
+            Hive::CurrentUser => HKEY_CURRENT_USER,
+        };
+        let (key, name) = (HSTRING::from(key), HSTRING::from(name));
+        let flags = RRF_RT_ANY | RRF_NOEXPAND;
+        let absent =
+            |error: WIN32_ERROR| error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND;
+        let text = |kind: REG_VALUE_TYPE| kind == REG_SZ || kind == REG_EXPAND_SZ;
+        let mut kind = REG_VALUE_TYPE::default();
+        let mut size = 0u32;
+        // SAFETY: NUL-terminated names, a writable type and size, no buffer: asks for the size.
+        let error = unsafe {
+            RegGetValueW(
+                root,
+                &key,
+                &name,
+                flags,
+                Some(&mut kind),
+                None,
+                Some(&mut size),
+            )
+        };
+        if absent(error) {
+            return RegistryValue::Absent;
+        }
+        if error != ERROR_SUCCESS || !text(kind) || size > 1 << 16 {
+            return RegistryValue::Unreadable;
+        }
+        let mut data = vec![0u16; (size as usize).div_ceil(2).max(1)];
+        let mut bytes = u32::try_from(data.len() * 2).unwrap_or(u32::MAX);
+        // SAFETY: a buffer of `bytes` bytes, which the call writes within.
+        let error = unsafe {
+            RegGetValueW(
+                root,
+                &key,
+                &name,
+                flags,
+                Some(&mut kind),
+                Some(data.as_mut_ptr().cast::<c_void>()),
+                Some(&mut bytes),
+            )
+        };
+        if absent(error) {
+            return RegistryValue::Absent;
+        }
+        if error != ERROR_SUCCESS || !text(kind) {
+            return RegistryValue::Unreadable;
+        }
+        data.truncate(bytes as usize / 2);
+        let end = data
+            .iter()
+            .position(|&unit| unit == 0)
+            .unwrap_or(data.len());
+        match String::from_utf16(&data[..end]) {
+            Ok(text) => RegistryValue::Text(text),
+            Err(_) => RegistryValue::Unreadable,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::collections::{BTreeMap, BTreeSet};
     use std::fs;
-    use std::sync::{Mutex, PoisonError};
-
-    fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-        mutex.lock().unwrap_or_else(PoisonError::into_inner)
-    }
 
     fn window(json: serde_json::Value) -> WindowConfig {
         serde_json::from_value(json).unwrap()
@@ -890,6 +1500,36 @@ mod tests {
         }
         // A folder that does not exist: nothing to do.
         assert_eq!(delete_reports(&root.path().join("none")), Swept::default());
+
+        // The running process's deletion (`Guards`, window.rs), in Memory: started once, moved by
+        // a failed process, and run at exit, its count kept for the log.
+        let running = root.path().join("Crashpad-running");
+        fs::create_dir_all(running.join("reports")).unwrap();
+        fs::write(running.join("reports").join("b.dmp"), b"dump").unwrap();
+        fs::write(running.join("settings.dat"), b"x").unwrap();
+        let guards = Arc::new(Guards::default());
+        assert!(guards.delete_reports_in(running.clone()));
+        assert!(
+            !guards.delete_reports_in(root.path().to_path_buf()),
+            "one folder per process"
+        );
+        guards.process_failed();
+        guards.at_exit();
+        assert!(running.is_dir());
+        assert_eq!(
+            fs::read_dir(&running).unwrap().count(),
+            0,
+            "deleted at exit"
+        );
+        // Counted as the sweep counts: each entry directly under the folder.
+        assert_eq!(guards.stopped.reports_deleted.load(Ordering::Relaxed), 2);
+        assert!(kept.join("member.txt").exists(), "only the folder given");
+        // Without a folder (Disk, or a folder that blocked the start), the exit deletes nothing.
+        let disk = Guards::default();
+        disk.process_failed();
+        disk.at_exit();
+        assert_eq!(disk.stopped.reports_deleted.load(Ordering::Relaxed), 0);
+        assert!(disk.stopped.line().contains("crash reports deleted: 0"));
     }
 
     #[test]

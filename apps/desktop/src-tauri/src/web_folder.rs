@@ -1351,11 +1351,18 @@ fn request_for(places: &protection::Places) -> protection::Request {
 }
 
 /// Item 6's second resolution (encryption-gate.md §2.1): whether the chosen folder lies on a
-/// confirmed volume, as the start's reading decides it (fveapi within its limit, the shell's veto
-/// within 250 ms more). Created first if it does not exist: resolution needs a folder.
+/// confirmed volume (`volume_confirmed`).
 #[cfg(windows)]
 fn web_folder_confirmed(folder: &Path) -> bool {
-    let list = vec![(protection::Item::WebFolder, folder.to_path_buf())];
+    volume_confirmed(protection::Item::WebFolder, folder)
+}
+
+/// Whether `path`'s volume is confirmed, as a start's reading decides it (fveapi within its limit,
+/// the shell's veto within 250 ms more): item 6's second resolution, and item 7's, the crash-report
+/// folder outside the web folder in Disk (src/webview_env.rs). The process's one reader.
+#[cfg(windows)]
+pub fn volume_confirmed(item: protection::Item, path: &Path) -> bool {
+    let list = vec![(item, path.to_path_buf())];
     let reading = reader().start(protection::Request::gate(list)).mode();
     protection::note(&reading);
     reading.decision.confirmed
@@ -1496,7 +1503,7 @@ pub fn check_data_folder<R: Runtime>(
 
 /// WebView2's own report of its folders (Windows).
 #[cfg(windows)]
-mod webview2 {
+pub(crate) mod webview2 {
     use std::path::PathBuf;
     use std::sync::mpsc;
 
@@ -1531,7 +1538,9 @@ mod webview2 {
         path(folder)
     }
 
-    fn crash_reports(environment: &ICoreWebView2Environment) -> Option<PathBuf> {
+    /// The crash reports' folder an environment reports (`ICoreWebView2Environment11`); none
+    /// where the interface or the call failed. Also judged before the window (src/webview_env.rs).
+    pub(crate) fn crash_reports(environment: &ICoreWebView2Environment) -> Option<PathBuf> {
         let environment = environment.cast::<ICoreWebView2Environment11>().ok()?;
         let mut folder = PWSTR::null();
         // SAFETY: as in `user_data_folder`.

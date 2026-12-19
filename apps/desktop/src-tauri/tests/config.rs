@@ -642,6 +642,49 @@ fn the_image_scheme_is_registered_with_the_app_s_version_and_the_release_origins
 }
 
 #[test]
+fn the_shell_makes_webview2_s_environment_and_guards_the_window() {
+    // 8ab (encryption-gate.md §2.4, §3.2): WebView2's overrides leave the process's environment in
+    // main, once the DLL search is hardened and before anything else runs (src/webview_env.rs holds
+    // which, and that WEBVIEW2_USER_DATA_FOLDER stays).
+    let main = text("src/main.rs");
+    let hardened = position(&main, "uniiverse_desktop::protection::harden_dll_search();");
+    let removed = position(
+        &main,
+        "uniiverse_desktop::webview_env::remove_process_overrides();",
+    );
+    let run = position(&main, "uniiverse_desktop::run();");
+    assert!(hardened < removed && removed < run);
+    // The window, on Windows: the start first, then the policies, the environment and the crash
+    // folder (prepare), then the builder with that environment and, in Memory, InPrivate; once
+    // built, the folder check, then Save As and Print off and the InPrivate check (attach_guards).
+    // Elsewhere nothing more blocks the protection check.
+    let window = text("src/window.rs");
+    let started = position(
+        &window,
+        "web_folder::start(app.handle(), folder.as_deref(), locked);",
+    );
+    let prepared = position(&window, "webview_env::win::prepare(");
+    let environment = position(&window, ".with_environment(prepared.environment)");
+    let incognito = position(&window, ".incognito(mode == Mode::Memory);");
+    let built = position(&window, ".build()?;");
+    let checked = position(&window, "web_folder::check_data_folder(");
+    let guarded = position(
+        &window,
+        "webview_env::win::attach_guards(&window, mode, &guards, reports)?;",
+    );
+    assert!(started < prepared && prepared < environment && environment < incognito);
+    assert!(incognito < built && built < checked && checked < guarded);
+    assert_eq!(window.matches(".incognito(").count(), 1);
+    assert!(window
+        .contains("#[cfg(not(windows))]\n    app.state::<Shell>().protection.check.set(Ok(()));"));
+    // At the app's exit, the crash reports' last deletion.
+    let lib = text("src/lib.rs");
+    assert!(lib.contains(
+        "if let tauri::RunEvent::Exit = event {\n                webview_env::at_exit(app);\n            }"
+    ));
+}
+
+#[test]
 fn the_app_uses_the_session_only_while_it_holds_the_instance_lock() {
     // One writer for the session's credentials across processes (P8D-08). The commands ask their
     // host whether this process holds the instance lock (`Host::instance_held`). tests/commands.rs
