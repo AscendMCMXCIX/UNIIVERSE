@@ -1296,6 +1296,35 @@ async fn rc18_no_other_answer_removes_anything() {
             assert_eq!(h.live().await, Some(token(1)), "{label}");
         }
     }
+
+    // The refresh: a 401 ends the live session, keeping its token for the end check; any other
+    // answer, or none, keeps it live. Nothing removes the record (RV-N2-2).
+    let slow = Answer::untyped(200, Vec::new()).delayed(Duration::from_secs(3));
+    for (label, answer) in others().into_iter().chain([("no answer", slow)]) {
+        let h = harness().await;
+        h.sign_in(1).await.unwrap();
+        let unauthorized = answer.status == 401 && label != "no answer";
+        Script::queue(&h.script.session, answer);
+        let state = h.refresh().await;
+        assert_eq!(h.checks(), vec![bearer(1)], "{label}");
+        assert!(h.record().is_some(), "{label}: the record is kept");
+        if unauthorized {
+            assert!(
+                matches!(&state, SessionState::Ended { user_id, .. } if user_id == USER),
+                "{label}: {state:?}"
+            );
+            assert_eq!(h.ended_token().await, Some(token(1)), "{label}");
+            assert_eq!(h.live().await, None, "{label}");
+        } else {
+            assert!(
+                matches!(&state, SessionState::Live { user_id, .. } if user_id == USER),
+                "{label}: {state:?}"
+            );
+            assert_eq!(h.live().await, Some(token(1)), "{label}");
+        }
+        // Neither ends the session at the server: nothing goes to the pending end.
+        assert!(h.pending().await.is_empty(), "{label}");
+    }
 }
 
 // ---- RC19: when the end check runs -------------------------------------------------------------------------
