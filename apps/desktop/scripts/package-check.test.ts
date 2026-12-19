@@ -590,6 +590,9 @@ ConvertTo-Json -Compress -Depth 4 -InputObject ([ordered]@{ calls = @($script:ca
     "installs nothing on a client OS: reads the VHDX's states where BitLocker is built in (manage-bde or its module), says so and reads none where the edition has neither, and installs on Windows Server as before (Invoke-FeatureAndVhd, Write-Report)",
     () => {
       // Windows 11 (the windows-11-arm runner) has no ServerManager module and no Install-WindowsFeature.
+      // The cases are read as ( $env:CASES | ConvertFrom-Json ), not @( ... ): Windows PowerShell 5.1's
+      // ConvertFrom-Json writes a JSON array as one object, which ( ) enumerates and @( ) keeps whole,
+      // as one case whose name is every name (ConvertTo-Json then refuses it as a key).
       const script = `${DEFINE_ALL}
 ${PROBE_STATE}
 function Start-Job { [CmdletBinding()] param([scriptblock] $ScriptBlock) $script:calls += 'Start-Job'; [pscustomobject]@{ State = 'Completed' } }
@@ -601,7 +604,7 @@ function Get-Tools { [ordered]@{ feature = 'Installed'; manageBde = $true; modul
 function Read-Fixed { $script:calls += 'Read-Fixed'; [ordered]@{ admin = [ordered]@{} } }
 function Invoke-Vhd { $script:calls += 'Invoke-Vhd'; [ordered]@{ steps = @(); letter = 'Q' } }
 $out = [ordered]@{}
-foreach ($case in @($env:CASES | ConvertFrom-Json)) {
+foreach ($case in ($env:CASES | ConvertFrom-Json)) {
   $script:calls = @()
   $report = [ordered]@{ facts = [ordered]@{ windows = $case.windows; productType = $case.productType; tools = [ordered]@{ feature = $case.feature; manageBde = $case.manageBde; module = $case.module }; verbs = @() } }
   Invoke-FeatureAndVhd $report
