@@ -198,6 +198,24 @@ describe("the native wrapper", () => {
     expect(ended).not.toHaveBeenCalled();
   });
 
+  it("passes the restarting status on, and an ended account's notice with none; a sign-out that restarts still reports it (8p)", async () => {
+    const restarting = { state: "restarting", server: "https://uniiverse.example", updates: false, copy: "disk", reason: null, drive: null };
+    shell(async () => restarting);
+    const status = await sessionStatus({ refresh: true });
+    expect(status).toEqual({ ...restarting, changed: false, removed: false, residual: [] });
+    expect(status.state === "restarting").toBe(true);
+    const notice = { state: "none", notice: "accountEnded", server: "https://uniiverse.example", updates: false, copy: "memory", reason: "off", drive: "C" };
+    shell(async () => notice);
+    const none = await sessionStatus();
+    expect(none.state === "none" && none.notice).toBe("accountEnded");
+    const ended = vi.fn();
+    const stop = onSignedOut(ended);
+    shell(async () => ({ restarting: true }));
+    expect(await signOut()).toEqual({ restarting: true });
+    expect(ended).toHaveBeenCalledTimes(1);
+    stop();
+  });
+
   it("refuses a sign-in in a folder that is not the app's own as dataFolder, and reports no sign-out", async () => {
     const ended = vi.fn();
     onSignedOut(ended);

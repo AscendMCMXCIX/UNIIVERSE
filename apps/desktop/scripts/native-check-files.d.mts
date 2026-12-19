@@ -32,6 +32,7 @@ export declare const HOLDER_KINDS: Readonly<{ entry: string; imageCache: string;
 export type HolderKind = keyof typeof HOLDER_KINDS;
 export declare function holderKinds(holding: readonly string[], places: { entry: string; imageCache: string; webViews?: readonly string[] }, options?: { caseless?: boolean }): Record<HolderKind, number>;
 export declare function listable(folder: string): boolean;
+export declare function sweptFrom(folder: string, appFolder: string, options?: { caseless?: boolean }): boolean;
 export declare const UNREAD_NAMED: number;
 export declare function mightHold(entry: Unread, pictureLength: number): boolean;
 export declare function describeHolders(

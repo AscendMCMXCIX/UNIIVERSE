@@ -10,13 +10,12 @@ import { CERTIFICATION_VIEW_ONLY, isCertificationAccount } from "@/server/auth/c
 import { validatePasswordStrength, verifyPassword } from "@/server/auth/password";
 import { claimAttempt, clearFailures, throttleKey } from "@/server/auth/throttle";
 import { clientIp, tooManyAttempts } from "@/server/auth/sign-in";
-import { getUser, setPassword, UserError, type UserRecord } from "@/server/repositories/users";
+import { getUser, PASSWORD_CHANGED_ELSEWHERE, setOwnPassword, UserError, type UserRecord } from "@/server/repositories/users";
 import { groupsOf, levelOf } from "@/server/auth/member-admin";
 import { sanitiseAccessGroups } from "@/server/auth/permissions";
 import { completeLegacyProfile, type RiotIdInput } from "@/server/auth/signup";
 import { defaultPlatform } from "@/server/riot/configured";
 import { createVerifiedPlayerAccount, deleteAccount, deleteProfile, guardProfileAccount, reactivateWithTemporaryPassword, resetPasswordToTemporary, setAccountActive, setAccountRole, setAdministrator, withdrawTemporaryPassword } from "@/server/auth/account-admin";
-import { revokeOtherSessions } from "@/server/auth/sessions";
 import { createVerificationClient, verifyRiotIdentity, type IdentityCheck } from "@/server/riot/verify-identity";
 import { players as playersTable, users as usersTable } from "@/server/db/schema";
 import { eq } from "drizzle-orm";
@@ -270,6 +269,11 @@ export async function setAccountRoleAction(userId: string, role: "owner" | "play
  * claimed before the check, on the website and the desktop alike. A refused attempt checks nothing;
  * a wrong one stays counted and waits 400 ms; a right one is withdrawn and clears the account's
  * failures, as a right sign-in does.
+ *
+ * The new password is written only if nothing changed the account since it was read here
+ * (repositories/users.ts, setOwnPassword; RV-S3-C1): a Reset password, a deactivation or "Sign out
+ * everywhere" committed while the passwords were checked stays in force, and the member is told to
+ * sign in again.
  */
 export async function changeOwnPasswordAction(input: { current: string; next: string; confirm: string }): Promise<Result> {
   try {
@@ -302,8 +306,7 @@ export async function changeOwnPasswordAction(input: { current: string; next: st
       await clearFailures(db, keys[0]!);
     }
     if (user.passwordHash && (await verifyPassword(input.next, user.passwordHash))) return { ok: false, error: "Choose a password different from the current one." };
-    await setPassword(db, user.id, input.next, { keepSessions: true });
-    await revokeOtherSessions(db, user.id, await currentSessionToken());
+    if (!(await setOwnPassword(db, user.id, input.next, { was: user.passwordHash, token: await currentSessionToken() }))) return { ok: false, error: PASSWORD_CHANGED_ELSEWHERE };
     await recordAudit(db, session, { action: "password.change", target: { type: "user", id: user.id, name: user.username } });
     revalidatePath("/settings");
     return { ok: true, data: null };

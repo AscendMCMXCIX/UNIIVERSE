@@ -2099,6 +2099,8 @@ mod tests {
         const THREADS: u32 = 4;
         const ROUNDS: u32 = 100;
         const SAVES: u32 = 2;
+        // A read that found the file with no save in it, as the reader counts it.
+        const NO_SAVE: &str = "no save in the file";
         // A window of each save's own: thread t's save n records (1000t + n, 80), 1000+t × 700+n.
         let window = |thread: u32, save: u32| {
             let x = i32::try_from(thread * 1000 + save).unwrap();
@@ -2127,7 +2129,7 @@ mod tests {
                     });
                     let missed = match found {
                         Ok(Some(_)) => continue,
-                        Ok(None) => "no save in the file".to_owned(),
+                        Ok(None) => NO_SAVE.to_owned(),
                         Err(error) => described(&error),
                     };
                     *misses.entry(missed).or_insert(0_u32) += 1;
@@ -2174,11 +2176,26 @@ mod tests {
             THREADS * ROUNDS * SAVES,
             failed.first()
         );
-        let missing: u32 = misses.values().sum();
+        // A read that found the file with no save in it found half a save, or a damaged file:
+        // never, on any platform.
+        let damaged = misses.get(NO_SAVE).copied().unwrap_or(0);
         assert_eq!(
-            missing, 0,
-            "no save found in {missing} of {reads} reads; the misses, by their last error: \
-             {misses:?}; every error met, tried again or not: {errors:?}"
+            damaged, 0,
+            "half a save found in {damaged} of {reads} reads; every error met: {errors:?}"
+        );
+        // A read whose every attempt failed found the file's name empty, or refused, for longer
+        // than the 37 ms it waits (ADR 0028). Where a rename replaces the file in one step, as on
+        // Linux, never. On Windows one absence can outlast the 37 ms: Desktop runs 50486773444,
+        // 50508150298 and 50540972661 each missed 1 read (of 176,168, 218,430 and 152,926), where
+        // NotFound not tried again missed 5,015 of 202,251 (run 50456332747). Production never
+        // reads beside a save (the instance lock), so on Windows one read in 10,000 may miss
+        // (ADR 0029).
+        let absent: u32 = misses.values().sum::<u32>() - damaged;
+        let allowed = if cfg!(windows) { reads / 10_000 } else { 0 };
+        assert!(
+            absent <= allowed,
+            "no save found in {absent} of {reads} reads, {allowed} allowed; the misses, by their \
+             last error: {misses:?}; every error met, tried again or not: {errors:?}"
         );
         assert!(
             stale.is_empty(),

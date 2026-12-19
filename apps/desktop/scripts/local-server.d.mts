@@ -57,24 +57,31 @@ export declare function ledgerAgainst(rows: ReadonlyArray<{ tag: string; hash: s
 
 export declare function hashPasswordLikeTheApp(password: string): Promise<string>;
 export declare const MEMBER_KINDS: Readonly<{
-  normal: Readonly<{ active: true; temporary: false; setUp: true }>;
-  temporary: Readonly<{ active: true; temporary: true; setUp: true }>;
-  unfinished: Readonly<{ active: true; temporary: false; setUp: false }>;
-  inactive: Readonly<{ active: false; temporary: false; setUp: true }>;
+  normal: Readonly<{ active: true; temporary: false; setUp: true; admin: false; certification: false }>;
+  temporary: Readonly<{ active: true; temporary: true; setUp: true; admin: false; certification: false }>;
+  unfinished: Readonly<{ active: true; temporary: false; setUp: false; admin: false; certification: false }>;
+  inactive: Readonly<{ active: false; temporary: false; setUp: true; admin: false; certification: false }>;
+  administrator: Readonly<{ active: true; temporary: false; setUp: true; admin: true; certification: false }>;
+  certification: Readonly<{ active: true; temporary: false; setUp: true; admin: false; certification: true }>;
 }>;
 export type MemberKind = keyof typeof MEMBER_KINDS;
-/** A synthetic member: its username and password are kept on it, not enumerable, and never printed. */
+/** The certification account as 8z's module names it, its window's length and password alphabet, and a desktop session's 24 hours. */
+export declare const CERTIFICATION_ACCOUNT: Readonly<{ username: string; displayName: string; windowDays: number; alphabet: string; sessionMaxAgeMs: number }>;
+/**
+ * A synthetic account: its username and password are kept on it, not enumerable, and never printed. The
+ * certification account (kind certification) has no profile (playerId null), and its password is its window's.
+ */
 export interface SyntheticMember {
   id: string;
-  playerId: string;
+  playerId: string | null;
   kind: MemberKind;
   readonly username: string;
   readonly password: string;
 }
-export declare function createSyntheticMember(
-  sql: (strings: TemplateStringsArray, ...values: never[]) => Promise<ReadonlyArray<Record<string, unknown>>>,
-  options?: { kind?: MemberKind },
-): Promise<SyntheticMember>;
+type SqlTag = (strings: TemplateStringsArray, ...values: never[]) => Promise<ReadonlyArray<Record<string, unknown>>>;
+export declare function createSyntheticMember(sql: SqlTag, options?: { kind?: MemberKind }): Promise<SyntheticMember>;
+/** Closes the certification account's window by SQL, as 8z's "Switch off now" does: whether it closed, and how many sessions ended. */
+export declare function closeSyntheticWindow(sql: SqlTag & { begin: <T>(work: (tx: SqlTag) => Promise<T>) => Promise<T> }): Promise<{ closed: boolean; ended: number }>;
 
 export interface RecordedRequest {
   method: string;
@@ -101,7 +108,7 @@ export interface LocalServer {
   output(): string;
   requests(): RecordedRequest[];
   restart(): Promise<void>;
-  /** Stops the server as a member's PC meets a stopped one: the proxy closed, next start ended; the database stays. */
+  /** Stops the server as a member's PC meets a stopped one: the proxy closed, next start ended; the database stays (LM14, LM18). */
   halt(): Promise<void>;
   /** Starts both again after halt, on the same ports and database; the recording goes on. */
   resume(): Promise<void>;

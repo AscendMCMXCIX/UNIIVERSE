@@ -9,7 +9,6 @@ import { getAppDb } from "@/server/bootstrap";
 import { claimAttempt, throttleKey } from "@/server/auth/throttle";
 import { attemptSignIn, clientIp, tooManyAttempts } from "@/server/auth/sign-in";
 import { currentSessionToken, isProductionDeployment, requireSessionForSetup, signIn, signInChecked, signOut } from "@/server/auth/session";
-import { revokeOtherSessions } from "@/server/auth/sessions";
 import { verifyPassword } from "@/server/auth/password";
 import { users as usersTable } from "@/server/db/schema";
 import { eq } from "drizzle-orm";
@@ -17,7 +16,7 @@ import { completeSetup, saveSetupProgress } from "@/server/auth/onboarding";
 import { validatePasswordStrength } from "@/server/auth/password";
 import { registerAccount, type RiotIdInput } from "@/server/auth/signup";
 import { defaultPlatform } from "@/server/riot/configured";
-import { countUsers, setPassword, UserError } from "@/server/repositories/users";
+import { countUsers, PASSWORD_CHANGED_ELSEWHERE, setOwnPassword, UserError } from "@/server/repositories/users";
 import { ROLES, type Role } from "@/domain/roles";
 import { explainLoginFailure, verifySetupKey } from "@/server/auth/recovery";
 import { recordAudit } from "@/server/audit/log";
@@ -139,6 +138,9 @@ export async function saveSetupProgressAction(input: SetupInput): Promise<{ ok: 
 /**
  * First sign-in with a temporary password: choose the permanent one (typed twice). The
  * temporary password stops working at once, other devices are signed out, this one stays.
+ * Written only if the account still holds the temporary password read here (repositories/users.ts,
+ * setOwnPassword; RV-S3-C1): a withdrawal or a new Reset password committed while the chosen one was
+ * checked stays in force, and the member is told to sign in again.
  */
 export async function setPermanentPasswordAction(input: { next: string; confirm: string }): Promise<{ ok: false; error: string } | undefined> {
   const db = await getAppDb();
@@ -153,8 +155,7 @@ export async function setPermanentPasswordAction(input: { next: string; confirm:
     const [user] = await db.select().from(usersTable).where(eq(usersTable.id, session.userId));
     if (!user) return { ok: false, error: "Account not found." };
     if (user.passwordHash && (await verifyPassword(input.next, user.passwordHash))) return { ok: false, error: "Choose your own password, not the temporary one." };
-    await setPassword(db, user.id, input.next, { keepSessions: true });
-    await revokeOtherSessions(db, user.id, await currentSessionToken());
+    if (!(await setOwnPassword(db, user.id, input.next, { was: user.passwordHash, token: await currentSessionToken() }))) return { ok: false, error: PASSWORD_CHANGED_ELSEWHERE };
     goTo = !user.setupCompletedAt && user.playerId ? "/welcome" : "/";
   } catch (err) {
     return { ok: false, error: err instanceof UserError || (err as Error).name === "NotAuthorizedError" ? (err as Error).message : "Could not save your password. Please try again." };

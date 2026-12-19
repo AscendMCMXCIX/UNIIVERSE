@@ -1,7 +1,7 @@
 // @ts-check
 import { createHash } from "node:crypto";
 import { closeSync, lstatSync, openSync, readdirSync, readSync, rmSync } from "node:fs";
-import { join, relative, resolve, sep } from "node:path";
+import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { deflateSync } from "node:zlib";
 
 /*
@@ -466,6 +466,28 @@ export function listable(folder) {
     return true;
   } catch {
     return false;
+  }
+}
+
+/**
+ * Whether `folder`, a web view's profile the scan found earlier, is gone from the app's folder
+ * `appFolder`: it lived under that folder, which the scan reads whole, and nothing is at its path now
+ * (8p, K2: the start after a sign-out sweeps the folder the signed-out session used). A gone profile
+ * holds nothing, so a scan has looked in it; one that is there and cannot be listed has not, nor one
+ * that lived anywhere else. `caseless` where the file system does not tell cases apart (Windows).
+ * @param {string} folder
+ * @param {string} appFolder
+ * @param {{ caseless?: boolean }} [options]
+ */
+export function sweptFrom(folder, appFolder, { caseless = false } = {}) {
+  const fold = (/** @type {string} */ path) => (caseless ? resolve(path).toLowerCase() : resolve(path));
+  const under = relative(fold(appFolder), fold(folder));
+  if (under === "" || under === ".." || under.startsWith(`..${sep}`) || isAbsolute(under)) return false;
+  try {
+    lstatSync(folder);
+    return false;
+  } catch (error) {
+    return codeOf(error) === "ENOENT";
   }
 }
 
