@@ -206,7 +206,8 @@ fn the_main_window_turns_general_autofill_off() {
     // (WebviewWindowBuilder::from_config), which wry turns into ICoreWebView2Settings4's
     // IsGeneralAutofillEnabled, and nothing in the shell sets it again. Password autosave stays at
     // WebView2's default, off: neither Tauri nor wry has a setter for it, and nothing in the shell
-    // names it. The Windows evidence is the Web Data check after sign-out (LM17), with sign-out.
+    // names it. Its Windows evidence comes with sign-out (8p): LM17's Web Data check, and the
+    // calibration run with autofill on, which must fail it.
     let config = read("tauri.conf.json");
     let window = &config["app"]["windows"][0];
     assert_eq!(window["label"], "main");
