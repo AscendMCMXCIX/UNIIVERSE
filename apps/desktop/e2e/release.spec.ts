@@ -1,10 +1,12 @@
 import { readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import { connectSrcProblems, RELEASE_BUDGET, samePolicy, servedPolicy } from "../build/policy.mjs";
 import { RESOURCE_ICON_ASSETS } from "../../../src/domain/resource-entry.ts";
 import { DEFAULT_INSTALLATION_NAME } from "../build/installation-name.ts";
+import { PROTECTION_ADVICE, PROTECTION_REASONS } from "../src/platform/device-advice.ts";
+import { CHANGED_LINES, sessionScreen } from "../src/platform/session-screens.ts";
 import { endedStatus, IMAGE_BASE, liveStatus, SIGNED_OUT, STAND_IN_ACCOUNT, STAND_IN_SESSION, withSessionShell, type SessionShell } from "./helpers";
 
 /*
@@ -495,6 +497,232 @@ test("setup unfinished: the website's screen, with nothing of the copy; its Cont
   expect(await originPrivateRoot(page)).toEqual(["uniiverse-copy", "uniiverse-copy.json"]);
   expect(await seal(page)).toMatchObject({ account: STAND_IN_ACCOUNT });
   expect(errors).toEqual([]);
+});
+
+/*
+  8u: the sign-out on the page, and what the page says of the drive's protection. The web's sign-out
+  forms post to /api/auth/logout; the app takes the submit first (src/platform/sign-out.ts) and signs
+  out through native's sign_out, which restarts the app (K2): the stand-in restarts nothing, so the
+  page stays on signingOut. In Memory the account menu's first line opens the panel (§5.2); a start
+  that removed the copy opens it by itself for off and decrypting (§5.3); a change mid-session shows
+  its line under the page header and in the menu (§5.4); in Disk, a residual place that names a drive
+  has its line on the notice and in the menu (§5.5). Nothing can be dismissed, and nothing turns the
+  protection off.
+*/
+
+/** A text of device-advice.ts as the page shows it: its marks drawn, so none in its text. */
+const shown = (text: string) => text.replace(/\*\*([^*]+)\*\*/g, "$1").replace(/`([^`]+)`/g, "$1");
+
+/** The account menu, opened from its visible trigger. */
+async function openAccountMenu(page: Page) {
+  await page.getByTestId("account-menu-button").filter({ visible: true }).click();
+  const menu = page.getByTestId("account-menu");
+  await expect(menu).toBeVisible();
+  return menu;
+}
+
+/** The settings page of a live start, its copy kept as the status says. */
+async function settled(page: Page): Promise<void> {
+  await page.goto("/settings");
+  await expect(page.getByRole("heading", { level: 1, name: "Settings" })).toBeVisible({ timeout: 60_000 });
+}
+
+/** The protection's panel (protection-line.tsx), by its title. */
+const protectionPanel = (page: Page) => page.getByRole("dialog", { name: PROTECTION_ADVICE.panel.title });
+
+test("the account menu's Sign out signs out through native: signingOut at once, sign_out asked once with nothing sent to /api, and the page stays for native's restart (8u, K2) @release", async ({ page }) => {
+  const shell = await withSessionShell(page, liveStatus());
+  await noticeShown(page);
+  const errors = pageErrors(page);
+  await settled(page);
+  // The document the sign-out starts in: a new one would not have this.
+  await page.evaluate(() => void ((window as unknown as { __e2eSameDocument: boolean }).__e2eSameDocument = true));
+  const seen = watch(page);
+  const asked = shell.calls.length;
+  await (await openAccountMenu(page)).getByTestId("sign-out").click();
+
+  const screen = page.getByTestId("start-session");
+  await expect(screen).toHaveAttribute("data-kind", "signingOut");
+  await expect(screen.getByRole("button")).toHaveCount(0);
+  expect(shell.calls.slice(asked)).toEqual([{ command: "sign_out" }]);
+  // The form went nowhere: nothing sent to the app's /api, the same document at the same address.
+  expect(seen.requests.filter((url) => url.pathname === "/api" || url.pathname.startsWith("/api/")).map(String)).toEqual([]);
+  expect(await page.evaluate(() => (window as unknown as { __e2eSameDocument?: boolean }).__e2eSameDocument === true)).toBe(true);
+  await expect(page).toHaveURL(/\/settings$/);
+  expect(errors).toEqual([]);
+});
+
+test("a sign_out that fails shows signOutUnfinished, whose button signs out again (8u, K2) @release", async ({ page }) => {
+  const shell = await withSessionShell(page, liveStatus());
+  shell.signOut = { error: { kind: "credentialStore", message: "the credential store refused" } };
+  await noticeShown(page);
+  const errors = pageErrors(page);
+  await settled(page);
+  await (await openAccountMenu(page)).getByTestId("sign-out").click();
+
+  const screen = page.getByTestId("start-session");
+  await expect(screen).toHaveAttribute("data-kind", "signOutUnfinished");
+  await expect(screen.getByRole("heading", { level: 1, name: sessionScreen("signOutUnfinished").title })).toBeVisible();
+  await expect(screen.getByRole("button")).toHaveText(["Sign out on this PC"]);
+  shell.signOut = { restarting: true };
+  await screen.getByTestId("start-signOut").click();
+  await expect(screen).toHaveAttribute("data-kind", "signingOut");
+  expect(shell.calls.filter((call) => call.command === "sign_out")).toHaveLength(2);
+  await expect(page).toHaveURL(/\/settings$/);
+  expect(errors).toEqual([]);
+});
+
+test("in Memory, the account menu's first line opens the panel, whose steps are those for the reason native reads as it opens; the panel only closes, and the line is there again (8u, §5.2) @release", async ({ page }) => {
+  const shell = await withSessionShell(page, liveStatus({ copy: "memory", reason: "off", drive: "D" }));
+  const errors = pageErrors(page);
+  await settled(page);
+  for (const reason of [...PROTECTION_REASONS, null]) {
+    // What native reads now: the panel's own reading gives its text.
+    shell.status = liveStatus({ copy: "memory", ...(reason ? { reason, drive: "D" } : {}) });
+    const menu = await openAccountMenu(page);
+    const line = menu.getByRole("menuitem").first();
+    await expect(line).toHaveAttribute("data-testid", "protection-line");
+    await expect(line).toHaveText(PROTECTION_ADVICE.line);
+    const asked = shell.calls.length;
+    await line.click();
+
+    const dialog = protectionPanel(page);
+    const panel = dialog.getByTestId("protection-panel");
+    await expect(panel).toHaveAttribute("data-reason", reason ?? "confirmed");
+    expect(shell.calls.slice(asked)).toContainEqual({ command: "session_status", refresh: false });
+    await expect(panel.getByText(PROTECTION_ADVICE.panel.paragraph, { exact: true })).toBeVisible();
+    await expect(panel).toHaveAttribute("data-removed", "false");
+    await expect(panel.getByTestId("protection-removed")).toHaveCount(0);
+    if (reason) {
+      await expect(panel.getByRole("heading", { name: PROTECTION_ADVICE.panel.stepsHeading })).toBeVisible();
+      await expect(panel.getByTestId("protection-steps")).toHaveText(shown(PROTECTION_ADVICE.panel.steps(reason, "D")));
+      await expect(panel.getByTestId("protection-closing")).toHaveText(PROTECTION_ADVICE.panel.closing);
+    } else {
+      await expect(panel.getByTestId("protection-steps")).toHaveCount(0);
+      await expect(panel.getByTestId("protection-closing")).toHaveText(PROTECTION_ADVICE.panel.confirmed);
+    }
+    // Nothing to dismiss and nothing to turn off: the dialog's one button closes it.
+    await expect(dialog.getByRole("button")).toHaveCount(1);
+    await dialog.getByTestId("dialog-close").click();
+    await expect(dialog).toHaveCount(0);
+  }
+  expect(shell.calls.some((call) => call.command === "sign_out" || call.command === "server_request")).toBe(false);
+  expect(errors).toEqual([]);
+});
+
+test("a Memory start that removed the copy: the panel says why, and opens by itself once in the process for off and decrypting alone (8u, §5.3) @release", async ({ page }) => {
+  const shell = await withSessionShell(page, liveStatus({ copy: "memory" }));
+  const errors = pageErrors(page);
+  await settled(page);
+  const dialog = protectionPanel(page);
+  for (const reason of PROTECTION_REASONS) {
+    shell.status = liveStatus({ copy: "memory", removed: true, reason, drive: "D" });
+    // A new process: its session storage is new.
+    await page.evaluate(() => sessionStorage.clear());
+    await page.reload();
+    await expect(page.getByRole("heading", { level: 1, name: "Settings" })).toBeVisible({ timeout: 60_000 });
+    if (PROTECTION_ADVICE.removedOpensPanel(reason)) {
+      await expect(dialog).toBeVisible();
+    } else {
+      // The menu opens: nothing opened before it.
+      const menu = await openAccountMenu(page);
+      await expect(dialog).toHaveCount(0);
+      await menu.getByTestId("protection-line").click();
+    }
+    const panel = dialog.getByTestId("protection-panel");
+    await expect(panel).toHaveAttribute("data-removed", "true");
+    await expect(panel).toHaveAttribute("data-reason", reason);
+    await expect(panel.getByTestId("protection-removed")).toHaveText(shown(PROTECTION_ADVICE.removed(reason, "D")));
+    await expect(panel.getByTestId("protection-steps")).toHaveText(shown(PROTECTION_ADVICE.panel.steps(reason, "D")));
+    await dialog.getByTestId("dialog-close").click();
+    await expect(dialog).toHaveCount(0);
+    if (PROTECTION_ADVICE.removedOpensPanel(reason)) {
+      // The next document of the same process (a reload, the sign-in's): not again.
+      await page.reload();
+      await expect(page.getByRole("heading", { level: 1, name: "Settings" })).toBeVisible({ timeout: 60_000 });
+      await openAccountMenu(page);
+      await expect(dialog).toHaveCount(0);
+      await page.keyboard.press("Escape");
+    }
+  }
+  expect(errors).toEqual([]);
+});
+
+test("a change mid-session: its line under the page header and in the account menu, for its reason, with nothing to dismiss (8u, §5.4) @release", async ({ page }) => {
+  const shell = await withSessionShell(page, liveStatus());
+  await noticeShown(page);
+  const errors = pageErrors(page);
+  await settled(page);
+  const line = page.getByTestId("protection-changed");
+  await expect(line).toHaveCount(0);
+  for (const [reason, change] of [
+    ["suspended", "suspended"],
+    ["locked", "notConfirmed"],
+  ] as const) {
+    // A reading of the drive refused (native's `changed`); the page hears of it at its next check, on focus.
+    shell.status = liveStatus({ changed: true, reason, drive: "C" });
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await expect(line).toHaveAttribute("data-change", change);
+    await expect(line).toHaveText(CHANGED_LINES[change]);
+    await expect(line.getByRole("button")).toHaveCount(0);
+    const menu = await openAccountMenu(page);
+    await expect(menu.getByTestId("protection-menu-changed")).toHaveText(CHANGED_LINES[change]);
+    await expect(menu.getByTestId("protection-menu-changed")).toHaveAttribute("data-change", change);
+    // Disk: no Memory line.
+    await expect(menu.getByTestId("protection-line")).toHaveCount(0);
+    await page.keyboard.press("Escape");
+    await expect(menu).toBeHidden();
+  }
+  await expect(page).toHaveURL(/\/settings$/);
+  expect(shell.calls.some((call) => call.command === "sign_out")).toBe(false);
+  expect(errors).toEqual([]);
+});
+
+test("in Disk mode, no Memory line; a residual place that names a drive has its line on the notice and in the account menu, and none without one (8u, §5.5) @release", async ({ page }) => {
+  const residual = [
+    { kind: "pagingFile", drive: "D" },
+    { kind: "hibernation", drive: null },
+    { kind: "crashDump", drive: "E" },
+  ];
+  const shell = await withSessionShell(page, liveStatus({ residual }));
+  const errors = pageErrors(page);
+  await page.goto("/settings");
+  const notice = page.getByTestId("start-session");
+  await expect(notice).toHaveAttribute("data-kind", "encryptionNotice", { timeout: 60_000 });
+  const lines = [PROTECTION_ADVICE.residual("pagingFile", "D"), PROTECTION_ADVICE.residual("crashDump", "E")];
+  /** The residual lines' kinds, in order. */
+  const kinds = (where: Locator) => where.getByTestId("protection-residual").evaluateAll((found) => found.map((line) => line.getAttribute("data-kind")));
+  await expect(notice.getByTestId("protection-residual")).toHaveText(lines as string[]);
+  expect(await kinds(notice)).toEqual(["pagingFile", "crashDump"]);
+  await notice.getByTestId("start-continue").click();
+  await expect(page.getByRole("heading", { level: 1, name: "Settings" })).toBeVisible({ timeout: 60_000 });
+  let menu = await openAccountMenu(page);
+  await expect(menu.getByTestId("protection-line")).toHaveCount(0);
+  await expect(menu.getByTestId("protection-residual")).toHaveText(lines as string[]);
+  expect(await kinds(menu)).toEqual(["pagingFile", "crashDump"]);
+  await page.keyboard.press("Escape");
+
+  // Nothing to say: nothing of the protection in the menu.
+  shell.status = liveStatus();
+  await page.reload();
+  await expect(page.getByRole("heading", { level: 1, name: "Settings" })).toBeVisible({ timeout: 60_000 });
+  menu = await openAccountMenu(page);
+  await expect(menu.locator('[data-testid^="protection-"]')).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
+test("a start blocked by its protection: the stop screen's words, nothing to press, and nothing more asked of the shell (8u, §5.7) @release", async ({ page }) => {
+  const shell = await withSessionShell(page, { ...SIGNED_OUT, state: "blocked", reason: "protection" });
+  const seen = watch(page);
+  await page.goto("/settings");
+  const screen = page.getByTestId("start-session");
+  await expect(screen).toHaveAttribute("data-kind", "protection", { timeout: 60_000 });
+  await expect(screen.getByRole("heading", { level: 1, name: sessionScreen("protection").title })).toBeVisible();
+  await expect(screen).toContainText(PROTECTION_ADVICE.stop);
+  await expect(screen.getByRole("button")).toHaveCount(0);
+  expect(shell.calls).toEqual([{ command: "session_status", refresh: false }]);
+  expect(workerAsked(seen.requests)).toBe(false);
+  expect(await originPrivateRoot(page)).toEqual([]);
 });
 
 test("the test migrations an address asks for change nothing: a migration that fails on any database is not run @release", async ({ page }) => {

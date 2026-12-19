@@ -834,6 +834,8 @@ describe("LM0's harness in native-check.mjs", () => {
 interface Faults {
   /** The app does not come back after an identity change. */
   noRestart?: boolean;
+  /** The account menu's Sign out does nothing: no sign-out, no restart (a page whose form posts nowhere). */
+  menuIgnored?: boolean;
   /** The restarted process never removes the old folder. */
   noSweep?: boolean;
   /** The pending end is never sent. */
@@ -977,6 +979,15 @@ function identityWorld(faults: Faults = {}) {
       w.kept = false;
       return { restarting: true, problem: null, restart: restart() };
     },
+    // The account menu's Sign out (8u): the page's sign-out form, which the page signs out through native; the restart follows.
+    menuSignOut: async () => {
+      if (faults.menuIgnored) return { problem: null, restart: { process: false, exited: false, ms: 15_000 } };
+      newFolder();
+      if (w.record) w.pending.push(w.record.who);
+      w.record = null;
+      w.kept = false;
+      return { problem: null, restart: restart() };
+    },
     interruptSignOut: async (_how, after) => {
       if (after >= 50) {
         if (faults.mix) w.web = { ...w.web!, owner: null };
@@ -1075,6 +1086,40 @@ describe("8p's identity checks (LM13-LM17, LM21-LM21c), against a model of the s
     }
   });
 
+  it("LM13 signs out through the account menu's Sign out (8u), not the page's invoke, and keeps F's checks of what follows", async () => {
+    const { context, w } = identityWorld();
+    const invoked: string[] = [];
+    const verdict = await lm13({
+      ...context,
+      signOut: async () => {
+        invoked.push("signOut");
+        return context.signOut();
+      },
+    });
+    expect(verdict.status, verdict.detail).toBe("pass");
+    expect(invoked).toEqual([]);
+    expect(verdict.detail).toContain("the account menu's Sign out: a new process after 150 ms, the old one exited");
+    expect(verdict.detail).toContain("the new process: its page at /login");
+    expect(verdict.detail).toContain("the recording shows POST /api/desktop/session/end with a bearer");
+    expect(w.pending).toEqual([]);
+    // A menu whose Sign out does nothing: no restart, so LM13 fails, and says so.
+    const ignored = await lm13(identityWorld({ menuIgnored: true }).context);
+    expect(ignored.status).toBe("fail");
+    expect(ignored.detail).toMatch(/the account menu's Sign out: no new process within 15 s/);
+    // A menu that could not be used (no trigger, no Sign out): its problem, and the check goes no further.
+    const { context: broken } = identityWorld();
+    const unused = await lm13({ ...broken, menuSignOut: async () => ({ problem: "no account menu trigger shows", restart: null }) });
+    expect(unused.status).toBe("fail");
+    expect(unused.detail).toMatch(/^stopped: the account menu's Sign out could not be used: no account menu trigger shows/);
+  });
+
+  it("LM13's name says the account menu, and keeps F's checks of what follows the sign-out", () => {
+    expect(LOCAL_CHECKS.lm13!.name).toMatch(/^LM13 \(F3, R9, R10, N7, L11\): a sign-out through the account menu's Sign out \(8u\)/);
+    for (const part of ["a new process within 15 s, on /login", "no owner and a new folder id", "the old folder gone within 60 s", "the main credential absent", "the pending entry absent and the row gone", "the picture folders and trash empty"]) {
+      expect(LOCAL_CHECKS.lm13!.name).toContain(part);
+    }
+  });
+
   it("LM13 and LM14 fail when the pending end is never sent: the entry and the row stay", async () => {
     expect((await lm13(identityWorld({ noEnd: true }).context)).status).toBe("fail");
     expect((await lm14(identityWorld({ noEnd: true }).context)).status).toBe("fail");
@@ -1160,6 +1205,19 @@ describe("8p's identity checks (LM13-LM17, LM21-LM21c), against a model of the s
       at = decided;
     }
     expect(nativeCheck).toMatch(/if \(!windows\) for \(const name of IDENTITY_CHECKS\) skip\(LOCAL_CHECKS\[name\]\.name, /);
+  });
+
+  it("signs out through the account menu in native-check.mjs's harness as a member does: the visible trigger, then the menu's own Sign out, clicked through WebDriver; then the restart, followed", () => {
+    const nativeCheck = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "native-check.mjs"), "utf8");
+    const menu = nativeCheck.slice(nativeCheck.indexOf("menuSignOut: async () => {"), nativeCheck.indexOf("interruptSignOut: async (how, after) => {"));
+    expect(menu).toMatch(/^menuSignOut: async \(\) => \{/);
+    expect(menu).toContain('[data-testid="account-menu-button"]');
+    expect(menu).toContain(`await click('[data-native-check="account-menu"]');`);
+    expect(menu).toContain(`await click('[data-testid="account-menu"] [data-testid="sign-out"]').catch(() => undefined);`);
+    expect(menu).toContain("const restart = await awaitRestart(before);");
+    expect(menu).toContain("await letGo(restart.process);");
+    // No script submits the form or calls sign_out for it.
+    expect(menu).not.toMatch(/requestSubmit|\.submit\(|invoke\("sign_out"\)/);
   });
 
   it("looks for a member's username in native-check.mjs's harness only when a check asks (LM17): another member's copy holds it as a display name", () => {
@@ -1646,9 +1704,12 @@ describe("8v's local checks: the session while the app is open (LM6, LM7, LM8, L
         return null;
       },
       holdsMarker: async () => w.page?.named === true,
+      // K2: native's sign_out answers restarting and restarts the app; the session, attached (K8), follows the new
+      // process, whose start is signed out: the sign-in, in a new document.
       signOut: async () => {
         w.session = { state: "none", userId: null, mustChangePassword: false, label: null };
-        return { ok: true, error: null };
+        w.page = startAt(w, "/login");
+        return { restarting: true, problem: null, restart: { process: true, exited: true, ms: 900 }, followed: true, why: null };
       },
       remoteSignIn: async () => ({ status: 200, handle }),
       remoteAction: async (_handle, action) => {
@@ -2010,11 +2071,14 @@ describe("8v's local checks: the session while the app is open (LM6, LM7, LM8, L
     expect(verdict.detail).toBe("beside setupOnWebsite the copy on disk is a copy sealed for the member, not none");
   });
 
-  it("LM18: passes when the stopped server gives connectionNeeded with no marker, Try again opens the page with no new sign-in, sign-out completes and a sign-in shows the connection message; in a Disk start the copy untouched", async () => {
+  it("LM18: passes when the stopped server gives connectionNeeded with no marker, Try again opens the page with no new sign-in, the sign-out answers restarting and a new process comes within 15 s, signed out with the server still stopped, whose sign-in shows the connection message; in a Disk start the copy untouched", async () => {
     const w = world();
     const verdict = await lm18(harness(w));
     expect(verdict.status, verdict.detail).toBe("pass");
     expect(w.up).toBe(true);
+    expect(verdict.detail).toContain(
+      "stopped again: the sign-out answered restarting; a new process after 900 ms, the old one exited (K2); the next process signed out (state none), the server still stopped; its sign-in form showed the connection message",
+    );
     expect(verdict.detail).toContain(NOTICE_ONCE);
     expect(verdict.detail).toContain("the copy untouched: the same copy, sealed for the member, with the server stopped and once the page opened again; no notice again");
     quiet(verdict.detail);
@@ -2062,6 +2126,86 @@ describe("8v's local checks: the session while the app is open (LM6, LM7, LM8, L
     const thrown = world();
     await expect(lm18(harness(thrown, { open: async () => Promise.reject(new Error("WebDriver went away")) }))).rejects.toThrow(/went away/);
     expect(thrown.up).toBe(true);
+  });
+
+  it("LM18: fails when the sign-out with the server stopped does not answer restarting, brings no new process within 15 s or leaves the old one running, or when the next process is not signed out (K2)", async () => {
+    const signedOut = { state: "none" as const, userId: null, mustChangePassword: false, label: null };
+    const cases: Array<[string, Awaited<ReturnType<SessionContext["signOut"]>>, RegExp]> = [
+      ["restarting false", { restarting: false, problem: null, restart: null, followed: false, why: "no restart was asked" }, /with the server stopped, the sign-out answered restarting false/],
+      ["an error", { restarting: null, problem: "credentialStore", restart: null, followed: false, why: "no restart was asked" }, /with the server stopped, the sign-out answered nothing \(credentialStore\)/],
+      ["no new process", { restarting: true, problem: null, restart: { process: false, exited: false, ms: 15_000 }, followed: false, why: "no new process came within 15 s" }, /with the server stopped, the sign-out's restart: no new process within 15 s/],
+      ["the old one running", { restarting: true, problem: null, restart: { process: true, exited: false, ms: 900 }, followed: true, why: null }, /with the server stopped, the sign-out's restart: a new process after 900 ms, the old one STILL RUNNING/],
+    ];
+    for (const [what, answer, said] of cases) {
+      const w = world();
+      const verdict = await lm18(
+        harness(w, {
+          signOut: async () => {
+            if (answer.restarting === true) w.session = { ...signedOut };
+            return answer;
+          },
+        }),
+      );
+      expect(verdict.status, what).toBe("fail");
+      expect(verdict.detail, what).toMatch(said);
+      expect(w.up, what).toBe(true);
+      quiet(verdict.detail);
+    }
+    // The next process still signed in: the record outlived the sign-out.
+    const kept = world();
+    const verdict = await lm18(harness(kept, { signOut: async () => ({ restarting: true, problem: null, restart: { process: true, exited: true, ms: 900 }, followed: true, why: null }) }));
+    expect(verdict.status).toBe("fail");
+    expect(verdict.detail).toMatch(/with the server stopped, the next process's session is live, not none/);
+    expect(kept.up).toBe(true);
+  });
+
+  it("LM18: a restart it cannot follow (tauri-driver's launch mode) is a skip with its reason, never a pass: what it checked is said, and what it could not", async () => {
+    const w = world();
+    const why = "launch mode: tauri-driver cannot attach to the process a restart starts";
+    const verdict = await lm18(
+      harness(w, {
+        signOut: async () => {
+          w.session = { state: "none", userId: null, mustChangePassword: false, label: null };
+          return { restarting: true, problem: null, restart: { process: true, exited: true, ms: 900 }, followed: false, why };
+        },
+      }),
+    );
+    expect(verdict.status).toBe("skip");
+    expect(verdict.detail).toContain(`the next process not followed (${why}): its session and its sign-in form not checked`);
+    expect(verdict.detail).toContain("stopped again: the sign-out answered restarting; a new process after 900 ms, the old one exited (K2)");
+    expect(verdict.detail).toContain("with the server stopped: connectionNeeded, no member marker in the document");
+    expect(w.up).toBe(true);
+    quiet(verdict.detail);
+    // A problem before it still fails the check.
+    const other = world();
+    const otherBase = harness(other);
+    const failed = await lm18(
+      harness(other, {
+        signOut: async () => ({ ...(await otherBase.signOut()), followed: false, why }),
+        resume: async () => {
+          await otherBase.resume();
+          record(other, "POST", "/api/desktop/session", 200);
+        },
+      }),
+    );
+    expect(failed.status).toBe("fail");
+  });
+
+  it("LM18's name says the sign-out's restart (K2) and what the next process shows", () => {
+    expect(LOCAL_CHECKS.lm18!.name).toContain("stopped again, the sign-out answers restarting and a new process comes within 15 s, the old one gone (K2); the next process is signed out, the server still stopped, and its sign-in form shows the connection message");
+  });
+
+  it("LM18's sign-out in native-check.mjs's harness follows the restart where it can: on Windows as the identity checks do (changes.signOut, then attach); with tauri-driver it ends the new process and says why", () => {
+    const nativeCheck = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "native-check.mjs"), "utf8");
+    const from = nativeCheck.indexOf("const sessionContext = {");
+    const signOut = nativeCheck.slice(nativeCheck.indexOf("    signOut: async () => {", from), nativeCheck.indexOf("    remoteSignIn: async (member) => {", from));
+    expect(signOut).toContain("if (windows) {");
+    expect(signOut).toContain("const out = await changes.signOut();");
+    expect(signOut).toContain("const attached = await changes.attach();");
+    expect(signOut).toContain("const restart = restarting === true ? await awaitRestart(before) : null;");
+    expect(signOut).toContain("if (restart) await endRestarted(restart);");
+    expect(signOut).toContain("why: LAUNCH_MODE_RESTART");
+    expect(nativeCheck).toContain('const LAUNCH_MODE_RESTART = "launch mode: tauri-driver started this app and cannot attach to the process its restart starts (K8 is Windows\' attach mode)";');
   });
 
   it("LM18: fails when the stopped server's start loses the copy, when the page opens again on another copy, or when the notice shows again", async () => {

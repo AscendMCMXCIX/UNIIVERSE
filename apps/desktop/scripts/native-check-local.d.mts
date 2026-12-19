@@ -174,6 +174,12 @@ export interface IdentityContext {
   until(state: string, within: number): Promise<boolean>;
   /** The sign-out through the page's own invoke: its reply (restarting, or the problem), and the restart that follows. */
   signOut(): Promise<{ restarting: boolean | null; problem: string | null; restart: RestartSeen | null }>;
+  /**
+   * The sign-out as a member signs out (8u): the visible account menu trigger, then the menu's Sign out, whose form the
+   * page takes and signs out through native; then the restart that follows, its new process the next session's. The
+   * problem when the menu could not be used (then no restart is awaited).
+   */
+  menuSignOut(): Promise<{ problem: string | null; restart: RestartSeen | null }>;
   /** A sign-out through the page's own invoke, interrupted after `after` ms by WM_CLOSE or TerminateProcess; then every process of the app ended. */
   interruptSignOut(how: "close" | "terminate", after: number): Promise<void>;
   /** The start's outcome, once settled (30 s at most). */
@@ -318,8 +324,12 @@ export interface SessionContext extends LocalContext {
   text(selector: string): Promise<string | null>;
   /** Whether the document holds a marker of `member` (its username, its display name). */
   holdsMarker(member: CheckMember): Promise<boolean>;
-  /** The shell's sign_out. */
-  signOut(): Promise<{ ok: boolean; error: string | null }>;
+  /**
+   * The shell's sign_out (K2): its reply (restarting, or the problem: the error's kind), the restart that follows, and
+   * whether the harness follows the new process (on Windows it attaches to it, K8), or why not (tauri-driver's launch
+   * mode cannot attach to the process a restart starts; it ends that process instead).
+   */
+  signOut(): Promise<{ restarting: boolean | null; problem: string | null; restart: RestartSeen | null; followed: boolean; why: string | null }>;
   /** A second desktop session of `member`, signed in with Node's fetch (no Origin) straight to the server. */
   remoteSignIn(member: CheckMember): Promise<{ status: number; handle: RemoteSession | null }>;
   /** An action through the action call with that session's token: the status, and whether the action said ok. */

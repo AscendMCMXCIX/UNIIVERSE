@@ -106,7 +106,9 @@ export const answer = (page: Page, action: string, value: Shell["answers"][strin
 
 /*
   The release flavor's stand-in for native's session commands (8s): session_status, with the status
-  a test sets, and sign_out, as the shell answers them (src-tauri/src/session.rs); sign_in, once a
+  a test sets, and sign_out, as the shell answers them (src-tauri/src/session.rs): restarting, as
+  native's sign_out always answers once it has signed out (K2), unless a test sets another answer or
+  an error; the stand-in restarts nothing, so the page waits for a restart that does not come; sign_in, once a
   test sets its answer (8t); server_request, once a test sets how the server answers (8v), with
   `ended` as the shell gives it (true only for a 401 for the token it still holds, which it then
   forgets: the test sets the status that follows); every other command is refused, as the shell's
@@ -171,6 +173,8 @@ export interface SessionShell {
   checked?: Record<string, unknown>;
   /** What sign_in answers; without one, sign_in is refused as an ungranted command is. */
   signIn?: SignInAnswer;
+  /** What sign_out answers: by default `{ restarting: true }`, as native answers (K2); or its error, as the shell sends one. */
+  signOut?: { restarting: boolean } | { error: { kind: string; message: string } };
   /** Every command the page asked, in order: a status's `refresh`. */
   calls: Array<{ command: string; refresh?: boolean }>;
   /** Each sign_in the page asked: its attempt id and username, and how long its password was (never the password). */
@@ -188,7 +192,10 @@ export async function withSessionShell(target: Page | BrowserContext, status: Re
     const refresh = args?.refresh === true;
     shell.calls.push(command === "session_status" ? { command, refresh } : { command });
     if (command === "session_status") return { ok: true, value: refresh ? (shell.checked ?? { ...shell.status, ...(shell.status.state === "live" ? { refreshed: true } : {}) }) : shell.status };
-    if (command === "sign_out") return { ok: true, value: { restarting: false } };
+    if (command === "sign_out") {
+      const answer = shell.signOut ?? { restarting: true };
+      return "error" in answer ? { ok: false, error: answer.error } : { ok: true, value: answer };
+    }
     if (command === "server_request" && shell.server) {
       const call: ServerCall = { method: args?.method, path: args?.path, action: typeof args?.body?.action === "string" ? args.body.action : null };
       shell.requests.push(call);
