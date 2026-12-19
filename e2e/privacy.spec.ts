@@ -44,6 +44,28 @@ test("is public, linked from sign-in, and lists what is stored, who sees it and 
   await expect(guest.getByText("It never shows usernames, Riot IDs, ranks or statistics.")).toBeVisible();
   // The browser's storage: also a tab's note of when it last reloaded itself for a new version (components/new-version.tsx; a time, in that tab only).
   await expect(guest.locator("#browser")).toContainText("whether Card Studio shows its preview and, for an open tab only, when it last reloaded itself for a new version of the app.");
+  // The services list names every outside host a visitor's browser loads from (11 Dec 2026): Riot's image
+  // servers, and CommunityDragon for the rank crests and role icons. Resources loads nothing from the sites it
+  // lists (their icons ship with the app: resources.spec.ts), so the notice no longer says it does.
+  const services = guest.locator("#services");
+  await expect(services).toContainText("rune and summoner spell pictures load from Riot's image servers");
+  await expect(services).toContainText("rank crests and role icons from CommunityDragon");
+  // What those hosts receive: the browser's address and the app's origin (the Referer, and the role icons' CORS
+  // Origin), never the page's path (Referrer-Policy strict-origin-when-cross-origin, next.config.ts).
+  await expect(services).toContainText("each sees your browser's address and that the request came from");
+  await expect(services).toContainText("but not which page you were on");
+  await expect(services).not.toContainText("small icon from that site");
+  // Every outside host the page policy lets a browser load images from has its name in the list, so a new image
+  // host (or DDRAGON_BASE_URL set to another one) fails here until the notice names it (docs/PRIVACY.md).
+  const policy = (await guest.request.get("/privacy")).headers()["content-security-policy"] ?? "";
+  const imageHosts = (policy.split(";").map((d) => d.trim().split(/\s+/)).find(([name]) => name === "img-src") ?? []).filter((v) => v.startsWith("https://"));
+  expect(imageHosts.length).toBeGreaterThan(0);
+  const NAMED: Record<string, string> = { "https://ddragon.leagueoflegends.com": "Riot's image servers", "https://raw.communitydragon.org": "CommunityDragon" };
+  for (const host of imageHosts) {
+    const named = NAMED[host];
+    expect(named, `${host} has a name in the notice's services list`).toBeDefined();
+    if (named) await expect(services).toContainText(named);
+  }
   expect(await fitsWidth(guest)).toBe(true);
   await context.close();
 });
