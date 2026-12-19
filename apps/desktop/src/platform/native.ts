@@ -14,6 +14,7 @@
   stand-in) every command fails with the kind "unavailable", and nothing is sent anywhere.
 */
 import { invoke } from "@tauri-apps/api/core";
+import type { CopyMode } from "./copy-store";
 
 export type NativeErrorKind =
   /** This build has no usable server address, or the credential store could not be opened. */
@@ -34,12 +35,14 @@ export type NativeErrorKind =
   | "badResponse"
   | "tooLarge"
   | "update"
+  /** The web view does not use the data folder the shell chose, or that could not be told (8o): a sign-in sent nothing. */
+  | "dataFolder"
   /** The shell refused the command itself (not granted). */
   | "refused"
   /** Not running in the shell. */
   | "unavailable";
 
-const KINDS: ReadonlySet<string> = new Set<NativeErrorKind>(["origin", "path", "method", "invalid", "signedOut", "credentialStore", "unreachable", "noAnswer", "badResponse", "tooLarge", "update", "refused", "unavailable"]);
+const KINDS: ReadonlySet<string> = new Set<NativeErrorKind>(["origin", "path", "method", "invalid", "signedOut", "credentialStore", "unreachable", "noAnswer", "badResponse", "tooLarge", "update", "dataFolder", "refused", "unavailable"]);
 
 export class NativeError extends Error {
   constructor(
@@ -148,22 +151,36 @@ export interface ServerReply {
   ended: boolean;
 }
 
+/** Why the drive's protection is not confirmed (encryption-gate.md §3.11). */
+export type ProtectionReason = "off" | "clearKey" | "converting" | "decrypting" | "suspended" | "locked" | "unknown";
+
 interface StatusOf {
   /** The server this build talks to, as an origin. */
   server: string;
   /** Whether this build checks for updates. */
   updates: boolean;
+  /** Where the copy may be kept (K17), as the shell's start decided it; it never changes within a process. A missing or unknown value reads as "memory". */
+  copy: CopyMode;
+  /** The drive letter the protection's reason concerns, such as "D"; null when none. */
+  drive: string | null;
+}
+
+/** The latest reading of the drive's protection: why it did not confirm it, or null when it did. */
+interface ProtectionOf {
+  reason: ProtectionReason | null;
 }
 
 /** session_status: the session the shell holds, never its token (src-tauri/src/commands.rs, SessionState). */
 export type SessionStatus =
   /** No session. `notice` says why, when the shell knows (from 8p). */
-  | (StatusOf & { state: "none"; notice?: "accountEnded" })
-  /** A newer app's session, kept as it is. */
-  | (StatusOf & { state: "newer" })
+  | (StatusOf & ProtectionOf & { state: "none"; notice?: "accountEnded" })
+  /** A newer app's session, or a newer app's web folder, kept as it is. */
+  | (StatusOf & ProtectionOf & { state: "newer" })
+  /** A live or ended session this process does not use: the web view's folder is not the one the shell chose, or that could not be told (8o). Nothing of the session is given; `reason` names the block. */
+  | (StatusOf & { state: "blocked"; reason: "dataFolder" })
   /** A session that ended: hidden, with no snapshot. */
-  | (StatusOf & { state: "ended"; userId: string; endedAt: number })
-  | (StatusOf & {
+  | (StatusOf & ProtectionOf & { state: "ended"; userId: string; endedAt: number })
+  | (StatusOf & ProtectionOf & {
       state: "live";
       userId: string;
       /** The device's times, in milliseconds since the epoch. */
@@ -200,9 +217,15 @@ export interface UpdateInfo {
   date: string | null;
 }
 
-/** The session as the shell holds it; with `refresh`, a live session is first asked of the server. */
-export function sessionStatus(options: { refresh?: boolean } = {}): Promise<SessionStatus> {
-  return command<SessionStatus>("session_status", { refresh: options.refresh === true });
+/**
+ * The session as the shell holds it; with `refresh`, a live session is first asked of the server
+ * (or the shell's early check is joined). The copy's mode is "disk" only when the shell says so.
+ */
+export async function sessionStatus(options: { refresh?: boolean } = {}): Promise<SessionStatus> {
+  const status = await command<SessionStatus>("session_status", { refresh: options.refresh === true });
+  if (typeof status !== "object" || status === null) return status;
+  const copy: CopyMode = (status as { copy?: unknown }).copy === "disk" ? "disk" : "memory";
+  return { ...status, copy };
 }
 
 /**

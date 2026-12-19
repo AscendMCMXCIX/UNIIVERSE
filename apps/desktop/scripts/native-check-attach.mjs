@@ -141,9 +141,10 @@ export function readText(path) {
 
 /**
  * The web view folder web-folder.json names, read as web_folder.rs reads it (local-protection.md
- * §3.1): at most 1 KiB; format 1 with exactly its four fields (the folder's id, the origin, the
- * owner's tag or null); a newer format still names the folder the window uses. Anything else names
- * none, with why.
+ * §3.1; 8n's `State`): at most 1 KiB; format 1 with exactly its six fields (the format, the
+ * origin, the folder's id, the owner's tag or null, whether a Disk start used it, and the notice,
+ * "accountEnded" or null, never beside an owner); a newer format still names the folder the window
+ * uses. Anything else names none, with why.
  * @param {string} text
  * @returns {{ folder: string, newer: boolean } | { folder: null, why: string }}
  */
@@ -162,8 +163,10 @@ export function webFolderState(text) {
   if (typeof format !== "number" || !Number.isInteger(format) || format < 1) return { folder: null, why: "has no format" };
   const folder = typeof state.folder === "string" && FOLDER_ID.test(state.folder) ? state.folder : null;
   if (format > 1) return folder ? { folder, newer: true } : { folder: null, why: `is of a newer format (${format}) and names no folder` };
-  if (Object.keys(state).sort().join(",") !== "folder,format,origin,owner") return { folder: null, why: "has other fields than format 1's" };
-  if (typeof state.origin !== "string" || folder === null || !(state.owner === null || (typeof state.owner === "string" && OWNER_TAG.test(state.owner)))) {
+  if (Object.keys(state).sort().join(",") !== "disk,folder,format,notice,origin,owner") return { folder: null, why: "has other fields than format 1's" };
+  const owner = state.owner === null || (typeof state.owner === "string" && OWNER_TAG.test(state.owner));
+  const notice = state.notice === null || (state.notice === "accountEnded" && state.owner === null);
+  if (typeof state.origin !== "string" || state.origin === "" || folder === null || !owner || typeof state.disk !== "boolean" || !notice) {
     return { folder: null, why: "does not read as format 1" };
   }
   return { folder, newer: false };

@@ -46,7 +46,8 @@ describe("the native wrapper", () => {
     expect(inShell()).toBe(true);
     expect(await serverRequest("POST", "/api/desktop/actions/run", { action: "a", args: [] })).toEqual({ status: 200, body: { ok: true }, ended: false });
     await serverRequest("GET", "/api/desktop/sync/pull?cursor=1.0");
-    expect(await sessionStatus()).toEqual(status);
+    // A status without the copy's mode reads as Memory (K17).
+    expect(await sessionStatus()).toEqual({ ...status, copy: "memory" });
     await sessionStatus({ refresh: true });
     const attempt = "0d6f4a52-8c1b-4e7a-9f3d-2b5c6e7f8a90";
     expect(await signIn(attempt, "pat", "a password")).toEqual({ status: 200, body: { ok: true }, restarting: false });
@@ -117,10 +118,43 @@ describe("the native wrapper", () => {
   });
 
   it("knows the shell's every error kind, the sign-in's invalid attempt among them", async () => {
-    for (const kind of ["origin", "path", "method", "invalid", "signedOut", "credentialStore", "unreachable", "noAnswer", "badResponse", "tooLarge", "update"]) {
+    for (const kind of ["origin", "path", "method", "invalid", "signedOut", "credentialStore", "unreachable", "noAnswer", "badResponse", "tooLarge", "update", "dataFolder"]) {
       shell(async () => Promise.reject({ kind, message: "m" }));
       await expect(signIn("not-a-uuid", "pat", "pw")).rejects.toMatchObject({ name: "NativeError", kind, message: "m" });
     }
+  });
+
+  it("reads the copy's mode as the shell gives it, and anything else as Memory (K17)", async () => {
+    const base = { state: "none", server: "https://uniiverse.example", updates: false, reason: "off", drive: "C" };
+    for (const [copy, read] of [
+      ["disk", "disk"],
+      ["memory", "memory"],
+      [undefined, "memory"],
+      ["Disk", "memory"],
+      ["", "memory"],
+      [null, "memory"],
+      [1, "memory"],
+    ] as const) {
+      const answer = copy === undefined ? { ...base } : { ...base, copy };
+      shell(async () => answer);
+      expect(await sessionStatus(), String(copy)).toEqual({ ...base, copy: read });
+    }
+  });
+
+  it("passes a blocked status on with its own reason, and nothing of the record (8o)", async () => {
+    const blocked = { state: "blocked", reason: "dataFolder", server: "https://uniiverse.example", updates: false, copy: "memory", drive: null };
+    shell(async () => blocked);
+    const status = await sessionStatus({ refresh: true });
+    expect(status).toEqual(blocked);
+    expect(status.state === "blocked" && status.reason).toBe("dataFolder");
+  });
+
+  it("refuses a sign-in in a folder that is not the app's own as dataFolder, and reports no sign-out", async () => {
+    const ended = vi.fn();
+    onSignedOut(ended);
+    shell(async () => Promise.reject({ kind: "dataFolder", message: "the app's web data folder is not the one it chose" }));
+    await expect(signIn("0d6f4a52-8c1b-4e7a-9f3d-2b5c6e7f8a90", "pat", "pw")).rejects.toMatchObject({ name: "NativeError", kind: "dataFolder" });
+    expect(ended).not.toHaveBeenCalled();
   });
 
   it("tells every listener, even when one fails", async () => {

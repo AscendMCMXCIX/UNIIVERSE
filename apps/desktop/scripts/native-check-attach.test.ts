@@ -115,7 +115,8 @@ describe("the attach start's environment", () => {
 describe("the folder in use", () => {
   const app = join("C:", "app.uniiverse.desktop");
   const files = (entries: Record<string, string>) => (path: string) => entries[path] ?? null;
-  const state = (fields: Record<string, unknown>) => JSON.stringify({ format: 1, origin: "https://uniiverse.example", folder: "0123456789abcdef", owner: null, ...fields });
+  // As web_folder.rs writes it (8n): format 1's six fields.
+  const state = (fields: Record<string, unknown>) => JSON.stringify({ format: 1, origin: "https://uniiverse.example", folder: "0123456789abcdef", owner: null, disk: false, notice: null, ...fields });
 
   it("is the top-level EBWebView on a phase 7 build, which writes no web-folder.json", () => {
     expect(folderInUse(app, files({}))).toEqual({ folder: join(app, BROWSER_FOLDER), from: "top-level" });
@@ -126,6 +127,11 @@ describe("the folder in use", () => {
     const named = join(app, WEB_ROOT, "0123456789abcdef", BROWSER_FOLDER);
     expect(folderInUse(app, files({ [join(app, WEB_FOLDER_STATE)]: state({}) }))).toEqual({ folder: named, from: "web-folder.json" });
     expect(folderInUse(app, files({ [join(app, WEB_FOLDER_STATE)]: state({ owner: "0123456789abcdef0123456789abcdef" }) }))).toEqual({ folder: named, from: "web-folder.json" });
+    expect(folderInUse(app, files({ [join(app, WEB_FOLDER_STATE)]: state({ owner: "0123456789abcdef0123456789abcdef", disk: true }) }))).toEqual({ folder: named, from: "web-folder.json" });
+    expect(folderInUse(app, files({ [join(app, WEB_FOLDER_STATE)]: state({ notice: "accountEnded", disk: true }) }))).toEqual({ folder: named, from: "web-folder.json" });
+    // The file as the shell writes it, byte for byte (serde's field order, no spaces).
+    const written = '{"format":1,"origin":"https://uniiverse.example","folder":"0123456789abcdef","owner":null,"disk":true,"notice":null}';
+    expect(folderInUse(app, files({ [join(app, WEB_FOLDER_STATE)]: written }))).toEqual({ folder: named, from: "web-folder.json" });
     // A newer format's file: the window still uses the folder it names (local-protection §3.2, row 2).
     expect(folderInUse(app, files({ [join(app, WEB_FOLDER_STATE)]: JSON.stringify({ format: 2, folder: "0123456789abcdef", extra: true }) }))).toEqual({ folder: named, from: "web-folder.json" });
     expect(describeFolder({ from: "web-folder.json" })).toBe("the folder web-folder.json names");
@@ -150,7 +156,17 @@ describe("the folder in use", () => {
       state({ folder: 1234567890123456 }),
       state({ owner: "short" }),
       state({ origin: 1 }),
+      state({ origin: "" }),
       state({ extra: true }),
+      state({ disk: "true" }),
+      state({ disk: null }),
+      state({ notice: "other" }),
+      state({ notice: false }),
+      // A folder with an owner carries no notice (web_folder.rs, State::valid).
+      state({ owner: "0123456789abcdef0123456789abcdef", notice: "accountEnded" }),
+      // Phase 8's earlier draft of the file, with four fields: not format 1 as written.
+      JSON.stringify({ format: 1, origin: "https://uniiverse.example", folder: "0123456789abcdef", owner: null }),
+      JSON.stringify({ format: 1, origin: "https://uniiverse.example", folder: "0123456789abcdef", owner: null, disk: false }),
       JSON.stringify({ format: 1, folder: "0123456789abcdef", owner: null }),
       JSON.stringify({ format: 2 }),
       JSON.stringify({ format: 2, folder: "../x" }),
