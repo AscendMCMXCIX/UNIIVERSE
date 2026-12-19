@@ -257,8 +257,9 @@ jobs:
     # inputs, the probe at its limit, came to about 95. The disk pass and local modes A and B (8c) took
     # 3 minutes more (run 50467563795, on the runner with Defender's real-time protection off: the disk
     # pass 99 s, local mode A 70 s, B 8 s, the clean-up 5 s; 8b's steps 75 s; the job 67 minutes, its
-    # specs 42): with them, a run with all three inputs and the probe at its limit comes to about 98,
-    # so the probe and the local server are best run apart.
+    # specs 42), and 1.5 in run 50474132442 (the disk pass 65 s, A 15 s, B 5 s, the clean-up 4 s; the
+    # job 44 minutes, its specs 28.5): with them, a run with all three inputs and the probe at its
+    # limit comes to about 98, so the probe and the local server are best run apart.
     timeout-minutes: 100
     env:
       # The package checks (D2 and A7), the BitLocker probe (D4) and the local server's checks (8b):
