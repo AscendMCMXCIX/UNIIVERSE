@@ -2,12 +2,15 @@
 // scripts/native-check-win32.mjs). A console tool that the check compiles when it starts, with the
 // C# compiler of the .NET Framework that every Windows has (csc.exe, so C# 5: no newer syntax here).
 // It reads, moves and closes the app's own top-level window through Win32, launches the app for the
-// checks that watch its window appear, and prints one line of JSON per call.
+// checks that watch its window appear, reads whether the app's session credential is there and
+// deletes it, and prints one line of JSON per call.
 //
 // It touches only what the check names: the process of the app it launched or found by its
-// executable, and that process's top-level windows of the app's class (the build's identifier,
-// which the shell gives its window: src-tauri/src/instance.rs). Coordinates are physical pixels:
-// the tool asks to be per-monitor DPI aware, as the app is, so Windows does not scale what it reads.
+// executable, that process's top-level windows of the app's class (the build's identifier, which
+// the shell gives its window: src-tauri/src/instance.rs), and the app's session credential by its
+// target (src-tauri/src/secure.rs), whose value it never reads out. Coordinates are physical
+// pixels: the tool asks to be per-monitor DPI aware, as the app is, so Windows does not scale what
+// it reads.
 //
 // A process is named to it by its id and its creation time, <pid>:<created> (a FILETIME, as
 // `processes` and `snapshot` give it): Windows reuses ids, so an id alone can name another process
@@ -52,6 +55,11 @@
 //   native-check-win32.exe end <exe> <ms> <pid>:<created>...
 //                                                          ends those still running as themselves
 //                                                          that run <exe> or WebView2, and waits
+//   native-check-win32.exe cred-read <target>              whether Credential Manager holds a
+//                                                          generic credential of that target: a
+//                                                          boolean, never its value
+//   native-check-win32.exe cred-delete <target>            deletes it from outside the app (N13:
+//                                                          behind the app's back)
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -210,6 +218,12 @@ public static class NativeCheckWin32
     static extern uint WaitForSingleObject(IntPtr handle, uint milliseconds);
     [DllImport("kernel32.dll")]
     static extern bool GetProcessTimes(IntPtr process, out long creation, out long exit, out long kernel, out long user);
+    [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    static extern bool CredReadW(string target, uint type, uint flags, out IntPtr credential);
+    [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    static extern bool CredDeleteW(string target, uint type, uint flags);
+    [DllImport("advapi32.dll")]
+    static extern void CredFree(IntPtr buffer);
 
     const uint SWP_NOZORDER = 0x0004;
     const uint SWP_NOACTIVATE = 0x0010;
@@ -223,6 +237,8 @@ public static class NativeCheckWin32
     const uint SYNCHRONIZE = 0x00100000;
     const uint STILL_ACTIVE = 259;
     const int ERROR_INVALID_PARAMETER = 87;
+    /// The type of the app's credentials (windows-native-keyring-store writes generic ones).
+    const uint CRED_TYPE_GENERIC = 1;
     /// The image of WebView2's processes, which the app starts (its browser process) and they start in turn.
     const string WEBVIEW2_IMAGE = "msedgewebview2.exe";
 
@@ -257,6 +273,8 @@ public static class NativeCheckWin32
             else if (command == "snapshot") json = SnapshotJson(args[1]);
             else if (command == "wait-exit") json = WaitExit(Int(args[1]), args, 2);
             else if (command == "end") json = End(args[1], Int(args[2]), args, 3);
+            else if (command == "cred-read") json = CredRead(args[1]);
+            else if (command == "cred-delete") json = CredDelete(args[1]);
             else throw new ArgumentException("unknown command '" + command + "'");
             Console.Out.WriteLine(json);
             return 0;
@@ -266,6 +284,30 @@ public static class NativeCheckWin32
             Console.Out.WriteLine("{\"error\":" + Str(error.GetType().Name + ": " + error.Message) + "}");
             return 1;
         }
+    }
+
+    // ---- The session's credentials: present or not, and deleted; never a value ----
+
+    /// Whether Credential Manager holds a generic credential of `target`; the error code when not
+    /// (1168, ERROR_NOT_FOUND, when there is none).
+    static string CredRead(string target)
+    {
+        IntPtr credential;
+        if (CredReadW(target, CRED_TYPE_GENERIC, 0, out credential))
+        {
+            CredFree(credential);
+            return "{\"present\":true}";
+        }
+        int code = Marshal.GetLastWin32Error();
+        return "{\"present\":false,\"code\":" + code.ToString(CultureInfo.InvariantCulture) + "}";
+    }
+
+    /// Deletes the generic credential of `target`: whether it did, and the error code when not.
+    static string CredDelete(string target)
+    {
+        if (CredDeleteW(target, CRED_TYPE_GENERIC, 0)) return "{\"deleted\":true}";
+        int code = Marshal.GetLastWin32Error();
+        return "{\"deleted\":false,\"code\":" + code.ToString(CultureInfo.InvariantCulture) + "}";
     }
 
     // ---- The app's windows ----
