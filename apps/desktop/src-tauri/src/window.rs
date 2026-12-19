@@ -9,9 +9,11 @@
 //! app's own origin has loaded, or after five seconds, whichever comes first.
 //!
 //! Before any of that, the app keeps to one instance (src/instance.rs): a second launch hands over
-//! to the first and exits, having built nothing. Once built, and still hidden, the window is placed
-//! where it was last left (src/window_state.rs), and its size and position are recorded from its
-//! first show on.
+//! to the first and exits, having built nothing. Then the start chooses the web view's data folder
+//! and carries out its plan (src/web_folder.rs), and once the window is built the folder check
+//! reads which folder WebView2 uses. Once built, and still hidden, the window is placed where it
+//! was last left (src/window_state.rs), and its size and position are recorded from its first show
+//! on.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -21,9 +23,11 @@ use tauri::webview::PageLoadEvent;
 use tauri::{App, Manager, Runtime, WebviewWindow, WebviewWindowBuilder};
 use url::Url;
 
+use crate::commands::Shell;
 use crate::instance::{self, Launch, SystemClock, Wait};
 use crate::links::{AppOrigins, Policy};
 use crate::opener;
+use crate::web_folder;
 use crate::window_state::{self, Recorder, Sizes};
 
 /// The one window's label, as in tauri.conf.json and capabilities/main.json.
@@ -54,6 +58,17 @@ pub fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
         // Another instance runs: nothing has been built, and there is nothing to report.
         Launch::Exit => std::process::exit(0),
     }
+    // The web folder (src/web_folder.rs; PLAN-phase8.md 8o): the drive's protection read and the
+    // mode decided, then the start's plan carried out (the state, the record's end, the members'
+    // pictures, the sweep), all before the window exists. The window is built on the folder the
+    // start chose, or on Tauri's default when it chose none.
+    let locked = app.try_state::<instance::InstanceLock>().is_some();
+    let started = web_folder::start(app.handle(), folder.as_deref(), locked);
+    let data_dir = started
+        .folder
+        .as_ref()
+        .zip(folder.as_deref())
+        .map(|(id, app_folder)| web_folder::folder_path(app_folder, id));
     let window_config = config
         .app
         .windows
@@ -71,7 +86,12 @@ pub fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     let (recorder, changes) = Recorder::new(folder);
     let recorder = Arc::new(recorder);
     let first_show = Arc::clone(&recorder);
-    let window = WebviewWindowBuilder::from_config(app.handle(), window_config)?
+    let mut builder = WebviewWindowBuilder::from_config(app.handle(), window_config)?;
+    if let Some(dir) = data_dir.clone() {
+        // tauri's webview_window.rs:1089: the web context's key and WebView2's user data folder.
+        builder = builder.data_directory(dir);
+    }
+    let window = builder
         // The class a second launch finds the window by (src/instance.rs): the running build's
         // identifier, so that a build with another identifier (the test shell) and this one never
         // bring each other's window forward. Windows only; elsewhere it changes nothing.
@@ -91,6 +111,13 @@ pub fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
             }
         })
         .build()?;
+    // The folder check (local-protection §3.3): which folder WebView2 actually uses. Until it is
+    // `Own`, a sign-in is refused and a record is blocked (src/commands.rs).
+    web_folder::check_data_folder(
+        &window,
+        data_dir.as_deref(),
+        &app.state::<Shell>().data_folder,
+    );
     // On Windows the shell answers the web view's requests for documents off the app's own pages
     // itself, so that a navigation the policy refuses never reaches its address while WebView2 waits
     // for the navigation handler's answer (src/links.rs, `answers_document_request`). Before the page
