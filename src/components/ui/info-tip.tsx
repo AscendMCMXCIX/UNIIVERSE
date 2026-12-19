@@ -359,7 +359,7 @@ export function InfoTip({ text, className, label, children, testId = "info-tip",
               className={cn(
                 "fixed z-[100] block border border-border-strong bg-bg-elevated text-left font-normal normal-case tracking-normal text-fg shadow-lg",
                 sheetOpen
-                  ? cn("inset-x-0 px-safe-4 py-3 text-sm leading-normal motion-safe:fade-in", sheet === "bottom" ? "bottom-0 rounded-t-[1.25rem] border-b-0 pb-safe-4" : "top-0 rounded-b-[1.25rem] border-t-0 pt-safe-4")
+                  ? cn("inset-x-0 px-safe-4 py-3 text-sm leading-normal motion-safe:fade-in", sheet === "bottom" ? "bottom-screen rounded-t-[1.25rem] border-b-0 pb-safe-4" : "top-0 rounded-b-[1.25rem] border-t-0 pt-safe-4")
                   : cn(
                       "w-max rounded-md leading-snug motion-safe:animate-[fade-in_100ms_ease-out]",
                       // The body text size (25 Nov 2026, the owner's readability request: 12px before), a line about as long as it was;
