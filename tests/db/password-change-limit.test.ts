@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { randomBytes } from "node:crypto";
 import { testDb } from "./helpers";
 import type { DbHandle } from "@/server/db/create";
 
@@ -48,8 +49,9 @@ import { createUser } from "@/server/repositories/users";
 import { changeOwnPasswordAction } from "@/server/actions/users";
 import { loginAction } from "@/server/actions/auth";
 
-const PASSWORD = "Correct-horse-9";
-const NEW_PASSWORD = "Another-horse-42";
+/** Synthetic passwords, random per run and never printed. */
+const PASSWORD = `Pw-${randomBytes(12).toString("base64url")}`;
+const NEW_PASSWORD = `Pw-${randomBytes(12).toString("base64url")}`;
 const WRONG = "Wrong-horse-1";
 const INCORRECT = { ok: false, error: "Current password is incorrect." };
 const THROTTLED = /^Too many failed attempts\. Try again in \d+ minutes?\.$/;

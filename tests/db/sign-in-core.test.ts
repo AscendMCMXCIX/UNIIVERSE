@@ -1,4 +1,5 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { randomBytes } from "node:crypto";
 import { testDb } from "./helpers";
 import type { DbHandle } from "@/server/db/create";
 
@@ -56,8 +57,9 @@ import { explainLoginFailure } from "@/domain/login-messages";
 import { createUser, getUser, setPassword, setTemporaryPassword } from "@/server/repositories/users";
 import { deleteAccount, setAccountActive, withdrawTemporaryPassword } from "@/server/auth/account-admin";
 
-const PASSWORD = "Correct-horse-9";
-const NEW_PASSWORD = "Another-horse-42";
+/** Synthetic passwords, random per run and never printed. */
+const PASSWORD = `Pw-${randomBytes(12).toString("base64url")}`;
+const NEW_PASSWORD = `Pw-${randomBytes(12).toString("base64url")}`;
 const WRONG = "Wrong-horse-1";
 const IP = "198.51.100.23";
 const onPostgres = !!process.env.TEST_DATABASE_URL;
