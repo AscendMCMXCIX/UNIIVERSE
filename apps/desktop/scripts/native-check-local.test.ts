@@ -2,22 +2,36 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync,
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { COPY_NAME, SEAL_NAME } from "../src/platform/copy-files";
+import { hideOpfs } from "../src/platform/opfs-guard";
 import { ACTION_LABELS, sessionScreen } from "../src/platform/session-screens";
 import { SIGN_IN_MESSAGES } from "../src/platform/sign-in";
 import type { RecordedRequest } from "./local-server.mjs";
 import {
   APP_PAGE,
+  BACK_WITHIN,
   CONNECTION_MESSAGE,
+  COPY_DIRECTORY,
+  COPY_READ,
+  COPY_SEAL,
+  COPY_WITHIN,
   LAUNCH_TEMP,
   LOCAL_CHECKS,
   LOCAL_STEPS,
   MOUNT_KEEPS,
+  NOTICE_CONTINUE,
+  NOTICE_SCREEN,
   SERVER_MODES,
   SESSION_PATHS,
   SETUP_BUTTONS,
+  SHOWN_WITHIN,
   appOpened,
+  copyEntries,
+  copyModeOf,
+  copyOnDiskFor,
   dataFolderProblem,
+  describeCopy,
   describeOutcome,
   describeReset,
   describeReading,
@@ -37,15 +51,22 @@ import {
   lm8,
   localChecksOf,
   localStep,
+  noCopy,
   openLogin,
   namesHost,
   namesIdentifier,
   processesNaming,
   reset,
   resetRefusal,
+  sameCopy,
+  sealedFor,
   serverMode,
   signedInOf,
+  throughNotice,
   type CheckMember,
+  type CopyEntries,
+  type CopyEntriesRoot,
+  type CopyOnDisk,
   type Lm19Context,
   type LocalContext,
   type ResetOperations,
@@ -109,8 +130,12 @@ describe("the options", () => {
       expect(LOCAL_CHECKS[id]!.step, id).toBe("A");
       expect(LOCAL_CHECKS[id]!.name, id).toMatch(new RegExp(`^${id.toUpperCase()}: `));
     }
-    // A Memory start keeps no copy on disk: each row's part about it is named as a Disk start's, never claimed.
-    for (const id of ["lm7", "lm8", "lm10", "lm11", "lm18"]) expect(LOCAL_CHECKS[id]!.name, id).toMatch(/a Disk start's, 8ab\)$/);
+    // The status's copy (8o) tells a Disk start from a Memory start: each row's part about the copy on disk is named as a
+    // Disk start's, and checked there (the disk pass, K18); none is left to 8ab, which these rows need nothing of.
+    for (const id of ["lm7", "lm8", "lm10", "lm11", "lm18"]) {
+      expect(LOCAL_CHECKS[id]!.name, id).toMatch(/in a Disk start/);
+      expect(LOCAL_CHECKS[id]!.name, id).not.toMatch(/8ab/);
+    }
     expect(localChecksOf("A")).toContain(LOCAL_CHECKS.lm0!.name);
     expect(localChecksOf("B")).not.toContain(LOCAL_CHECKS.lm0!.name);
     // Every check in exactly one step, each name once.
@@ -797,11 +822,177 @@ describe("8v's local checks: the session while the app is open (LM6, LM7, LM8, L
     expect(SESSION_PATHS).toEqual(["/api/desktop/session", "/api/desktop/session?x=1", "/api/desktop/session/", "/api/desktop/session/end", "/api/desktop/session/end?x=1", "/api/desktop/session/end/"]);
   });
 
+  it("goes through the encryption notice by its own screen and its own Continue, the screen's first action (D4 #1, decideStart's row 13)", () => {
+    expect(NOTICE_SCREEN).toBe("encryptionNotice");
+    expect(sessionScreen("encryptionNotice").actions[0]).toBe("continue");
+    expect(ACTION_LABELS.continue).toBe("Continue");
+    // start-screen.tsx marks a session screen with its kind and gives each of its buttons the test id start-<action>.
+    const startScreen = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "../src/platform/start-screen.tsx"), "utf8");
+    expect(startScreen).toContain('data-testid="start-session" data-kind={view.screen}');
+    expect(startScreen).toContain("data-testid={`start-${action}`}");
+    expect(NOTICE_CONTINUE).toBe('[data-testid="start-continue"]');
+    // Continue makes the folder's first copy before the app opens: its wait is the longest of the checks'.
+    expect(COPY_WITHIN).toBeGreaterThan(SHOWN_WITHIN);
+    expect(COPY_WITHIN).toBeGreaterThanOrEqual(BACK_WITHIN);
+  });
+
+  it("reads the copy on disk by its two entries in the private file system's root, as copy-files.ts names them", () => {
+    expect(COPY_DIRECTORY).toBe(COPY_NAME);
+    expect(COPY_SEAL).toBe(SEAL_NAME);
+  });
+
+  it("reads the start's mode from the status's copy as the page reads it: disk or memory, and nothing else", () => {
+    expect(copyModeOf({ state: "live", copy: "disk" })).toBe("disk");
+    expect(copyModeOf({ state: "none", copy: "memory" })).toBe("memory");
+    for (const status of [{ state: "live", copy: "Disk" }, { state: "live", copy: null }, { state: "live", copy: true }, { state: "live" }, null, undefined, "disk", ["disk"]]) {
+      expect(copyModeOf(status), JSON.stringify(status)).toBeNull();
+    }
+  });
+
+  describe("the copy's entries, read in the window", () => {
+    const SEALED_ID = "c0ffee00-0000-4000-8000-000000000001";
+    const ACCOUNT = "00000000-0000-4000-8000-0000000000a1";
+    /** A seal as copy-files.ts writes it. */
+    const sealText = (fields: Record<string, unknown> = {}) =>
+      JSON.stringify({ format: 1, copyId: SEALED_ID, createdAt: "2026-12-19T00:00:00.000Z", createdBy: "empty", pgMajor: 19, app: "2.0.0", account: ACCOUNT, ...fields });
+    type Entry = { directory: true } | { text: string } | { refused: string };
+    /** A private file system's root, as a FileSystemDirectoryHandle answers: NotFoundError for no entry, TypeMismatchError for one of the other kind, or the refusal an entry is given. */
+    const rootOf = (entries: Record<string, Entry>): CopyEntriesRoot => ({
+      getDirectoryHandle: async (name) => {
+        const entry = entries[name];
+        if (!entry) throw new DOMException("not found", "NotFoundError");
+        if ("refused" in entry) throw new DOMException("refused", entry.refused);
+        if (!("directory" in entry)) throw new DOMException("a file", "TypeMismatchError");
+        return {};
+      },
+      getFileHandle: async (name) => {
+        const entry = entries[name];
+        if (!entry) throw new DOMException("not found", "NotFoundError");
+        if ("refused" in entry) throw new DOMException("refused", entry.refused);
+        if (!("text" in entry)) throw new DOMException("a directory", "TypeMismatchError");
+        return { getFile: async () => ({ text: async () => entry.text }) };
+      },
+    });
+    /**
+     * COPY_READ as native-check.mjs sends it to the window: a function of its own made from the script's text, with no
+     * scope but the global one, whose navigator is the window's (its storage's getDirectory the root, or hidden in Memory).
+     */
+    const AsyncFunction = Object.getPrototypeOf(async () => {}).constructor as new (body: string) => (...args: unknown[]) => Promise<CopyEntries>;
+    const inWindow = async (root: CopyEntriesRoot, { memory = false } = {}) => {
+      const scope = { navigator: { storage: { getDirectory: async () => root } } };
+      if (memory) hideOpfs(scope);
+      vi.stubGlobal("navigator", scope.navigator);
+      try {
+        return await new AsyncFunction(COPY_READ)(COPY_DIRECTORY, COPY_SEAL);
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    };
+    const readers = [
+      ["copyEntries", (root: CopyEntriesRoot) => copyEntries(root, COPY_DIRECTORY, COPY_SEAL)],
+      ["COPY_READ in the window", (root: CopyEntriesRoot) => inWindow(root)],
+    ] as const;
+
+    it("reads the directory and the seal's copyId and account, each entry there or not", async () => {
+      for (const [how, read] of readers) {
+        expect(await read(rootOf({ [COPY_DIRECTORY]: { directory: true }, [COPY_SEAL]: { text: sealText() } })), how).toEqual({ directory: true, sealed: true, copyId: SEALED_ID, account: ACCOUNT });
+        expect(await read(rootOf({})), how).toEqual({ directory: false, sealed: false, copyId: null, account: null });
+        expect(await read(rootOf({ [COPY_DIRECTORY]: { directory: true } })), how).toEqual({ directory: true, sealed: false, copyId: null, account: null });
+        expect(await read(rootOf({ [COPY_SEAL]: { text: sealText() } })), how).toEqual({ directory: false, sealed: true, copyId: SEALED_ID, account: ACCOUNT });
+        // Sealed for none: a seal made before 8s names no account.
+        for (const fields of [{ account: null }, { account: "" }, { account: undefined }, { account: 7 }]) {
+          expect(await read(rootOf({ [COPY_DIRECTORY]: { directory: true }, [COPY_SEAL]: { text: sealText(fields) } })), `${how}: ${JSON.stringify(fields)}`).toEqual({ directory: true, sealed: true, copyId: SEALED_ID, account: null });
+        }
+        // The control check's directory, or anything else in the root, is not the copy.
+        expect(await read(rootOf({ "uniiverse-copy-control": { directory: true }, other: { text: sealText() } })), how).toEqual({ directory: false, sealed: false, copyId: null, account: null });
+      }
+    });
+
+    it("counts a seal that does not read as one as no seal, and an entry of the other kind as no entry, as copy-files.ts does", async () => {
+      for (const [how, read] of readers) {
+        for (const text of ["not json", "null", "[]", '"a seal"', JSON.stringify({ copyId: 7, account: ACCOUNT }), JSON.stringify({ copyId: "", account: ACCOUNT }), JSON.stringify({ account: ACCOUNT })]) {
+          expect(await read(rootOf({ [COPY_DIRECTORY]: { directory: true }, [COPY_SEAL]: { text } })), `${how}: ${text}`).toEqual({ directory: true, sealed: false, copyId: null, account: null });
+        }
+        // The copy's name a file, the seal's a directory.
+        expect(await read(rootOf({ [COPY_DIRECTORY]: { text: sealText() }, [COPY_SEAL]: { directory: true } })), how).toEqual({ directory: false, sealed: false, copyId: null, account: null });
+      }
+    });
+
+    it("leaves the copy unread on any other refusal, of either entry, and in a Memory start's window", async () => {
+      for (const [how, read] of readers) {
+        for (const refused of ["NotAllowedError", "NoModificationAllowedError", "SecurityError", "InvalidStateError"]) {
+          await expect(read(rootOf({ [COPY_DIRECTORY]: { refused }, [COPY_SEAL]: { text: sealText() } })), `${how}: the directory, ${refused}`).rejects.toMatchObject({ name: refused });
+          await expect(read(rootOf({ [COPY_DIRECTORY]: { directory: true }, [COPY_SEAL]: { refused } })), `${how}: the seal, ${refused}`).rejects.toMatchObject({ name: refused });
+        }
+      }
+      // A Memory start takes the private file system away from the window (opfs-guard.ts): nothing is read.
+      await expect(inWindow(rootOf({ [COPY_DIRECTORY]: { directory: true }, [COPY_SEAL]: { text: sealText() } }), { memory: true })).rejects.toMatchObject({ name: "NotAllowedError" });
+    });
+
+    it("tells in the harness whether the seal names the member, and gives no account further", () => {
+      const entries: CopyEntries = { directory: true, sealed: true, copyId: SEALED_ID, account: ACCOUNT };
+      expect(copyOnDiskFor(entries, ACCOUNT)).toEqual({ directory: true, sealed: true, member: true, copyId: SEALED_ID });
+      expect(copyOnDiskFor(entries, "00000000-0000-4000-8000-0000000000b2")).toEqual({ directory: true, sealed: true, member: false, copyId: SEALED_ID });
+      expect(copyOnDiskFor({ ...entries, account: null }, ACCOUNT)).toEqual({ directory: true, sealed: true, member: false, copyId: SEALED_ID });
+      expect(copyOnDiskFor({ directory: false, sealed: false, copyId: null, account: null }, ACCOUNT)).toEqual({ directory: false, sealed: false, member: false, copyId: null });
+      // A seal with no copyId is no seal, whatever it names.
+      expect(copyOnDiskFor({ ...entries, copyId: null }, ACCOUNT)).toEqual({ directory: true, sealed: false, member: false, copyId: null });
+      expect(Object.keys(copyOnDiskFor(entries, ACCOUNT))).not.toContain("account");
+    });
+  });
+
+  it("reads, in native-check.mjs's harness, the status's copy, the copy on disk through COPY_READ in the window, and whether the run is the disk pass", () => {
+    const nativeCheck = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "native-check.mjs"), "utf8");
+    const harness = nativeCheck.slice(nativeCheck.indexOf("const sessionContext = {"), nativeCheck.indexOf("/** A local check's outcome, as record and skip take it. */"));
+    expect(harness.length).toBeGreaterThan(0);
+    expect(harness).toContain("copy: copyModeOf(value)");
+    expect(harness).toContain("inPage(COPY_READ, [COPY_DIRECTORY, COPY_SEAL])");
+    expect(harness).toContain("copyOnDiskFor(read.value, member.id)");
+    expect(harness).toContain("inDiskPass: () => diskPass !== null");
+  });
+
+  it("says what the copy on disk is in words alone, never its copyId or account, and tells copies apart by their copyId", () => {
+    const sealed: CopyOnDisk = { directory: true, sealed: true, member: true, copyId: "c0ffee00-0000-4000-8000-000000000001" };
+    const none: CopyOnDisk = { directory: false, sealed: false, member: false, copyId: null };
+    expect(sealedFor(sealed)).toBe(true);
+    expect(noCopy(sealed)).toBe(false);
+    expect(describeCopy(sealed)).toBe("a copy sealed for the member");
+    expect(sealedFor({ ...sealed, member: false })).toBe(false);
+    expect(describeCopy({ ...sealed, member: false })).toBe("a copy sealed for another account, or for none");
+    expect(describeCopy({ directory: true, sealed: false, member: false, copyId: null })).toBe("a directory with no seal (a copy never finished)");
+    expect(noCopy({ directory: true, sealed: false, member: false, copyId: null })).toBe(false);
+    expect(describeCopy({ ...sealed, directory: false })).toBe("a seal with no directory");
+    expect(sealedFor({ ...sealed, directory: false })).toBe(false);
+    expect(noCopy({ ...sealed, directory: false })).toBe(false);
+    expect(noCopy(none)).toBe(true);
+    expect(sealedFor(none)).toBe(false);
+    expect(describeCopy(none)).toBe("none");
+    // Not read (a Memory start's window has no private file system, or the read failed): neither a copy nor none.
+    expect(noCopy(null)).toBe(false);
+    expect(sealedFor(null)).toBe(false);
+    expect(describeCopy(null)).toBe("unread");
+    expect(sameCopy(sealed, { ...sealed })).toBe(true);
+    expect(sameCopy(sealed, { ...sealed, copyId: "c0ffee00-0000-4000-8000-000000000002" })).toBe(false);
+    expect(sameCopy(sealed, { ...sealed, member: false })).toBe(false);
+    expect(sameCopy(sealed, none)).toBe(false);
+    expect(sameCopy(sealed, null)).toBe(false);
+    expect(sameCopy(null, null)).toBe(false);
+    expect(sameCopy({ ...sealed, copyId: null }, { ...sealed, copyId: null })).toBe(false);
+    for (const seen of [sealed, { ...sealed, member: false }, none, null]) expect(describeCopy(seen)).not.toMatch(/c0ffee00|0000-4000/);
+  });
+
   const outcome = (fields: Partial<StartOutcome>): StartOutcome => ({ path: APP_PAGE, heading: "Settings", screen: null, buttons: [], stop: null, alert: null, failed: false, named: true, document: null, ...fields });
+  /** The page's own names, which the stand-ins below use: the notice's kind (session-screens.ts) and its Continue's test id (start-screen.tsx). */
+  const NOTICE_KIND = "encryptionNotice";
+  const CONTINUE_BUTTON = '[data-testid="start-continue"]';
+  /** The encryption notice as the start draws it: a session screen with Continue and Sign out on this PC, nothing of the app. */
+  const noticeAt = (path: string, document: string | null = null): StartOutcome =>
+    outcome({ path, heading: sessionScreen(NOTICE_KIND).title, screen: NOTICE_KIND, buttons: sessionScreen(NOTICE_KIND).actions.map((action) => ACTION_LABELS[action]), named: false, document });
 
   it("counts the app's page as open only at its path, with its heading and the account's name, and no screen", () => {
     expect(appOpened(outcome({}))).toBe(true);
     for (const fields of [{ path: "/login" }, { heading: null }, { named: false }, { screen: "connectionNeeded" }, { stop: "damaged" }, { failed: true }]) expect(appOpened(outcome(fields)), JSON.stringify(fields)).toBe(false);
+    expect(appOpened(noticeAt(APP_PAGE))).toBe(false);
     expect(appOpened(null)).toBe(false);
   });
 
@@ -809,17 +1000,120 @@ describe("8v's local checks: the session while the app is open (LM6, LM7, LM8, L
     expect(describeOutcome(outcome({}))).toBe('at /settings: the heading "Settings", the account\'s name shown');
     expect(describeOutcome(outcome({ path: "/overview", heading: "member-abc123" }))).toBe("at /overview: a page's heading, the account's name shown");
     expect(describeOutcome(outcome({ screen: "connectionNeeded", heading: "The server is needed to continue" }))).toBe("at /settings: the connectionNeeded screen");
+    expect(describeOutcome(noticeAt(APP_PAGE))).toBe("at /settings: the encryptionNotice screen");
     expect(describeOutcome(null)).toBe("nothing within its wait");
+  });
+
+  describe("throughNotice: a start that would open the app, through the encryption notice as a member goes through it", () => {
+    /** A window showing `first`; the notice's Continue opens the app in the same document, unless `opens` is false or the button cannot be pressed. */
+    const shownWindow = (first: StartOutcome | null, { opens = true, pressable = true } = {}) => {
+      const seen = { now: first, clicks: [] as string[] };
+      const context = {
+        click: async (selector: string) => {
+          if (!pressable) throw new Error("WebDriver POST /element: no such element");
+          seen.clicks.push(selector);
+          if (opens && selector === CONTINUE_BUTTON && seen.now?.screen === NOTICE_KIND) seen.now = outcome({ path: seen.now.path, document: seen.now.document });
+        },
+        now: async () => seen.now,
+        waitFor: async <T>(test: () => Promise<T | null>) => {
+          for (let i = 0; i < 3; i++) {
+            const value = await test();
+            if (value) return value;
+          }
+          return null;
+        },
+      } as unknown as SessionContext;
+      return { seen, context };
+    };
+
+    it("in a Disk start's fresh web folder, presses the notice's own Continue and gives the app once it opens, in the same document", async () => {
+      const notice = noticeAt(APP_PAGE, "mark-1");
+      const { seen, context } = shownWindow(notice);
+      expect(await throughNotice(context, notice, { disk: true, fresh: true, opened: appOpened })).toEqual({ outcome: outcome({ document: "mark-1" }), notice: true, problem: null });
+      expect(seen.clicks).toEqual([CONTINUE_BUTTON]);
+    });
+
+    it("fails a Disk start whose fresh web folder opens the app with no notice first; a Memory start, and a later start in the same folder, open it so", async () => {
+      const app = outcome({});
+      const { seen, context } = shownWindow(app);
+      expect(await throughNotice(context, app, { disk: true, fresh: true, opened: appOpened })).toEqual({ outcome: app, notice: false, problem: "a Disk start in a fresh web folder opened the app with no encryption notice before the first copy" });
+      expect(await throughNotice(context, app, { disk: false, fresh: true, opened: appOpened })).toEqual({ outcome: app, notice: false, problem: null });
+      expect(await throughNotice(context, app, { disk: true, fresh: false, opened: appOpened })).toEqual({ outcome: app, notice: false, problem: null });
+      expect(seen.clicks).toEqual([]);
+    });
+
+    it("fails the notice in a Memory start, and again in a web folder where it showed, pressing nothing", async () => {
+      const notice = noticeAt(APP_PAGE);
+      const { seen, context } = shownWindow(notice);
+      expect(await throughNotice(context, notice, { disk: false, fresh: true, opened: appOpened })).toEqual({ outcome: notice, notice: true, problem: "the encryption notice showed in a Memory start" });
+      expect(await throughNotice(context, notice, { disk: false, fresh: false, opened: appOpened })).toEqual({ outcome: notice, notice: true, problem: "the encryption notice showed in a Memory start" });
+      expect(await throughNotice(context, notice, { disk: true, fresh: false, opened: appOpened })).toEqual({ outcome: notice, notice: true, problem: "the encryption notice showed again, in a web folder where it had shown" });
+      expect(seen.clicks).toEqual([]);
+    });
+
+    it("fails when Continue opens nothing within its wait, or cannot be pressed, saying where the window is", async () => {
+      const notice = noticeAt(APP_PAGE);
+      const stays = shownWindow(notice, { opens: false });
+      expect(await throughNotice(stays.context, notice, { disk: true, fresh: true, opened: appOpened })).toEqual({
+        outcome: notice,
+        notice: true,
+        problem: `the app did not open within ${COPY_WITHIN / 1000} s of the encryption notice's Continue (at /settings: the encryptionNotice screen)`,
+      });
+      expect(stays.seen.clicks).toEqual([CONTINUE_BUTTON]);
+      const stuck = shownWindow(notice, { pressable: false });
+      expect(await throughNotice(stuck.context, notice, { disk: true, fresh: true, opened: appOpened })).toEqual({ outcome: notice, notice: true, problem: "the encryption notice's Continue could not be pressed" });
+    });
+
+    it("stops waiting once Continue ends the start elsewhere: a failed start, a stop screen, or another session screen", async () => {
+      const notice = noticeAt(APP_PAGE);
+      for (const [ended, said] of [
+        [outcome({ failed: true, named: false, heading: null }), "at /settings: the start failed"],
+        [outcome({ stop: "storage", named: false, heading: null }), "at /settings: the start screen's storage stop screen"],
+        [outcome({ screen: "foreignCopy", named: false, heading: null }), "at /settings: the foreignCopy screen"],
+      ] as const) {
+        const polls = { count: 0 };
+        const { seen, context } = shownWindow(notice);
+        const continued = {
+          ...context,
+          click: async (selector: string) => {
+            await context.click(selector);
+            seen.now = ended;
+          },
+          now: async () => {
+            polls.count += 1;
+            return seen.now;
+          },
+          waitFor: async <T>(test: () => Promise<T | null>) => test(),
+        } as unknown as SessionContext;
+        expect(await throughNotice(continued, notice, { disk: true, fresh: true, opened: appOpened }), said).toEqual({ outcome: ended, notice: true, problem: `the encryption notice's Continue did not open the app (${said})` });
+        expect(seen.clicks).toEqual([CONTINUE_BUTTON]);
+        // Its first look was enough: the wait did not run out.
+        expect(polls.count).toBe(1);
+      }
+    });
+
+    it("leaves any other screen to its check: connectionNeeded, a stop screen, a failed start, or nothing at all", async () => {
+      for (const shown of [outcome({ screen: "connectionNeeded", named: false }), outcome({ stop: "damaged", named: false }), outcome({ failed: true, named: false }), null]) {
+        const { seen, context } = shownWindow(shown);
+        expect(await throughNotice(context, shown, { disk: true, fresh: true, opened: appOpened }), JSON.stringify(shown)).toEqual({ outcome: shown, notice: false, problem: null });
+        expect(seen.clicks).toEqual([]);
+      }
+    });
   });
 
   /*
     A stand-in app and server, as the checks drive them through the harness: a member signs in, the
     start opens the page for a live session (the check first, at the server), the focus refreshes,
     the server's changes end the session or change its snapshot, the forms send their actions, and
-    the server can be stopped. Each test breaks one part of it.
+    the server can be stopped. The start's mode is the shell's (status.copy): a Disk start, as in the
+    disk pass (K18), shows the encryption notice in a fresh web folder before the first copy, whose
+    Continue writes the folder's marker and makes the copy on disk, sealed for the account; a Memory
+    start shows no notice and keeps its copy in memory. The reset empties the folder: the next start's
+    is a fresh one. Each test breaks one part of it.
   */
   const USERNAME = "member-0a1b2c3d4e5f";
   const PASSWORD = "the-members-own-password";
+  const MEMBER_ID = "00000000-0000-4000-8000-0000000000a1";
   type World = {
     up: boolean;
     page: StartOutcome | null;
@@ -832,9 +1126,27 @@ describe("8v's local checks: the session while the app is open (LM6, LM7, LM8, L
     loginError: string | null;
     recorded: RecordedRequest[];
     typed: Record<string, string>;
+    /** The start's mode, as the shell's status names it (its copy, K17). */
+    mode: "disk" | "memory";
+    /** Whether the app's folder is the disk pass's BitLocker volume (K18). */
+    diskPass: boolean;
+    /** The web folder's notice marker (web-folder.ts): written by the notice's Continue, in a Disk start. */
+    noticeShown: boolean;
+    /** The copy on disk (copy-files.ts): its seal's copyId and account, or none. */
+    copy: { copyId: string; account: string | null } | null;
+    /** The copies made so far, for each new one's copyId. */
+    made: number;
   };
   const record = (world: World, method: string, path: string, status: number | null) =>
     world.recorded.push({ method, path, requestHeaders: ["host", "user-agent"], responseHeaders: [], status });
+  /** The app opened at `path` (row 14): a Disk start opens its copy, made now if the folder has none. */
+  const openApp = (world: World, path: string): StartOutcome => {
+    if (world.mode === "disk" && world.copy === null) {
+      world.made += 1;
+      world.copy = { copyId: `c0ffee00-0000-4000-8000-${String(world.made).padStart(12, "0")}`, account: world.session.userId };
+    }
+    return outcome({ path: path === "/" ? "/overview" : path, heading: path === APP_PAGE ? "Settings" : "My profile", named: true });
+  };
   /** A new document: the start's outcome for `path`, as the release build's start decides it. */
   const startAt = (world: World, path: string): StartOutcome | null => {
     world.documents += 1;
@@ -851,9 +1163,11 @@ describe("8v's local checks: the session while the app is open (LM6, LM7, LM8, L
     session.label = world.label;
     if (session.mustChangePassword) return outcome({ path: "/welcome", heading: "Choose your password", named: false });
     if (world.kind === "unfinished") return outcome({ path, heading: "Finish setting up on the website", screen: "setupOnWebsite", buttons: [...SETUP_BUTTONS], named: false });
-    return outcome({ path: path === "/" ? "/overview" : path, heading: path === APP_PAGE ? "Settings" : "My profile", named: true });
+    // Row 13: a Disk start's first copy in this web folder waits for the notice.
+    if (world.mode === "disk" && !world.noticeShown) return noticeAt(path);
+    return openApp(world, path);
   };
-  const world = (): World => ({
+  const world = (mode: "disk" | "memory" = "disk"): World => ({
     up: true,
     page: null,
     documents: 0,
@@ -865,12 +1179,22 @@ describe("8v's local checks: the session while the app is open (LM6, LM7, LM8, L
     loginError: null,
     recorded: [],
     typed: {},
+    mode,
+    diskPass: mode === "disk",
+    noticeShown: false,
+    copy: null,
+    made: 0,
   });
   const harness = (w: World, overrides: Partial<SessionContext> = {}): SessionContext => {
     let marks = 0;
     const handle = {};
     const context: SessionContext = {
-      reset: async () => ({ ok: true, refused: null, processes: { before: 0, after: 0 }, folder: { before: false, after: false }, credentials: { before: 0, deleted: 0, after: 0 }, authFailures: { cleared: 0, left: 0 } }),
+      // The app's folder emptied: the next start's web folder is a fresh one, with no copy and no notice marker.
+      reset: async () => {
+        w.copy = null;
+        w.noticeShown = false;
+        return { ok: true, refused: null, processes: { before: 0, after: 0 }, folder: { before: false, after: false }, credentials: { before: 0, deleted: 0, after: 0 }, authFailures: { cleared: 0, left: 0 } };
+      },
       state: async () => ({ processes: 0, folder: false, credentials: 0, authFailures: 0 }),
       start: async () => {
         w.page = startAt(w, "/login");
@@ -882,7 +1206,7 @@ describe("8v's local checks: the session while the app is open (LM6, LM7, LM8, L
       end: async () => {},
       member: async (kind) => {
         w.kind = kind;
-        const member = { id: "00000000-0000-4000-8000-0000000000a1", kind } as CheckMember;
+        const member = { id: MEMBER_ID, kind } as CheckMember;
         Object.defineProperties(member, { username: { value: USERNAME, enumerable: false }, password: { value: PASSWORD, enumerable: false } });
         return member;
       },
@@ -919,7 +1243,11 @@ describe("8v's local checks: the session while the app is open (LM6, LM7, LM8, L
         record(w, "GET", "/api/desktop/session", 200);
         if (w.session.label !== w.label) w.page = startAt(w, w.page?.path ?? APP_PAGE);
       },
-      status: async (member) => ({ state: w.session.state, member: w.session.userId === member.id, mustChangePassword: w.session.state === "live" ? w.session.mustChangePassword : null }),
+      status: async (member) => ({ state: w.session.state, member: w.session.userId === member.id, mustChangePassword: w.session.state === "live" ? w.session.mustChangePassword : null, copy: w.mode }),
+      // The window's private file system: a Memory start takes it away from the window, so nothing can be read there.
+      copyOnDisk: async (member) =>
+        w.mode !== "disk" ? null : { directory: w.copy !== null, sealed: w.copy !== null, member: w.copy !== null && w.copy.account === member.id, copyId: w.copy?.copyId ?? null },
+      inDiskPass: () => w.diskPass,
       pageRequest: async (method, path) => {
         if (method !== "POST" || path !== "/api/desktop/actions/run") return { refused: true, kind: "path", status: null };
         if (w.session.state !== "live") return { refused: true, kind: "signedOut", status: null };
@@ -945,6 +1273,12 @@ describe("8v's local checks: the session while the app is open (LM6, LM7, LM8, L
             const document = w.page.document;
             w.page = { ...startAt(w, w.page.path)!, document };
           }
+        } else if (selector === CONTINUE_BUTTON) {
+          // The notice's Continue: the folder's marker (a Disk start's only), then the copy and the app, in the same document.
+          if (w.page?.screen !== NOTICE_KIND) throw new Error("WebDriver POST /element: no such element");
+          if (w.mode === "disk") w.noticeShown = true;
+          const document = w.page.document;
+          w.page = { ...openApp(w, w.page.path), document };
         }
       },
       text: async (selector) => {
@@ -978,16 +1312,83 @@ describe("8v's local checks: the session while the app is open (LM6, LM7, LM8, L
     };
     return context;
   };
-  /** A verdict says no name, username, password or token. */
+  /** A verdict says no name, username, password, token, account id or copyId. */
   const quiet = (detail: string) => {
-    for (const secret of [USERNAME, PASSWORD, "A new display name", "d1."]) expect(detail).not.toContain(secret);
+    for (const secret of [USERNAME, PASSWORD, "A new display name", "d1.", MEMBER_ID, "c0ffee00"]) expect(detail).not.toContain(secret);
   };
+  /** A Disk start's notice, as a passing check says it. */
+  const NOTICE_ONCE = "a Disk start: the encryption notice showed once, before the first copy, and its Continue opened the app";
+  /** The checks that open the app, each from a reset (a fresh web folder); LM11's start stops at setupOnWebsite. */
+  const OPENING = [
+    ["LM6", lm6],
+    ["LM7", lm7],
+    ["LM8", lm8],
+    ["LM10", lm10],
+    ["LM18", lm18],
+  ] as const;
+
+  it("each check that opens the app fails a Disk start whose fresh web folder opens it with no encryption notice before the first copy", async () => {
+    for (const [id, check] of OPENING) {
+      const w = world();
+      const base = harness(w);
+      // The folder's marker outlived the reset: a fresh web folder that is not.
+      const verdict = await check(
+        harness(w, {
+          reset: async () => {
+            const done = await base.reset();
+            w.noticeShown = true;
+            return done;
+          },
+        }),
+      );
+      expect(verdict.status, id).toBe("fail");
+      expect(verdict.detail, id).toMatch(/a Disk start in a fresh web folder opened the app with no encryption notice before the first copy/);
+      quiet(verdict.detail);
+    }
+  });
+
+  it("each check that opens the app fails the notice in a Memory start, and every check fails a Memory start in the disk pass", async () => {
+    for (const [id, check] of OPENING) {
+      // The shell's status names Memory, but the page draws a Disk start's notice.
+      const w = world();
+      w.diskPass = false;
+      const base = harness(w);
+      const verdict = await check(harness(w, { status: async (member) => ({ ...(await base.status(member)), copy: "memory" }) }));
+      expect(verdict.status, id).toBe("fail");
+      expect(verdict.detail, id).toMatch(/the encryption notice showed in a Memory start/);
+    }
+    for (const [id, check] of [...OPENING, ["LM11", lm11] as const]) {
+      // The disk pass's volume at the app's folder, and still a Memory start: the copy's part cannot be checked, and the check says so.
+      const w = world("memory");
+      w.diskPass = true;
+      const verdict = await check(harness(w));
+      expect(verdict.status, id).toBe("fail");
+      expect(verdict.detail, id).toBe('the disk pass\'s start is not a Disk start: the shell\'s status names its copy "memory"');
+      // A status that names no copy at all is read as the page reads it: a Memory start.
+      const unnamed = world();
+      const unnamedBase = harness(unnamed);
+      const none = await check(harness(unnamed, { status: async (member) => ({ ...(await unnamedBase.status(member)), copy: null }) }));
+      expect(none.status, id).toBe("fail");
+      expect(none.detail, id).toBe("the disk pass's start is not a Disk start: the shell's status names no copy");
+    }
+  });
 
   it("LM6: passes when the focus refresh reloads the page with the new name, and the shell refuses every ask for the session's endpoints, sending none", async () => {
-    const verdict = await lm6(harness(world()));
+    // A Disk start (the disk pass): the notice once, pressed through, and not again at the reload, in the same folder.
+    const disk = world();
+    const verdict = await lm6(harness(disk));
     expect(verdict.status, verdict.detail).toBe("pass");
     expect(verdict.detail).toMatch(/12 asks/);
+    expect(verdict.detail).toContain(`${NOTICE_ONCE}; not again at the reload, in the same web folder`);
+    expect(disk.noticeShown).toBe(true);
     quiet(verdict.detail);
+    // A Memory start (no disk pass): no notice.
+    const memory = world("memory");
+    const inMemory = await lm6(harness(memory));
+    expect(inMemory.status, inMemory.detail).toBe("pass");
+    expect(inMemory.detail).toContain("a Memory start: no encryption notice");
+    expect(memory.copy).toBeNull();
+    quiet(inMemory.detail);
   });
 
   it("LM6: fails when the name does not show, when a refresh is not answered, or when an ask for the session's endpoints is answered or sent", async () => {
@@ -1014,11 +1415,37 @@ describe("8v's local checks: the session while the app is open (LM6, LM7, LM8, L
     expect((await lm6(otherKind)).status).toBe("fail");
   });
 
-  it("LM7: passes when the second session's password change makes the app's next call a 401: ended, /login, and the page's next call refused as signed out with nothing sent", async () => {
-    const verdict = await lm7(harness(world()));
-    expect(verdict.status, verdict.detail).toBe("pass");
-    expect(verdict.detail).toMatch(/Disk start's \(8ab\)/);
+  it("LM6: fails when the reload shows the notice again, in the web folder where it showed", async () => {
+    const w = world();
+    const base = harness(w);
+    // The folder's marker lost before the reload.
+    const verdict = await lm6(
+      harness(w, {
+        comeBack: async () => {
+          w.noticeShown = false;
+          await base.comeBack();
+        },
+      }),
+    );
+    expect(verdict.status).toBe("fail");
+    expect(verdict.detail).toMatch(/^at the reload, the encryption notice showed again, in a web folder where it had shown/);
     quiet(verdict.detail);
+  });
+
+  it("LM7: passes when the second session's password change makes the app's next call a 401: ended, /login with nothing of the member, the page's next call refused as signed out with nothing sent; in a Disk start the copy kept, hidden", async () => {
+    const disk = world();
+    const verdict = await lm7(harness(disk));
+    expect(verdict.status, verdict.detail).toBe("pass");
+    expect(verdict.detail).toContain(NOTICE_ONCE);
+    expect(verdict.detail).toContain("no member marker in the document at /login");
+    expect(verdict.detail).toContain("the copy kept, hidden: the same copy, sealed for the member, still on disk");
+    expect(verdict.detail).not.toMatch(/8ab|Memory/);
+    expect(disk.copy).not.toBeNull();
+    quiet(verdict.detail);
+    const memory = await lm7(harness(world("memory")));
+    expect(memory.status, memory.detail).toBe("pass");
+    expect(memory.detail).toContain("a Memory start: no encryption notice; it keeps its copy in memory only, so the copy kept hidden on disk is a Disk start's (the disk pass, K18)");
+    quiet(memory.detail);
   });
 
   it("LM7: fails when the change ends nothing, or when the shell still sends the page's calls after the 401", async () => {
@@ -1041,10 +1468,74 @@ describe("8v's local checks: the session while the app is open (LM6, LM7, LM8, L
     expect(verdict.detail).toMatch(/reached the server/);
   });
 
-  it("LM8: passes when the session moved back 24 hours is refused at the next call, and fails when the SQL moved no row or the session stays live", async () => {
+  /** The ways a session's end could lose the copy it is to keep, hidden (ADR 0006): deleted, replaced, or sealed for none. */
+  const LOSSES = [
+    ["deleted", (w: World) => (w.copy = null), "none"],
+    ["replaced", (w: World) => (w.copy = { copyId: "c0ffee00-0000-4000-8000-0000000000ff", account: w.session.userId }), "another copy, sealed for the member"],
+    ["sealed for none", (w: World) => (w.copy = { ...w.copy!, account: null }), "a copy sealed for another account, or for none"],
+  ] as const;
+
+  it("LM7 and LM8: fail when the session's end deletes, replaces or reseals the copy, or /login holds a marker of the member", async () => {
+    for (const [what, lose, said] of LOSSES) {
+      const seven = world();
+      const sevenBase = harness(seven);
+      const lm7Lost = await lm7(
+        harness(seven, {
+          comeBack: async () => {
+            await sevenBase.comeBack();
+            lose(seven);
+          },
+        }),
+      );
+      expect(lm7Lost.status, `LM7: ${what}`).toBe("fail");
+      expect(lm7Lost.detail, `LM7: ${what}`).toBe(`after the session ended, the copy on disk is ${said}, not the same copy sealed for the member`);
+      const eight = world();
+      const eightBase = harness(eight);
+      const lm8Lost = await lm8(
+        harness(eight, {
+          comeBack: async () => {
+            await eightBase.comeBack();
+            lose(eight);
+          },
+        }),
+      );
+      expect(lm8Lost.status, `LM8: ${what}`).toBe("fail");
+      expect(lm8Lost.detail, `LM8: ${what}`).toBe(`after the session ended, the copy on disk is ${said}, not the same copy sealed for the member`);
+    }
+    for (const [id, check] of [
+      ["LM7", lm7],
+      ["LM8", lm8],
+    ] as const) {
+      const marked = world();
+      const base = harness(marked);
+      const shows = await check(harness(marked, { holdsMarker: async (member) => marked.page?.path === "/login" || (await base.holdsMarker(member)) }));
+      expect(shows.status, id).toBe("fail");
+      expect(shows.detail, id).toMatch(/\/login holds a marker of the member/);
+      // The Disk start's copy was never made for the member: there is nothing to keep.
+      const unsealed = world();
+      const unsealedBase = harness(unsealed);
+      const never = await check(
+        harness(unsealed, {
+          click: async (selector) => {
+            await unsealedBase.click(selector);
+            if (selector === CONTINUE_BUTTON) unsealed.copy = null;
+          },
+        }),
+      );
+      expect(never.status, id).toBe("fail");
+      expect(never.detail, id).toBe("the Disk start opened the app, but the copy on disk is none, not a copy sealed for the member");
+    }
+  });
+
+  it("LM8: passes when the session moved back 24 hours is refused at the next call, the copy kept in a Disk start; fails when the SQL moved no row or the session stays live", async () => {
     const verdict = await lm8(harness(world()));
     expect(verdict.status, verdict.detail).toBe("pass");
+    expect(verdict.detail).toContain(NOTICE_ONCE);
+    expect(verdict.detail).toContain("the copy kept, hidden: the same copy, sealed for the member, still on disk");
     quiet(verdict.detail);
+    const memory = await lm8(harness(world("memory")));
+    expect(memory.status, memory.detail).toBe("pass");
+    expect(memory.detail).toContain("the copy kept hidden on disk is a Disk start's (the disk pass, K18)");
     expect((await lm8(harness(world(), { ageSessions: async () => 0 }))).status).toBe("fail");
     const stays = await lm8(harness(world(), { ageSessions: async () => 1 }));
     expect(stays.status).toBe("fail");
@@ -1052,11 +1543,19 @@ describe("8v's local checks: the session while the app is open (LM6, LM7, LM8, L
     expect(stays.detail).toMatch(/not ended/);
   });
 
-  it("LM10: passes when /welcome shows alone, the permanent password refreshes the session before the new start, the app opens, the other session ends and this one stays", async () => {
-    const verdict = await lm10(harness(world()));
+  it("LM10: passes when /welcome shows alone, the permanent password refreshes the session before the new start, the app opens, the other session ends and this one stays; in a Disk start no copy at /welcome, then the notice, and the copy its Continue made", async () => {
+    const disk = world();
+    const verdict = await lm10(harness(disk));
     expect(verdict.status, verdict.detail).toBe("pass");
     expect(verdict.detail).toMatch(/at \/overview/);
+    expect(verdict.detail).toContain("a Disk start: no copy on disk at /welcome; the encryption notice at the start after the password, before the first copy, and its Continue made the copy, sealed for the member, and opened the app");
+    expect(disk.copy?.account).toBe(MEMBER_ID);
     quiet(verdict.detail);
+    const memory = world("memory");
+    const inMemory = await lm10(harness(memory));
+    expect(inMemory.status, inMemory.detail).toBe("pass");
+    expect(inMemory.detail).toContain("a Memory start: no encryption notice; it keeps its copy in memory only, so no copy at /welcome and the copy made after are a Disk start's (the disk pass, K18)");
+    quiet(inMemory.detail);
   });
 
   it("LM10: fails without the refresh after the action call, when the other session lives on, or when the app does not open", async () => {
@@ -1079,17 +1578,51 @@ describe("8v's local checks: the session while the app is open (LM6, LM7, LM8, L
     // The other session still live.
     expect((await lm10(harness(world(), { remoteCheck: async () => 200 }))).status).toBe("fail");
     // The form's action did nothing: still /welcome.
-    expect((await lm10(harness(world(), { click: async () => {} }))).status).toBe("fail");
+    const still = await lm10(harness(world(), { click: async () => {} }));
+    expect(still.status).toBe("fail");
+    expect(still.detail).toMatch(/the app did not open in a new document within 30 s \(at \/welcome/);
     // The start opened the app, not /welcome.
     const opened = world();
     const open = harness(opened);
     expect((await lm10(harness(opened, { signIn: async (member) => ({ ...(await open.signIn({ ...member, kind: "normal" } as CheckMember)) }) }))).status).toBe("fail");
   });
 
-  it("LM11: passes on setupOnWebsite with its three buttons and nothing of the app; fails on any other screen, order or an open app", async () => {
+  it("LM10: fails a copy on disk at /welcome, and a Continue that opens the app with no copy made for the member", async () => {
+    const early = world();
+    const earlyBase = harness(early);
+    const made = await lm10(
+      harness(early, {
+        open: async (path) => {
+          const shown = await earlyBase.open(path);
+          if (shown?.path === "/welcome") early.copy = { copyId: "c0ffee00-0000-4000-8000-0000000000ee", account: MEMBER_ID };
+          return shown;
+        },
+      }),
+    );
+    expect(made.status).toBe("fail");
+    expect(made.detail).toBe("at /welcome the copy on disk is a copy sealed for the member, not none");
+    const none = world();
+    const noneBase = harness(none);
+    const empty = await lm10(
+      harness(none, {
+        click: async (selector) => {
+          await noneBase.click(selector);
+          if (selector === CONTINUE_BUTTON) none.copy = null;
+        },
+      }),
+    );
+    expect(empty.status).toBe("fail");
+    expect(empty.detail).toBe("once the app opened, the copy on disk is none, not a copy sealed for the member");
+  });
+
+  it("LM11: passes on setupOnWebsite with its three buttons and nothing of the app, with no copy on disk in a Disk start; fails on any other screen, order or an open app", async () => {
     const verdict = await lm11(harness(world()));
     expect(verdict.status, verdict.detail).toBe("pass");
+    expect(verdict.detail).toContain("a Disk start: no encryption notice (setup comes first), and no copy on disk");
     quiet(verdict.detail);
+    const memory = await lm11(harness(world("memory")));
+    expect(memory.status, memory.detail).toBe("pass");
+    expect(memory.detail).toContain("a Memory start: no encryption notice; it keeps any copy in memory only, so no copy on disk is a Disk start's (the disk pass, K18)");
     const reordered = world();
     const base = harness(reordered);
     const swapped = harness(reordered, { open: async (path) => ((reordered.page = { ...(await base.open(path))!, buttons: ["Continue", "Open the website", "Sign out on this PC"] })) });
@@ -1102,12 +1635,36 @@ describe("8v's local checks: the session while the app is open (LM6, LM7, LM8, L
     expect((await lm11(harness(opened, { member: async () => openedBase.member("normal") }))).status).toBe("fail");
   });
 
-  it("LM18: passes when the stopped server gives connectionNeeded with no marker, Try again opens the page with no new sign-in, sign-out completes and a sign-in shows the connection message", async () => {
+  it("LM11: fails a copy on disk beside setupOnWebsite", async () => {
+    const w = world();
+    const base = harness(w);
+    const verdict = await lm11(
+      harness(w, {
+        open: async (path) => {
+          const shown = await base.open(path);
+          w.copy = { copyId: "c0ffee00-0000-4000-8000-0000000000dd", account: MEMBER_ID };
+          return shown;
+        },
+      }),
+    );
+    expect(verdict.status).toBe("fail");
+    expect(verdict.detail).toBe("beside setupOnWebsite the copy on disk is a copy sealed for the member, not none");
+  });
+
+  it("LM18: passes when the stopped server gives connectionNeeded with no marker, Try again opens the page with no new sign-in, sign-out completes and a sign-in shows the connection message; in a Disk start the copy untouched", async () => {
     const w = world();
     const verdict = await lm18(harness(w));
     expect(verdict.status, verdict.detail).toBe("pass");
     expect(w.up).toBe(true);
+    expect(verdict.detail).toContain(NOTICE_ONCE);
+    expect(verdict.detail).toContain("the copy untouched: the same copy, sealed for the member, with the server stopped and once the page opened again; no notice again");
     quiet(verdict.detail);
+    const memory = world("memory");
+    const inMemory = await lm18(harness(memory));
+    expect(inMemory.status, inMemory.detail).toBe("pass");
+    expect(inMemory.detail).toContain("a Memory start: no encryption notice; it keeps its copy in memory only, so the copy untouched on disk is a Disk start's (the disk pass, K18)");
+    expect(memory.up).toBe(true);
+    quiet(inMemory.detail);
   });
 
   it("LM18: fails when the start opens the page without the server, shows a marker, signs in again, or the form says something else; the server is back after it either way", async () => {
@@ -1146,5 +1703,52 @@ describe("8v's local checks: the session while the app is open (LM6, LM7, LM8, L
     const thrown = world();
     await expect(lm18(harness(thrown, { open: async () => Promise.reject(new Error("WebDriver went away")) }))).rejects.toThrow(/went away/);
     expect(thrown.up).toBe(true);
+  });
+
+  it("LM18: fails when the stopped server's start loses the copy, when the page opens again on another copy, or when the notice shows again", async () => {
+    for (const [what, lose, said] of LOSSES) {
+      // Lost while the server is stopped: seen in the connectionNeeded document, and again once the page opened (on a copy made anew).
+      const w = world();
+      const base = harness(w);
+      const verdict = await lm18(
+        harness(w, {
+          halt: async () => {
+            await base.halt();
+            if (w.session.state === "live") lose(w);
+          },
+        }),
+      );
+      expect(verdict.status, what).toBe("fail");
+      expect(verdict.detail, what).toContain(`with the server stopped, the copy on disk is ${said}, not the same copy sealed for the member`);
+      expect(w.up).toBe(true);
+      quiet(verdict.detail);
+    }
+    // Untouched while stopped, then opened again on a copy made anew.
+    const anew = world();
+    const anewBase = harness(anew);
+    const remade = await lm18(
+      harness(anew, {
+        resume: async () => {
+          await anewBase.resume();
+          anew.copy = null;
+        },
+      }),
+    );
+    expect(remade.status).toBe("fail");
+    expect(remade.detail).toBe("with the server back, the page opened on a copy on disk that is another copy, sealed for the member, not the same copy sealed for the member");
+    // The notice again once the server is back, in the folder where it showed.
+    const marker = world();
+    const markerBase = harness(marker);
+    const shown = await lm18(
+      harness(marker, {
+        resume: async () => {
+          await markerBase.resume();
+          marker.noticeShown = false;
+        },
+      }),
+    );
+    expect(shown.status).toBe("fail");
+    expect(shown.detail).toMatch(/^with the server back, the encryption notice showed again, in a web folder where it had shown/);
+    expect(marker.up).toBe(true);
   });
 });

@@ -156,6 +156,19 @@ export interface StartOutcome {
 }
 /** A second desktop session the check holds; its token stays in the harness. */
 export type RemoteSession = object;
+/**
+ * The copy on disk as the check reads it in the window's private file system (copy-files.ts): its
+ * directory, its seal, whether the seal names the member's account, and its copyId, kept to tell
+ * copies apart and never printed.
+ */
+export interface CopyOnDisk {
+  directory: boolean;
+  /** The seal is there and reads as one: an object with a copyId. */
+  sealed: boolean;
+  /** The seal names the member's account. */
+  member: boolean;
+  copyId: string | null;
+}
 /** The local harness 8v's checks run through (native-check.mjs): LM0's, and the session's own. */
 export interface SessionContext extends LocalContext {
   /** A new synthetic member of `kind`. */
@@ -174,8 +187,12 @@ export interface SessionContext extends LocalContext {
   shownName(): Promise<string | null>;
   /** The page's clock moved past the 10 minutes after which the window's focus refreshes the session, then the focus. */
   comeBack(): Promise<void>;
-  /** The shell's session status: its state, whether it names `member`, and its snapshot's mustChangePassword. */
-  status(member: CheckMember): Promise<{ state: string | null; member: boolean; mustChangePassword: boolean | null }>;
+  /** The shell's session status: its state, whether it names `member`, its snapshot's mustChangePassword, and the copy's mode the start keeps (its `copy`, 8o; null when it names none). */
+  status(member: CheckMember): Promise<{ state: string | null; member: boolean; mustChangePassword: boolean | null; copy: "disk" | "memory" | null }>;
+  /** The copy on disk in the window's private file system, read in the window's document; null when it cannot be read (a Memory start takes that file system away from the window). */
+  copyOnDisk(member: CheckMember): Promise<CopyOnDisk | null>;
+  /** Whether the app's folder is the disk pass's BitLocker volume (K18): every start is then to be a Disk start. */
+  inDiskPass(): boolean;
   /** The page's own server_request: refused (with the error's kind), or the status it answered. */
   pageRequest(method: string, path: string): Promise<{ refused: boolean; kind: string | null; status: number | null }>;
   /** Clears the field `selector`, then types `text` into it. */
@@ -208,8 +225,44 @@ export declare const BACK_WITHIN: number;
 export declare const SESSION_PATHS: readonly string[];
 export declare const CONNECTION_MESSAGE: string;
 export declare const SETUP_BUTTONS: readonly string[];
+export declare const NOTICE_SCREEN: "encryptionNotice";
+export declare const NOTICE_CONTINUE: string;
+export declare const COPY_WITHIN: number;
+export declare const COPY_DIRECTORY: string;
+export declare const COPY_SEAL: string;
 export declare function appOpened(outcome: StartOutcome | null, path?: string): boolean;
 export declare function describeOutcome(outcome: StartOutcome | null): string;
+export declare function copyModeOf(status: unknown): "disk" | "memory" | null;
+/** The copy's two entries as the window reads them (copyEntries): the seal's account stays in the harness, never printed. */
+export interface CopyEntries {
+  directory: boolean;
+  sealed: boolean;
+  copyId: string | null;
+  account: string | null;
+}
+/** What copyEntries asks of a private file system's root (a FileSystemDirectoryHandle has it). */
+export interface CopyEntriesRoot {
+  getDirectoryHandle(name: string): Promise<unknown>;
+  getFileHandle(name: string): Promise<{ getFile(): Promise<{ text(): Promise<string> }> }>;
+}
+export declare function copyEntries(root: CopyEntriesRoot, directoryName: string, sealName: string): Promise<CopyEntries>;
+export declare const COPY_READ: string;
+export declare function copyOnDiskFor(entries: CopyEntries, memberId: string): CopyOnDisk;
+export declare function sealedFor(seen: CopyOnDisk | null): boolean;
+export declare function noCopy(seen: CopyOnDisk | null): boolean;
+export declare function sameCopy(before: CopyOnDisk | null, after: CopyOnDisk | null): boolean;
+export declare function describeCopy(seen: CopyOnDisk | null): string;
+/** What a start that would open the app showed of the encryption notice, and where the window is after it. */
+export interface ThroughNotice {
+  outcome: StartOutcome | null;
+  notice: boolean;
+  problem: string | null;
+}
+export declare function throughNotice(
+  context: Pick<SessionContext, "click" | "now" | "waitFor">,
+  shown: StartOutcome | null,
+  options: { disk: boolean; fresh: boolean; opened: (outcome: StartOutcome) => boolean },
+): Promise<ThroughNotice>;
 type LocalVerdict = Promise<{ status: "pass" | "fail" | "skip"; detail: string }>;
 export declare function lm6(context: SessionContext): LocalVerdict;
 export declare function lm7(context: SessionContext): LocalVerdict;
