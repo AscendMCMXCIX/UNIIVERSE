@@ -300,6 +300,117 @@ fn reads_past_the_planted_dll() {
     );
 }
 
+/// Set, to the folder that holds a copy of System32's fveapi.dll, in the process that
+/// `fve_dll_loaded_elsewhere_refused` starts.
+const ELSEWHERE: &str = "UNIIVERSE_PROTECTION_FVEAPI_ELSEWHERE";
+
+/// RV-G1-3: an fveapi.dll already loaded from another folder, which Windows hands to the reader's
+/// load by name, gives no reading: the module's path check in `system::load` is what stops it. In
+/// a process of its own, since fveapi is loaded once per process and the copy must not reach the
+/// other tests' readings.
+#[test]
+fn fve_dll_loaded_elsewhere_refused() {
+    if let Some(folder) = std::env::var_os(ELSEWHERE) {
+        return refuses_the_copy_loaded_elsewhere(Path::new(&folder));
+    }
+    let system = Windows::new().system_dir().expect("the system folder");
+    let folder =
+        std::env::temp_dir().join(format!("uniiverse-fveapi-elsewhere-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::copy(system.join("fveapi.dll"), folder.join("fveapi.dll")).unwrap();
+    let output = Command::new(std::env::current_exe().unwrap())
+        .args([
+            "fve_dll_loaded_elsewhere_refused",
+            "--exact",
+            "--nocapture",
+            "--test-threads=1",
+        ])
+        .env(ELSEWHERE, &folder)
+        .output()
+        .unwrap();
+    let _ = std::fs::remove_dir_all(&folder);
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    // The process's findings, for the log too (its `show` put them in the summary).
+    for line in stdout
+        .lines()
+        .filter(|line| line.starts_with("fve_dll_loaded_elsewhere_refused:"))
+    {
+        let _ = writeln!(std::io::stdout(), "{line}");
+    }
+    assert!(
+        output.status.success(),
+        "the process's check failed:\n{stdout}\n{stderr}"
+    );
+    assert!(
+        stdout.contains("1 passed"),
+        "the process ran the check:\n{stdout}"
+    );
+}
+
+/// In that process: the copy, loaded by its path, is what the reader's own load by name from
+/// System32 gets, and it exports `FveGetStatusW`, so without the module's check the reader would
+/// call it. The reader refuses it: no volume read, the module not checked, nothing confirmed.
+fn refuses_the_copy_loaded_elsewhere(folder: &Path) {
+    use windows::core::{s, w};
+    use windows::Win32::System::LibraryLoader::{
+        GetModuleHandleW, GetProcAddress, LoadLibraryExW, LoadLibraryW,
+        LOAD_LIBRARY_SEARCH_SYSTEM32,
+    };
+
+    // SAFETY: a constant name.
+    let before = unsafe { GetModuleHandleW(w!("fveapi.dll")) };
+    assert!(
+        before.is_err(),
+        "nothing in this process loaded fveapi.dll before the copy"
+    );
+    let copy = wide(folder.join("fveapi.dll").as_os_str());
+    // SAFETY: a NUL-terminated path; the module stays loaded for the life of the process.
+    let elsewhere =
+        unsafe { LoadLibraryW(PCWSTR(copy.as_ptr())) }.expect("the copy loads by its path");
+    // SAFETY: a constant name: the reader's own call (`system::load`).
+    let by_name = unsafe { LoadLibraryExW(w!("fveapi.dll"), None, LOAD_LIBRARY_SEARCH_SYSTEM32) };
+    let handed_back = by_name.as_ref().is_ok_and(|&module| module == elsewhere);
+    // SAFETY: a constant, NUL-terminated name.
+    let exported = unsafe { GetProcAddress(elsewhere, s!("FveGetStatusW")) }.is_some();
+    show(&format!(
+        "fve_dll_loaded_elsewhere_refused: the load by name from System32 handed back the copy \
+         loaded from another folder: {handed_back}; the copy exports FveGetStatusW: {exported}"
+    ));
+    assert!(
+        handed_back,
+        "Windows hands the reader's load by name the fveapi.dll already loaded elsewhere"
+    );
+    assert!(exported, "the copy's FveGetStatusW is there to be called");
+
+    let reading = Protection::new(Windows::new()).read(request(vec![root('C')]));
+    show(&format!(
+        "fve_dll_loaded_elsewhere_refused: {}",
+        protection::describe(&reading)
+    ));
+    assert!(!reading.module_checked, "the copy's path is not System32's");
+    assert!(!reading.decision.confirmed);
+    assert_eq!(
+        (reading.decision.reason, reading.decision.drive),
+        (Some(Reason::Unknown), Some('C'))
+    );
+    assert!(reading
+        .volumes
+        .iter()
+        .any(|volume| volume.letter == Some('C')));
+    for volume in &reading.volumes {
+        assert_eq!(
+            volume.fve.fve,
+            Fve::Unread(NoReading::ModulePath),
+            "{:?}: {}",
+            volume.letter,
+            outcome_text(&volume.fve)
+        );
+        // No shell thread without fveapi: nothing to veto, nothing read through the copy.
+        assert_eq!(volume.shell, Shell::NotAsked);
+    }
+}
+
 #[test]
 fn resolved_volume_follows_junction() {
     let platform = Windows::new();

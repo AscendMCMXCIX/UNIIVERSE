@@ -45,7 +45,7 @@ use windows::Win32::UI::Shell::{
 };
 
 use super::{
-    check_module, crash_control_places, fve_name, hibernation_places, letter_from_names,
+    crash_control_places, fve_name, hibernation_places, letter_from_names, load_module,
     local_dumps_places, page_files, read_fve, Fve, FveCall, FveOutcome, Located, NoReading, Places,
     Platform, Raw, ResidualPlace, Shell, ShellRead, StatusBuffer, Value, VolumeName, BITLOCKER_KEY,
     GUID_FORM,
@@ -114,23 +114,25 @@ fn system_directory() -> Option<String> {
 
 /// `LoadLibraryExW("fveapi.dll", None, LOAD_LIBRARY_SEARCH_SYSTEM32)`: never by plain name, so a
 /// planted `fveapi.dll` beside the app or in the working folder never loads. Windows hands back a
-/// module of the same name already loaded from anywhere, so its path is checked too.
+/// module of the same name already loaded from anywhere, so its path is checked before its export
+/// is looked up (`load_module` holds that order; `fve_dll_loaded_elsewhere_refused`).
 fn load() -> Result<Loaded, NoReading> {
-    // SAFETY: a constant name; the module is never freed.
-    let module = unsafe { LoadLibraryExW(w!("fveapi.dll"), None, LOAD_LIBRARY_SEARCH_SYSTEM32) }
-        .map_err(|_| NoReading::NotLoaded)?;
-    check_module(
-        module_path(module).as_deref(),
-        system_directory().as_deref(),
+    let status = load_module(
+        // SAFETY: a constant name; the module is never freed.
+        || unsafe { LoadLibraryExW(w!("fveapi.dll"), None, LOAD_LIBRARY_SEARCH_SYSTEM32) }.ok(),
+        |&module| module_path(module),
+        system_directory,
+        |&module| {
+            // SAFETY: a constant, NUL-terminated name.
+            let export = unsafe { GetProcAddress(module, s!("FveGetStatusW")) }?;
+            // SAFETY: FveGetStatusW takes the volume's name and a pointer to the status structure,
+            // and returns an HRESULT (windows_exporter's fveapi package;
+            // d4-encryption-verification.md §6.5).
+            Some(unsafe {
+                std::mem::transmute::<unsafe extern "system" fn() -> isize, FveGetStatusW>(export)
+            })
+        },
     )?;
-    // SAFETY: a constant, NUL-terminated name.
-    let export =
-        unsafe { GetProcAddress(module, s!("FveGetStatusW")) }.ok_or(NoReading::NoExport)?;
-    // SAFETY: FveGetStatusW takes the volume's name and a pointer to the status structure, and
-    // returns an HRESULT (windows_exporter's fveapi package; d4-encryption-verification.md §6.5).
-    let status = unsafe {
-        std::mem::transmute::<unsafe extern "system" fn() -> isize, FveGetStatusW>(export)
-    };
     Ok(Loaded { status })
 }
 

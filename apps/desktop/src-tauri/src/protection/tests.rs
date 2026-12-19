@@ -341,6 +341,128 @@ fn module_path_rules() {
     );
 }
 
+/// What each of `load_module`'s steps was asked, in order.
+#[derive(Default)]
+struct LoadSteps(Mutex<Vec<&'static str>>);
+
+impl LoadSteps {
+    fn step(&self, name: &'static str) {
+        self.0.lock().unwrap().push(name);
+    }
+
+    fn taken(&self) -> Vec<&'static str> {
+        std::mem::take(&mut *self.0.lock().unwrap())
+    }
+
+    /// `load_module` with a module that loads (`Some(1)`) or not, at `module`'s path, with
+    /// `system` as the system folder and an export that is there or not.
+    fn load(
+        &self,
+        loads: bool,
+        module: Option<&str>,
+        system: Option<&str>,
+        exported: bool,
+    ) -> Result<&'static str, NoReading> {
+        load_module(
+            || {
+                self.step("load");
+                loads.then_some(1u32)
+            },
+            |&handle| {
+                assert_eq!(handle, 1);
+                self.step("path");
+                module.map(str::to_owned)
+            },
+            || {
+                self.step("systemDir");
+                system.map(str::to_owned)
+            },
+            |&handle| {
+                assert_eq!(handle, 1);
+                self.step("export");
+                exported.then_some("FveGetStatusW")
+            },
+        )
+    }
+}
+
+/// RV-G1-3: fveapi's loading checks the module's path before it looks up the export, so a module
+/// of the same name already loaded from another folder, which Windows hands back to the load by
+/// name, is never called (its Windows half: `fve_dll_loaded_elsewhere_refused`).
+#[test]
+fn load_checks_the_module() {
+    let system = r"C:\Windows\system32";
+    let steps = LoadSteps::default();
+    let checked = vec!["load", "path", "systemDir"];
+    let exported = vec!["load", "path", "systemDir", "export"];
+
+    // A module of that name loaded from anywhere else: no reading, and its export is never looked
+    // up, so nothing of it is called.
+    for module in [
+        r"C:\Users\member\AppData\Local\Temp\uniiverse-fveapi\fveapi.dll",
+        r"C:\Users\member\AppData\Local\UNIIVERSE\fveapi.dll",
+        r"C:\Users\member\Downloads\fveapi.dll",
+        r"C:\Windows\SysWOW64\fveapi.dll",
+        r"D:\Windows\system32\fveapi.dll",
+    ] {
+        assert_eq!(
+            steps.load(true, Some(module), Some(system), true),
+            Err(NoReading::ModulePath),
+            "{module}"
+        );
+        assert_eq!(steps.taken(), checked, "{module}");
+    }
+
+    // System32's fveapi.dll: its export.
+    for module in [
+        r"C:\Windows\system32\fveapi.dll",
+        r"C:\WINDOWS\SYSTEM32\FVEAPI.DLL",
+    ] {
+        assert_eq!(
+            steps.load(true, Some(module), Some(system), true),
+            Ok("FveGetStatusW"),
+            "{module}"
+        );
+        assert_eq!(steps.taken(), exported, "{module}");
+    }
+
+    // No path for the module, or no system folder: no reading, no export.
+    assert_eq!(
+        steps.load(true, None, Some(system), true),
+        Err(NoReading::ModulePath)
+    );
+    assert_eq!(steps.taken(), checked);
+    assert_eq!(
+        steps.load(true, Some(r"C:\Windows\system32\fveapi.dll"), None, true),
+        Err(NoReading::ModulePath)
+    );
+    assert_eq!(steps.taken(), checked);
+
+    // Not loaded: nothing else is asked.
+    assert_eq!(
+        steps.load(
+            false,
+            Some(r"C:\Windows\system32\fveapi.dll"),
+            Some(system),
+            true
+        ),
+        Err(NoReading::NotLoaded)
+    );
+    assert_eq!(steps.taken(), vec!["load"]);
+
+    // System32's module without the export.
+    assert_eq!(
+        steps.load(
+            true,
+            Some(r"C:\Windows\system32\fveapi.dll"),
+            Some(system),
+            false
+        ),
+        Err(NoReading::NoExport)
+    );
+    assert_eq!(steps.taken(), exported);
+}
+
 // --- letter_rules ---------------------------------------------------------------------------------
 
 /// fveapi as one volume's reading sees it: the letter's volume, scripted call by call, and the

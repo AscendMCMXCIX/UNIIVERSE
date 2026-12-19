@@ -343,6 +343,23 @@ pub fn check_module(module: Option<&str>, system_dir: Option<&str>) -> Result<()
     }
 }
 
+/// fveapi's loading in its order, with the Windows calls passed in (`system::load`) so that the
+/// order is tested on every platform (`load_checks_the_module`): the module by name from System32
+/// (`load`), then its path (`path`, `GetModuleFileNameW`) checked against the system folder
+/// (`system_dir`), and only then its export looked up (`export`). Windows hands a load by name a
+/// module of the same name already loaded from any folder, so the check alone keeps the reader
+/// from calling such a copy (`fve_dll_loaded_elsewhere_refused` on Windows).
+pub fn load_module<M, F>(
+    load: impl FnOnce() -> Option<M>,
+    path: impl FnOnce(&M) -> Option<String>,
+    system_dir: impl FnOnce() -> Option<String>,
+    export: impl FnOnce(&M) -> Option<F>,
+) -> Result<F, NoReading> {
+    let module = load().ok_or(NoReading::NotLoaded)?;
+    check_module(path(&module).as_deref(), system_dir().as_deref())?;
+    export(&module).ok_or(NoReading::NoExport)
+}
+
 // --- Volumes and drive letters (§1.5, §2.1) ----------------------------------------------------
 
 /// A volume's GUID name as the mount manager gives it: `\\?\Volume{…}\`. The key the volumes are
