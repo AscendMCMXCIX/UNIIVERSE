@@ -173,6 +173,55 @@ describe("the scan", () => {
     expect(scanForMarkers([{ path: app, place: "the app's folder" }], [username!]).holding).toBe(1);
   });
 
+  it("names each file that held a marker by its place and its path under it, only when asked (the calibration's record)", () => {
+    const app = scratch();
+    const temp = scratch();
+    const [username, token] = markers();
+    mkdirSync(join(app, "EBWebView", "Default"), { recursive: true });
+    writeFileSync(join(app, "EBWebView", "Default", "state.json"), JSON.stringify({ name: username!.text, token: token!.text }));
+    writeFileSync(join(temp, "copy.txt"), username!.text);
+    writeFileSync(join(temp, "nothing.txt"), "nothing of the member's");
+    const places = [
+      { path: app, place: "the app's folder" },
+      { path: temp, place: "%TEMP%" },
+    ];
+    const scan = scanForMarkers(places, [username!, token!, { name: "unused", text: newMarker("unused") }], { holders: true });
+    expect(scan.holders).toEqual({
+      username: expect.arrayContaining([
+        { place: "the app's folder", path: join("EBWebView", "Default", "state.json") },
+        { place: "%TEMP%", path: "copy.txt" },
+      ]),
+      token: [{ place: "the app's folder", path: join("EBWebView", "Default", "state.json") }],
+      unused: [],
+    });
+    expect(scan.holders?.username).toHaveLength(2);
+    expect(scan.unfinished).toBe(false);
+    expect(scanForMarkers(places, [username!])).not.toHaveProperty("holders");
+  });
+
+  it("never enters a folder its place leaves out, named in any case where the scan is caseless", () => {
+    const root = scratch();
+    const [username] = markers();
+    mkdirSync(join(root, "workspace", "deep"), { recursive: true });
+    mkdirSync(join(root, "kept"), { recursive: true });
+    writeFileSync(join(root, "workspace", "deep", "a.txt"), username!.text);
+    writeFileSync(join(root, "kept", "b.txt"), username!.text);
+    const left = scanForMarkers([{ path: root, place: "C:", except: [join(root, "workspace")] }], [username!]);
+    expect(left).toMatchObject({ files: 1, holding: 1, byMarker: { username: 1 } });
+    const other = join(root, "WORKSPACE");
+    expect(scanForMarkers([{ path: root, place: "C:", except: [other] }], [username!])).toMatchObject({ files: 2, holding: 2 });
+    expect(scanForMarkers([{ path: root, place: "C:", except: [other] }], [username!], { caseless: true })).toMatchObject({ files: 1, holding: 1 });
+  });
+
+  it("stops at its deadline and says it did not finish", () => {
+    const app = scratch();
+    const [username] = markers();
+    writeFileSync(join(app, "file"), username!.text);
+    const scan = scanForMarkers([{ path: app, place: "the app's folder" }], [username!], { deadline: Date.now() - 1 });
+    expect(scan).toMatchObject({ files: 0, holding: 0, unfinished: true });
+    expect(describeScan(scan)).toContain("the scan stopped at its deadline, unfinished");
+  });
+
   it("says counts and booleans only: no marker, no path", () => {
     const app = scratch();
     const [username, token] = markers();
