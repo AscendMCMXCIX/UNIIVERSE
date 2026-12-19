@@ -47,9 +47,10 @@
   that the same reader's own fveapi state gives (Get-GateClass), and a difference is marked
   MISMATCH. The report says whether every VHDX state was reached as all three readers (the
   administrator, the administrator account unelevated, the standard user), each reader's own fveapi
-  state in the class that state stands for (Get-VhdStates), with the same verdict; a reader that met
-  another state, as when a conversion ends within its row or a step's action fails, did not reach
-  it, and the pass fails. It also says what the structure checks wait on (encryption-gate.md
+  state, and the state of the flags its gate_probe read, the row's own state (Get-VhdStates), with
+  the same verdict; a reader that met another state, as when a conversion ends within its row or a
+  step's action fails (a paused conversion where the active one should be, or the reverse), did not
+  reach it, and the pass fails. It also says what the structure checks wait on (encryption-gate.md
   section 1.5): the header after the call, the converted percentage beside 0x8, and whether the
   volume GUID form reads as the letter form.
   -GateProbe names it; by default it is the shell's debug build beside this script
@@ -1037,22 +1038,24 @@ function Test-Budget($R, [string] $Next) {
   return $false
 }
 
-# The VHDX's 13 states in Invoke-Vhd's order, each with the gate's class it stands for (Get-GateClass
-# of its fveapi state): the class each reader's own fveapi state must be in for the row to count as
-# reached by that reader (Add-GateReport). A reader that met another class did not read the state.
+# The VHDX's 13 states in Invoke-Vhd's order, each with its fveapi state (Get-FveState's): the state
+# each reader's own fveapi reading, and gate_probe's reading of the flags, must be for the row to
+# count as reached by that reader (Add-GateReport). The state itself, not the gate's class: the
+# paused and the active conversion share a class (converting, decrypting), so a resume or a pause
+# that failed would leave every reader in the row's class without the row's state (RV-G1-R1).
 function Get-VhdStates {
   ,@('off (a new NTFS volume)', 'off')
-  ,@('encryption paused', 'converting')
-  ,@('encrypting', 'converting')
+  ,@('encryption paused', 'encryption paused')
+  ,@('encrypting', 'encrypting')
   ,@('on', 'on')
   ,@('locked', 'locked')
   ,@('on (unlocked)', 'on')
-  ,@('decryption paused', 'decrypting')
+  ,@('decryption paused', 'decryption paused')
   ,@('decrypting', 'decrypting')
   ,@('off (decrypted)', 'off')
   ,@('on (used space only)', 'on')
   ,@('suspended', 'suspended')
-  ,@('clear key, no key protector', 'clearKey')
+  ,@('clear key, no key protector', 'clear key, no protector')
   ,@('on (password protector added, resumed)', 'on')
 }
 
@@ -1512,30 +1515,44 @@ function Add-GateReport($Lines, $Report) {
   # The pass (encryption-gate.md section 7.5): every one of the 13 states reached as all three
   # readers, each of their verdicts equal to the probe's own row. A reading counts as equal only when
   # the gate's class equals the class of its reader's own fveapi state, read just before gate_probe
-  # ran (Test-GateMatch), and that class is the state's own (Get-VhdStates, by the row's place and
-  # name). A reader whose own state was in another class never met the state, as when a conversion
-  # ended within its row (run 48912658378: "encrypting" and "decrypting" as the administrator alone)
-  # or the step's action failed, so its verdict backs nothing about it: "state not reached".
+  # ran (Test-GateMatch), and that state is the row's own (Get-VhdStates, by the row's place and
+  # name), as is the state of the flags gate_probe itself read. A reader whose own state was another
+  # never met the row's state, as when a conversion ended within its row (run 48912658378:
+  # "encrypting" and "decrypting" as the administrator alone) or the step's action failed (a lock, a
+  # pause or a resume: the paused and the active conversion are in one class, RV-G1-R1), so its
+  # verdict backs nothing about it: "state not reached". So does one whose gate_probe read another.
   $states = @(Get-VhdStates)
   $equal = 0; $total = 0; $reachedByAll = 0; $mismatch = @(); $notReached = @(); $none = @()
   for ($i = 0; $i -lt $steps.Count; $i++) {
-    $class = $null
-    if ($i -lt $states.Count -and [string]$steps[$i].step -ceq $states[$i][0]) { $class = $states[$i][1] }
+    $state = $null
+    if ($i -lt $states.Count -and [string]$steps[$i].step -ceq $states[$i][0]) { $state = $states[$i][1] }
+    $wanted = $state
+    if ($null -eq $state) { $wanted = 'no state of Get-VhdStates' }
     $reached = 0
     foreach ($r in @($readings | Where-Object { $_.Vhd -and $_.Step -eq $i -and ($three -contains $_.Reader) })) {
       $total++
       if (-not $r.Token) { $none += ('{0}, {1} [not unelevated]' -f $r.Place, $r.Reader); continue }
       $own = $null
       $d = $r.Drive
-      if ($null -ne $d -and -not $d.error -and $null -ne $d.fve -and -not $d.fve.error -and $d.fve.state) { $own = Get-GateClass ([string]$d.fve.state) }
+      if ($null -ne $d -and -not $d.error -and $null -ne $d.fve -and -not $d.fve.error -and $d.fve.state) { $own = [string]$d.fve.state }
       $match = Test-GateMatch $d
-      if ($match -eq $false) { $mismatch += ('{0}, {1}: {2} for {3}' -f $r.Place, $r.Reader, $d.gate.class, $own) }
+      if ($match -eq $false) { $mismatch += ('{0}, {1}: {2} for {3}' -f $r.Place, $r.Reader, $d.gate.class, (Get-GateClass $own)) }
       if ($null -eq $own) { $none += ('{0}, {1}: {2}' -f $r.Place, $r.Reader, (Show-Gate $d)); continue }
-      if ($own -cne $class) {
-        $wanted = $class
-        if ($null -eq $class) { $wanted = 'no state of Get-VhdStates' }
+      if ($own -cne $state) {
         $notReached += ('{0}, {1}: its fveapi {2} for {3}' -f $r.Place, $r.Reader, $own, $wanted)
         continue
+      }
+      # The flags gate_probe read itself, just after: in the row's state too, so that the shipping
+      # reader read the row's own pattern (the active conversion, not its paused one). Without flags
+      # its verdict is judged as it stands (MISMATCH, or no verdict).
+      $gateFlags = $null
+      if ($null -ne $d.gate -and -not $d.gate.error -and $null -ne $d.gate.fve -and [string]$d.gate.fve.flags -match '^0x[0-9A-Fa-f]{1,8}$') { $gateFlags = [string]$d.gate.fve.flags }
+      if ($null -ne $gateFlags) {
+        $gateState = Get-FveState ([Convert]::ToUInt32($gateFlags.Substring(2), 16))
+        if ($gateState -cne $state) {
+          $notReached += ('{0}, {1}: its gate_probe read {2} for {3}' -f $r.Place, $r.Reader, $gateState, $wanted)
+          continue
+        }
       }
       $reached++
       if ($match -eq $true) { $equal++ }
@@ -1549,7 +1566,7 @@ function Add-GateReport($Lines, $Report) {
   if ($mismatch.Count -gt 0) { $lists += '; MISMATCH: ' + ($mismatch -join '; ') }
   if ($notReached.Count -gt 0) { $lists += '; state not reached: ' + ($notReached -join '; ') }
   if ($none.Count -gt 0) { $lists += '; no verdict: ' + ($none -join '; ') }
-  [void]$Lines.Add(('- The VHDX''s states as the three readers (the administrator, the administrator account unelevated, the standard user''s logon), each reader in the state''s own class and its verdict against its own fveapi state: {0}, {1} of the 13 states reached as all three readers, {2} of {3} equal{4}' -f $verdict, $reachedByAll, $equal, $total, $lists))
+  [void]$Lines.Add(('- The VHDX''s states as the three readers (the administrator, the administrator account unelevated, the standard user''s logon), each reader''s own fveapi and its gate_probe in the state itself and its verdict against its own fveapi state: {0}, {1} of the 13 states reached as all three readers, {2} of {3} equal{4}' -f $verdict, $reachedByAll, $equal, $total, $lists))
   # Every reading, the fixed drives and the other two readers included.
   $all = 0; $allEqual = 0; $allMismatch = @()
   foreach ($r in $readings) {

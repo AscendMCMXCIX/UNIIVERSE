@@ -925,10 +925,25 @@ ConvertTo-Json -Compress -Depth 5 -InputObject $result`;
           error: k + 1 < states.length ? `stopped before "${states[k + 1]}": the probe's time budget (20 minutes) is spent` : "",
         })),
       );
-      // Each state, in that order, with the class every reader's own fveapi state must be in for the
-      // state to count as reached (Get-VhdStates, RV-G1-1).
-      const classes = ["off", "converting", "converting", "on", "locked", "on", "decrypting", "decrypting", "off", "on", "suspended", "clearKey", "on"];
-      expect(answer.vhdStates).toEqual(states.map((state, k) => [state, classes[k]]));
+      // Each state, in that order, with the state (Get-FveState's) that every reader's own fveapi, and
+      // gate_probe's, must read for the row to count as reached (Get-VhdStates; RV-G1-1, RV-G1-R1):
+      // the state itself, not its class, which the paused and the active conversion share.
+      const fveStates = [
+        "off",
+        "encryption paused",
+        "encrypting",
+        "on",
+        "locked",
+        "on",
+        "decryption paused",
+        "decrypting",
+        "off",
+        "on",
+        "suspended",
+        "clear key, no protector",
+        "on",
+      ];
+      expect(answer.vhdStates).toEqual(states.map((state, k) => [state, fveStates[k]]));
       // The VHDX's size (Get-VhdSize): as large as the drive allows for the encrypting and
       // decrypting rows (which 14 GB still did not outlast in run 50453379580), at most 16 GB,
       // leaving the work folder's drive 10 GB, and at least 2 GB.
@@ -1326,6 +1341,41 @@ Write-Report $report
 $out.lockFailed = Get-Printed
 $steps[4].admin = $kept.admin
 foreach ($who in @('adminProcess', 'adminFiltered', 'userLogon')) { $steps[4].$who.drives.Q = $kept[$who] }
+# A failed resume (RV-G1-R1): every reader in the "encrypting" row read the paused pattern, which is
+# in the same class (converting), and so did gate_probe. No reader read the active conversion.
+function Set-Row([int] $At, $State, $Flags, $Percent, $Class) {
+  $was = @{ admin = $steps[$At].admin; adminProcess = $steps[$At].adminProcess.drives.Q; adminFiltered = $steps[$At].adminFiltered.drives.Q; userLogon = $steps[$At].userLogon.drives.Q }
+  $steps[$At].admin = New-Drive $State $Flags $Percent $Class 3 3
+  $steps[$At].adminProcess.drives.Q = New-Drive $State $Flags $Percent $Class 3 3
+  $steps[$At].adminFiltered.drives.Q = New-Drive $State $Flags $Percent $Class $null $null
+  $steps[$At].userLogon.drives.Q = New-Drive $State $Flags $Percent $Class $null $null
+  return $was
+}
+function Reset-Row([int] $At, $Was) {
+  $steps[$At].admin = $Was.admin
+  foreach ($who in @('adminProcess', 'adminFiltered', 'userLogon')) { $steps[$At].$who.drives.Q = $Was[$who] }
+}
+$was = Set-Row 2 'encryption paused' '0x002001A1' 0.4 'converting'
+Write-Report $report
+$out.resumeFailed = Get-Printed
+Reset-Row 2 $was
+# A failed pause: the "encryption paused" row read as the active conversion, by every reader.
+$was = Set-Row 1 'encrypting' '0x00202121' 0.4 'converting'
+Write-Report $report
+$out.pauseFailed = Get-Printed
+Reset-Row 1 $was
+# The decryption pair: a failed resume leaves "decrypting" read as "decryption paused".
+$was = Set-Row 7 'decryption paused' '0x00200191' 99.5 'decrypting'
+Write-Report $report
+$out.decryptionResumeFailed = Get-Printed
+Reset-Row 7 $was
+# Each reader's own fveapi read the active conversion, but gate_probe, just after it, read the paused
+# pattern (the same class): the shipping reader itself never read the row's state.
+$gateFve = @($steps[2].admin.gate.fve, $steps[2].adminFiltered.drives.Q.gate.fve, $steps[2].userLogon.drives.Q.gate.fve)
+foreach ($f in $gateFve) { $f.flags = '0x002001A1' }
+Write-Report $report
+$out.gatePaused = Get-Printed
+foreach ($f in $gateFve) { $f.flags = '0x00042121' }
 # The elevated shell still reads 6 (locked) once the volume is unlocked: a veto, the gate refuses.
 $gate = $steps[5].admin.gate
 $gate.class = 'unknown'; $gate.note = 'shellVeto'; $gate.shell.value = 6
@@ -1361,7 +1411,7 @@ ConvertTo-Json -Compress -InputObject $out`;
       const answer = JSON.parse(run.stdout.split("\n").at(-1)!) as Record<string, string>;
       const task = "error: no answer within 120 s: the task had not started (0x00041303)";
       const pass =
-        "- The VHDX's states as the three readers (the administrator, the administrator account unelevated, the standard user's logon), each reader in the state's own class and its verdict against its own fveapi state: ";
+        "- The VHDX's states as the three readers (the administrator, the administrator account unelevated, the standard user's logon), each reader's own fveapi and its gate_probe in the state itself and its verdict against its own fveapi state: ";
       // The VHDX's size, as Get-VhdSize chose it from the work folder's drive's free space.
       const lines = answer.passed!.split("\n");
       expect(lines).toContain("#### A 16 GB VHDX (Q:), NTFS, password protector, through BitLocker's states");
@@ -1385,7 +1435,7 @@ ConvertTo-Json -Compress -InputObject $out`;
       // the "encrypting" and "decrypting" rows were reached as the administrator alone: not passed.
       expect(passLine(answer.run48912658378)).toMatch(/: NOT passed, 11 of the 13 states reached as all three readers, 35 of 39 equal; /);
       expect(passLine(answer.run48912658378)).toContain(
-        "; state not reached: encrypting, administrator account, unelevated: its fveapi on for converting; encrypting, standard user, logon: its fveapi on for converting; decrypting, administrator account, unelevated: its fveapi off for decrypting; decrypting, standard user, logon: its fveapi off for decrypting",
+        "; state not reached: encrypting, administrator account, unelevated: its fveapi on for encrypting; encrypting, standard user, logon: its fveapi on for encrypting; decrypting, administrator account, unelevated: its fveapi off for decrypting; decrypting, standard user, logon: its fveapi off for decrypting",
       );
       // The run's one MISMATCH, the administrator in a new process, as the run printed it.
       expect(answer.run48912658378).toContain("| encrypting | converting, 0x00042121, shell 3 | on, 0x00201109, shell 1 MISMATCH (its fveapi: converting) | on, 0x00201109, shell empty | on, 0x00201109, shell empty |");
@@ -1395,6 +1445,26 @@ ConvertTo-Json -Compress -InputObject $out`;
       expect(passLine(answer.lockFailed)).toMatch(/: NOT passed, 12 of the 13 states reached as all three readers, 36 of 39 equal; /);
       expect(passLine(answer.lockFailed)).toContain(
         "; state not reached: locked, administrator: its fveapi on for locked; locked, administrator account, unelevated: its fveapi on for locked; locked, standard user, logon: its fveapi on for locked",
+      );
+      // A failed resume or pause (RV-G1-R1): each reading's verdict equals its reader's own state, and
+      // the paused and the active conversion are in the same class, but no reader read the row's own
+      // state, so the row is not reached: not passed.
+      expect(passLine(answer.resumeFailed)).toMatch(/: NOT passed, 12 of the 13 states reached as all three readers, 36 of 39 equal; /);
+      expect(passLine(answer.resumeFailed)).toContain(
+        "; state not reached: encrypting, administrator: its fveapi encryption paused for encrypting; encrypting, administrator account, unelevated: its fveapi encryption paused for encrypting; encrypting, standard user, logon: its fveapi encryption paused for encrypting",
+      );
+      expect(passLine(answer.pauseFailed)).toMatch(/: NOT passed, 12 of the 13 states reached as all three readers, 36 of 39 equal; /);
+      expect(passLine(answer.pauseFailed)).toContain(
+        "; state not reached: encryption paused, administrator: its fveapi encrypting for encryption paused; encryption paused, administrator account, unelevated: its fveapi encrypting for encryption paused; encryption paused, standard user, logon: its fveapi encrypting for encryption paused",
+      );
+      expect(passLine(answer.decryptionResumeFailed)).toMatch(/: NOT passed, 12 of the 13 states reached as all three readers, 36 of 39 equal; /);
+      expect(passLine(answer.decryptionResumeFailed)).toContain(
+        "; state not reached: decrypting, administrator: its fveapi decryption paused for decrypting; decrypting, administrator account, unelevated: its fveapi decryption paused for decrypting; decrypting, standard user, logon: its fveapi decryption paused for decrypting",
+      );
+      // gate_probe read the paused pattern though its reader's own fveapi read the active one.
+      expect(passLine(answer.gatePaused)).toMatch(/: NOT passed, 12 of the 13 states reached as all three readers, 36 of 39 equal; /);
+      expect(passLine(answer.gatePaused)).toContain(
+        "; state not reached: encrypting, administrator: its gate_probe read encryption paused for encrypting; encrypting, administrator account, unelevated: its gate_probe read encryption paused for encrypting; encrypting, standard user, logon: its gate_probe read encryption paused for encrypting",
       );
       // A verdict that differs from its reader's own fveapi state: marked, and the pass fails.
       expect(answer.mismatch).toContain("| on (unlocked) | unknown (shellVeto), 0x00041109, shell 6 MISMATCH (its fveapi: on) | on, 0x00041109, shell 1 |");
