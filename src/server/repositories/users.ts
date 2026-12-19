@@ -1,6 +1,6 @@
 import { and, asc, desc, eq, gt, isNull, sql } from "drizzle-orm";
 import type { Db } from "@/server/db/types";
-import { invites, players, users } from "@/server/db/schema";
+import { certificationWindows, invites, players, users } from "@/server/db/schema";
 import { hashPassword, randomToken, temporaryPassword, verifyPassword } from "@/server/auth/password";
 import { sanitiseAccessGroups, sanitiseCapabilities, STANDARD_PLAYER, withAccessGroups, type AccessGroupKey, type AccessRole, type Capability } from "@/server/auth/permissions";
 import { endAccountSessions, revokeAllSessions } from "@/server/auth/sessions";
@@ -36,6 +36,20 @@ export interface UserRecord {
   teamMember: boolean;
   /** Administrator (users.is_admin): may open Admin Mode. The Owner is one whatever this says. */
   isAdmin: boolean;
+  /** The certification account (users.certification; ADR 0021's D2, auth/certification-account.ts). */
+  certification: boolean;
+  /**
+   * The certification account's window (certification_windows), never its password's hash: its id, its
+   * end, and whether it is open now by the database's clock. Null for every other account, and for this
+   * one while it is off.
+   */
+  certificationWindow: CertificationWindowRecord | null;
+}
+
+export interface CertificationWindowRecord {
+  windowId: string;
+  endsAt: Date;
+  open: boolean;
 }
 
 /** Public URL of a profile picture; the version makes it safe to cache forever. */
@@ -64,10 +78,22 @@ export function validateUsername(username: string): string | null {
 /** The user's effective capabilities: custom set, else their preset, else the default preset (one correlated subquery). */
 const effectiveCapabilities = sql<unknown>`coalesce(${users.customCapabilities}, (select p.capabilities from permission_presets p where p.id = ${users.permissionPresetId} or p.is_default order by (p.id = ${users.permissionPresetId}) desc nulls last limit 1))`;
 
-function toRecord(row: typeof users.$inferSelect, playerName: string | null, capabilities: unknown, teamMember: boolean | null = null): UserRecord {
+/**
+ * The account's certification window, read with the account in one LEFT JOIN (only the certification
+ * account ever has one): its id, its end and whether it is open now, never its hash.
+ */
+const windowColumns = { windowId: certificationWindows.windowId, windowEndsAt: certificationWindows.endsAt, windowOpen: sql<boolean | null>`${certificationWindows.endsAt} > now()` };
+
+function windowRecord(row: { windowId: string | null; windowEndsAt: Date | null; windowOpen: boolean | null }): CertificationWindowRecord | null {
+  return row.windowId && row.windowEndsAt ? { windowId: row.windowId, endsAt: row.windowEndsAt, open: row.windowOpen === true } : null;
+}
+
+function toRecord(row: typeof users.$inferSelect, playerName: string | null, capabilities: unknown, teamMember: boolean | null = null, window: CertificationWindowRecord | null = null): UserRecord {
   const base = capabilities === null || capabilities === undefined ? [...STANDARD_PLAYER] : sanitiseCapabilities(capabilities);
   const accessGroups = sanitiseAccessGroups(row.accessGroups);
   return {
+    certification: row.certification === true,
+    certificationWindow: row.certification === true ? window : null,
     capabilities: withAccessGroups(base, accessGroups),
     baseCapabilities: base,
     accessGroups,
@@ -98,13 +124,23 @@ export async function countUsers(db: Db): Promise<number> {
 }
 
 export async function listUsers(db: Db): Promise<UserRecord[]> {
-  const rows = await db.select({ user: users, playerName: players.displayName, teamMember: players.teamMember, capabilities: effectiveCapabilities }).from(users).leftJoin(players, eq(players.id, users.playerId)).orderBy(asc(users.createdAt));
-  return rows.map((r) => toRecord(r.user, r.playerName ?? null, r.capabilities, r.teamMember));
+  const rows = await db
+    .select({ user: users, playerName: players.displayName, teamMember: players.teamMember, capabilities: effectiveCapabilities, ...windowColumns })
+    .from(users)
+    .leftJoin(players, eq(players.id, users.playerId))
+    .leftJoin(certificationWindows, eq(certificationWindows.userId, users.id))
+    .orderBy(asc(users.createdAt));
+  return rows.map((r) => toRecord(r.user, r.playerName ?? null, r.capabilities, r.teamMember, windowRecord(r)));
 }
 
 export async function getUser(db: Db, id: string): Promise<UserRecord | null> {
-  const [row] = await db.select({ user: users, playerName: players.displayName, teamMember: players.teamMember, capabilities: effectiveCapabilities }).from(users).leftJoin(players, eq(players.id, users.playerId)).where(eq(users.id, id));
-  return row ? toRecord(row.user, row.playerName ?? null, row.capabilities, row.teamMember) : null;
+  const [row] = await db
+    .select({ user: users, playerName: players.displayName, teamMember: players.teamMember, capabilities: effectiveCapabilities, ...windowColumns })
+    .from(users)
+    .leftJoin(players, eq(players.id, users.playerId))
+    .leftJoin(certificationWindows, eq(certificationWindows.userId, users.id))
+    .where(eq(users.id, id));
+  return row ? toRecord(row.user, row.playerName ?? null, row.capabilities, row.teamMember, windowRecord(row)) : null;
 }
 
 /** Case-insensitive username lookup (raw row, for authentication). */

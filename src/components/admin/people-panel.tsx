@@ -224,7 +224,7 @@ function Group({ title, count, note, testId, className, paged = false, children 
  * (64px on phones), grouped, each with the one most urgent state and no action buttons. A row
  * opens the person view, kept in the address (?person=): every action on an account lives there.
  * The Production check's account is kept automatically: Deactivate and Delete only
- * (auth/account-admin.ts guardVerificationAccount refuses the rest).
+ * (auth/account-admin.ts guardKeptAccount refuses the rest).
  *
  * On a desktop window (the one-screen workspace, docs/RESPONSIVE.md, "One-screen desktop pages":
  * Accounts) the groups are one list paged to the room under the search row (usePagedRows, cumulative:

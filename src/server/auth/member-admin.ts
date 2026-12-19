@@ -7,7 +7,7 @@ import { setAccessGroups, setAccessLevel, type AccessLevelChoice } from "@/serve
 import type { SocialKind, SocialLinks } from "@/domain/social-links";
 import { SOCIAL_KINDS, visibleSocialLinks } from "@/domain/social-links";
 import { getOrCreateTeam, setTeamMember } from "@/server/repositories/team";
-import { guardHierarchy, guardProfileAccount, guardSelf, guardVerificationAccount, setAdministrator } from "./account-admin";
+import { guardHierarchy, guardProfileAccount, guardSelf, guardKeptAccount, setAdministrator } from "./account-admin";
 import { revokeAllSessions } from "./sessions";
 
 /*
@@ -29,7 +29,7 @@ export async function setMemberDisplayName(db: Db, actorId: string, userId: stri
   if (actor?.role !== "owner") throw new UserError("Only the Owner changes another member's display name.");
   const user = await target(db, userId);
   guardSelf(actorId, userId, "rename here");
-  guardVerificationAccount(actorId, user, "rename");
+  guardKeptAccount(actorId, user, "rename");
   if (typeof next !== "string") throw new UserError("Enter a display name.");
   // The name it already had (after the members' own spacing rules), on the account and its profile, is no change.
   const shown = await currentDisplayName(db, user);
@@ -48,7 +48,7 @@ export async function setMemberUsername(db: Db, actorId: string, userId: string,
   if (actor?.role !== "owner") throw new UserError("Only the Owner changes another member's username.");
   const user = await target(db, userId);
   guardSelf(actorId, userId, "rename here");
-  guardVerificationAccount(actorId, user, "rename");
+  guardKeptAccount(actorId, user, "rename");
   if (typeof next !== "string") throw new UserError("Enter a username.");
   const username = normaliseUsername(next);
   if (username === user.username) return { username, changed: false };
@@ -64,7 +64,7 @@ export async function setMemberUsername(db: Db, actorId: string, userId: string,
 export async function signOutEverywhere(db: Db, actorId: string, userId: string): Promise<number> {
   const user = await target(db, userId);
   if (actorId === userId) throw new UserError("Use Settings → Sign out of other devices for your own account.");
-  guardVerificationAccount(actorId, user, "sign out");
+  guardKeptAccount(actorId, user, "sign out");
   await guardHierarchy(db, actorId, user, "sign out");
   return revokeAllSessions(db, userId);
 }
@@ -73,7 +73,7 @@ export async function signOutEverywhere(db: Db, actorId: string, userId: string)
 export async function moderateAvatar(db: Db, actorId: string, userId: string, data: Buffer | null): Promise<{ version: number | null; changed: boolean }> {
   const user = await target(db, userId);
   guardSelf(actorId, userId, "moderate the picture of");
-  guardVerificationAccount(actorId, user, "change the picture of");
+  guardKeptAccount(actorId, user, "change the picture of");
   await guardHierarchy(db, actorId, user, "change the picture of");
   if (data === null) {
     // Removing a picture that is not there changes nothing (what was removed, from the delete itself).
@@ -139,7 +139,7 @@ export async function saveAccess(db: Db, actorId: string, userId: string, input:
   if (!input || typeof input !== "object" || !input.level || !Array.isArray(input.groups) || typeof input.administrator !== "boolean") throw new UserError("Choose the access to save.");
   const before = await target(db, userId);
   guardSelf(actorId, userId, "change the access of");
-  guardVerificationAccount(actorId, before, "change the access of");
+  guardKeptAccount(actorId, before, "change the access of");
   if (before.role === "owner") throw new UserError("The Owner always has full access.");
   if (input.level.level === "owner") throw new UserError("There is one Owner account (the administrative account). Other accounts get access levels and groups instead.");
   if (input.administrator && !before.isAdmin && input.confirmAdministrator !== true) throw new UserError("Confirm that they should have administrator access. Nothing was saved.");

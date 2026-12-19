@@ -6,7 +6,8 @@
   action named here, with the desktop's session, its own guard and its own input checks. Only the
   actions listed in DESKTOP_ACTIONS can be called that way: the 82 the interface calls
   (docs/2.0/FEATURE_PARITY.md, "Writes") less the three that start a browser session, 79. Every other
-  export of a "use server" module is in NOT_ON_DESKTOP with the reason. src/lib/desktop-actions.test.ts
+  export of a "use server" module is in NOT_ON_DESKTOP with the reason, the four of the certification
+  account's panel among them, which the interface calls on the website alone. src/lib/desktop-actions.test.ts
   fails when an action is in neither list, when the interface calls an action the list lacks, or
   when a listed action takes or returns a value the wire cannot carry (src/lib/action-wire.ts).
 
@@ -161,6 +162,7 @@ export function desktopAction(name: string): DesktopAction | null {
 }
 
 const NO_COMPONENT = "No component calls it (docs/2.0/FEATURE_PARITY.md, \"Writes\").";
+const CERTIFICATION_PANEL = "Owner only; it shows the certification password, which never crosses the action call.";
 const ACCESS_DIALOG = "No component calls it: administrators save access through saveAccessAction.";
 
 /** Every other export of a "use server" module, by exported name, with why the desktop does not call it. */
@@ -180,4 +182,10 @@ export const NOT_ON_DESKTOP: Readonly<Record<string, string>> = {
   setUserPermissionsAction: ACCESS_DIALOG,
   setAccessLevelAction: ACCESS_DIALOG,
   setAccessGroupsAction: ACCESS_DIALOG,
+  // The certification account's panel (Admin → People; ADR 0021's D2): the website's alone. Its
+  // component draws the controls on the web only (PLATFORM), so the desktop never calls them.
+  createCertificationAccountAction: CERTIFICATION_PANEL,
+  openCertificationWindowAction: CERTIFICATION_PANEL,
+  extendCertificationWindowAction: CERTIFICATION_PANEL,
+  closeCertificationWindowAction: CERTIFICATION_PANEL,
 };
