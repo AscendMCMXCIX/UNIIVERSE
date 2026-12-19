@@ -120,16 +120,28 @@ export interface AuthState {
 }
 
 /**
+ * Whether an account's session resolves on a client: an active account, and the certification account
+ * (auth/certification-account.ts; PLAN-phase8 8z) on the desktop alone, while its window is open by the
+ * database's clock. A window that has ended but is not yet closed resolves nothing, before the
+ * housekeeping closes it; the desktop's prelude then answers account-ended (auth/sessions.ts, accountEnded).
+ */
+function mayResolve(user: UserRecord | null, client: SessionClient): user is UserRecord {
+  if (!user || !user.isActive) return false;
+  if (user.certification) return client === "desktop" && user.certificationWindow?.open === true;
+  return true;
+}
+
+/**
  * The session a token stands for: a token of the kind given (auth/token-shape.ts; anything else is
- * refused before any query), its row live (auth/sessions.ts) and its account active. The web's cookie
- * and the desktop's bearer token are checked the same way, each among its own kind's rows.
+ * refused before any query), its row live (auth/sessions.ts) and its account active (mayResolve). The
+ * web's cookie and the desktop's bearer token are checked the same way, each among its own kind's rows.
  */
 export async function sessionForToken(db: Db, token: string | null | undefined, client: SessionClient): Promise<Session | null> {
   if (!token || tokenClient(token) !== client) return null;
   const found = await findSession(db, token);
   if (!found) return null;
   const user = await getUser(db, found.userId);
-  return user && user.isActive ? sessionFromUser(user) : null;
+  return mayResolve(user, client) ? sessionFromUser(user) : null;
 }
 
 /**
@@ -164,7 +176,7 @@ async function resolveWebAuthState(db: Db): Promise<AuthState> {
     const found = await findSession(db, token);
     if (found) {
       const user = await getUser(db, found.userId);
-      if (user && user.isActive) return { mode: "accounts", session: sessionFromUser(user) };
+      if (mayResolve(user, "web")) return { mode: "accounts", session: sessionFromUser(user) };
       return { mode: "accounts", session: null };
     }
   }
@@ -194,7 +206,7 @@ async function demoViewerSession(db: Db, viewer: DemoViewer): Promise<Session | 
   if (viewer !== "member") {
     const row = await findUserByUsername(db, DEMO_SETUP_USERNAMES[viewer]);
     const user = row ? await getUser(db, row.id) : null;
-    return user && user.isActive ? sessionFromUser(user) : null;
+    return mayResolve(user, "web") ? sessionFromUser(user) : null;
   }
   // A Standard Player whose profile is the demo's ADC, on the local owner's account row (so the
   // demo's account lists are unchanged): never an administrator.

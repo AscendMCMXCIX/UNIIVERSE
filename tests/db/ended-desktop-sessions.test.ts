@@ -9,8 +9,12 @@ import type { DbHandle } from "@/server/db/create";
   session's 24 hours, never the deletion's time. Web rows are never noted. accountEnded tells the
   desktop's prelude that a token's account has ended: deactivated, deleted, erased, or reactivated with
   a new temporary password since. The daily housekeeping notes the ended desktop rows it deletes and
-  deletes notes older than the hidden bound (K4). On both engines; the races need a second connection,
-  so they run on Postgres only. Synthetic accounts; nothing printed names anyone.
+  deletes notes older than the hidden bound (K4). The certification account (PLAN-phase8 8z): once its
+  window has ended, its tokens are told account-ended at the refresh, the action call and a picture
+  before the housekeeping closes it; the Owner's close and the housekeeping's each note every desktop
+  row; a token from an earlier window stays account-ended once the next opens. On both engines; the
+  races need a second connection, so they run on Postgres only. Synthetic accounts; nothing printed
+  names anyone.
 */
 
 const state = vi.hoisted(() => ({ db: null as unknown, cookies: new Map<string, string>() }));
@@ -54,6 +58,11 @@ import { signOutOtherDevicesAction } from "@/server/actions/account";
 import { changeOwnPasswordAction } from "@/server/actions/users";
 import { setPermanentPasswordAction } from "@/server/actions/auth";
 import { runJob } from "@/server/jobs";
+import { closeCertificationWindow, createCertificationAccount, openCertificationWindow } from "@/server/auth/certification-account";
+import { GET as refreshRoute } from "@/app/api/desktop/session/route";
+import { POST as actionRoute } from "@/app/api/desktop/actions/run/route";
+import { GET as avatarRoute } from "@/app/api/desktop/images/avatars/[userId]/route";
+import { encodeWire } from "@/lib/action-wire";
 
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
@@ -428,6 +437,89 @@ describe("the housekeeping", () => {
     const result = await runJob(db, "integrity", "cli");
     expect((result.summary as { endedSessionNotesDeleted: number }).endedSessionNotesDeleted).toBe(1);
     expect(await noteCount()).toBe(3);
+  });
+});
+
+describe("the certification account's window (PLAN-phase8 8z)", () => {
+  const OWNER = () => ({ userId: ownerId, username: "ended-owner" });
+  /** The account afresh (an earlier one deleted), its window open. */
+  async function certification(): Promise<string> {
+    const [earlier] = await db.select({ id: users.id }).from(users).where(eq(users.certification, true));
+    if (earlier) await deleteAccount(db, ownerId, earlier.id);
+    const { userId } = await createCertificationAccount(db, OWNER());
+    await openCertificationWindow(db, OWNER());
+    return userId;
+  }
+  /** The window ended a day ago, as if its 7 days had passed; the housekeeping has not run. */
+  const endWindow = () => db.execute(sql`UPDATE certification_windows SET opened_at = now() - interval '8 days', ends_at = now() - interval '1 day'`);
+
+  /** What the refresh, the action call and the account's own picture answer a desktop token: each status, the JSON error (null without one), and the picture's body length. */
+  async function answers(token: string, pictureOf: string) {
+    const headers = { authorization: `Bearer ${token}`, "user-agent": "UNIIVERSE-Desktop/2.0.0" };
+    const refreshed = await refreshRoute(new Request("http://localhost/api/desktop/session", { headers }));
+    const action = await actionRoute(new Request("http://localhost/api/desktop/actions/run", { method: "POST", headers: { ...headers, "content-type": "application/json" }, body: JSON.stringify({ action: "ownSocialLinksAction", args: encodeWire([]) }) }));
+    const picture = await avatarRoute(new Request(`http://localhost/api/desktop/images/avatars/${pictureOf}?v=1`, { headers }), { params: Promise.resolve({ userId: pictureOf }) });
+    const errorOf = async (response: Response) => {
+      const text = await response.text();
+      try {
+        const error = text ? (JSON.parse(text) as { error?: unknown }).error : undefined;
+        return error === undefined ? null : String(error);
+      } catch {
+        return "unreadable";
+      }
+    };
+    return { refresh: [refreshed.status, await errorOf(refreshed)], action: [action.status, await errorOf(action)], picture: [picture.status, (await picture.arrayBuffer()).byteLength] };
+  }
+  const LIVE = { refresh: [200, null], action: [403, "certification"], picture: [403, 0] };
+  const ENDED = { refresh: [401, "account-ended"], action: [401, "account-ended"], picture: [401, 0] };
+
+  it("ended, before the housekeeping closes it: its token is told account-ended at the refresh, the action call and a picture (an empty 401); then the housekeeping's close notes it", async () => {
+    const id = await certification();
+    const live = await opened(id, "desktop");
+    expect(await answers(live.token, id)).toEqual(LIVE);
+    await endWindow();
+    // Still active, its row still there: the window alone has ended.
+    expect((await db.select({ active: users.isActive }).from(users).where(eq(users.id, id)))[0]?.active).toBe(true);
+    expect(await sessionRows(id)).toEqual([hashSessionToken(live.token)]);
+    expect(await accountEnded(db, live.token)).toBe(true);
+    expect(await answers(live.token, id)).toEqual(ENDED);
+    await runJob(db, "integrity", "cli");
+    expect(await sessionRows(id)).toEqual([]);
+    expect(await noteOf(live.token)).toEqual({ userId: id, endedAt: endOf(live) });
+    expect(await answers(live.token, id)).toEqual(ENDED);
+  });
+
+  it("closed by the Owner, or by the housekeeping once ended: each notes every desktop row, live or ended, with the account's id and the end of its 24 hours", async () => {
+    const id = await certification();
+    const sessionsOf = async () => [await opened(id, "desktop"), await opened(id, "desktop", 2 * DAY)];
+    const byOwner = await sessionsOf();
+    await closeCertificationWindow(db, OWNER(), "owner");
+    for (const s of byOwner) expect(await noteOf(s.token)).toEqual({ userId: id, endedAt: endOf(s) });
+    expect(await answers(byOwner[0]!.token, id)).toEqual(ENDED);
+    await openCertificationWindow(db, OWNER());
+    const byHousekeeping = await sessionsOf();
+    await endWindow();
+    await runJob(db, "integrity", "cli");
+    expect(await sessionRows(id)).toEqual([]);
+    for (const s of byHousekeeping) expect(await noteOf(s.token)).toEqual({ userId: id, endedAt: endOf(s) });
+    expect(await answers(byHousekeeping[0]!.token, id)).toEqual(ENDED);
+  });
+
+  it("a token from an earlier window stays account-ended once the next window opens, whether the earlier one was closed or had only ended; the new window's token is live", async () => {
+    const id = await certification();
+    const closedFirst = await opened(id, "desktop");
+    await closeCertificationWindow(db, OWNER(), "owner");
+    await openCertificationWindow(db, OWNER());
+    // Its note lost the account's id: the account is active again, and the token is still told it ended.
+    expect(await noteOf(closedFirst.token)).toEqual({ userId: null, endedAt: endOf(closedFirst) });
+    expect(await answers(closedFirst.token, id)).toEqual(ENDED);
+    const endedFirst = await opened(id, "desktop");
+    await endWindow();
+    await openCertificationWindow(db, OWNER());
+    expect(await noteOf(endedFirst.token)).toEqual({ userId: null, endedAt: endOf(endedFirst) });
+    expect(await answers(endedFirst.token, id)).toEqual(ENDED);
+    const current = await opened(id, "desktop");
+    expect(await answers(current.token, id)).toEqual(LIVE);
   });
 });
 

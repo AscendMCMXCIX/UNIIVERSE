@@ -3,7 +3,7 @@ import type { Db } from "@/server/db/types";
 import { certificationWindows, invites, players, users } from "@/server/db/schema";
 import { hashPassword, randomToken, temporaryPassword, verifyPassword } from "@/server/auth/password";
 import { sanitiseAccessGroups, sanitiseCapabilities, STANDARD_PLAYER, withAccessGroups, type AccessGroupKey, type AccessRole, type Capability } from "@/server/auth/permissions";
-import { endAccountSessions, revokeAllSessions } from "@/server/auth/sessions";
+import { endAccountSessions, revokeAllSessions, type SessionClient } from "@/server/auth/sessions";
 
 export interface UserRecord {
   id: string;
@@ -204,25 +204,41 @@ function standInHash(): Promise<string> {
   return standIn;
 }
 
+/** The hash of the certification account's window while it is open, by the database's clock; null otherwise. */
+async function openWindowHash(db: Db, userId: string): Promise<string | null> {
+  const [row] = await db
+    .select({ passwordHash: certificationWindows.passwordHash })
+    .from(certificationWindows)
+    .where(and(eq(certificationWindows.userId, userId), sql`${certificationWindows.endsAt} > now()`));
+  return row?.passwordHash ?? null;
+}
+
 /**
  * Username + password. An account without a password can never sign in: there is deliberately
  * no username-only login. A temporary password stops working when it expires (and, being
  * replaced by the permanent one, as soon as the player has chosen theirs).
+ *
+ * The certification account (auth/certification-account.ts) has no password of its own: on the
+ * desktop, its open window's alone; on the website, none, so it is refused as an inactive account
+ * is, whatever the password. The row returned carries the hash that was verified.
  */
-export async function authenticate(db: Db, login: string, password: string, now: Date = new Date()) {
+export async function authenticate(db: Db, login: string, password: string, now: Date = new Date(), client: SessionClient = "web") {
   const user = await findUserByLogin(db, login);
-  if (!user || !user.isActive || !user.passwordHash || !password) {
+  const hash = !user ? null : user.certification === true ? (client === "desktop" ? await openWindowHash(db, user.id) : null) : user.passwordHash;
+  if (!user || !user.isActive || !hash || !password) {
     // Check against a stand-in hash, so a wrong username takes as long as a wrong password and the
     // time taken does not tell which usernames exist.
     if (password) await verifyPassword(password, await standInHash());
     return null;
   }
   // The password is checked before the expiry for the same reason.
-  const right = await verifyPassword(password, user.passwordHash);
+  const right = await verifyPassword(password, hash);
   if (user.mustChangePassword && user.temporaryPasswordExpiresAt && user.temporaryPasswordExpiresAt <= now) return null;
   if (!right) return null;
   await db.update(users).set({ lastLoginAt: new Date() }).where(eq(users.id, user.id));
-  return user;
+  // The account's row, as before, with the hash checked: the certification account's is its window's.
+  const checked: typeof user = { ...user, passwordHash: hash };
+  return checked;
 }
 
 export async function updateUser(db: Db, id: string, patch: Partial<{ role: AccessRole; isActive: boolean; isAdmin: boolean; displayName: string; playerId: string | null; username: string; setupCompletedAt: Date | null }>) {

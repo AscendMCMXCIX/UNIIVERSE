@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { and, eq, gt, inArray, isNull, lt, ne, or, sql, type SQL } from "drizzle-orm";
 import type { Db } from "@/server/db/types";
-import { endedDesktopSessions, sessions, users } from "@/server/db/schema";
+import { certificationWindows, endedDesktopSessions, sessions, users } from "@/server/db/schema";
 import { CHANGE_LOG_RETENTION_DAYS, HIDDEN_COPY_MAX_DAYS } from "@/sync/protocol";
 import { SESSION_MAX_AGE_MS, SESSION_TOUCH_INTERVAL_MS } from "./config";
 import { DESKTOP_TOKEN_PREFIX, SESSION_TOKEN_PREFIX, looksLikeDesktopToken, looksLikeSessionToken, tokenClient, type SessionClient } from "./token-shape";
@@ -28,10 +28,18 @@ export function hashSessionToken(token: string): string {
   return createHash("sha256").update(token).digest("hex");
 }
 
-/** client defaults to "web", so a forgotten option never mints a desktop token. */
+/**
+ * client defaults to "web", so a forgotten option never mints a desktop token. The certification
+ * account (auth/certification-account.ts; PLAN-phase8 8z) never holds a website session: asked for
+ * one, this throws and inserts nothing. Its mark is set when the account is created and never changes.
+ */
 export async function createSession(db: Db, userId: string, options: { client?: SessionClient; userAgent?: string | null; now?: Date } = {}): Promise<{ token: string; expiresAt: Date }> {
   const now = options.now ?? new Date();
   const desktop = options.client === "desktop";
+  if (!desktop) {
+    const [account] = await db.select({ certification: users.certification }).from(users).where(eq(users.id, userId));
+    if (account?.certification === true) throw new Error("The certification account never holds a website session.");
+  }
   const token = `${desktop ? DESKTOP_TOKEN_PREFIX : SESSION_TOKEN_PREFIX}${randomBytes(32).toString("base64url")}`;
   const expiresAt = new Date(now.getTime() + SESSION_MAX_AGE_MS);
   await db.insert(sessions).values({ userId, tokenHash: hashSessionToken(token), remember: false, userAgent: (options.userAgent ?? "").slice(0, 200), createdAt: now, lastSeenAt: now, expiresAt, client: desktop ? "desktop" : null });
@@ -148,17 +156,29 @@ export async function detachEndedNotes(tx: Db, userId: string): Promise<number> 
 
 /**
  * Whether a desktop token's account has ended since its session did: true only for a "d1." token with
- * a note whose account id is gone (deleted, erased, or detached by a reactivation made for security) or
- * whose account is inactive. The desktop's prelude alone asks, for a token with no live session.
+ * a note whose account id is gone (deleted, erased, or detached by a reactivation made for security, or
+ * by the certification account's next window) or whose account is inactive. Also true for a "d1." token
+ * whose own row is still there and belongs to the certification account with no open window, by the
+ * database's clock (PLAN-phase8 8z): a window that has ended answers account-ended before the daily
+ * housekeeping closes it and notes the row. The desktop's prelude alone asks, for a token with no live
+ * session.
  */
 export async function accountEnded(db: Db, token: string): Promise<boolean> {
   if (!looksLikeDesktopToken(token)) return false;
+  const tokenHash = hashSessionToken(token);
   const [row] = await db
     .select({ userId: endedDesktopSessions.userId, active: users.isActive })
     .from(endedDesktopSessions)
     .leftJoin(users, eq(users.id, endedDesktopSessions.userId))
-    .where(eq(endedDesktopSessions.tokenHash, hashSessionToken(token)));
-  return !!row && (row.userId === null || row.active !== true);
+    .where(eq(endedDesktopSessions.tokenHash, tokenHash));
+  if (row && (row.userId === null || row.active !== true)) return true;
+  const [ended] = await db
+    .select({ userId: sessions.userId })
+    .from(sessions)
+    .innerJoin(users, eq(users.id, sessions.userId))
+    .leftJoin(certificationWindows, and(eq(certificationWindows.userId, users.id), sql`${certificationWindows.endsAt} > now()`))
+    .where(and(eq(sessions.tokenHash, tokenHash), eq(sessions.client, "desktop"), eq(users.certification, true), isNull(certificationWindows.userId)));
+  return !!ended;
 }
 
 /** How long an ended session is kept before the daily housekeeping deletes it (privacy notice). */

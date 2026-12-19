@@ -14,7 +14,8 @@ import type { DbHandle } from "@/server/db/create";
       SHARE, opens a session only if the password just checked is still the account's and the
       account may still sign in, and builds the session's snapshot.
   SP7: a change between the password's check and the opening (a password change, a temporary password
-  withdrawn, a deactivation, a deletion) leaves no session. Deterministic on both engines: verify, then
+  withdrawn, a deactivation, a deletion, and the certification account's window closed: PLAN-phase8
+  8z) leaves no session. Deterministic on both engines: verify, then
   change, then the opening returns null. On Postgres, raced on two connections in both orders: either
   the opening waits for the change and refuses, or the change waits for the opening and its revocation
   ends the new session, which is then noted for its PC. SP10: a failure after the INSERT leaves no row.
@@ -56,6 +57,8 @@ import { SESSION_MAX_AGE_MS } from "@/server/auth/config";
 import { explainLoginFailure } from "@/domain/login-messages";
 import { createUser, getUser, setPassword, setTemporaryPassword } from "@/server/repositories/users";
 import { deleteAccount, setAccountActive, withdrawTemporaryPassword } from "@/server/auth/account-admin";
+import { CERTIFICATION_USERNAME, closeCertificationWindow, createCertificationAccount, openCertificationWindow } from "@/server/auth/certification-account";
+import type { SessionClient } from "@/server/auth/sessions";
 
 /** Synthetic passwords, random per run and never printed. */
 const PASSWORD = `Pw-${randomBytes(12).toString("base64url")}`;
@@ -80,9 +83,18 @@ async function account(temporary = false): Promise<{ id: string; username: strin
   return { id, username, password: (await setTemporaryPassword(db, id)).password };
 }
 
-/** The password checked, as a sign-in checks it: the account's row, with the hash that was verified. */
-async function verified(username: string, password: string): Promise<SignedInUser> {
-  const result = await attemptSignIn(db, { username, password, ip: IP });
+/** The certification account afresh (an earlier one deleted), its window open: its id, username and the window's password. */
+async function certificationAccount(): Promise<{ id: string; username: string; password: string }> {
+  const actor = { userId: ownerId, username: "core-owner" };
+  const [earlier] = await db.select({ id: users.id }).from(users).where(eq(users.certification, true));
+  if (earlier) await deleteAccount(db, ownerId, earlier.id);
+  const { userId } = await createCertificationAccount(db, actor);
+  return { id: userId, username: CERTIFICATION_USERNAME, password: (await openCertificationWindow(db, actor)).password };
+}
+
+/** The password checked, as a sign-in checks it (on the website unless `client` says otherwise): the account's row, with the hash that was verified. */
+async function verified(username: string, password: string, client?: SessionClient): Promise<SignedInUser> {
+  const result = await attemptSignIn(db, { username, password, ip: IP, ...(client ? { client } : {}) });
   if (!result.ok) throw new Error(`the check refused the account (${result.code})`);
   return result.user;
 }
@@ -93,11 +105,19 @@ const noteOf = async (token: string) => (await db.select({ userId: endedDesktopS
 
 /** Each change that ends what a checked password may open: the account it needs, and the change. */
 const CHANGES = [
-  { label: "a password change", temporary: false, change: (id: string) => setPassword(db, id, NEW_PASSWORD) },
-  { label: "a temporary password withdrawn", temporary: true, change: (id: string) => withdrawTemporaryPassword(db, ownerId, id) },
-  { label: "a deactivation", temporary: false, change: (id: string) => setAccountActive(db, ownerId, id, false) },
-  { label: "a deletion", temporary: false, change: (id: string) => deleteAccount(db, ownerId, id) },
+  { label: "a password change", temporary: false, certification: false, change: (id: string) => setPassword(db, id, NEW_PASSWORD) },
+  { label: "a temporary password withdrawn", temporary: true, certification: false, change: (id: string) => withdrawTemporaryPassword(db, ownerId, id) },
+  { label: "a deactivation", temporary: false, certification: false, change: (id: string) => setAccountActive(db, ownerId, id, false) },
+  { label: "a deletion", temporary: false, certification: false, change: (id: string) => deleteAccount(db, ownerId, id) },
+  // The certification account's desktop sign-in, checked against its open window's hash; the Owner's "Switch off now".
+  { label: "a certification window's close", temporary: false, certification: true, change: (_id: string) => closeCertificationWindow(db, { userId: ownerId, username: "core-owner" }, "owner") },
 ] as const;
+
+/** The account a change needs, and the password checked as its sign-in checks it: the certification account's on the desktop. */
+async function checkedFor(c: { temporary: boolean; certification: boolean }): Promise<{ id: string; user: SignedInUser }> {
+  const { id, username, password } = c.certification ? await certificationAccount() : await account(c.temporary);
+  return { id, user: await verified(username, password, c.certification ? "desktop" : undefined) };
+}
 
 beforeAll(async () => {
   handle = await testDb();
@@ -207,10 +227,10 @@ describe("createSessionForSignIn: the locked opening", () => {
     expect(await sessionCount(id)).toBe(0);
   });
 
-  for (const { label, temporary, change } of CHANGES) {
+  for (const c of CHANGES) {
+    const { label, change } = c;
     it(`SP7, deterministic: verify, then ${label}, then the opening returns null and writes no row`, async () => {
-      const { id, username, password } = await account(temporary);
-      const user = await verified(username, password);
+      const { id, user } = await checkedFor(c);
       await change(id);
       for (const client of ["desktop", "web"] as const) expect(await createSessionForSignIn(db, user, { client, userAgent: null })).toBeNull();
       expect(await sessionCount(id)).toBe(0);
@@ -303,10 +323,10 @@ describe.skipIf(!onPostgres)("SP7: the opening racing a change (Postgres, two co
   /** Each change as one transaction that takes the account's row before its revocation (see above for the password change). */
   const RACED = CHANGES.map((c) => (c.label === "a password change" ? { ...c, change: (id: string) => db.transaction((tx) => setPassword(tx, id, NEW_PASSWORD)) } : c));
 
-  for (const { label, temporary, change } of RACED) {
+  for (const c of RACED) {
+    const { label, change } = c;
     it(`${label} first: the opening waits for it, then refuses and writes no row`, async () => {
-      const { id, username, password } = await account(temporary);
-      const user = await verified(username, password);
+      const { id, user } = await checkedFor(c);
       const [holder, monitor] = [await connection(), await connection()];
       await holder.unsafe("BEGIN");
       cleanups.push(() => holder.unsafe("ROLLBACK").catch(() => undefined));
@@ -324,8 +344,7 @@ describe.skipIf(!onPostgres)("SP7: the opening racing a change (Postgres, two co
     }, 60_000);
 
     it(`the opening first: ${label} waits for it, and its revocation ends the new session, noted for its PC`, async () => {
-      const { id, username, password } = await account(temporary);
-      const user = await verified(username, password);
+      const { id, user } = await checkedFor(c);
       const monitor = await connection();
       const [reached, release] = [gate(), gate()];
       cleanups.push(release.open);
@@ -350,7 +369,7 @@ describe.skipIf(!onPostgres)("SP7: the opening racing a change (Postgres, two co
       expect(await findSession(db, opened!.token)).toBeNull();
       expect(await sessionCount(id)).toBe(0);
       expect(await noteOf(opened!.token)).toEqual({ userId: label === "a deletion" ? null : id });
-      expect(await accountEnded(db, opened!.token)).toBe(label === "a deactivation" || label === "a deletion");
+      expect(await accountEnded(db, opened!.token)).toBe(label === "a deactivation" || label === "a deletion" || c.certification);
     }, 60_000);
   }
 });

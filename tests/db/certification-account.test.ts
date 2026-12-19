@@ -16,6 +16,10 @@ import type { DbHandle } from "@/server/db/create";
     - Admin's other changes refuse it at each of their sites, the activation paths included, and change
       no row; the erasure refuses it; its own changes refuse it; deleting it works;
     - the panel's four actions: the Owner's alone;
+    - its sessions and sign-in (8e, 8f): never a website session (createSession refuses one, and a
+      website token of it resolves nothing); a desktop one only while its window is open; the
+      sign-in on the desktop alone, against the open window's hash alone, never the users row's;
+      switching on over an ended window tells the old token account-ended, and the old password fails;
     - Admin → People's view of it, and the account audit's two counts;
     - the password: in the opening's answer alone, never in a log line, the activity log or any table;
     - no request to Riot.
@@ -57,11 +61,15 @@ import { randomBytes } from "node:crypto";
 import { eq, sql } from "drizzle-orm";
 import type { Db } from "@/server/db/types";
 import { auditEvents, certificationWindows, endedDesktopSessions, sessions, users } from "@/server/db/schema";
-import { GUEST_COOKIE, SESSION_COOKIE } from "@/server/auth/session";
-import { createSession, hashSessionToken } from "@/server/auth/sessions";
+import { GUEST_COOKIE, SESSION_COOKIE, getSession } from "@/server/auth/session";
+import { accountEnded, createSession, hashSessionToken } from "@/server/auth/sessions";
+import { sessionForToken } from "@/server/auth/session";
+import { attemptSignIn, createSessionForSignIn } from "@/server/auth/sign-in";
+import { resetThrottle } from "@/server/auth/throttle";
+import { explainLoginFailure } from "@/domain/login-messages";
 import { sessionFromUser } from "@/server/auth/session-record";
-import { validatePasswordStrength, verifyPassword } from "@/server/auth/password";
-import { CERTIFICATION_KEPT, CERTIFICATION_PASSWORD_ALPHABET, CERTIFICATION_USERNAME, CERTIFICATION_VIEW_ONLY, WINDOW_DAYS, WINDOW_MAX_DAYS, closeCertificationWindow, closeExpiredCertificationWindows, createCertificationAccount, extendCertificationWindow, openCertificationWindow } from "@/server/auth/certification-account";
+import { hashPassword, validatePasswordStrength, verifyPassword } from "@/server/auth/password";
+import { CERTIFICATION_KEPT, CERTIFICATION_PASSWORD_ALPHABET, CERTIFICATION_RIGHTS, CERTIFICATION_USERNAME, CERTIFICATION_VIEW_ONLY, WINDOW_DAYS, WINDOW_MAX_DAYS, closeCertificationWindow, closeExpiredCertificationWindows, createCertificationAccount, extendCertificationWindow, openCertificationWindow } from "@/server/auth/certification-account";
 import { deleteAccount, listAccountViews, reactivateWithTemporaryPassword, resetPasswordToTemporary, setAccountActive, setAccountRole, setAdministrator, withdrawTemporaryPassword } from "@/server/auth/account-admin";
 import { moderateAvatar, saveAccess, setMemberDisplayName, setMemberUsername, signOutEverywhere } from "@/server/auth/member-admin";
 import { listPermissionPresets, setAccessGroups, setAccessLevel, setUserPermissions } from "@/server/repositories/permissions";
@@ -335,6 +343,126 @@ describe("its window", () => {
   });
 });
 
+describe("its sessions and sign-in (8e, 8f)", () => {
+  const IP = "198.51.100.61";
+  const refusal = { ok: false, code: "credentials", message: explainLoginFailure(CERTIFICATION_USERNAME) };
+  const signIn = (password: string, client?: "web" | "desktop") => attemptSignIn(db, { username: CERTIFICATION_USERNAME, password, ip: IP, ...(client ? { client } : {}) });
+  /** A website session's row for the account, written by SQL (createSession refuses one): its token. */
+  async function webRow(userId: string): Promise<string> {
+    const token = `s1.${randomBytes(32).toString("base64url")}`;
+    const now = new Date();
+    await db.insert(sessions).values({ userId, tokenHash: hashSessionToken(token), remember: false, userAgent: "", createdAt: now, lastSeenAt: now, expiresAt: new Date(now.getTime() + 3_600_000), client: null });
+    return token;
+  }
+
+  beforeEach(async () => {
+    await resetThrottle(db);
+  });
+
+  it("never holds a website session: createSession refuses one and inserts nothing; a desktop one is made", async () => {
+    const id = await freshAccount();
+    await openCertificationWindow(db, OWNER);
+    await expect(createSession(db, id)).rejects.toThrow();
+    await expect(createSession(db, id, { client: "web" })).rejects.toThrow();
+    expect(await db.select({ id: sessions.id }).from(sessions).where(eq(sessions.userId, id))).toEqual([]);
+    const { token } = await createSession(db, id, { client: "desktop" });
+    expect((await db.select({ client: sessions.client }).from(sessions).where(eq(sessions.tokenHash, hashSessionToken(token))))[0]?.client).toBe("desktop");
+  });
+
+  it("resolves no session from a website token, by the cookie or by sessionForToken; a desktop token only while its window is open", async () => {
+    const id = await freshAccount();
+    await openCertificationWindow(db, OWNER);
+    const web = await webRow(id);
+    expect(await sessionForToken(db, web, "web")).toBeNull();
+    state.cookies.set(SESSION_COOKIE, web);
+    expect(await getSession()).toBeNull();
+    state.cookies.clear();
+    const { token } = await createSession(db, id, { client: "desktop" });
+    const live = await sessionForToken(db, token, "desktop");
+    expect({ certification: live?.certification, admin: live?.admin, capabilities: live?.capabilities }).toEqual({ certification: true, admin: false, capabilities: [...CERTIFICATION_RIGHTS] });
+    // Its window ended, not yet closed: the account is still active, its row still there, and nothing resolves.
+    await endWindow();
+    expect((await accountRow())!.isActive).toBe(true);
+    expect(await sessionForToken(db, token, "desktop")).toBeNull();
+    expect(await accountEnded(db, token)).toBe(true);
+  });
+
+  it("signs in on the desktop alone, with its open window's password; the website refuses it as an inactive account, after the same check", async () => {
+    const id = await freshAccount();
+    const { password } = await openCertificationWindow(db, OWNER);
+    expect(await signIn(password)).toEqual(refusal);
+    expect(await signIn(password, "web")).toEqual(refusal);
+    const checked = await signIn(password, "desktop");
+    expect(checked.ok).toBe(true);
+    if (!checked.ok) return;
+    // The hash checked is the window's.
+    expect(checked.user.passwordHash).toBe((await windowRow())!.passwordHash);
+    expect(await createSessionForSignIn(db, checked.user, { client: "web", userAgent: null })).toBeNull();
+    const opened = await createSessionForSignIn(db, checked.user, { client: "desktop", userAgent: null });
+    expect({ certification: opened?.session.certification, admin: opened?.session.admin, playerId: opened?.session.playerId }).toEqual({ certification: true, admin: false, playerId: null });
+    expect(await db.select({ client: sessions.client }).from(sessions).where(eq(sessions.userId, id))).toEqual([{ client: "desktop" }]);
+    // Each window's password alone: a wrong one, and none at all once it is off.
+    expect(await signIn(`${password.slice(0, -1)}${password.endsWith("2") ? "3" : "2"}`, "desktop")).toEqual(refusal);
+    await closeCertificationWindow(db, OWNER, "owner");
+    expect(await signIn(password, "desktop")).toEqual(refusal);
+  });
+
+  it("opens nothing for a password checked in a window that has ended since, though the window is not yet closed", async () => {
+    const id = await freshAccount();
+    const { password } = await openCertificationWindow(db, OWNER);
+    const checked = await signIn(password, "desktop");
+    expect(checked.ok).toBe(true);
+    await endWindow();
+    // The window's row and hash are still there: the opening reads that it has ended, by the database's clock.
+    expect((await windowRow())!.passwordHash).toBe(checked.ok ? checked.user.passwordHash : "");
+    expect(await createSessionForSignIn(db, checked.ok ? checked.user : { id, passwordHash: null }, { client: "desktop", userAgent: null })).toBeNull();
+    expect(await signIn(password, "desktop")).toEqual(refusal);
+    expect(await db.select({ id: sessions.id }).from(sessions).where(eq(sessions.userId, id))).toEqual([]);
+  });
+
+  it("switching on over an ended window not yet closed: the old token is told account-ended, and the old password fails; the new one signs in", async () => {
+    await freshAccount();
+    const first = await openCertificationWindow(db, OWNER);
+    const old = await signIn(first.password, "desktop");
+    const opened = old.ok ? await createSessionForSignIn(db, old.user, { client: "desktop", userAgent: null }) : null;
+    expect(opened).not.toBeNull();
+    await endWindow();
+    const second = await openCertificationWindow(db, OWNER);
+    expect(await accountEnded(db, opened!.token)).toBe(true);
+    expect(await sessionForToken(db, opened!.token, "desktop")).toBeNull();
+    expect(await signIn(first.password, "desktop")).toEqual(refusal);
+    // A sign-in checked against the old window cannot open a session in the new one.
+    expect(await createSessionForSignIn(db, old.ok ? old.user : { id: "", passwordHash: null }, { client: "desktop", userAgent: null })).toBeNull();
+    expect((await signIn(second.password, "desktop")).ok).toBe(true);
+  });
+
+  it("never signs in with a hash on the users row (users_certification_plain lifted in this test's database alone): only the open window's", async () => {
+    const id = await freshAccount();
+    const { password } = await openCertificationWindow(db, OWNER);
+    const [definition] = rowsOf(await db.execute(sql`SELECT pg_get_constraintdef(oid) AS def FROM pg_constraint WHERE conname = 'users_certification_plain'`));
+    expect(String(definition?.def ?? "")).toContain("password_hash IS NULL");
+    const rowPassword = `Row-${randomBytes(9).toString("base64url")}`;
+    const rowHash = await hashPassword(rowPassword);
+    await db.execute(sql`ALTER TABLE users DROP CONSTRAINT users_certification_plain`);
+    try {
+      await db.update(users).set({ passwordHash: rowHash }).where(eq(users.id, id));
+      expect(await signIn(rowPassword, "web")).toEqual(refusal);
+      expect(await signIn(rowPassword, "desktop")).toEqual(refusal);
+      // A check that verified the users row's hash cannot open a session either.
+      expect(await createSessionForSignIn(db, { id, passwordHash: rowHash }, { client: "desktop", userAgent: null })).toBeNull();
+      expect(await createSessionForSignIn(db, { id, passwordHash: rowHash }, { client: "web", userAgent: null })).toBeNull();
+      // The window's password still signs in, checked against the window's hash.
+      const checked = await signIn(password, "desktop");
+      expect(checked.ok && checked.user.passwordHash === (await windowRow())!.passwordHash).toBe(true);
+      expect(await db.select({ id: sessions.id }).from(sessions).where(eq(sessions.userId, id))).toEqual([]);
+    } finally {
+      await db.update(users).set({ passwordHash: null }).where(eq(users.id, id));
+      await db.execute(sql.raw(`ALTER TABLE users ADD CONSTRAINT users_certification_plain ${String(definition!.def)}`));
+    }
+    expect(await codeOf(() => db.update(users).set({ passwordHash: rowHash }).where(eq(users.id, id)))).toBe("23514");
+  });
+});
+
 describe("Admin's other changes", () => {
   it("refuse it at each site that refused the Production check's account, the activation paths included, and change no row", async () => {
     const id = await freshAccount();
@@ -486,13 +614,16 @@ describe("the password", () => {
 });
 
 describe.skipIf(!onPostgres)("on PostgreSQL", () => {
-  it("two creations at once leave one account, and the other is told it exists", async () => {
-    const existing = await accountRow();
-    if (existing) await deleteAccount(db, ownerId, existing.id);
-    const results = await Promise.allSettled([createCertificationAccount(db, OWNER), createCertificationAccount(db, OWNER)]);
-    expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
-    const refused = results.find((r) => r.status === "rejected") as PromiseRejectedResult;
-    expect((refused.reason as Error).message).toBe("The certification account already exists. Nothing was changed.");
-    expect((await db.select().from(users).where(eq(users.certification, true))).length).toBe(1);
+  it("two creations at once leave one account, and the other is told it exists, in every interleaving", async () => {
+    // Rounds, so the second's checks also run on either side of the first's commit.
+    for (let round = 0; round < 12; round++) {
+      const existing = await accountRow();
+      if (existing) await deleteAccount(db, ownerId, existing.id);
+      const results = await Promise.allSettled([createCertificationAccount(db, OWNER), createCertificationAccount(db, OWNER)]);
+      expect(results.filter((r) => r.status === "fulfilled"), `round ${round}`).toHaveLength(1);
+      const refused = results.find((r) => r.status === "rejected") as PromiseRejectedResult;
+      expect((refused.reason as Error).message, `round ${round}`).toBe("The certification account already exists. Nothing was changed.");
+      expect((await db.select().from(users).where(eq(users.certification, true))).length).toBe(1);
+    }
   });
 });

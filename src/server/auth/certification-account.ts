@@ -126,6 +126,8 @@ function uniqueViolation(error: unknown): boolean {
   return false;
 }
 
+const EXISTS = "The certification account already exists. Nothing was changed.";
+
 /**
  * Creates the account, switched off: inactive, with no window and no password, its setup complete,
  * no profile, no rights of its own (custom capabilities [], which grants nothing). Refused when it
@@ -134,9 +136,12 @@ function uniqueViolation(error: unknown): boolean {
 export async function createCertificationAccount(db: Db, actor: AuditActor): Promise<{ userId: string; username: string }> {
   try {
     return await db.transaction(async (tx) => {
+      // The username's holder first, told apart by its mark: a creation that commits between two
+      // reads (each its own snapshot) is then still the account that exists, never "another account".
+      const holder = await findUserByUsername(tx, CERTIFICATION_USERNAME);
+      if (holder) throw new UserError(holder.certification === true ? EXISTS : `Another account has the username ${CERTIFICATION_USERNAME}: rename it first. Nothing was changed.`);
       const [existing] = await tx.select({ id: users.id }).from(users).where(eq(users.certification, true));
-      if (existing) throw new UserError("The certification account already exists. Nothing was changed.");
-      if (await findUserByUsername(tx, CERTIFICATION_USERNAME)) throw new UserError(`Another account has the username ${CERTIFICATION_USERNAME}: rename it first. Nothing was changed.`);
+      if (existing) throw new UserError(EXISTS);
       const [row] = await tx
         .insert(users)
         .values({ username: CERTIFICATION_USERNAME, displayName: CERTIFICATION_DISPLAY_NAME, passwordHash: null, role: "player", playerId: null, isActive: false, mustChangePassword: false, temporaryPasswordExpiresAt: null, setupCompletedAt: new Date(), permissionPresetId: null, customCapabilities: [], accessGroups: [], isAdmin: false, certification: true })
@@ -146,7 +151,7 @@ export async function createCertificationAccount(db: Db, actor: AuditActor): Pro
     });
   } catch (error) {
     // Two creations at once: the second meets the first's row in one of the unique indexes.
-    if (uniqueViolation(error)) throw new UserError("The certification account already exists. Nothing was changed.");
+    if (uniqueViolation(error)) throw new UserError(EXISTS);
     throw error;
   }
 }
