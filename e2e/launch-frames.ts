@@ -135,7 +135,7 @@ export function expectSteady(route: string, frames: Frame[], { upright, bottom }
   } else {
     expect(last.bar!.shown, `${route}: no tab bar held sideways`).toBe(false);
   }
-  // The root is the viewport's height: the installed app's rule never makes a page taller than the screen where the viewport is right.
+  // The root is the viewport's height: nothing makes a page taller than the screen where the viewport is right.
   expect(Math.abs(last.html - last.view), `${route}: the root is the screen's height`).toBeLessThanOrEqual(0.5);
 }
 
