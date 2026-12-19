@@ -25,13 +25,16 @@ beforeAll(async () => {
   const db = handle.db;
   await syncStaticData(db, new FixtureStaticProvider(), { fingerprint: false });
   const team = await getOrCreateTeam(db);
-  const account = async (name: string) => {
+  // Linked a day apart: the audit lists the two Mains in the order they were linked
+  // (src/domain/account-order.ts), and two links in the same millisecond would tie, falling back
+  // to their random ids.
+  const account = async (name: string, linked: string) => {
     const p = await createPlayer(db, team.id, { displayName: name, primaryRole: "MID", primaryPool: ["Ahri"] });
-    const [a] = await db.insert(riotAccounts).values({ ownerType: "player", playerId: p.id, gameName: `${name}Id`, tagLine: "OCE", platform: "oc1", puuid: `${name}-puuid`, label: "main" }).returning({ id: riotAccounts.id });
+    const [a] = await db.insert(riotAccounts).values({ ownerType: "player", playerId: p.id, gameName: `${name}Id`, tagLine: "OCE", platform: "oc1", puuid: `${name}-puuid`, label: "main", createdAt: at(linked) }).returning({ id: riotAccounts.id });
     return a!.id;
   };
-  const reset = await account("Resetter");
-  const waiting = await account("Waiter");
+  const reset = await account("Resetter", "2026-06-01T00:00:00Z");
+  const waiting = await account("Waiter", "2026-06-02T00:00:00Z");
   const g = (accountId: string, matchId: string, created: string, patch: string) => ({ accountId, matchId, gameCreation: ms(created), gameDuration: 1500, queueId: 420, win: true, patch, championId: "Ahri" });
   await db.insert(accountMatches).values([g(reset, "OC1_D", "2026-12-20T08:00:00Z", "16.24"), g(reset, "OC1_J1", "2027-01-09T08:00:00Z", "17.1"), g(reset, "OC1_J2", "2027-01-10T08:00:00Z", "27.1"), g(waiting, "OC1_W", "2026-12-21T08:00:00Z", "16.24")]);
   await db.insert(rankSnapshots).values([
