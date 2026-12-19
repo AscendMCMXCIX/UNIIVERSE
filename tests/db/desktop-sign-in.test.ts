@@ -12,8 +12,9 @@ import type { DbHandle } from "@/server/db/create";
       never cached); every refusal, in the design's order, and which of them come before the
       database, any failure counted or any row; the website's throttle, whose refusal checks no
       password (verifyPassword's calls, counted); one answer, after the same
-      wait, for every account that cannot sign in (SP6), the certification account's with no window,
-      an ended one or a closed one included; temporary passwords and unfinished setup; the
+      wait and the same one password checked, for every account that cannot sign in (SP6), the
+      certification account's with no window, an ended one or a closed one included; temporary
+      passwords and unfinished setup; the
       certification account in an open window (PLAN-phase8 8z): its fixed session, never an
       administrator;
       a failure on the way (503, nothing written, one line logged that names nobody);
@@ -610,9 +611,12 @@ describe("the sign-in's refusals", () => {
     expect(state.passwordChecks - elsewhere, "passwords checked from another address").toBe(1);
   });
 
-  it("gives every account that cannot sign in the wrong password's answer, after the same wait (SP6), and opens nothing", async () => {
+  it("gives every account that cannot sign in the wrong password's answer, after the same wait and the same one password checked (SP6), and opens nothing", async () => {
     const reference = await account();
+    const referenceChecks = state.passwordChecks;
     const wrong = await signIn(reference.username, WRONG);
+    // A wrong password costs one check; so must every refusal below, or its time would tell it apart (P6).
+    expect(state.passwordChecks - referenceChecks, "a wrong password: passwords checked").toBe(1);
     const expected = (username: string) => ({ status: 401, body: { ok: false, error: "credentials", message: explainLoginFailure(username) }, headers: wrong.headers });
     expect({ status: wrong.status, body: wrong.body, headers: wrong.headers }).toEqual(expected(reference.username));
     /** Each account that cannot sign in, with the password that would be its own; the changes come between the check and the opening. */
@@ -670,8 +674,13 @@ describe("the sign-in's refusals", () => {
       // Each from an address of its own, so the failures before it never throttle it.
       address = nextAddress();
       const who = await c.arrange();
+      const checks = state.passwordChecks;
       const { answer, ms } = await timed(() => signIn(who.username, who.password));
       expect({ status: answer.status, body: answer.body, headers: answer.headers }, c.what).toEqual(expected(who.username));
+      // Exactly one password checked, as for the wrong password: against the stand-in hash for an account
+      // that cannot sign in (its own hash for an expired temporary password, or a change during the
+      // sign-in). The 400 ms is a wait after the check, not a total, so a skipped check would show.
+      expect(state.passwordChecks - checks, `${c.what}: passwords checked`).toBe(1);
       expect(ms, c.what).toBeGreaterThanOrEqual(395);
       expect(hooks.afterCheck, `${c.what}: no change left waiting`).toBeNull();
       if (who.id) expect(await sessionRows(who.id), c.what).toBe(0);

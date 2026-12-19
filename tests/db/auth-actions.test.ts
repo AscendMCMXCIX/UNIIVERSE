@@ -9,7 +9,7 @@ import type { DbHandle } from "@/server/db/create";
   must check that person's rights on the server. Next.js plumbing is replaced by small fakes.
 */
 
-const state = vi.hoisted(() => ({ db: null as unknown, cookies: new Map<string, string>(), cookieMaxAge: new Map<string, number | undefined>(), redirects: [] as string[] }));
+const state = vi.hoisted(() => ({ db: null as unknown, cookies: new Map<string, string>(), cookieMaxAge: new Map<string, number | undefined>(), redirects: [] as string[], passwordChecks: 0 }));
 
 vi.mock("@/server/bootstrap", () => ({ getAppDb: async () => state.db }));
 vi.mock("next/headers", () => ({
@@ -23,6 +23,17 @@ vi.mock("next/headers", () => ({
   }),
   headers: async () => new Headers({ "user-agent": "vitest", "x-forwarded-for": "203.0.113.7" }),
 }));
+/** Every password checked: verifyPassword's calls, each running the real check. */
+vi.mock("@/server/auth/password", async (orig) => {
+  const real = await orig<typeof import("@/server/auth/password")>();
+  return {
+    ...real,
+    verifyPassword: async (...args: Parameters<typeof real.verifyPassword>) => {
+      state.passwordChecks += 1;
+      return real.verifyPassword(...args);
+    },
+  };
+});
 vi.mock("next/cache", () => ({ revalidatePath: () => undefined, revalidateTag: () => undefined }));
 vi.mock("next/server", async (orig) => ({ ...(await orig<object>()), after: () => undefined }));
 vi.mock("next/navigation", () => ({
@@ -235,10 +246,14 @@ describe("the certification account on the website (ADR 0021's D2; PLAN-phase8 8
     const { userId } = await createCertificationAccount(handle.db, owner);
     try {
       const { password } = await openCertificationWindow(handle.db, owner);
-      for (const tried of [password, "Wrong-horse-12345"]) {
+      for (const [what, tried] of [["its open window's password", password], ["a wrong password", "Wrong-horse-12345"]] as const) {
         const started = Date.now();
+        const checks = state.passwordChecks;
         expect(await login(CERTIFICATION_USERNAME, tried)).toEqual({ error: explainLoginFailure(CERTIFICATION_USERNAME) });
         expect(Date.now() - started).toBeGreaterThanOrEqual(395);
+        // One password checked, the stand-in hash's, as for any account that cannot sign in: the wait is
+        // after the check, so a skipped check would tell this account from a wrong password (P6).
+        expect(state.passwordChecks - checks, `${what}: passwords checked`).toBe(1);
         expect(state.cookies.size, "cookies set").toBe(0);
         expect(state.redirects).toEqual([]);
       }
