@@ -1,0 +1,115 @@
+/*
+  What the app tells the member about the team's data it keeps on this PC (PLAN-phase8 8r;
+  encryption-gate.md §5, which replaces local-protection.md §3.9's text), in one module, so that the
+  screens and the install instructions say the same: docs/2.0/INSTALL.md carries the steps and the
+  notice between its device-advice markers, and device-advice.test.ts holds the two equal. No text
+  names the product (Q4) or the member, and none offers a way around the encryption gate (§5.6).
+
+  Screen names are marked **like this**, and commands `like this`, as INSTALL.md writes them; the
+  screens that show a text draw its marks (8s, 8u).
+
+  "The drive" in the steps is the drive the status names (session_status's `drive`: a letter):
+  "drive D:" when it names one, otherwise "the drive Windows is on"; and in a command, that letter,
+  or C: (§5.2). Anything but a single letter reads as no drive.
+*/
+
+/** Why the drive is not confirmed encrypted: session_status's `reason` (encryption-gate.md §3.11). */
+export type ProtectionReason = "off" | "clearKey" | "converting" | "decrypting" | "suspended" | "locked" | "unknown";
+export const PROTECTION_REASONS: readonly ProtectionReason[] = ["off", "clearKey", "converting", "decrypting", "suspended", "locked", "unknown"];
+
+/** Where Windows may write parts of the app's memory: session_status's `residual[].kind` (§3.11). */
+export type ResidualKind = "pagingFile" | "hibernation" | "crashDump";
+export const RESIDUAL_KINDS: readonly ResidualKind[] = ["pagingFile", "hibernation", "crashDump"];
+
+interface DriveWords {
+  /** Within a sentence: "the drive Windows is on", or "drive D:". */
+  drive: string;
+  /** The same, starting a sentence. */
+  Drive: string;
+  /** In a command: "C:", or "D:". */
+  command: string;
+}
+
+/** The drive's letter, upper case, or null for anything but a single letter. */
+function driveLetter(drive: string | null | undefined): string | null {
+  return typeof drive === "string" && /^[A-Za-z]$/.test(drive) ? drive.toUpperCase() : null;
+}
+
+function driveWords(drive: string | null | undefined): DriveWords {
+  const letter = driveLetter(drive);
+  if (!letter) return { drive: "the drive Windows is on", Drive: "The drive Windows is on", command: "C:" };
+  return { drive: `drive ${letter}:`, Drive: `Drive ${letter}:`, command: `${letter}:` };
+}
+
+/** What an administrator of this PC can do, for each reason (§5.2). */
+const STEPS: Record<ProtectionReason, (words: DriveWords) => string> = {
+  off: ({ drive }) =>
+    `Encryption is off on ${drive}. On Windows 11, open **Settings**, then **Privacy & security**, then **Device encryption**, and turn it on. On Windows 10, it is **Settings**, **Update & Security**, **Device encryption**. If that page is not there, Windows Pro can use BitLocker: search the Start menu for **Manage BitLocker**, and choose **Turn on BitLocker** for ${drive}. Then let it finish. If neither is there, Windows cannot encrypt this PC's drive. The app keeps working, with the data in memory.`,
+  clearKey: ({ Drive }) =>
+    `${Drive} is encrypted, but its key is still stored in the clear, waiting for activation. To protect it, an administrator of this PC signs in to Windows with a Microsoft account, or joins the PC to Microsoft Entra ID or Active Directory. Windows then backs up the recovery key and removes the clear key. A standard user's Microsoft account is not enough. On Windows Pro, **Manage BitLocker** can turn protection on too.`,
+  converting: ({ drive, command }) =>
+    `Windows is still encrypting ${drive}. Let it finish. If it is paused, an administrator resumes it in **Manage BitLocker**. On Windows Home, an administrator runs \`manage-bde -resume ${command}\` in a command prompt run as administrator.`,
+  // §5.2 says "turning the drive's encryption off": the drive's name does not take a possessive.
+  decrypting: ({ drive }) => `Windows is turning off the encryption of ${drive}. An administrator can turn it on again, in **Device encryption** or **Manage BitLocker**.`,
+  suspended: ({ drive, command }) =>
+    `BitLocker protection is paused on ${drive}, usually until Windows restarts after an update. Restart the PC. If it is still paused afterwards, an administrator chooses **Resume protection** in **Manage BitLocker** (Windows Pro), or runs \`manage-bde -protectors -enable ${command}\` in a command prompt run as administrator.`,
+  locked: ({ Drive }) => `${Drive} is locked. Unlock it in File Explorer.`,
+  unknown: ({ drive }) =>
+    `The app could not read whether ${drive} is encrypted. This happens with encryption by another product, with a network location, and with a Windows version the app does not know yet. The app keeps working, with the data in memory.`,
+};
+
+/** The reasons whose removal follows encryption turned off: their removed text adds the free-space advice, and 8u's panel opens by itself for them (§5.3). */
+const TURNED_OFF: ReadonlySet<ProtectionReason> = new Set<ProtectionReason>(["off", "decrypting"]);
+
+const RESIDUAL_NAMES: Record<ResidualKind, string> = { pagingFile: "paging file", hibernation: "hibernation file", crashDump: "crash dumps" };
+
+/** The Disk-mode notice (D4 #1; the encryptionNotice start screen, decideStart's row 13): encryption-gate.md §5.5. */
+export const DEVICE_ADVICE = {
+  title: "Your team's data on this PC",
+  paragraphs: [
+    // ADR 0022's paragraph.
+    "This app keeps a copy of your team's data on this PC, so that its pages open quickly. It shows the copy only after the server has answered, and hides it 10 minutes after it was last brought up to date.",
+    "The app does not encrypt the copy itself, but this PC's drive is encrypted: taken out of the PC, the drive cannot be read. On the PC itself, the copy is as safe as your Windows sign-in. Anyone who uses your Windows account, the PC's administrators and programs you run can still read it.",
+    "Use your own Windows account, with a password or PIN, and lock the PC when you leave it. On a PC that other people use, sign out of the app when you finish.",
+  ],
+} as const;
+
+/** What the app says while the drive is not confirmed encrypted, and when its protection cannot be set up: encryption-gate.md §5.1-5.5 and §5.7. */
+export const PROTECTION_ADVICE = {
+  /** A Memory start: the start screen's line, under its progress (§5.1). */
+  loading: "Loading your team's data into memory. This PC's drive is not confirmed encrypted, so the app keeps none of it on the drive, and starts more slowly.",
+  /** The account menu's line, always shown in Memory (§5.2). */
+  line: "Kept in memory only: this PC's drive is not confirmed encrypted.",
+  /** The panel the line opens (§5.2). */
+  panel: {
+    title: "Your team's data is kept in memory only",
+    paragraph:
+      "The app could not confirm that this PC's drive is encrypted, so it keeps none of your team's data on the drive. It loads the data again each time it starts, which is slower. Windows itself may still save parts of the app's memory on the drive, in its paging file, hibernation file or crash dumps. The app cannot prevent that.",
+    stepsHeading: "What an administrator of this PC can do",
+    /** The steps for the status's reason and drive. */
+    steps: (reason: ProtectionReason, drive: string | null): string => STEPS[reason](driveWords(drive)),
+    closing: "Once the drive is encrypted, the app keeps a copy on it from its next start, and starts faster.",
+    /** The closing once the latest reading confirms the drive (reason: null). */
+    confirmed: "This PC's drive is now confirmed encrypted. From the app's next start, it keeps a copy on the drive and starts faster.",
+  },
+  /** After a Memory start that removed a copy from the drive (`removed`), the panel's paragraph for the reason (§5.3). */
+  removed: (reason: ProtectionReason, drive: string | null): string =>
+    TURNED_OFF.has(reason)
+      ? `The app removed its data from this drive, because the drive is no longer confirmed encrypted. Once encryption is back on, an administrator can choose to encrypt the entire drive, or wipe its free space (\`manage-bde -w ${driveWords(drive).command}\`, in a command prompt run as administrator), so that nothing deleted can be read back.`
+      : "The app removed its copy from this drive because it could not confirm the drive's encryption when it started. Nothing else is needed: once the drive is confirmed encrypted, the app keeps a copy again from its next start.",
+  /** Whether the panel opens by itself, once, at a start that removed a copy for this reason (§5.3). */
+  removedOpensPanel: (reason: ProtectionReason): boolean => TURNED_OFF.has(reason),
+  /** A change mid-session (`changed`): in the account menu, and as a line under the page header (§5.4). */
+  changed: (reason: ProtectionReason): string =>
+    reason === "suspended"
+      ? "Windows has paused this drive's encryption, usually to finish an update. Restart the PC when you can, and the app keeps its copy. To go on now, close and reopen the app: it then keeps the data in memory only until the restart."
+      : "This PC's drive is no longer confirmed encrypted, so the app has stopped saving team data to it. Close and reopen the app: it will then keep the data in memory only.",
+  /** In Disk mode, on the notice and in the account menu: one residual entry's line, or null when it names no drive (§5.5). */
+  residual: (kind: ResidualKind, drive: string | null): string | null => {
+    const letter = driveLetter(drive);
+    if (!letter) return null;
+    return `Windows keeps its ${RESIDUAL_NAMES[kind]} on drive ${letter}:, which is not confirmed encrypted, and may write parts of the app's memory there. An administrator can encrypt drive ${letter}: too.`;
+  },
+  /** The stop screen for a start blocked by its protection (`blocked: "protection"`; §5.7). */
+  stop: "The app cannot start safely on this PC: its web view could not be set up to keep your team's data off the drive. Make sure Windows is up to date, then reopen the app. If this happens again, an administrator of this PC can check its policies for Microsoft Edge WebView2.",
+} as const;

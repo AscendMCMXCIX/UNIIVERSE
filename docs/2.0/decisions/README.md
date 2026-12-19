@@ -19,7 +19,7 @@ Each record states one decision: its context, what was decided, the alternatives
 | [0013](0013-platform-differences.md) | Where the desktop differs inside shared code: one platform flag, the server's facts, nine seams | Accepted; amended by 0014, 0015 and 0018 |
 | [0014](0014-desktop-images.md) | Images on the desktop: one URI scheme in front of a disk cache, with no remote image host in the page's policy | Accepted; amended by 0023 and 0025 |
 | [0015](0015-release-build.md) | The desktop's release build: none of the test flavor's hooks, data or source maps, a scan that refuses them, and a policy within budget | Accepted; amended by 0026 |
-| [0016](0016-window-and-shell.md) | The window and shell: native, with nothing new the web view can call | Accepted; amended by 0022 |
+| [0016](0016-window-and-shell.md) | The window and shell: native, with nothing new the web view can call | Accepted; amended by 0022 and 0028 |
 | [0017](0017-local-copy-lifecycle.md) | The local copy's lifecycle: one sealed copy, migrated, checked, and replaced when it cannot be used | Accepted; amended by 0024 |
 | [0018](0018-build-settings-and-version-gate.md) | Build-time settings from the server's word, and the server's minimum desktop version | Accepted; where the minimum version lives corrected by 0025 |
 | [0019](0019-decisions-under-delegation.md) | Decisions taken under the owner's delegation of 9 Dec 2026 | Accepted; amended by 0020, 0021 and 0022 |
@@ -31,5 +31,6 @@ Each record states one decision: its context, what was decided, the alternatives
 | [0025](0025-desktop-endpoint-failures-and-the-minimum-version.md) | The desktop's endpoints answer a failure 503 and log it by its code alone, and the minimum version lives in `src/server/desktop/client-version.ts` | Accepted; one sentence of its Decision corrected by 0027 |
 | [0026](0026-owner-only-account-migrations-left-out.md) | The desktop's builds leave out the statements of the two owner-only account migrations, and the release scan refuses a data: URL that is not an image or a font | Accepted |
 | [0027](0027-two-sentences-restated-after-the-fixes-review.md) | Two sentences restated as the runs and the code bear them out: what the Windows runs show of a navigation to an image address (ADR 0023), and what the failure code's shapes keep out (ADR 0025) | Accepted |
+| [0028](0028-window-state-read-retries-a-missing-file.md) | The window state's read tries a missing file again too, within the same bound of 37 ms | Accepted |
 
 The plan that ties them together is `docs/2.0/PLAN.md`. The open decisions are in `docs/2.0/DECISION_REGISTER.md`.

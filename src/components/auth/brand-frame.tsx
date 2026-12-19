@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
-import { DEFAULT_BRANDING, type Branding } from "@/domain/branding";
+import type { Branding } from "@/domain/branding";
+import { fallbackBranding } from "@/lib/fallback-name";
 import { getAppDb } from "@/server/bootstrap";
 import { getBranding } from "@/server/repositories/branding";
 import { BrandFrameView } from "./brand-frame-view";
@@ -10,8 +11,9 @@ async function loadBranding(): Promise<Branding> {
   try {
     return await getBranding(await getAppDb());
   } catch {
-    // The sign-in page must render even when the database is unreachable.
-    return DEFAULT_BRANDING;
+    // The sign-in page must render even when the database is unreachable, or, on the desktop, when
+    // nobody is signed in: it then names the installation (src/lib/fallback-name.ts).
+    return fallbackBranding();
   }
 }
 

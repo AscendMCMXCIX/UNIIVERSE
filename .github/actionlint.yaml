@@ -1,0 +1,14 @@
+# actionlint's configuration (it reads this file wherever it runs: locally, and in the Workflow lint
+# check, which pins actionlint 1.7.7).
+#
+# GitHub-hosted runner labels newer than that release (January 2025), which actionlint would
+# otherwise take for a self-hosted runner's unknown label. Listing one here does not make it
+# self-hosted: GitHub resolves it as its own standard runner.
+# - macos-26 and xcode-27: the iOS Simulator workflow's macOS 26 and Xcode 27 images.
+# - windows-11-arm: GitHub's standard Windows 11 Arm runner, free in a public repository; known to
+#   actionlint from 1.7.8. The Desktop workflow's Windows 11 Arm job (by hand only) runs on it.
+self-hosted-runner:
+  labels:
+    - macos-26
+    - xcode-27
+    - windows-11-arm

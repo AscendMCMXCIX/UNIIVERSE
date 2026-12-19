@@ -206,7 +206,9 @@ test("Settings → On this device: what this browser remembers, each with Clear 
   await page.goto("/settings?section=device");
   const panel = page.getByTestId("on-this-device");
   await expect(panel).toBeVisible();
-  await expect(panel.getByTestId("device-item")).toHaveCount(4);
+  await expect(panel.getByTestId("device-item")).toHaveCount(5);
+  // The installed app's remembered screen edges (launch-frame.ts) are listed too, and cleared like the rest.
+  await expect(panel.locator("[data-item=launch-insets]")).toBeVisible();
   // Something remembered: favourites and Card Studio's preview (keys as the app writes them).
   await page.evaluate(() => {
     localStorage.setItem("uniiverse.resources.favourites.v1", JSON.stringify(["d-opgg", "d-lolalytics"]));
