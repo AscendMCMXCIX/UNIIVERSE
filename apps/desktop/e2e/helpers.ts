@@ -107,7 +107,10 @@ export const answer = (page: Page, action: string, value: Shell["answers"][strin
 /*
   The release flavor's stand-in for native's session commands (8s): session_status, with the status
   a test sets, and sign_out, as the shell answers them (src-tauri/src/session.rs); sign_in, once a
-  test sets its answer (8t); every other command is refused, as the shell's permissions refuse one.
+  test sets its answer (8t); server_request, once a test sets how the server answers (8v), with
+  `ended` as the shell gives it (true only for a 401 for the token it still holds, which it then
+  forgets: the test sets the status that follows); every other command is refused, as the shell's
+  permissions refuse one.
   The release build's start reads nothing but this (src/platform/start-inputs.ts), so a test sets
   who is signed in, where the copy is kept and what the check answers. The answers come from the
   test's own process (exposeFunction), so a test changes them between starts, and every call is
@@ -138,8 +141,25 @@ const SERVER = { server: "https://server.invalid", updates: false };
 /** Nobody signed in on this PC. */
 export const SIGNED_OUT = { state: "none", ...SERVER } as const;
 
-/** A live record for the stand-in account; `copy` says where the copy is kept ("disk" only on a confirmed drive). */
-export const liveStatus = (fields: Record<string, unknown> = {}) => ({ state: "live", userId: STAND_IN_ACCOUNT, signedInAt: 1_765_000_000_000, expiresAt: 1_765_086_400_000, snapshot: STAND_IN_SESSION, copy: "disk", ...SERVER, ...fields });
+/**
+ * A live record for the stand-in account, signed in a minute ago and ending in a day, as native gives
+ * one (a record past its end is never live: native ends it, src-tauri/src/session.rs, settle); `copy`
+ * says where the copy is kept ("disk" only on a confirmed drive).
+ */
+export const liveStatus = (fields: Record<string, unknown> = {}) => {
+  const now = Date.now();
+  return { state: "live", userId: STAND_IN_ACCOUNT, signedInAt: now - 60_000, expiresAt: now + 24 * 3_600_000, snapshot: STAND_IN_SESSION, copy: "disk", ...SERVER, ...fields };
+};
+
+/** The record native keeps once the server has ended the session (a 401 for its token): hidden, with no snapshot. */
+export const endedStatus = () => ({ state: "ended", userId: STAND_IN_ACCOUNT, endedAt: Date.now(), ...SERVER });
+
+/** A server_request the page asked of the stand-in: its method, its path and the action's name (never its arguments). */
+export interface ServerCall {
+  method: unknown;
+  path: unknown;
+  action: string | null;
+}
 
 /** What the stand-in's sign_in answers: the shell's reply, after which a 200 makes `status` the session's; or its error, as the shell sends one. */
 export type SignInAnswer = { reply: { status: number; body: unknown; restarting: boolean }; signedIn?: Record<string, unknown> } | { error: { kind: string; message: string } };
@@ -155,16 +175,25 @@ export interface SessionShell {
   calls: Array<{ command: string; refresh?: boolean }>;
   /** Each sign_in the page asked: its attempt id and username, and how long its password was (never the password). */
   signIns: Array<{ attempt: unknown; username: unknown; passwordLength: number | null }>;
+  /** How the server answers a server_request, as the shell passes it on; without it, server_request is refused as an ungranted command is. */
+  server?: (call: ServerCall) => { status: number; body: unknown; ended: boolean };
+  /** Each server_request the page asked. */
+  requests: ServerCall[];
 }
 
 /** A stand-in shell whose status is `status`, for a page or a whole browser context, before any of its scripts run. */
 export async function withSessionShell(target: Page | BrowserContext, status: Record<string, unknown>): Promise<SessionShell> {
-  const shell: SessionShell = { status, calls: [], signIns: [] };
-  await target.exposeFunction("__e2eSessionShell", (command: string, args: { refresh?: unknown; attempt?: unknown; username?: unknown; password?: unknown } | null) => {
+  const shell: SessionShell = { status, calls: [], signIns: [], requests: [] };
+  await target.exposeFunction("__e2eSessionShell", (command: string, args: { refresh?: unknown; attempt?: unknown; username?: unknown; password?: unknown; method?: unknown; path?: unknown; body?: { action?: unknown } } | null) => {
     const refresh = args?.refresh === true;
     shell.calls.push(command === "session_status" ? { command, refresh } : { command });
     if (command === "session_status") return { ok: true, value: refresh ? (shell.checked ?? { ...shell.status, ...(shell.status.state === "live" ? { refreshed: true } : {}) }) : shell.status };
     if (command === "sign_out") return { ok: true, value: { restarting: false } };
+    if (command === "server_request" && shell.server) {
+      const call: ServerCall = { method: args?.method, path: args?.path, action: typeof args?.body?.action === "string" ? args.body.action : null };
+      shell.requests.push(call);
+      return { ok: true, value: shell.server(call) };
+    }
     if (command === "sign_in" && shell.signIn) {
       shell.signIns.push({ attempt: args?.attempt, username: args?.username, passwordLength: typeof args?.password === "string" ? args.password.length : null });
       if ("error" in shell.signIn) return { ok: false, error: shell.signIn.error };

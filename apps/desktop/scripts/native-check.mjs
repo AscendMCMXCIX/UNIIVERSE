@@ -289,7 +289,13 @@ import {
   gateReading,
   LAUNCH_TEMP,
   lm0,
+  lm10,
+  lm11,
+  lm18,
   lm19,
+  lm6,
+  lm7,
+  lm8,
   LOCAL_CHECKS,
   localChecksOf,
   localStep,
@@ -298,8 +304,32 @@ import {
   processesNaming,
   reset as resetMachine,
   serverMode,
+  signedInOf,
 } from "./native-check-local.mjs";
-import { buildMode, CHECK, CHECKS, connectionNeededStart, copyFound, copyNames, diskStoreWithoutOpfs, formSignInProblems, NO_OPFS, ownCopy, refusalLayer, requestKind, runsIn, shellOf, showsSignIn, signedOutStart, undecided, userAgentOf, userAgentProblems } from "./native-check-modes.mjs";
+import {
+  buildMode,
+  CHECK,
+  CHECKS,
+  connectionNeededStart,
+  copyFound,
+  copyNames,
+  diskStoreWithoutOpfs,
+  ENDED_SHOWN_WITHIN,
+  formSignInProblems,
+  NO_OPFS,
+  ownCopy,
+  refusalLayer,
+  requestKind,
+  runsIn,
+  sessionEndsProblems,
+  sessionRefreshProblems,
+  shellOf,
+  showsSignIn,
+  signedOutStart,
+  undecided,
+  userAgentOf,
+  userAgentProblems,
+} from "./native-check-modes.mjs";
 import { buildWin32Tool, centreOn, defaultPlacement, describeEnd, endProcessTree, fitOn, identity, normalOnScreen, outerRect, placedFromWin32, primaryMonitor, processTree, runWin32Tool, webViewDataFolders } from "./native-check-win32.mjs";
 import { describeHandOff, judgeFirstAppearance, noteLook, notSeenYet, onInterrupt, pageStayed, putBack, setAside } from "./native-check-window.mjs";
 
@@ -908,16 +938,35 @@ const webSession = () => ({ userId: MEMBER, role: "player", label: "Check User",
 /** While set, a sign-in's or a refresh's grant carries webSession (N14). */
 let webSnapshot = false;
 /**
- * A sign-in's or a refresh's grant, as the server sends it (server.md §3.9, §3.10): the session's
- * snapshot, the facts and the times in milliseconds since the epoch (K5).
+ * The second synthetic member (phase 8's N5 and N6, 8v): its snapshot is one the start reads
+ * (src/platform/session-snapshot.ts), so the page mounts the app on it and watches its session
+ * (src/platform/session-watch.ts), where the first member's stops at the update screen (row 8).
+ * The check sets its label, how long its grants last, whether the server refuses its actions with
+ * the bearer refusal, and whether a refresh answers for another account.
  */
-const grant = () => {
+const APP_USER = { username: "check-app-user", password: `check-password-${randomUUID()}` };
+const APP_MEMBER = randomUUID();
+const appSession = { label: "Check app member", lifetime: SESSION_LIFETIME, expireActions: false, refreshAs: null };
+/** The member each token the server gave was signed in as. */
+const memberOf = new Map();
+/** The facts a grant carries (server.md §3.9). */
+const FACTS = Object.freeze({ riotConfigured: false, publicRiotData: false, timeZone: "UTC", defaultRiotPlatform: "EUW1", changeLogRetentionDays: 30 });
+/**
+ * A sign-in's or a refresh's grant, as the server sends it (server.md §3.9, §3.10): the session's
+ * snapshot, the facts and the times in milliseconds since the epoch (K5). For the second member, a
+ * refresh answers for appSession.refreshAs when the check sets one.
+ */
+const grant = (member = MEMBER, refresh = false) => {
   const now = Date.now();
+  if (member !== APP_MEMBER) {
+    return { session: webSnapshot ? webSession() : { userId: MEMBER, username: USER.username, label: "Check User", role: "member" }, facts: FACTS, serverTime: now, expiresAt: now + SESSION_LIFETIME };
+  }
+  const userId = refresh && appSession.refreshAs !== null ? appSession.refreshAs : APP_MEMBER;
   return {
-    session: webSnapshot ? webSession() : { userId: MEMBER, username: USER.username, label: "Check User", role: "member" },
-    facts: { riotConfigured: false, publicRiotData: false, timeZone: "UTC", defaultRiotPlatform: "EUW1", changeLogRetentionDays: 30 },
+    session: { userId, role: "player", label: appSession.label, playerId: null, username: APP_USER.username, hasPassword: true, mustChangePassword: false, setupComplete: true, capabilities: [], avatarVersion: null, teamMember: true, admin: false },
+    facts: FACTS,
     serverTime: now,
-    expiresAt: now + SESSION_LIFETIME,
+    expiresAt: now + appSession.lifetime,
   };
 };
 /**
@@ -984,13 +1033,13 @@ const mock = createServer(async (req, res) => {
   // The bearer refusal (server.md §3.12): 401 signed-out for a token the server holds no session for.
   const signedOut = () => send(401, { ok: false, error: "signed-out" });
   if (req.method === "POST" && req.url === "/api/desktop/session") {
-    if (parsed.username !== USER.username || parsed.password !== USER.password) {
-      return send(401, { ok: false, error: "credentials", message: "Wrong username or password." });
-    }
+    const member = parsed.username === USER.username && parsed.password === USER.password ? MEMBER : parsed.username === APP_USER.username && parsed.password === APP_USER.password ? APP_MEMBER : null;
+    if (member === null) return send(401, { ok: false, error: "credentials", message: "Wrong username or password." });
     const given = tokenOf(issued.length + 1);
     issued.push(given);
     liveTokens.add(given);
-    return send(200, { ok: true, token: given, ...grant() });
+    memberOf.set(given, member);
+    return send(200, { ok: true, token: given, ...grant(member) });
   }
   // The end is idempotent: 200 whether or not the server still held the session (K2).
   if (req.method === "POST" && req.url === "/api/desktop/session/end") {
@@ -998,12 +1047,17 @@ const mock = createServer(async (req, res) => {
     return send(200, { ok: true });
   }
   // The session check: the refresh, and K3's end check (GET /api/desktop/session, server.md §3.10).
-  if (req.method === "GET" && req.url === "/api/desktop/session") return live ? send(200, { ok: true, ...grant() }) : signedOut();
+  if (req.method === "GET" && req.url === "/api/desktop/session") return live ? send(200, { ok: true, ...grant(memberOf.get(token), true) }) : signedOut();
   // The branding is public, as the web's route is (the sign-in page shows it): answered whatever was sent.
   if (req.method === "GET" && BRANDING_ASSET.test(req.url ?? "")) return picture(PICTURES.branding);
   if (!live) return signedOut();
   if (req.method === "GET" && MEMBER_PICTURE.test(req.url ?? "")) return picture(PICTURES.avatar);
   if (req.method === "POST" && req.url === ACTION_ROUTE) {
+    // The second member's session ended at the server while the app shows it (N5): any action the page calls gets the bearer refusal.
+    if (memberOf.get(token) === APP_MEMBER && appSession.expireActions) {
+      liveTokens.delete(token);
+      return signedOut();
+    }
     // The check's own actions, named as the page names an action ({ action, args }).
     switch (parsed.action) {
       case "echo":
@@ -1894,11 +1948,11 @@ async function runLocalMode() {
         },
         sleep,
       }),
+    // Phase 8's sign_in takes the page's attempt id (K11), and its status names the session's state (8k).
     signInRefused: async () => {
-      // Each sign-in names its attempt (8k, K11), and the status names the record's state: signed in is a live record.
       const answer = await invoke("sign_in", { attempt: randomUUID(), username: members.normal.username, password: `wrong-${randomBytes(12).toString("hex")}` });
       const after = await invoke("session_status");
-      return { status: answer.ok && answer.value ? (answer.value.status ?? null) : null, signedIn: after.ok && after.value && typeof after.value.state === "string" ? after.value.state === "live" : null };
+      return { status: answer.ok && answer.value ? (answer.value.status ?? null) : null, signedIn: after.ok && after.value ? signedInOf(after.value) : null };
     },
     requests: () => local.requests(),
     plant: async () => {
@@ -1960,6 +2014,132 @@ async function runLocalMode() {
       }
     },
   };
+  /** Loaded with the server (local-server.mjs): makes a synthetic member on the run's database. */
+  let makeMember = null;
+  /** The second desktop sessions' tokens, by their handles: never printed, never in a verdict. */
+  const remoteTokens = new WeakMap();
+  /** The website's server itself, behind the proxy: the second desktop session's requests are not the app's, and are not recorded. */
+  const remote = (path, init = {}) => fetch(`${local.serverOrigin}${path}`, { ...init, headers: { "user-agent": `UNIIVERSE-Desktop/${version} (native-check)`, ...(init.headers ?? {}) }, signal: AbortSignal.timeout(60_000) });
+  /** Where the start left the window's document (native-check-local.d.mts, StartOutcome), or null while it starts. */
+  const outcomeNow = async () => {
+    const read = await inPage(`const stop = document.querySelector('[data-testid="start-stop"]'); const screen = document.querySelector('[data-testid="start-session"]');
+      const text = document.body ? document.body.innerText.trim() : "";
+      const name = document.querySelector('[data-testid="account-current-name"]')?.textContent.trim();
+      const button = document.querySelector('[data-testid="account-menu-button"]')?.getAttribute("aria-label");
+      return { path: location.pathname, failed: text.startsWith("UNIIVERSE could not start"), stop: stop?.getAttribute("data-reason") ?? null,
+        heading: document.querySelector("h1")?.textContent.trim() || null, alert: document.querySelector('[role="alert"]')?.textContent.trim() || null,
+        screen: screen?.getAttribute("data-kind") ?? null, buttons: screen ? [...screen.querySelectorAll("button")].map((b) => b.textContent.trim()) : [],
+        named: Boolean(name || button), document: window.__nativeCheckDocument ?? null };`).catch(() => null);
+    const now = read?.ok ? read.value : null;
+    return now && (now.failed || now.stop !== null || now.alert !== null || now.heading !== null || now.screen !== null) ? now : null;
+  };
+  /** The start's outcome once it has held for a second, 60 s at most (null after). */
+  const settledOutcome = () => {
+    let last = null;
+    let since = 0;
+    return until(
+      "the start's outcome",
+      async () => {
+        const now = await outcomeNow();
+        const key = now && JSON.stringify([now.path, now.failed, now.stop, now.heading, now.screen, now.named]);
+        if (key !== last) {
+          last = key;
+          since = Date.now();
+          return null;
+        }
+        return now !== null && Date.now() - since >= 1000 ? now : null;
+      },
+      60_000,
+    ).catch(() => null);
+  };
+  /** The field or button `selector` of the page, through WebDriver. */
+  const element = async (selector) => (await wd("POST", `/session/${session}/element`, { using: "css selector", value: selector }))[ELEMENT];
+  /** 8v's harness (native-check-local.d.mts, SessionContext): LM0's, and the session's own. */
+  const sessionContext = {
+    ...context,
+    member: (kind) => makeMember(local.sql, { kind }),
+    signIn: async (member) => {
+      const answer = await invoke("sign_in", { attempt: randomUUID(), username: member.username, password: member.password });
+      return answer.ok ? { status: answer.value?.status ?? null, error: null } : { status: null, error: answer.error };
+    },
+    open: async (path) => {
+      const origin = (await inPage("return location.origin;")).value;
+      await wd("POST", `/session/${session}/url`, { url: `${origin}${path}` });
+      return settledOutcome();
+    },
+    now: outcomeNow,
+    mark: async () => {
+      const mark = randomUUID();
+      await inPage(`window.__nativeCheckDocument = ${JSON.stringify(mark)};`);
+      return mark;
+    },
+    waitFor: (test, ms) => until("the window", test, ms).catch(() => null),
+    shownName: async () =>
+      (
+        await inPage(`const name = document.querySelector('[data-testid="account-current-name"]')?.textContent.trim();
+          const button = document.querySelector('[data-testid="account-menu-button"]')?.getAttribute("aria-label");
+          return name || (button ? button.replace(/^Your account: /, "") : null);`).catch(() => null)
+      )?.value ?? null,
+    // The page's clock past the 10 minutes after which the focus refreshes (session-watch.ts, REFRESH_AFTER_MS): the release build has no hook for it.
+    comeBack: async () => {
+      await inPage(`const real = performance.now.bind(performance); performance.now = () => real() + ${11 * 60 * 1000}; window.dispatchEvent(new Event("focus")); return true;`);
+    },
+    status: async (member) => {
+      const now = await invoke("session_status").catch(() => null);
+      const value = now?.ok ? now.value : null;
+      return { state: value?.state ?? null, member: value?.userId === member.id, mustChangePassword: value?.state === "live" ? (value.snapshot?.mustChangePassword ?? null) : null };
+    },
+    pageRequest: async (method, path) => {
+      const asked = await inPage(
+        `try { const reply = await window.__TAURI_INTERNALS__.invoke("server_request", arguments[0]); return { refused: false, kind: null, status: reply?.status ?? null }; }
+          catch (error) { return { refused: true, kind: typeof error?.kind === "string" ? error.kind : null, status: null }; }`,
+        [{ method, path }],
+      );
+      return asked.ok ? asked.value : { refused: false, kind: null, status: null };
+    },
+    type: async (selector, text) => {
+      const field = await element(selector);
+      await wd("POST", `/session/${session}/element/${field}/clear`, {});
+      await wd("POST", `/session/${session}/element/${field}/value`, { text });
+    },
+    click: async (selector) => {
+      await wd("POST", `/session/${session}/element/${await element(selector)}/click`, {});
+    },
+    text: async (selector) => (await inPage("return document.querySelector(arguments[0])?.textContent.trim() || null;", [selector]).catch(() => null))?.value ?? null,
+    // The member's username and display name, passed apart from the script and never printed.
+    holdsMarker: async (member) => (await inPage("const html = document.documentElement.outerHTML; return arguments[0].some((marker) => html.includes(marker));", [[member.username]])).value === true,
+    signOut: async () => {
+      const out = await invoke("sign_out");
+      return out.ok ? { ok: true, error: null } : { ok: false, error: out.error };
+    },
+    remoteSignIn: async (member) => {
+      const answer = await remote("/api/desktop/session", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ username: member.username, password: member.password }) });
+      const body = await answer.json().catch(() => null);
+      if (answer.status !== 200 || typeof body?.token !== "string") return { status: answer.status, handle: null };
+      const handle = Object.freeze({});
+      remoteTokens.set(handle, body.token);
+      return { status: answer.status, handle };
+    },
+    remoteAction: async (handle, action, args) => {
+      const answer = await remote("/api/desktop/actions/run", { method: "POST", headers: { authorization: `Bearer ${remoteTokens.get(handle)}`, "content-type": "application/json" }, body: JSON.stringify({ action, args }) });
+      const body = await answer.json().catch(() => null);
+      return { status: answer.status, ok: answer.status === 200 && body?.ok === true && body.result?.ok === true };
+    },
+    remoteCheck: async (handle) => {
+      const answer = await remote("/api/desktop/session", { headers: { authorization: `Bearer ${remoteTokens.get(handle)}` } });
+      await answer.arrayBuffer().catch(() => undefined);
+      return answer.status;
+    },
+    rename: async (member) => {
+      const label = `Check member ${randomBytes(4).toString("hex")}`;
+      await local.sql`UPDATE users SET display_name = ${label} WHERE id = ${member.id}`;
+      return label;
+    },
+    ageSessions: async (member, hours) =>
+      (await local.sql`UPDATE sessions SET created_at = created_at - make_interval(hours => ${hours}) WHERE user_id = ${member.id} AND client = 'desktop' RETURNING id`).length,
+    halt: () => local.halt(),
+    resume: () => local.resume(),
+  };
   /** A local check's outcome, as record and skip take it. */
   const decide = (name, verdict) => (verdict.status === "skip" ? skip(name, verdict.detail) : record(name, verdict.status === "pass", verdict.detail));
   try {
@@ -1976,6 +2156,7 @@ async function runLocalMode() {
     if (running) throw new Error(`${running} process(es) of the app already run, and every launch shares its data folder: close it first`);
     // Loaded here only: the harness brings postgres and the website's migrations, which the synthetic mode never needs.
     const { createSyntheticMember, MEMBER_KINDS, startLocalServer } = await import("./local-server.mjs");
+    makeMember = createSyntheticMember;
     local = await startLocalServer({
       databaseUrl: process.env.CHECK_DATABASE_URL ?? "postgres://uniiverse:uniiverse@127.0.0.1:5432/uniiverse",
       port: await freePort(),
@@ -2010,6 +2191,21 @@ async function runLocalMode() {
           decide(LOCAL_CHECKS.lm19.name, await lm19(lm19Context));
         } catch (error) {
           failUndecided([LOCAL_CHECKS.lm19.name], error);
+        }
+      }
+      // 8v's: the session while the app is open, each from a reset of its own (native-check-local.mjs).
+      for (const [check, run] of [
+        [LOCAL_CHECKS.lm6, lm6],
+        [LOCAL_CHECKS.lm7, lm7],
+        [LOCAL_CHECKS.lm8, lm8],
+        [LOCAL_CHECKS.lm10, lm10],
+        [LOCAL_CHECKS.lm11, lm11],
+        [LOCAL_CHECKS.lm18, lm18],
+      ]) {
+        try {
+          decide(check.name, await run(sessionContext));
+        } catch (error) {
+          failUndecided([check.name], error);
         }
       }
     } else {
@@ -3750,6 +3946,171 @@ try {
       await invoke("sign_out").catch(() => {});
       await backHome().catch(() => {});
     }
+
+    // ---- Phase 8's N5 and N6: the session while the app shows it (8v) ----
+    // The second synthetic member's snapshot is one the start reads, so the page mounts the app on
+    // it (in Memory: native's status names no copy mode yet, 8ab) and the start watches its session
+    // (src/platform/session-watch.ts). Each part signs that member in through the shell's sign_in,
+    // opens the app's page and waits for it; then the server, or the page's clock, moves, and the
+    // check waits for where the window goes. The page's clock is moved by WebDriver's own script
+    // (performance.now), past the 10 minutes after which the window's focus refreshes the session
+    // rather than checks it: the release build has no hook for it. Labels and passwords are the
+    // run's own; the tally prints paths, counts and booleans.
+    /** The app's page the member is shown: Settings, which an empty copy renders, opened at its password section. */
+    const APP_PAGE = "/settings";
+    const APP_ADDRESS = `${APP_PAGE}?section=password`;
+    /** How far ahead a refresh moves the session's end (N5's 15 s session). */
+    const MOVED_END = 15_000;
+    /** The page's clock, moved past the 10 minutes after which the window's focus refreshes (session-watch.ts, REFRESH_AFTER_MS). */
+    const LATER = 11 * 60 * 1000;
+    /** The account's name the app shows (src/components/account-menu.tsx), or null. */
+    const shownName = async () =>
+      (
+        await inPage(`const name = document.querySelector('[data-testid="account-current-name"]')?.textContent.trim();
+          const button = document.querySelector('[data-testid="account-menu-button"]')?.getAttribute("aria-label");
+          return name || (button ? button.replace(/^Your account: /, "") : null);`)
+      ).value ?? null;
+    /** Signs the second member in, opens the app's page and waits for it: whether it showed (and if not, why), and the document's mark. */
+    const appShown = async () => {
+      const signedIn = await invoke("sign_in", { attempt: randomUUID(), username: APP_USER.username, password: APP_USER.password });
+      if (!signedIn.ok || signedIn.value?.status !== 200) return { mounted: false, document: null, why: `the sign-in answered ${signedIn.ok ? signedIn.value?.status : signedIn.error}` };
+      const shown = await openedAt(APP_ADDRESS);
+      if (shown?.heading !== "Settings" || shown.path !== APP_PAGE) return { mounted: false, document: null, why: describeOutcome(shown) };
+      return { mounted: true, document: await markDocument(), why: null };
+    };
+    /** The window at `path` in a document other than `document`, or null after `ms`. */
+    const newDocumentAt = (path, document, ms) =>
+      until(
+        `${path} in a new document`,
+        async () => {
+          const at = await where();
+          return at && at.document !== document && at.path === path ? at : null;
+        },
+        ms,
+      ).catch(() => null);
+    /** Where the window is now: its path, or null. */
+    const pathNow = async () => (await where().catch(() => null))?.path ?? null;
+    /** Moves the page's clock past the 10 minutes, then focuses its window, as a member coming back to the app does. */
+    const comeBack = () => inPage(`const real = performance.now.bind(performance); performance.now = () => real() + ${LATER}; window.dispatchEvent(new Event("focus")); return true;`);
+    /** The session's state, and whether it names the second member. */
+    const appState = async () => {
+      const now = await status().catch(() => null);
+      return { state: now?.state ?? null, member: now?.userId === APP_MEMBER };
+    };
+    /** Session checks the server got with the second member's tokens since `from`. */
+    const appRefreshes = (from) => seen.slice(from).filter((request) => request.method === "GET" && request.path === "/api/desktop/session" && memberOf.get(tokenIn(request.authorization)) === APP_MEMBER).length;
+    /** Back to the second member's defaults, signed out, in the app's own document. */
+    const appReset = async () => {
+      Object.assign(appSession, { label: "Check app member", lifetime: SESSION_LIFETIME, expireActions: false, refreshAs: null });
+      await invoke("sign_out").catch(() => {});
+      await backHome().catch(() => {});
+    };
+
+    if (runs("sessionEnds")) {
+      try {
+        await appReset();
+        // The server's 401 for the page's own action: Settings' password change, typed as a member types it.
+        const first = await appShown();
+        const expired = { mounted: first.mounted, landed: null, newDocument: false, state: null, member: false, requests: 0 };
+        if (first.mounted) {
+          appSession.expireActions = true;
+          const from = seen.length;
+          const typed = `check-${randomUUID()}`;
+          for (const [selector, text] of [
+            ["#current", typed],
+            ["#change-password", `${typed}-new`],
+            ["#change-confirm", `${typed}-new`],
+          ]) {
+            const field = await wd("POST", `/session/${session}/element`, { using: "css selector", value: selector });
+            await wd("POST", `/session/${session}/element/${field[ELEMENT]}/value`, { text });
+          }
+          const button = await wd("POST", `/session/${session}/element`, { using: "css selector", value: '#password form button[type="submit"]' });
+          await wd("POST", `/session/${session}/element/${button[ELEMENT]}/click`, {});
+          const landed = await newDocumentAt("/login", first.document, ENDED_SHOWN_WITHIN);
+          Object.assign(expired, { landed: landed?.path ?? (await pathNow()), newDocument: landed !== null, ...(await appState()) });
+          expired.requests = seen.slice(from).filter((request) => request.method === "POST" && request.path === ACTION_ROUTE).length;
+          appSession.expireActions = false;
+        }
+        // A session's end, moved to 15 s ahead by a refresh (a refresh only ever moves it earlier), waited out with the window left alone.
+        const second = await appShown();
+        const waited = { mounted: second.mounted, landed: null, newDocument: false, state: null, member: false, moved: false, within: null };
+        if (second.mounted) {
+          appSession.lifetime = MOVED_END;
+          const from = seen.length;
+          await comeBack();
+          await until("the refresh at the server", () => appRefreshes(from) > 0, 15_000).catch(() => null);
+          await settle();
+          const live = await status().catch(() => null);
+          appSession.lifetime = SESSION_LIFETIME;
+          const endsAt = typeof live?.expiresAt === "number" ? live.expiresAt : null;
+          waited.moved = live?.state === "live" && endsAt !== null && endsAt - Date.now() <= MOVED_END;
+          const landed = await newDocumentAt("/login", second.document, MOVED_END + ENDED_SHOWN_WITHIN + 5_000);
+          const shownAt = landed === null ? null : Date.now();
+          Object.assign(waited, { landed: landed?.path ?? (await pathNow()), newDocument: landed !== null, ...(await appState()) });
+          waited.within = shownAt === null || endsAt === null ? null : Math.max(0, shownAt - endsAt);
+        }
+        const problems = sessionEndsProblems({ expired, waited });
+        const whys = [first, second].filter((part) => !part.mounted).map((part) => part.why);
+        record(
+          CHECK.sessionEnds,
+          problems.length === 0,
+          problems.length
+            ? [...problems, ...whys].join("; ")
+            : `the server's 401 for the page's own action (${expired.requests} request): /login in a new document, the session ended; the session's end moved ${MOVED_END / 1000} s ahead by a refresh: /login in a new document ${Math.round((waited.within ?? 0) / 1000)} s after it, the session ended`,
+        );
+      } catch (error) {
+        failUndecided([CHECK.sessionEnds], error);
+      } finally {
+        await appReset();
+      }
+    }
+
+    if (runs("sessionRefreshed")) {
+      try {
+        await appReset();
+        const shown = await appShown();
+        const changed = { mounted: shown.mounted, before: false, refreshes: 0, newDocument: false, after: false };
+        const other = { mounted: false, landed: null, newDocument: false, state: null, member: false, refreshes: 0 };
+        if (shown.mounted) {
+          // A label the server changed shows once the focus has refreshed the session and the window has reloaded itself.
+          changed.before = (await shownName()) === appSession.label;
+          appSession.label = `Check app member ${randomInt(1000, 10_000)}`;
+          let from = seen.length;
+          await comeBack();
+          const reloaded = await until(
+            "the app's page in a new document, with the new label",
+            async () => {
+              const at = await where();
+              return at && at.document !== shown.document && at.path === APP_PAGE && (await shownName()) === appSession.label ? at : null;
+            },
+            ENDED_SHOWN_WITHIN,
+          ).catch(() => null);
+          Object.assign(changed, { refreshes: appRefreshes(from), newDocument: reloaded !== null || (await where().catch(() => null))?.document !== shown.document, after: reloaded !== null });
+          // A refresh that answers for another account ends the session: the sign-in shows.
+          if (reloaded !== null) {
+            const document = await markDocument();
+            appSession.refreshAs = randomUUID();
+            from = seen.length;
+            await comeBack();
+            const landed = await newDocumentAt("/login", document, ENDED_SHOWN_WITHIN);
+            Object.assign(other, { mounted: true, landed: landed?.path ?? (await pathNow()), newDocument: landed !== null, ...(await appState()), refreshes: appRefreshes(from) });
+          }
+        }
+        const problems = sessionRefreshProblems({ changed, other });
+        record(
+          CHECK.sessionRefreshed,
+          problems.length === 0,
+          problems.length
+            ? [...problems, ...(shown.mounted ? [] : [shown.why])].join("; ")
+            : `the focus after the page's clock moved ${LATER / 60_000} minutes on: ${changed.refreshes} refresh, then the new label in a new document; a refresh for another account: /login in a new document, the session ended`,
+        );
+      } catch (error) {
+        failUndecided([CHECK.sessionRefreshed], error);
+      } finally {
+        await appReset();
+      }
+    }
+
     // ---- Phase 8's N14 (8o; ADR 0022 decision 1): a live record's start with the server absent ----
     // Signed in, the app ends without a sign-out (on Windows its web view profile kept), and the check
     // claims its web folder for the member as 8p's sign-in will write the claim (claimedState: until 8p
@@ -3759,6 +4120,8 @@ try {
     // its document holding none of the member's username, label and id (counted in the check, never
     // printed), and native's record is still live. Then the server is back and the session signed out.
     // Passed on Windows in Desktop runs 50486773444 and 50491256595 (19 Dec 2026, at b9db218 and 92a96e5).
+    // It comes after N5 and N6 (8v), which each start from and leave what N2 leaves, signed out in the
+    // run's app at home (appReset): N14 starts from that too, then ends that app and relaunches it.
     try {
       let signedIn = null;
       webSnapshot = true;

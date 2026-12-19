@@ -17,7 +17,9 @@ import type { StartStatus } from "./start-decision";
       record (`refreshed`): the snapshot is then the server's fresh one (ADR 0022, decision 1);
     - `outdated`: the check's answer was 426 (the update screen);
     - `changed`: a Disk process in which a reading of the drive refused since it started (§5.4),
-      with the reason's line: suspended, or any other.
+      with the reason's line: suspended, or any other;
+    - `expiresAt`: a live record's end, in ms since the epoch by this PC's clock (K5), for the watch
+      while the app is open (session-watch.ts, 8v); null when it is not a positive, finite number.
   Phase 8's later steps add `blocked` (8o) and `restarting` (8p) to native's status; both are read
   here already, as start-decision.ts takes them.
 */
@@ -34,6 +36,8 @@ export interface StatusRead {
   outdated: boolean;
   /** A Disk process whose reading refused (§5.4); null when nothing changed. */
   changed: ProtectionChange | null;
+  /** A live record's end (ms since the epoch, this PC's clock); null otherwise. */
+  expiresAt: number | null;
 }
 
 const object = (value: unknown): Record<string, unknown> | null => (typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : null);
@@ -72,7 +76,7 @@ function stateOf(fields: Record<string, unknown>, checking: boolean): StartStatu
 /** The status as the start reads it; `checking` when it was asked with `refresh` (the check). */
 export function readStatus(raw: unknown, { checking }: { checking: boolean }): StatusRead {
   const fields = object(raw);
-  if (!fields) return { status: { state: "storeError" }, mode: "memory", facts: null, outdated: false, changed: null };
+  if (!fields) return { status: { state: "storeError" }, mode: "memory", facts: null, outdated: false, changed: null, expiresAt: null };
   const status = stateOf(fields, checking);
   const mode: CopyMode = fields.copy === "disk" ? "disk" : "memory";
   return {
@@ -81,5 +85,6 @@ export function readStatus(raw: unknown, { checking }: { checking: boolean }): S
     facts: status.state === "live" ? readServerFacts(fields.facts) : null,
     outdated: checking && status.state === "live" && fields.outdated === true,
     changed: mode === "disk" && fields.changed === true ? (fields.reason === "suspended" ? "suspended" : "notConfirmed") : null,
+    expiresAt: status.state === "live" && typeof fields.expiresAt === "number" && Number.isFinite(fields.expiresAt) && fields.expiresAt > 0 ? fields.expiresAt : null,
   };
 }

@@ -59,6 +59,13 @@ describe("the start's window", () => {
     expect(open).toHaveBeenCalledWith(`${websiteAddress()}/`, "_blank", "noopener,noreferrer");
   });
 
+  it("opens the page of the website it is given: the first setup's /welcome (8v)", () => {
+    const open = vi.fn();
+    vi.stubGlobal("window", { open });
+    openWebsite("/welcome");
+    expect(open).toHaveBeenCalledWith(`${websiteAddress()}/welcome`, "_blank", "noopener,noreferrer");
+  });
+
   it("takes the private file system away from the window", async () => {
     const getDirectory = vi.fn();
     vi.stubGlobal("navigator", { storage: { getDirectory } });
