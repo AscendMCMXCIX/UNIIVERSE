@@ -7,9 +7,9 @@
 //!     it, which names the server's address and the app's version and carries no credential, and
 //!     nothing reaches the server itself; a loopback origin still goes straight to its server;
 //!   - a per-protocol value ("http=…;https=…"), which does not parse as a proxy's address, leaves
-//!     the request direct: it reaches the server itself, and the proxy the value names sees nothing.
-//!     Neither PAC (AutoConfigURL) nor WPAD (AutoDetect) is read at all (PLAN.md §8, phases 16 and
-//!     18).
+//!     the request direct: it reaches the server itself, and the proxy the value names sees
+//!     nothing. Neither PAC (AutoConfigURL) nor WPAD (AutoDetect) is read at all (PLAN.md §8,
+//!     phases 16 and 18).
 //!
 //! The https origin is this PC's own IPv4 address on its default route, not a loopback one, so the
 //! proxy rules apply to it and a request sent straight there is seen arriving.
@@ -20,6 +20,9 @@
 //! --ignored`). Each test saves the three values first and puts them back as it ends, whether it
 //! passed or not (`Saved`'s Drop); the workflow's next step puts back what that step saved before
 //! them, whatever happened. Nothing here prints a value of the settings or an address.
+//!
+//! Both passed on the Windows runner in Desktop run 50478826253 (19 Dec 2026, at 213bb59, with
+//! MSVC and Rust 1.100.1), and the step after them found the three values as they were before.
 
 #![cfg(windows)]
 

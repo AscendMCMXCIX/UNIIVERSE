@@ -1,7 +1,7 @@
-//! The server client (src/server.rs) and proxies (desktop-session §3.5; PLAN-phase8.md 8l). It takes
-//! the system's proxy, as reqwest's system-proxy feature reads it: the environment's ALL_PROXY,
-//! HTTP_PROXY, HTTPS_PROXY and NO_PROXY (either case) everywhere, and on Windows the current user's
-//! Internet Settings where the environment names none (tests/proxy_windows.rs). So:
+//! The server client (src/server.rs) and proxies (desktop-session §3.5; PLAN-phase8.md 8l). It
+//! takes the system's proxy, as reqwest's system-proxy feature reads it: the environment's
+//! ALL_PROXY, HTTP_PROXY, HTTPS_PROXY and NO_PROXY (either case) everywhere, and on Windows the
+//! current user's Internet Settings where the environment names none (tests/proxy_windows.rs). So:
 //!   - an https origin goes through HTTPS_PROXY: the proxy sees a CONNECT to the server's host and
 //!     port that names the app's version, and no credential, the bearer and the password staying
 //!     inside the tunnel. The proxy refuses the tunnel here, so nothing reaches a server, and each
@@ -14,6 +14,9 @@
 //! In a binary of its own, because the environment is the whole process's: each test takes
 //! `ENVIRONMENT` before it changes it, and sets every variable a proxy is read from (CGI's
 //! REQUEST_METHOD included, which turns them all off) before it builds a client.
+//!
+//! Both passed in Desktop run 50478826253's `cargo test --locked` on Windows (19 Dec 2026, at
+//! 213bb59, with MSVC and Rust 1.100.1), as on Linux.
 
 mod common;
 
