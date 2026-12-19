@@ -11,7 +11,7 @@ import { CopyStuckError, WorkerLoadError } from "../../apps/desktop/src/platform
 import { prepareLocalDatabase } from "../../apps/desktop/src/platform/db-prepare";
 import { reasonFor, screenFor } from "../../apps/desktop/src/platform/start-screen-model";
 import { TEST_FIXTURES, testMigrationList } from "../../apps/desktop/src/testing/test-migrations";
-import { newDevice, removeFolders, type Device, type StartOptions } from "./desktop-copy-harness";
+import { DEVICE_ACCOUNT, newDevice, removeFolders, type Device, type StartOptions } from "./desktop-copy-harness";
 
 /*
   The desktop's local copy (apps/desktop/src/platform), on real PGlite over real files: each copy is
@@ -402,7 +402,7 @@ describe("what a start does with the copy it finds (part 2)", { timeout: 60_000 
     expect(d.workers).toEqual(["create"]);
     expect(d.stages).toEqual(["creating"]);
     expect(first.report).toMatchObject({ mode: "create", applied: [] });
-    expect(first.seal).toEqual({ format: COPY_FORMAT, copyId: expect.stringMatching(UUID), createdAt: "2026-12-10T12:00:00.000Z", createdBy: "image", pgMajor: COPY_PG_MAJOR, app: "2.0.0-test" });
+    expect(first.seal).toEqual({ format: COPY_FORMAT, copyId: expect.stringMatching(UUID), createdAt: "2026-12-10T12:00:00.000Z", createdBy: "image", pgMajor: COPY_PG_MAJOR, app: "2.0.0-test", account: DEVICE_ACCOUNT });
     expect(first.persisted).toBe(true);
     expect(first.repaired).toBeUndefined();
     expect(d.root.seal()).toEqual(first.seal);
@@ -419,6 +419,45 @@ describe("what a start does with the copy it finds (part 2)", { timeout: 60_000 
     expect(d.root.removals()).toEqual([]);
     expect(d.root.calls).not.toContain(`getFileHandle ${SEAL_NAME} create`);
     expect(d.stored()).toEqual({ rebuilds: [] });
+  });
+
+  it("a Memory start's worker: this build's schema in memory, from the image in a test build and from the migrations in a release one, with nothing on the private file system (8s, K17)", async () => {
+    const d = await device();
+    const fromImage = await d.memory(testBuild());
+    expect(fromImage.report).toMatchObject({ mode: "memory", applied: [] });
+    expect(d.stages).toEqual(["creating"]);
+    expect(d.root.calls).toEqual(["hideDisk"]);
+    const release = await d.memory();
+    expect(release.report).toMatchObject({ mode: "memory", applied: EMBEDDED_MIGRATIONS.map((migration) => migration.tag) });
+    expect(d.root.calls).toEqual(["hideDisk"]);
+    // The same schema either way, and nothing of either on disk: no copy, no seal, no control check.
+    const tables = async (pg: PGlite) => (await pg.query("SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' ORDER BY table_name")).rows;
+    expect(await tables(release.client)).toEqual(await tables(fromImage.client));
+    expect(d.root.entries()).toEqual([]);
+    await d.quit();
+  });
+
+  it("refuses a copy sealed for another account, and one sealed before 8s for none: nothing opened, nothing deleted, the seal as it was (8s)", async () => {
+    const { device: d, seal } = await sealedDevice();
+    const sealText = d.root.files.get(SEAL_NAME);
+    const stop = await d.stop(testBuild({ deps: { account: "00000000-0000-4000-8000-0000000000ff" } }));
+    expect(stop).toMatchObject({ reason: "foreign", copy: "kept" });
+    expect(d.workers).toEqual([]);
+    expect(d.root.removals()).toEqual([]);
+    expect(d.root.entries()).toEqual([COPY_NAME, SEAL_NAME]);
+    expect(d.root.files.get(SEAL_NAME)).toBe(sealText);
+
+    const { account: _account, ...before8s } = seal;
+    d.root.files.set(SEAL_NAME, JSON.stringify(before8s));
+    expect(await d.stop(testBuild())).toMatchObject({ reason: "foreign", copy: "kept" });
+    expect(d.workers).toEqual([]);
+    expect(d.root.removals()).toEqual([]);
+    // The record's own account opens it as it was.
+    d.root.files.set(SEAL_NAME, sealText as string);
+    const opened = await d.start(testBuild());
+    expect(d.workers).toEqual(["open"]);
+    expect(opened.seal).toEqual(seal);
+    await d.quit();
   });
 
   it("opens a copy as the app leaves it when it quits: its worker ended with no checkpoint and no shutdown, its committed rows found (M1-LC-3)", async () => {

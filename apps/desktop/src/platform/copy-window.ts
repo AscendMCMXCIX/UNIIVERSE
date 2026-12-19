@@ -14,13 +14,14 @@
 */
 import type { PGliteInterface } from "@electric-sql/pglite";
 import { version } from "../../package.json";
-import { CONTROL_NAME, COPY_NAME, type CopyRoot, type CopyState } from "./copy-files";
+import { CONTROL_NAME, COPY_NAME, currentCopy, type CopyRoot, type CopyState } from "./copy-files";
 import type { CopyDeps, CopyMeta, CopyStop, OpenedDatabase, StartStage } from "./copy-lifecycle";
 import type { CopyStore } from "./copy-store";
 import type { DbRuntime, DbStage } from "./db-messages";
 import type { LocalDbMeta, MigrationRequest } from "./db-worker-body";
 import { openLocalDatabase } from "./local-db";
 import { recoveryLog, type LogStorage, type RecoveryLogStore } from "./recovery-log";
+import type { CopyFinding } from "./start-decision";
 import { detailsFor, detailsText } from "./start-screen-model";
 
 /** What a flavor's start inputs give for the copy (start-inputs.ts). */
@@ -35,7 +36,11 @@ export interface CopyInputs {
   migrations?: MigrationRequest;
   /** Test builds: the store asked for (?store=memory). The start's choice is copy-store.ts's. */
   store?: CopyStore;
-  /** Makes the copy in memory, where the flavor can: test builds, on the window's thread. */
+  /**
+   * Makes the copy in memory on the window's thread, where the flavor asks to (test builds: WebKitGTK
+   * has no Web Locks for PGlite's worker). Without it, the copy's worker makes it in its "memory"
+   * mode (db-worker-body.ts; encryption-gate.md §3.5).
+   */
   openMemory?(meta: CopyMeta, onStage: (stage: DbStage) => void): Promise<OpenedDatabase<PGliteInterface>>;
 }
 
@@ -46,6 +51,8 @@ export interface CopyHandlers {
   onRuntime(message: DbRuntime): void;
   /** Where the copy stood before the start touched it. */
   found?(state: CopyState): void;
+  /** The account the start opens the copy for (copy-lifecycle.ts, CopyDeps.account). */
+  account: string;
 }
 
 /** localStorage, read only inside the recovery log's own guard: a page whose storage refuses only loses the log's advice. */
@@ -61,7 +68,7 @@ export const windowLog = (): RecoveryLogStore => recoveryLog(windowStorage);
 const workerMeta = (meta: CopyMeta): LocalDbMeta => ({ mode: meta.mode, name: COPY_NAME, ...(meta.seed ? { seed: meta.seed } : {}), ...(meta.migrations ? { migrations: meta.migrations } : {}) });
 
 /** openCopy's dependencies in this window, for the store the start chose. */
-export function windowCopyDeps(inputs: CopyInputs, store: CopyStore, log: RecoveryLogStore, { onStage, onRuntime, found }: CopyHandlers): CopyDeps<PGliteInterface> {
+export function windowCopyDeps(inputs: CopyInputs, store: CopyStore, log: RecoveryLogStore, { onStage, onRuntime, found, account }: CopyHandlers): CopyDeps<PGliteInterface> {
   const storage = typeof navigator === "undefined" ? undefined : navigator.storage;
   return {
     store,
@@ -69,8 +76,8 @@ export function windowCopyDeps(inputs: CopyInputs, store: CopyStore, log: Recove
     root: async () => (await navigator.storage.getDirectory()) as unknown as CopyRoot,
     open: async (meta, onWorkerStage) => {
       if (meta.store === "memory") {
-        if (!inputs.openMemory) throw new Error("this build keeps the local copy on disk only");
-        return inputs.openMemory(meta, onWorkerStage);
+        if (inputs.openMemory) return inputs.openMemory(meta, onWorkerStage);
+        return openLocalDatabase(inputs.startWorker, { ...workerMeta(meta), mode: "memory" }, { onStage: onWorkerStage, onRuntime });
       }
       return openLocalDatabase(inputs.startWorker, workerMeta(meta), { onStage: onWorkerStage, onRuntime });
     },
@@ -87,11 +94,27 @@ export function windowCopyDeps(inputs: CopyInputs, store: CopyStore, log: Recove
     ...(inputs.migrations ? { migrations: inputs.migrations } : {}),
     newCopyId: () => crypto.randomUUID(),
     app: version,
+    account,
     onStage,
     // Async, so a web view without persist() rejects rather than throws: openCopy reads its answer only into the details.
     persist: async () => navigator.storage.persist(),
     ...(found ? { found } : {}),
   };
+}
+
+/**
+ * What the start finds of the copy on disk, from its seal alone (8s; start-decision.ts, CopyFinding):
+ * asked only in a Disk start with a live record. A root or a seal that cannot be read is
+ * "unreadable" (row 7).
+ */
+export async function readCopyFinding(release: boolean): Promise<CopyFinding> {
+  try {
+    const state = await currentCopy((await navigator.storage.getDirectory()) as unknown as CopyRoot, { release });
+    return state.state === "sealed" ? { state: "sealed", account: state.seal.account } : { state: state.state };
+  } catch (error) {
+    console.error("[desktop] the local copy's seal could not be read:", error instanceof Error ? error.name : "error");
+    return { state: "unreadable" };
+  }
 }
 
 /** Copy details for a stop: the allowlist (start-screen-model.ts), with what the window knows. */

@@ -18,7 +18,7 @@ const { openLocalDatabase } = await import("./local-db");
 const { copyText, reloadWindow, stopDetails, windowCopyDeps, windowLog } = await import("./copy-window");
 
 const startWorker = () => ({}) as Worker;
-const handlers = { onStage: vi.fn(), onRuntime: vi.fn() };
+const handlers = { onStage: vi.fn(), onRuntime: vi.fn(), account: "6a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d" };
 const items = new Map<string, string>();
 const storage = { getDirectory: vi.fn(async () => ({ kind: "the root" })), estimate: vi.fn(async () => ({ quota: 100, usage: 10 })), persist: vi.fn(async () => true), persisted: vi.fn(async () => false) };
 const reload = vi.fn();
@@ -88,10 +88,20 @@ describe("openCopy's dependencies in the window", () => {
     expect(vi.mocked(openLocalDatabase)).not.toHaveBeenCalled();
   });
 
-  it("refuse memory in a flavor that cannot keep the copy there: the release build", async () => {
+  it("make a copy in memory in the copy's worker, in its memory mode, where the flavor has no opener of its own: the release build (8s)", async () => {
+    storage.getDirectory.mockClear();
     const deps = windowCopyDeps({ release: true, startWorker }, "memory", windowLog(), handlers);
-    await expect(deps.open(meta({ mode: "create", store: "memory" }), () => {})).rejects.toThrow("this build keeps the local copy on disk only");
-    expect(vi.mocked(openLocalDatabase)).not.toHaveBeenCalled();
+    const onWorkerStage = vi.fn();
+    expect(await deps.open(meta({ mode: "create", store: "memory" }), onWorkerStage)).toBe(opened);
+    expect(vi.mocked(openLocalDatabase)).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(openLocalDatabase).mock.calls[0]![0]).toBe(startWorker);
+    expect(vi.mocked(openLocalDatabase).mock.calls[0]![1]).toEqual({ mode: "memory", name: "uniiverse-copy" });
+    // The private file system is not asked for anything.
+    expect(storage.getDirectory).not.toHaveBeenCalled();
+  });
+
+  it("carry the account the start opens the copy for", () => {
+    expect(windowCopyDeps({ release: true, startWorker }, "opfs", windowLog(), handlers).account).toBe(handlers.account);
   });
 
   it("run the control check in the flavor's worker, in its own directory (never the copy's), with the same migrations, and close its database once ready", async () => {
@@ -132,7 +142,7 @@ describe("the start screen's web actions", () => {
   it("Copy details: the allowlist, with what the window knows, and the copy's age from its seal", async () => {
     const log = windowLog();
     const stop = new CopyStop("app-broken", { stage: "migrate", name: "DatabaseError", code: "42P01", tag: "e2e-broken", message: 'relation "a private name" does not exist' }, "copy-1", "kept");
-    const seal = { format: 1, copyId: "copy-1", createdAt: new Date(Date.now() - 3 * 24 * 60 * 60 * 1000 - 1000).toISOString(), createdBy: "image" as const, pgMajor: 19, app: "2.0.0-test" };
+    const seal = { format: 1, copyId: "copy-1", createdAt: new Date(Date.now() - 3 * 24 * 60 * 60 * 1000 - 1000).toISOString(), createdBy: "image" as const, pgMajor: 19, app: "2.0.0-test", account: null };
     const text = await stopDetails(stop, { log, found: { state: "sealed", seal } });
     expect(text.split("\n")).toEqual([
       "UNIIVERSE start details",

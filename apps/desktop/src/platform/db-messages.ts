@@ -21,8 +21,12 @@ import type { CopyStage, Verdict } from "./db-check";
 /** What the window says while the copy starts. */
 export type DbStage = "opening" | "creating" | "updating";
 
-/** What the worker was asked to do (local-db.ts, LocalDbMeta). */
-export type DbMode = "open" | "create" | "control";
+/**
+ * What the worker was asked to do (local-db.ts, LocalDbMeta). "memory" (8s; encryption-gate.md §3.5):
+ * a database in PGlite's own memory file system, on a PC whose drive is not confirmed encrypted
+ * (K17), with no seal and nothing of the private file system.
+ */
+export type DbMode = "open" | "create" | "control" | "memory";
 
 export interface DbStageMessage {
   type: "uniiverse:db-stage";
@@ -147,7 +151,7 @@ const optionalString = (value: unknown) => value === undefined || typeof value =
 const oneOf = <T extends string>(values: readonly T[], value: unknown): value is T => typeof value === "string" && (values as readonly string[]).includes(value);
 
 const STAGES: readonly DbStage[] = ["opening", "creating", "updating"];
-const MODES: readonly DbMode[] = ["open", "create", "control"];
+const MODES: readonly DbMode[] = ["open", "create", "control", "memory"];
 const COPY_STAGES: readonly CopyStage[] = ["features", "open", "create", "precheck", "migrate", "postcheck", "control"];
 const VERDICT_KINDS = ["damaged", "incompatible"] as const;
 const VERDICT_REASONS = ["no-ledger", "newer-version", "changed-migration", "missing-table"] as const;
