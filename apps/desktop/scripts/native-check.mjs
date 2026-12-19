@@ -279,6 +279,11 @@ import {
   userDirs,
 } from "./native-check-files.mjs";
 import {
+  COPY_DIRECTORY,
+  COPY_READ,
+  COPY_SEAL,
+  copyModeOf,
+  copyOnDiskFor,
   dataFolderProblem,
   describeReset,
   diskOffVerdict,
@@ -2087,8 +2092,19 @@ async function runLocalMode() {
     status: async (member) => {
       const now = await invoke("session_status").catch(() => null);
       const value = now?.ok ? now.value : null;
-      return { state: value?.state ?? null, member: value?.userId === member.id, mustChangePassword: value?.state === "live" ? (value.snapshot?.mustChangePassword ?? null) : null };
+      return { state: value?.state ?? null, member: value?.userId === member.id, mustChangePassword: value?.state === "live" ? (value.snapshot?.mustChangePassword ?? null) : null, copy: copyModeOf(value) };
     },
+    // The copy's two entries, read in the window's own document (COPY_READ, copyEntries' source), three looks at most:
+    // a document can be between two loads. Its copyId and the account its seal names stay here, never printed.
+    copyOnDisk: async (member) => {
+      for (let look = 0; look < 3; look += 1) {
+        if (look > 0) await sleep(500);
+        const read = await inPage(COPY_READ, [COPY_DIRECTORY, COPY_SEAL]).catch(() => null);
+        if (read?.ok && read.value) return copyOnDiskFor(read.value, member.id);
+      }
+      return null;
+    },
+    inDiskPass: () => diskPass !== null,
     pageRequest: async (method, path) => {
       const asked = await inPage(
         `try { const reply = await window.__TAURI_INTERNALS__.invoke("server_request", arguments[0]); return { refused: false, kind: null, status: reply?.status ?? null }; }
@@ -3718,8 +3734,10 @@ try {
     // and the session's status from native (src/platform/start-inputs.ts, 8s). The run's session was
     // signed out above, so a start opens no copy: "/" goes to /login, whose sign-in form shows with no
     // alert, stop screen or failure (phase 8's N1, signedOutStart; e2e/release.spec.ts holds the
-    // same in Chromium). Native's status names no copy mode yet (8ab), so every start of it is a
-    // Memory start: the page's private file system is refused (src/platform/opfs-guard.ts), no
+    // same in Chromium). Native's status names the copy's mode (its copy, 8o; K17): Memory here, as
+    // the app's folder is on no volume BitLocker protects (the Windows runner's C:, this step having
+    // no disk pass, K18; on Linux there is no protection reader). So every start of it is a Memory
+    // start: the page's private file system is refused (src/platform/opfs-guard.ts), no
     // database worker loads (WebView2's resource timings list the app's own loads; WebKitGTK's list
     // none of the tauri: scheme's), and the origin's private file system, read from a document of the
     // origin that runs none of the app's script (the build's stylesheet, opened as a document), holds
@@ -3949,7 +3967,8 @@ try {
 
     // ---- Phase 8's N5 and N6: the session while the app shows it (8v) ----
     // The second synthetic member's snapshot is one the start reads, so the page mounts the app on
-    // it (in Memory: native's status names no copy mode yet, 8ab) and the start watches its session
+    // it (in Memory: the app's folder here is on no volume BitLocker protects, so native's status
+    // names Memory, 8o) and the start watches its session
     // (src/platform/session-watch.ts). Each part signs that member in through the shell's sign_in,
     // opens the app's page and waits for it; then the server, or the page's clock, moves, and the
     // check waits for where the window goes. The page's clock is moved by WebDriver's own script

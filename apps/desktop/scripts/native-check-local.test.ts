@@ -2,8 +2,9 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync,
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { COPY_NAME, SEAL_NAME } from "../src/platform/copy-files";
+import { hideOpfs } from "../src/platform/opfs-guard";
 import { ACTION_LABELS, sessionScreen } from "../src/platform/session-screens";
 import { SIGN_IN_MESSAGES } from "../src/platform/sign-in";
 import type { RecordedRequest } from "./local-server.mjs";
@@ -12,6 +13,7 @@ import {
   BACK_WITHIN,
   CONNECTION_MESSAGE,
   COPY_DIRECTORY,
+  COPY_READ,
   COPY_SEAL,
   COPY_WITHIN,
   LAUNCH_TEMP,
@@ -25,6 +27,9 @@ import {
   SETUP_BUTTONS,
   SHOWN_WITHIN,
   appOpened,
+  copyEntries,
+  copyModeOf,
+  copyOnDiskFor,
   dataFolderProblem,
   describeCopy,
   describeOutcome,
@@ -59,6 +64,8 @@ import {
   signedInOf,
   throughNotice,
   type CheckMember,
+  type CopyEntries,
+  type CopyEntriesRoot,
   type CopyOnDisk,
   type Lm19Context,
   type LocalContext,
@@ -834,6 +841,116 @@ describe("8v's local checks: the session while the app is open (LM6, LM7, LM8, L
     expect(COPY_SEAL).toBe(SEAL_NAME);
   });
 
+  it("reads the start's mode from the status's copy as the page reads it: disk or memory, and nothing else", () => {
+    expect(copyModeOf({ state: "live", copy: "disk" })).toBe("disk");
+    expect(copyModeOf({ state: "none", copy: "memory" })).toBe("memory");
+    for (const status of [{ state: "live", copy: "Disk" }, { state: "live", copy: null }, { state: "live", copy: true }, { state: "live" }, null, undefined, "disk", ["disk"]]) {
+      expect(copyModeOf(status), JSON.stringify(status)).toBeNull();
+    }
+  });
+
+  describe("the copy's entries, read in the window", () => {
+    const SEALED_ID = "c0ffee00-0000-4000-8000-000000000001";
+    const ACCOUNT = "00000000-0000-4000-8000-0000000000a1";
+    /** A seal as copy-files.ts writes it. */
+    const sealText = (fields: Record<string, unknown> = {}) =>
+      JSON.stringify({ format: 1, copyId: SEALED_ID, createdAt: "2026-12-19T00:00:00.000Z", createdBy: "empty", pgMajor: 19, app: "2.0.0", account: ACCOUNT, ...fields });
+    type Entry = { directory: true } | { text: string } | { refused: string };
+    /** A private file system's root, as a FileSystemDirectoryHandle answers: NotFoundError for no entry, TypeMismatchError for one of the other kind, or the refusal an entry is given. */
+    const rootOf = (entries: Record<string, Entry>): CopyEntriesRoot => ({
+      getDirectoryHandle: async (name) => {
+        const entry = entries[name];
+        if (!entry) throw new DOMException("not found", "NotFoundError");
+        if ("refused" in entry) throw new DOMException("refused", entry.refused);
+        if (!("directory" in entry)) throw new DOMException("a file", "TypeMismatchError");
+        return {};
+      },
+      getFileHandle: async (name) => {
+        const entry = entries[name];
+        if (!entry) throw new DOMException("not found", "NotFoundError");
+        if ("refused" in entry) throw new DOMException("refused", entry.refused);
+        if (!("text" in entry)) throw new DOMException("a directory", "TypeMismatchError");
+        return { getFile: async () => ({ text: async () => entry.text }) };
+      },
+    });
+    /**
+     * COPY_READ as native-check.mjs sends it to the window: a function of its own made from the script's text, with no
+     * scope but the global one, whose navigator is the window's (its storage's getDirectory the root, or hidden in Memory).
+     */
+    const AsyncFunction = Object.getPrototypeOf(async () => {}).constructor as new (body: string) => (...args: unknown[]) => Promise<CopyEntries>;
+    const inWindow = async (root: CopyEntriesRoot, { memory = false } = {}) => {
+      const scope = { navigator: { storage: { getDirectory: async () => root } } };
+      if (memory) hideOpfs(scope);
+      vi.stubGlobal("navigator", scope.navigator);
+      try {
+        return await new AsyncFunction(COPY_READ)(COPY_DIRECTORY, COPY_SEAL);
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    };
+    const readers = [
+      ["copyEntries", (root: CopyEntriesRoot) => copyEntries(root, COPY_DIRECTORY, COPY_SEAL)],
+      ["COPY_READ in the window", (root: CopyEntriesRoot) => inWindow(root)],
+    ] as const;
+
+    it("reads the directory and the seal's copyId and account, each entry there or not", async () => {
+      for (const [how, read] of readers) {
+        expect(await read(rootOf({ [COPY_DIRECTORY]: { directory: true }, [COPY_SEAL]: { text: sealText() } })), how).toEqual({ directory: true, sealed: true, copyId: SEALED_ID, account: ACCOUNT });
+        expect(await read(rootOf({})), how).toEqual({ directory: false, sealed: false, copyId: null, account: null });
+        expect(await read(rootOf({ [COPY_DIRECTORY]: { directory: true } })), how).toEqual({ directory: true, sealed: false, copyId: null, account: null });
+        expect(await read(rootOf({ [COPY_SEAL]: { text: sealText() } })), how).toEqual({ directory: false, sealed: true, copyId: SEALED_ID, account: ACCOUNT });
+        // Sealed for none: a seal made before 8s names no account.
+        for (const fields of [{ account: null }, { account: "" }, { account: undefined }, { account: 7 }]) {
+          expect(await read(rootOf({ [COPY_DIRECTORY]: { directory: true }, [COPY_SEAL]: { text: sealText(fields) } })), `${how}: ${JSON.stringify(fields)}`).toEqual({ directory: true, sealed: true, copyId: SEALED_ID, account: null });
+        }
+        // The control check's directory, or anything else in the root, is not the copy.
+        expect(await read(rootOf({ "uniiverse-copy-control": { directory: true }, other: { text: sealText() } })), how).toEqual({ directory: false, sealed: false, copyId: null, account: null });
+      }
+    });
+
+    it("counts a seal that does not read as one as no seal, and an entry of the other kind as no entry, as copy-files.ts does", async () => {
+      for (const [how, read] of readers) {
+        for (const text of ["not json", "null", "[]", '"a seal"', JSON.stringify({ copyId: 7, account: ACCOUNT }), JSON.stringify({ copyId: "", account: ACCOUNT }), JSON.stringify({ account: ACCOUNT })]) {
+          expect(await read(rootOf({ [COPY_DIRECTORY]: { directory: true }, [COPY_SEAL]: { text } })), `${how}: ${text}`).toEqual({ directory: true, sealed: false, copyId: null, account: null });
+        }
+        // The copy's name a file, the seal's a directory.
+        expect(await read(rootOf({ [COPY_DIRECTORY]: { text: sealText() }, [COPY_SEAL]: { directory: true } })), how).toEqual({ directory: false, sealed: false, copyId: null, account: null });
+      }
+    });
+
+    it("leaves the copy unread on any other refusal, of either entry, and in a Memory start's window", async () => {
+      for (const [how, read] of readers) {
+        for (const refused of ["NotAllowedError", "NoModificationAllowedError", "SecurityError", "InvalidStateError"]) {
+          await expect(read(rootOf({ [COPY_DIRECTORY]: { refused }, [COPY_SEAL]: { text: sealText() } })), `${how}: the directory, ${refused}`).rejects.toMatchObject({ name: refused });
+          await expect(read(rootOf({ [COPY_DIRECTORY]: { directory: true }, [COPY_SEAL]: { refused } })), `${how}: the seal, ${refused}`).rejects.toMatchObject({ name: refused });
+        }
+      }
+      // A Memory start takes the private file system away from the window (opfs-guard.ts): nothing is read.
+      await expect(inWindow(rootOf({ [COPY_DIRECTORY]: { directory: true }, [COPY_SEAL]: { text: sealText() } }), { memory: true })).rejects.toMatchObject({ name: "NotAllowedError" });
+    });
+
+    it("tells in the harness whether the seal names the member, and gives no account further", () => {
+      const entries: CopyEntries = { directory: true, sealed: true, copyId: SEALED_ID, account: ACCOUNT };
+      expect(copyOnDiskFor(entries, ACCOUNT)).toEqual({ directory: true, sealed: true, member: true, copyId: SEALED_ID });
+      expect(copyOnDiskFor(entries, "00000000-0000-4000-8000-0000000000b2")).toEqual({ directory: true, sealed: true, member: false, copyId: SEALED_ID });
+      expect(copyOnDiskFor({ ...entries, account: null }, ACCOUNT)).toEqual({ directory: true, sealed: true, member: false, copyId: SEALED_ID });
+      expect(copyOnDiskFor({ directory: false, sealed: false, copyId: null, account: null }, ACCOUNT)).toEqual({ directory: false, sealed: false, member: false, copyId: null });
+      // A seal with no copyId is no seal, whatever it names.
+      expect(copyOnDiskFor({ ...entries, copyId: null }, ACCOUNT)).toEqual({ directory: true, sealed: false, member: false, copyId: null });
+      expect(Object.keys(copyOnDiskFor(entries, ACCOUNT))).not.toContain("account");
+    });
+  });
+
+  it("reads, in native-check.mjs's harness, the status's copy, the copy on disk through COPY_READ in the window, and whether the run is the disk pass", () => {
+    const nativeCheck = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "native-check.mjs"), "utf8");
+    const harness = nativeCheck.slice(nativeCheck.indexOf("const sessionContext = {"), nativeCheck.indexOf("/** A local check's outcome, as record and skip take it. */"));
+    expect(harness.length).toBeGreaterThan(0);
+    expect(harness).toContain("copy: copyModeOf(value)");
+    expect(harness).toContain("inPage(COPY_READ, [COPY_DIRECTORY, COPY_SEAL])");
+    expect(harness).toContain("copyOnDiskFor(read.value, member.id)");
+    expect(harness).toContain("inDiskPass: () => diskPass !== null");
+  });
+
   it("says what the copy on disk is in words alone, never its copyId or account, and tells copies apart by their copyId", () => {
     const sealed: CopyOnDisk = { directory: true, sealed: true, member: true, copyId: "c0ffee00-0000-4000-8000-000000000001" };
     const none: CopyOnDisk = { directory: false, sealed: false, member: false, copyId: null };
@@ -945,6 +1062,34 @@ describe("8v's local checks: the session while the app is open (LM6, LM7, LM8, L
       expect(stays.seen.clicks).toEqual([CONTINUE_BUTTON]);
       const stuck = shownWindow(notice, { pressable: false });
       expect(await throughNotice(stuck.context, notice, { disk: true, fresh: true, opened: appOpened })).toEqual({ outcome: notice, notice: true, problem: "the encryption notice's Continue could not be pressed" });
+    });
+
+    it("stops waiting once Continue ends the start elsewhere: a failed start, a stop screen, or another session screen", async () => {
+      const notice = noticeAt(APP_PAGE);
+      for (const [ended, said] of [
+        [outcome({ failed: true, named: false, heading: null }), "at /settings: the start failed"],
+        [outcome({ stop: "storage", named: false, heading: null }), "at /settings: the start screen's storage stop screen"],
+        [outcome({ screen: "foreignCopy", named: false, heading: null }), "at /settings: the foreignCopy screen"],
+      ] as const) {
+        const polls = { count: 0 };
+        const { seen, context } = shownWindow(notice);
+        const continued = {
+          ...context,
+          click: async (selector: string) => {
+            await context.click(selector);
+            seen.now = ended;
+          },
+          now: async () => {
+            polls.count += 1;
+            return seen.now;
+          },
+          waitFor: async <T>(test: () => Promise<T | null>) => test(),
+        } as unknown as SessionContext;
+        expect(await throughNotice(continued, notice, { disk: true, fresh: true, opened: appOpened }), said).toEqual({ outcome: ended, notice: true, problem: `the encryption notice's Continue did not open the app (${said})` });
+        expect(seen.clicks).toEqual([CONTINUE_BUTTON]);
+        // Its first look was enough: the wait did not run out.
+        expect(polls.count).toBe(1);
+      }
     });
 
     it("leaves any other screen to its check: connectionNeeded, a stop screen, a failed start, or nothing at all", async () => {

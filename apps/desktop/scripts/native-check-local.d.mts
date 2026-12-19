@@ -232,6 +232,22 @@ export declare const COPY_DIRECTORY: string;
 export declare const COPY_SEAL: string;
 export declare function appOpened(outcome: StartOutcome | null, path?: string): boolean;
 export declare function describeOutcome(outcome: StartOutcome | null): string;
+export declare function copyModeOf(status: unknown): "disk" | "memory" | null;
+/** The copy's two entries as the window reads them (copyEntries): the seal's account stays in the harness, never printed. */
+export interface CopyEntries {
+  directory: boolean;
+  sealed: boolean;
+  copyId: string | null;
+  account: string | null;
+}
+/** What copyEntries asks of a private file system's root (a FileSystemDirectoryHandle has it). */
+export interface CopyEntriesRoot {
+  getDirectoryHandle(name: string): Promise<unknown>;
+  getFileHandle(name: string): Promise<{ getFile(): Promise<{ text(): Promise<string> }> }>;
+}
+export declare function copyEntries(root: CopyEntriesRoot, directoryName: string, sealName: string): Promise<CopyEntries>;
+export declare const COPY_READ: string;
+export declare function copyOnDiskFor(entries: CopyEntries, memberId: string): CopyOnDisk;
 export declare function sealedFor(seen: CopyOnDisk | null): boolean;
 export declare function noCopy(seen: CopyOnDisk | null): boolean;
 export declare function sameCopy(before: CopyOnDisk | null, after: CopyOnDisk | null): boolean;

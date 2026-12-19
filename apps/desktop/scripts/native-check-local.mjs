@@ -95,31 +95,34 @@ export const LOCAL_CHECKS = Object.freeze({
     name: "LM19 (F1): a launch with WEBVIEW2_USER_DATA_FOLDER runs its web view elsewhere, so sign_in answers dataFolder and no sign-in reaches the server; an attached launch runs on the folder web-folder.json names (its EBWebView there), and the same sign-in goes to the server, one request",
     step: "A",
   }),
-  // 8v's: the session while the app is open, against the website's own server. Native's status names
-  // no copy mode yet (8ab), so each start is a Memory start, which keeps no copy on disk: the parts
-  // of these rows about the copy on disk (kept hidden, not made, made, untouched) are a Disk start's.
+  // 8v's: the session while the app is open, against the website's own server. The status's copy
+  // (8o) says where the start keeps the copy: in the disk pass (K18) every start is a Disk start,
+  // which goes through the encryption notice once in each fresh web folder, as a member does, and
+  // keeps the copy on disk, where the rows' parts about it (kept hidden, not made, made, untouched)
+  // are read. A Memory start (outside the disk pass, the app's folder on no volume BitLocker protects,
+  // or on Linux) shows no notice and keeps its copy in memory only.
   lm6: Object.freeze({
     name: "LM6: a display name changed by SQL shows after a focus refresh and the reload it brings; the page's server_request refuses GET and POST /api/desktop/session and /session/end, with a query or a trailing slash, and sends nothing",
     step: "A",
   }),
   lm7: Object.freeze({
-    name: "LM7: a second desktop session (Node's fetch, no Origin) changes the password through the action call; the app's next call, the focus refresh, gets 401: the session ends, the page's next call goes out with no token (none is sent), and /login shows (the copy kept hidden is a Disk start's, 8ab)",
+    name: "LM7: a second desktop session (Node's fetch, no Origin) changes the password through the action call; the app's next call, the focus refresh, gets 401: the session ends, the page's next call goes out with no token (none is sent), and /login shows with no member marker; in a Disk start the copy is kept, hidden: the same copy, sealed for the member",
     step: "A",
   }),
   lm8: Object.freeze({
-    name: "LM8: the session's created_at moved back 24 hours by SQL: the next refresh gets 401; the session ends, the page's next call goes out with no token (none is sent), and /login shows (the copy kept hidden is a Disk start's, 8ab)",
+    name: "LM8: the session's created_at moved back 24 hours by SQL: the next refresh gets 401; the session ends, the page's next call goes out with no token (none is sent), and /login shows with no member marker; in a Disk start the copy is kept, hidden: the same copy, sealed for the member",
     step: "A",
   }),
   lm10: Object.freeze({
-    name: "LM10: a temporary password: /welcome and its form alone; the permanent password set through the form refreshes the session, then the start runs again and opens the app; the member's other session ends and this one stays (the copy's absence, then its making, are a Disk start's, 8ab)",
+    name: "LM10: a temporary password: /welcome and its form alone, with no copy on disk in a Disk start; the permanent password set through the form refreshes the session, then the start runs again and opens the app, a Disk start making the copy, sealed for the member; the member's other session ends and this one stays",
     step: "A",
   }),
   lm11: Object.freeze({
-    name: "LM11: unfinished setup: the setupOnWebsite screen, with Open the website, Continue and Sign out on this PC, and the app not opened (no copy on disk is a Disk start's, 8ab)",
+    name: "LM11: unfinished setup: the setupOnWebsite screen, with Open the website, Continue and Sign out on this PC, and the app not opened, with no copy on disk in a Disk start",
     step: "A",
   }),
   lm18: Object.freeze({
-    name: "LM18: with the server stopped, a live session's start shows connectionNeeded, with no member marker in the DOM; with the server back, Try again (or the automatic attempt) opens the page with no new sign-in; stopped again, sign-out completes on this PC and a sign-in shows the connection message (the copy untouched is a Disk start's, 8ab)",
+    name: "LM18: with the server stopped, a live session's start shows connectionNeeded, with no member marker in the DOM and, in a Disk start, the copy untouched; with the server back, Try again (or the automatic attempt) opens the page with no new sign-in, on the same copy; stopped again, sign-out completes on this PC and a sign-in shows the connection message",
     step: "A",
   }),
 });
@@ -651,10 +654,24 @@ export async function lm19(context) {
   Each check starts from a reset, starts the app, makes a synthetic member of its own (so a password
   one check changes is no other's) and signs it in through the shell's sign_in, as the page's form
   does. Then the app's page is opened, a new document where the start runs, and the window is read
-  where a change takes it. A start is a Memory start here (native's status names no copy mode yet,
-  8ab): no copy is kept on disk, so the rows' parts about the copy on disk are left to a Disk start.
+  where a change takes it.
+
+  The start's mode is the one the shell's session_status names (its copy, 8o; K17), which never
+  changes within a launch. A Disk start (in the disk pass, K18, every start is one: the app's folder
+  is the BitLocker volume) keeps the copy in the window's private file system, so each check reads
+  the rows' parts about the copy on disk there: kept hidden (LM7, LM8), none before the app opens
+  (LM10, LM11), made for the member (LM10), untouched (LM18). In a fresh web folder (each check's
+  reset empties the app's folder) its first start that would open the app shows the encryption
+  notice before the first copy (decideStart's row 13, D4 #1): the check presses its own Continue, as
+  a member does, and says the notice showed; a later start in the same folder (LM6's reload, LM18's
+  return) shows it no more. A Memory start (outside the disk pass, where the app's folder is on no
+  volume BitLocker protects, such as the Windows runner's C:; on Linux, which has no protection
+  reader) shows no notice and keeps its copy in memory only, its window's private file system taken
+  away: the checks then pass on the rest of their rows, and say the copy's part is a Disk start's.
+  In the disk pass a Memory start fails each check, since none of the copy's parts could be read.
+
   What a check says is paths, counts, booleans, and the start's kinds and statuses: never a name,
-  a username, a password, a token or a heading that is not the app's own.
+  a username, a password, a token, a copy's id or account, or a heading that is not the app's own.
 */
 /** The app's page a check opens for a member: Settings, which an empty copy renders. */
 export const APP_PAGE = "/settings";
@@ -673,7 +690,23 @@ export const CONNECTION_MESSAGE = "Signing in needs a connection to the server. 
 export const SETUP_BUTTONS = Object.freeze(["Open the website", "Continue", "Sign out on this PC"]);
 /** The headings a check's detail may name: the app's own, never a page's that could hold a member's name. */
 const OWN_HEADINGS = new Set([APP_HEADING, "Sign in"]);
-const DISK_LATER = "a Memory start keeps no copy on disk, so the copy's part is a Disk start's (8ab)";
+/** The encryption notice's session screen (session-screens.ts): a Disk start's, before the first copy in a web folder (decideStart's row 13). */
+export const NOTICE_SCREEN = "encryptionNotice";
+/** The notice's Continue, its first action, by the test id start-screen.tsx gives a session screen's buttons (start-<action>). */
+export const NOTICE_CONTINUE = '[data-testid="start-continue"]';
+/**
+ * How long a check waits for the app once the notice's Continue is pressed: the start makes the
+ * folder's first copy before the app opens (about 12 s on the Windows runner, a copy replaced 37 to
+ * 46 s), so the longest of the checks' waits.
+ */
+export const COPY_WITHIN = 90_000;
+/** The copy's directory and its seal, in the root of the window's private file system (copy-files.ts, COPY_NAME and SEAL_NAME). */
+export const COPY_DIRECTORY = "uniiverse-copy";
+export const COPY_SEAL = "uniiverse-copy.json";
+/** A Disk start's notice, as a check that opened the app through it says it. */
+const NOTICE_ONCE = "a Disk start: the encryption notice showed once, before the first copy, and its Continue opened the app";
+/** A Memory start's, as LM6 says it: its row has no part about the copy. */
+const NO_NOTICE = "a Memory start: no encryption notice";
 /** A new password of the run's own, for a check's member: within the website's rules, and never printed. */
 const newPassword = () => randomBytes(18).toString("base64url");
 
@@ -706,33 +739,216 @@ export function describeOutcome(outcome) {
   return `${at}: ${heading}${outcome.named ? ", the account's name shown" : ""}`;
 }
 
+// ---- The copy on disk, as a check reads it -------------------------------------------------------
+/**
+ * The copy's mode the shell's session_status names (its copy, 8o; K17): "disk" or "memory", or null
+ * when it names neither. The page reads a Disk start only from "disk" (start-status.ts).
+ * @param {unknown} status
+ * @returns {"disk" | "memory" | null}
+ */
+export function copyModeOf(status) {
+  if (typeof status !== "object" || status === null || !("copy" in status)) return null;
+  return status.copy === "disk" || status.copy === "memory" ? status.copy : null;
+}
+
+/**
+ * The copy's two entries in a private file system's root, as the check reads them in the window:
+ * whether its directory is there, and its seal's copyId and account when the seal reads as one (JSON
+ * of an object with a copyId). As copy-files.ts reads them, NotFoundError is an entry not there
+ * (TypeMismatchError too: an entry of the other kind), and a seal that does not read as one is no
+ * seal; any other refusal is thrown, and the copy is unread. native-check.mjs runs this function's
+ * own source in the window's document, so it closes over nothing of this module.
+ * @param {import("./native-check-local.d.mts").CopyEntriesRoot} root
+ * @param {string} directoryName
+ * @param {string} sealName
+ * @returns {Promise<import("./native-check-local.d.mts").CopyEntries>}
+ */
+export async function copyEntries(root, directoryName, sealName) {
+  const absent = (/** @type {unknown} */ error) => {
+    const name = typeof error === "object" && error !== null ? /** @type {{ name?: unknown }} */ (error).name : undefined;
+    return name === "NotFoundError" || name === "TypeMismatchError";
+  };
+  let directory = true;
+  try {
+    await root.getDirectoryHandle(directoryName);
+  } catch (error) {
+    if (!absent(error)) throw error;
+    directory = false;
+  }
+  /** @type {string | null} */
+  let text = null;
+  try {
+    text = await (await (await root.getFileHandle(sealName)).getFile()).text();
+  } catch (error) {
+    if (!absent(error)) throw error;
+  }
+  /** @type {unknown} */
+  let seal = null;
+  if (text !== null) {
+    try {
+      seal = JSON.parse(text);
+    } catch {
+      seal = null;
+    }
+  }
+  const fields = typeof seal === "object" && seal !== null && !Array.isArray(seal) ? /** @type {{ copyId?: unknown, account?: unknown }} */ (seal) : null;
+  const copyId = fields !== null && typeof fields.copyId === "string" && fields.copyId !== "" ? fields.copyId : null;
+  const account = copyId !== null && fields !== null && typeof fields.account === "string" && fields.account !== "" ? fields.account : null;
+  return { directory, sealed: copyId !== null, copyId, account };
+}
+
+/**
+ * The script native-check.mjs runs in the window's document (WebDriver's execute, its arguments the
+ * copy's two names) to read the copy's entries: copyEntries' own source, on the window's private file
+ * system. In a Memory start the window's getDirectory throws (opfs-guard.ts), and nothing is read.
+ */
+export const COPY_READ = `return await (${copyEntries})(await navigator.storage.getDirectory(), arguments[0], arguments[1]);`;
+
+/**
+ * The copy on disk for `memberId`, from the entries the window gave (copyEntries): whether its seal
+ * names that account. The account itself goes no further.
+ * @param {import("./native-check-local.d.mts").CopyEntries} entries
+ * @param {string} memberId
+ * @returns {import("./native-check-local.d.mts").CopyOnDisk}
+ */
+export function copyOnDiskFor(entries, memberId) {
+  const sealed = entries.sealed === true && typeof entries.copyId === "string" && entries.copyId !== "";
+  return { directory: entries.directory === true, sealed, member: sealed && typeof entries.account === "string" && entries.account === memberId, copyId: sealed ? entries.copyId : null };
+}
+
+/**
+ * Whether the copy on disk is the member's: its directory, and a seal naming the account. Not read
+ * (null) is no copy of anyone's.
+ * @param {import("./native-check-local.d.mts").CopyOnDisk | null} seen
+ */
+export function sealedFor(seen) {
+  return seen !== null && seen.directory && seen.sealed && seen.member;
+}
+
+/**
+ * Whether the window's private file system holds no copy: neither its directory nor a seal. Not read
+ * (null) is not none.
+ * @param {import("./native-check-local.d.mts").CopyOnDisk | null} seen
+ */
+export function noCopy(seen) {
+  return seen !== null && !seen.directory && !seen.sealed;
+}
+
+/**
+ * Whether two reads are of the same copy, sealed for the member each time: the same copyId.
+ * @param {import("./native-check-local.d.mts").CopyOnDisk | null} before
+ * @param {import("./native-check-local.d.mts").CopyOnDisk | null} after
+ */
+export function sameCopy(before, after) {
+  return before !== null && after !== null && sealedFor(before) && sealedFor(after) && before.copyId !== null && before.copyId === after.copyId;
+}
+
+/**
+ * What the copy on disk is, in words alone: never its copyId or the account its seal names.
+ * @param {import("./native-check-local.d.mts").CopyOnDisk | null} seen
+ */
+export function describeCopy(seen) {
+  if (seen === null) return "unread";
+  if (seen.directory && seen.sealed) return seen.member ? "a copy sealed for the member" : "a copy sealed for another account, or for none";
+  if (seen.directory) return "a directory with no seal (a copy never finished)";
+  if (seen.sealed) return "a seal with no directory";
+  return "none";
+}
+
+/**
+ * What the copy on disk is, beside the one read before it: another copy when it is sealed for the
+ * member under another copyId.
+ * @param {import("./native-check-local.d.mts").CopyOnDisk | null} before
+ * @param {import("./native-check-local.d.mts").CopyOnDisk | null} after
+ */
+const describeKept = (before, after) => (sealedFor(after) && after?.copyId !== before?.copyId ? "another copy, sealed for the member" : describeCopy(after));
+
+/** Where a start ended other than at the notice and the app: a failed start, a stop screen, or another session screen. @param {import("./native-check-local.d.mts").StartOutcome} outcome */
+const endedElsewhere = (outcome) => outcome.failed || outcome.stop !== null || (outcome.screen !== null && outcome.screen !== NOTICE_SCREEN);
+
+/**
+ * A start that would open the app, through the encryption notice as a member goes through it.
+ * `shown` is what the start showed; `disk` whether it is a Disk start (the status's copy); `fresh`
+ * whether this is the first start in the web folder that would open the app (each check's reset
+ * empties the app's folder), so the notice is due; `opened` whether an outcome is the app opened.
+ * - The notice in a Memory start, or again in a folder where it showed: that problem, nothing pressed.
+ * - The notice due: its own Continue pressed (NOTICE_CONTINUE), then the app waited for, COPY_WITHIN
+ *   at most, in the same document: the start makes the copy first. Where the window stops instead
+ *   (a failed start, a stop screen, another session screen), or what it shows after the wait, is said.
+ * - The app opened with no notice when it was due: that problem.
+ * Anything else is left to the check, as it came, with no problem.
+ * @param {Pick<import("./native-check-local.d.mts").SessionContext, "click" | "now" | "waitFor">} context
+ * @param {import("./native-check-local.d.mts").StartOutcome | null} shown
+ * @param {{ disk: boolean, fresh: boolean, opened: (outcome: import("./native-check-local.d.mts").StartOutcome) => boolean }} options
+ * @returns {Promise<import("./native-check-local.d.mts").ThroughNotice>}
+ */
+export async function throughNotice(context, shown, { disk, fresh, opened }) {
+  if (shown === null || shown.screen !== NOTICE_SCREEN) {
+    const missed = disk && fresh && shown !== null && opened(shown);
+    return { outcome: shown, notice: false, problem: missed ? "a Disk start in a fresh web folder opened the app with no encryption notice before the first copy" : null };
+  }
+  if (!disk) return { outcome: shown, notice: true, problem: "the encryption notice showed in a Memory start" };
+  if (!fresh) return { outcome: shown, notice: true, problem: "the encryption notice showed again, in a web folder where it had shown" };
+  try {
+    await context.click(NOTICE_CONTINUE);
+  } catch {
+    return { outcome: shown, notice: true, problem: "the encryption notice's Continue could not be pressed" };
+  }
+  const settled = await context.waitFor(async () => {
+    const now = await context.now();
+    return now !== null && (opened(now) || endedElsewhere(now)) ? now : null;
+  }, COPY_WITHIN);
+  if (settled !== null && opened(settled)) return { outcome: settled, notice: true, problem: null };
+  if (settled !== null) return { outcome: settled, notice: true, problem: `the encryption notice's Continue did not open the app (${describeOutcome(settled)})` };
+  const now = await context.now();
+  return { outcome: now, notice: true, problem: `the app did not open within ${COPY_WITHIN / 1000} s of the encryption notice's Continue (${describeOutcome(now)})` };
+}
+
 /**
  * A reset, the app started, and a new synthetic member of `kind` signed in through the shell's
- * sign_in: the member, or why not.
+ * sign_in: the member and whether its start is a Disk start (the status's copy), or why not. In the
+ * disk pass (K18) a start that is not a Disk start is why not: the rows' parts about the copy on disk
+ * could not be read.
  * @param {import("./native-check-local.d.mts").SessionContext} context
  * @param {import("./local-server.mjs").MemberKind} kind
  */
 async function signedIn(context, kind) {
   const cleared = await context.reset();
-  if (!cleared.ok) return { member: null, why: cleared.refused ? `the reset refused: ${cleared.refused}` : `the reset left something: ${describeReset(cleared)}` };
+  if (!cleared.ok) return { member: null, disk: false, why: cleared.refused ? `the reset refused: ${cleared.refused}` : `the reset left something: ${describeReset(cleared)}` };
   await context.start();
   const member = await context.member(kind);
   const answer = await context.signIn(member);
-  if (answer.status !== 200) return { member: null, why: `the ${kind} member's sign-in answered ${answer.status ?? answer.error ?? "nothing"}` };
-  return { member, why: null };
+  if (answer.status !== 200) return { member: null, disk: false, why: `the ${kind} member's sign-in answered ${answer.status ?? answer.error ?? "nothing"}` };
+  const { copy } = await context.status(member);
+  if (context.inDiskPass() && copy !== "disk") return { member: null, disk: false, why: `the disk pass's start is not a Disk start: the shell's status names ${copy === null ? "no copy" : `its copy "${copy}"`}` };
+  return { member, disk: copy === "disk", why: null };
 }
 
 /**
- * The member signed in and the app's page opened: the member and the page's document mark, or why not.
+ * The member signed in and the app's page opened, through the encryption notice in a Disk start (the
+ * reset gave a fresh web folder): the member, the page's document mark and whether the start is a
+ * Disk start, or why not.
  * @param {import("./native-check-local.d.mts").SessionContext} context
  * @param {import("./local-server.mjs").MemberKind} kind
  */
 async function atTheApp(context, kind) {
   const first = await signedIn(context, kind);
-  if (!first.member) return { member: null, document: null, why: first.why };
+  if (!first.member) return { member: null, document: null, disk: false, why: first.why };
   const shown = await context.open(APP_PAGE);
-  if (!appOpened(shown)) return { member: null, document: null, why: `the app's page did not open: ${describeOutcome(shown)}` };
-  return { member: first.member, document: await context.mark(), why: null };
+  const through = await throughNotice(context, shown, { disk: first.disk, fresh: true, opened: (outcome) => appOpened(outcome) });
+  if (through.problem) return { member: null, document: null, disk: first.disk, why: through.problem };
+  if (!appOpened(through.outcome)) return { member: null, document: null, disk: first.disk, why: `the app's page did not open: ${describeOutcome(through.outcome)}` };
+  return { member: first.member, document: await context.mark(), disk: first.disk, why: null };
+}
+
+/**
+ * A Disk start's copy once the app opened: read in the window, and sealed for the member, or why not.
+ * @param {import("./native-check-local.d.mts").SessionContext} context
+ * @param {import("./native-check-local.d.mts").CheckMember} member
+ */
+async function copyMade(context, member) {
+  const copy = await context.copyOnDisk(member);
+  return { copy, why: sealedFor(copy) ? null : `the Disk start opened the app, but the copy on disk is ${describeCopy(copy)}, not a copy sealed for the member` };
 }
 
 /** The verdict of a check's problems and notes. @param {string[]} problems @param {string[]} notes */
@@ -744,30 +960,40 @@ const verdictOf = (problems, notes) => ({ status: /** @type {"pass" | "fail"} */
  * refreshes rather than checks (session-watch.ts), refreshes the session at the server, and the
  * changed snapshot loads the page again, in a new document, with the new name. Then the page's
  * server_request asks for the session's own endpoints, GET and POST, with a query and a trailing
- * slash: each refused by the shell as not the page's (its kind "path"), and none of them sent.
+ * slash: each refused by the shell as not the page's (its kind "path"), and none of them sent. In a
+ * Disk start the first start goes through the encryption notice, and the reload's, in the same web
+ * folder, shows it no more.
  * @param {import("./native-check-local.d.mts").SessionContext} context
  */
 export async function lm6(context) {
   const at = await atTheApp(context, "normal");
   if (!at.member) return { status: "fail", detail: at.why ?? "" };
-  const { member, document } = at;
+  const { member, document, disk } = at;
   const problems = [];
   const notes = [];
   if ((await context.shownName()) !== member.username) problems.push("before the change, the app did not show the name the website gave the member");
   const label = await context.rename(member);
   const from = context.requests().length;
   await context.comeBack();
+  // The reload's start, in the same web folder: the page with the new name, or the notice again.
   const reloaded = await context.waitFor(async () => {
     const now = await context.now();
-    return now && now.document !== document && now.path === APP_PAGE && (await context.shownName()) === label ? now : null;
+    if (!now || now.document === document) return null;
+    if (now.screen === NOTICE_SCREEN) return now;
+    return now.path === APP_PAGE && (await context.shownName()) === label ? now : null;
   }, SHOWN_WITHIN);
   const checks = context.requests().slice(from).filter(isSessionCheck);
   const refreshed = checks.filter((request) => request.status === 200).length;
   if (refreshed === 0) problems.push(`the focus brought no session check the server answered (${checks.length} recorded, statuses ${checks.map((request) => request.status ?? "none").join(", ") || "none"})`);
-  if (reloaded === null) {
+  const again = await throughNotice(context, reloaded, { disk, fresh: false, opened: (outcome) => appOpened(outcome) });
+  if (again.problem) problems.push(`at the reload, ${again.problem}`);
+  else if (reloaded === null) {
     const now = await context.now();
     problems.push(`the new name did not show in a new document within ${SHOWN_WITHIN / 1000} s (${now === null ? "nothing read" : `${describeOutcome(now)}, ${now.document === document ? "the same document" : "a new document"}`})`);
-  } else notes.push(`the focus after the page's clock moved: ${refreshed} session check(s) answered 200, then ${APP_PAGE} in a new document with the new name`);
+  } else {
+    notes.push(disk ? `${NOTICE_ONCE}; not again at the reload, in the same web folder` : NO_NOTICE);
+    notes.push(`the focus after the page's clock moved: ${refreshed} session check(s) answered 200, then ${APP_PAGE} in a new document with the new name`);
+  }
 
   const mark = context.requests().length;
   const asked = [];
@@ -782,12 +1008,15 @@ export async function lm6(context) {
 
 /**
  * After a change at the server ended the app's session: the focus (the page's clock past the 10
- * minutes) makes the app's next call, its refresh. What the window and the shell show then.
+ * minutes) makes the app's next call, its refresh. What the window and the shell show then, and, in
+ * a Disk start (`before`, the copy read once the app opened; null in a Memory start), the copy on
+ * disk after it.
  * @param {import("./native-check-local.d.mts").SessionContext} context
  * @param {import("./native-check-local.d.mts").CheckMember} member
  * @param {string} document the app's page's document mark
+ * @param {import("./native-check-local.d.mts").CopyOnDisk | null} before
  */
-async function endedAtTheNextCall(context, member, document) {
+async function endedAtTheNextCall(context, member, document, before) {
   const from = context.requests().length;
   await context.comeBack();
   const landed = await context.waitFor(async () => {
@@ -796,16 +1025,20 @@ async function endedAtTheNextCall(context, member, document) {
   }, SHOWN_WITHIN);
   const checks = context.requests().slice(from).filter(isSessionCheck);
   const state = await context.status(member);
+  // Nothing of the member in the sign-in's document: the copy is kept hidden.
+  const marker = landed !== null ? await context.holdsMarker(member) : null;
   // The page's next call: refused as signed out by the shell, and nothing sent (the token is no longer the app's to send).
   const mark = context.requests().length;
   const call = await context.pageRequest("POST", ACTION_PATH);
   const sent = context.requests().slice(mark).filter(isActionCall).length;
-  return { landed: landed !== null, where: landed ?? (await context.now()), statuses: checks.map((request) => request.status), state: state.state, member: state.member, call, sent };
+  const kept = before === null ? null : await context.copyOnDisk(member);
+  return { landed: landed !== null, where: landed ?? (await context.now()), statuses: checks.map((request) => request.status), state: state.state, member: state.member, marker, call, sent, before, kept };
 }
 
 /**
  * What endedAtTheNextCall read, against the row: the next call's 401, the session ended for the
- * member, /login in a new document, and the page's next call refused as signed out with nothing sent.
+ * member, /login in a new document with no marker of the member, the page's next call refused as
+ * signed out with nothing sent, and in a Disk start the same copy, sealed for the member, on disk.
  * @param {Awaited<ReturnType<typeof endedAtTheNextCall>>} read
  */
 function endedProblems(read) {
@@ -813,49 +1046,62 @@ function endedProblems(read) {
   if (!read.statuses.includes(401)) problems.push(`the app's next call got no 401 (session checks: ${read.statuses.map((status) => status ?? "none").join(", ") || "none"})`);
   if (read.state !== "ended" || !read.member) problems.push(`the session is ${read.state ?? "unread"}${read.member ? "" : ", not the member's"}, not ended`);
   if (!read.landed) problems.push(`/login did not show in a new document within ${SHOWN_WITHIN / 1000} s (${describeOutcome(read.where)})`);
+  else if (read.marker !== false) problems.push("/login holds a marker of the member");
   if (!read.call.refused || read.call.kind !== "signedOut") problems.push(`the page's next call was ${read.call.refused ? `refused as ${read.call.kind ?? "nothing named"}` : `answered ${read.call.status ?? "nothing"}`}, not as signed out`);
   if (read.sent !== 0) problems.push(`the page's next call reached the server (${read.sent})`);
+  if (read.before !== null && !sameCopy(read.before, read.kept)) problems.push(`after the session ended, the copy on disk is ${describeKept(read.before, read.kept)}, not the same copy sealed for the member`);
   return problems;
 }
 const describeEnded = (/** @type {Awaited<ReturnType<typeof endedAtTheNextCall>>} */ read) =>
-  `the app's next call got 401 (session checks: ${read.statuses.map((status) => status ?? "none").join(", ")}); the session ended; /login in a new document; the page's next call refused as signed out, nothing sent`;
+  `the app's next call got 401 (session checks: ${read.statuses.map((status) => status ?? "none").join(", ")}); the session ended; /login in a new document; no member marker in the document at /login; the page's next call refused as signed out, nothing sent`;
+/** LM7's and LM8's copy kept hidden, as a Disk start says it, and as a Memory start says it is a Disk start's. */
+const KEPT_ON_DISK = "the copy kept, hidden: the same copy, sealed for the member, still on disk";
+const KEPT_IN_MEMORY = "a Memory start: no encryption notice; it keeps its copy in memory only, so the copy kept hidden on disk is a Disk start's (the disk pass, K18)";
 
 /**
  * LM7 (8v; server R7, L5). While the app shows the member's page, a second desktop session of the
  * same member, signed in with Node's fetch (no Origin) straight to the server, changes the password
  * through the action call, which ends the member's other sessions. The app's next call then gets 401.
+ * In a Disk start the copy its first start made stays on disk, hidden: the same copy, sealed for the
+ * member, with nothing of the member in /login's document.
  * @param {import("./native-check-local.d.mts").SessionContext} context
  */
 export async function lm7(context) {
   const at = await atTheApp(context, "normal");
   if (!at.member) return { status: "fail", detail: at.why ?? "" };
-  const { member, document } = at;
-  const problems = [];
+  const { member, document, disk } = at;
+  const made = disk ? await copyMade(context, member) : null;
+  if (made?.why) return { status: "fail", detail: made.why };
   const second = await context.remoteSignIn(member);
   if (second.handle === null) return { status: "fail", detail: `the second desktop session's sign-in answered ${second.status}` };
   const next = newPassword();
   const changed = await context.remoteAction(second.handle, "changeOwnPasswordAction", [{ current: member.password, next, confirm: next }]);
   if (changed.status !== 200 || !changed.ok) return { status: "fail", detail: `the password change through the second session's action call answered ${changed.status}${changed.ok ? "" : ", not ok"}` };
-  const read = await endedAtTheNextCall(context, member, document);
-  problems.push(...endedProblems(read));
-  return verdictOf(problems, problems.length ? [] : [`the second session (Node's fetch) signed in (200) and changed the password through the action call (200, ok)`, describeEnded(read), DISK_LATER]);
+  const read = await endedAtTheNextCall(context, member, document, made?.copy ?? null);
+  const problems = endedProblems(read);
+  return verdictOf(
+    problems,
+    problems.length ? [] : [disk ? NOTICE_ONCE : KEPT_IN_MEMORY, "the second session (Node's fetch) signed in (200) and changed the password through the action call (200, ok)", describeEnded(read), ...(disk ? [KEPT_ON_DISK] : [])],
+  );
 }
 
 /**
  * LM8 (8v; server R8, N5). While the app shows the member's page, its desktop session's created_at is
  * moved back 24 hours by SQL: the server refuses a session 24 hours after its sign-in (D1), so the
- * app's next call gets 401.
+ * app's next call gets 401. In a Disk start the copy stays on disk, hidden, as in LM7.
  * @param {import("./native-check-local.d.mts").SessionContext} context
  */
 export async function lm8(context) {
   const at = await atTheApp(context, "normal");
   if (!at.member) return { status: "fail", detail: at.why ?? "" };
-  const { member, document } = at;
+  const { member, document, disk } = at;
+  const made = disk ? await copyMade(context, member) : null;
+  if (made?.why) return { status: "fail", detail: made.why };
   const moved = await context.ageSessions(member, 24);
   if (moved !== 1) return { status: "fail", detail: `the SQL moved ${moved} desktop session row(s) of the member back, not its one` };
-  const read = await endedAtTheNextCall(context, member, document);
+  const read = await endedAtTheNextCall(context, member, document, made?.copy ?? null);
   const problems = endedProblems(read);
-  return verdictOf(problems, problems.length ? [] : ["its one desktop session row moved back 24 hours", describeEnded(read), DISK_LATER]);
+  return verdictOf(problems, problems.length ? [] : [disk ? NOTICE_ONCE : KEPT_IN_MEMORY, "its one desktop session row moved back 24 hours", describeEnded(read), ...(disk ? [KEPT_ON_DISK] : [])]);
 }
 
 /**
@@ -864,18 +1110,25 @@ export async function lm8(context) {
  * fetch) is signed in; then the permanent password is typed into the form and saved. The action's
  * redirect refreshes the session (the action call, then the session check), then loads the start
  * again in a new document, which opens the app; the second session ends (401), and the app's stays
- * live for the member, its snapshot no longer asking for a new password.
+ * live for the member, its snapshot no longer asking for a new password. In a Disk start no copy is
+ * on disk while /welcome shows (row 11 comes before the notice's and the copy's); the new start, the
+ * first in the web folder to open the app, shows the encryption notice, and its Continue makes the
+ * copy, sealed for the member, before the app opens.
  * @param {import("./native-check-local.d.mts").SessionContext} context
  */
 export async function lm10(context) {
   const first = await signedIn(context, "temporary");
   if (!first.member) return { status: "fail", detail: first.why ?? "" };
-  const member = first.member;
+  const { member, disk } = first;
   const problems = [];
   const notes = [];
   const welcome = await context.open("/");
   const form = welcome?.path === "/welcome" ? await context.text('[data-testid="set-password-form"] button[type="submit"]') : null;
   if (welcome?.path !== "/welcome" || form === null || welcome.screen !== null) return { status: "fail", detail: `the start did not open /welcome with its form: ${describeOutcome(welcome)}` };
+  if (disk) {
+    const early = await context.copyOnDisk(member);
+    if (!noCopy(early)) return { status: "fail", detail: `at /welcome the copy on disk is ${describeCopy(early)}, not none` };
+  }
   const second = await context.remoteSignIn(member);
   if (second.handle === null) return { status: "fail", detail: `the second desktop session's sign-in answered ${second.status}` };
   const document = await context.mark();
@@ -884,10 +1137,16 @@ export async function lm10(context) {
   await context.type("#new-password", next);
   await context.type("#new-confirm", next);
   await context.click('[data-testid="set-password-form"] button[type="submit"]');
-  const opened = await context.waitFor(async () => {
+  /** The app open, out of /welcome and /login. @param {import("./native-check-local.d.mts").StartOutcome} now */
+  const isOpen = (now) => now.named && now.screen === null && !["/welcome", "/login"].includes(now.path);
+  // The new start, in a new document: the app, or first the encryption notice in a Disk start.
+  const shown = await context.waitFor(async () => {
     const now = await context.now();
-    return now && now.document !== document && now.named && now.screen === null && !["/welcome", "/login"].includes(now.path) ? now : null;
+    return now && now.document !== document && (now.screen === NOTICE_SCREEN || isOpen(now)) ? now : null;
   }, SHOWN_WITHIN);
+  const through = shown === null ? null : await throughNotice(context, shown, { disk, fresh: true, opened: isOpen });
+  const opened = through?.outcome && isOpen(through.outcome) ? through.outcome : null;
+  const made = disk && opened !== null ? await context.copyOnDisk(member) : null;
   const after = context.requests().slice(from);
   const call = after.findIndex(isActionCall);
   const refresh = call < 0 ? -1 : after.findIndex((request, index) => index > call && isSessionCheck(request));
@@ -895,7 +1154,9 @@ export async function lm10(context) {
   const other = await context.remoteCheck(second.handle);
   if (call < 0 || after[call]?.status !== 200) problems.push(`the form's action call was ${call < 0 ? "not recorded" : `answered ${after[call]?.status ?? "nothing"}`}`);
   else if (refresh < 0 || after[refresh]?.status !== 200) problems.push(`no session check the server answered followed the action call (${refresh < 0 ? "none recorded" : `answered ${after[refresh]?.status ?? "nothing"}`})`);
-  if (opened === null) problems.push(`the app did not open in a new document within ${SHOWN_WITHIN / 1000} s (${describeOutcome(await context.now())})`);
+  if (through === null) problems.push(`the app did not open in a new document within ${SHOWN_WITHIN / 1000} s (${describeOutcome(await context.now())})`);
+  else if (through.problem) problems.push(through.problem);
+  if (disk && opened !== null && !sealedFor(made)) problems.push(`once the app opened, the copy on disk is ${describeCopy(made)}, not a copy sealed for the member`);
   if (state.state !== "live" || !state.member || state.mustChangePassword !== false) problems.push(`the app's session is ${state.state ?? "unread"}${state.member ? "" : ", not the member's"}${state.mustChangePassword === false ? "" : ", its snapshot still asking for a new password"}`);
   if (other !== 401) problems.push(`the member's other session's check answered ${other}, not 401`);
   if (!problems.length) {
@@ -903,7 +1164,9 @@ export async function lm10(context) {
       "/welcome with its form alone",
       `the form's action call (200), then a session check (200), then the app opened in a new document (at ${opened?.path})`,
       "the app's session live for the member, no longer asking for a new password; the other session's check 401",
-      DISK_LATER,
+      disk
+        ? "a Disk start: no copy on disk at /welcome; the encryption notice at the start after the password, before the first copy, and its Continue made the copy, sealed for the member, and opened the app"
+        : "a Memory start: no encryption notice; it keeps its copy in memory only, so no copy at /welcome and the copy made after are a Disk start's (the disk pass, K18)",
     );
   }
   return verdictOf(problems, notes);
@@ -911,20 +1174,34 @@ export async function lm10(context) {
 
 /**
  * LM11 (8v; L8, start row 12). A member whose first setup is not finished: the start shows
- * setupOnWebsite, with its three buttons, and opens nothing of the app; the session stays live.
+ * setupOnWebsite, with its three buttons, and opens nothing of the app; the session stays live. In a
+ * Disk start no copy is on disk beside it: row 12 comes before the notice's and the copy's.
  * @param {import("./native-check-local.d.mts").SessionContext} context
  */
 export async function lm11(context) {
   const first = await signedIn(context, "unfinished");
   if (!first.member) return { status: "fail", detail: first.why ?? "" };
+  const { member, disk } = first;
   const shown = await context.open("/");
-  const state = await context.status(first.member);
+  const state = await context.status(member);
   const problems = [];
   if (shown?.screen !== "setupOnWebsite") problems.push(`the start did not show setupOnWebsite: ${describeOutcome(shown)}`);
   else if (JSON.stringify(shown.buttons) !== JSON.stringify(SETUP_BUTTONS)) problems.push(`setupOnWebsite's buttons: ${shown.buttons.length} (${shown.buttons.every((label) => SETUP_BUTTONS.includes(label)) ? "its own, in another order or count" : "not its own"})`);
   if (shown?.named) problems.push("the app's account name shows: the app opened");
   if (state.state !== "live" || !state.member) problems.push(`the session is ${state.state ?? "unread"}${state.member ? "" : ", not the member's"}, not live`);
-  return verdictOf(problems, problems.length ? [] : [`setupOnWebsite at ${shown?.path}, with ${SETUP_BUTTONS.join(", ")}; the app not opened; the session live`, DISK_LATER]);
+  if (disk) {
+    const copy = await context.copyOnDisk(member);
+    if (!noCopy(copy)) problems.push(`beside setupOnWebsite the copy on disk is ${describeCopy(copy)}, not none`);
+  }
+  return verdictOf(
+    problems,
+    problems.length
+      ? []
+      : [
+          `setupOnWebsite at ${shown?.path}, with ${SETUP_BUTTONS.join(", ")}; the app not opened; the session live`,
+          disk ? "a Disk start: no encryption notice (setup comes first), and no copy on disk" : "a Memory start: no encryption notice; it keeps any copy in memory only, so no copy on disk is a Disk start's (the disk pass, K18)",
+        ],
+  );
 }
 
 /**
@@ -935,14 +1212,19 @@ export async function lm11(context) {
  * the page in the same document, with no sign-in request since the stop. The server stopped again:
  * sign_out completes on this PC (signed out, the server's end left pending); the sign-in form,
  * given the member's username and password, shows the connection message. The server is back after.
+ * In a Disk start the copy its first start made is untouched: the same copy, sealed for the member,
+ * beside connectionNeeded and once the page opened again, with no notice again in the same web folder.
  * @param {import("./native-check-local.d.mts").SessionContext} context
  */
 export async function lm18(context) {
   const at = await atTheApp(context, "normal");
   if (!at.member) return { status: "fail", detail: at.why ?? "" };
-  const { member } = at;
+  const { member, disk } = at;
+  const made = disk ? await copyMade(context, member) : null;
+  if (made?.why) return { status: "fail", detail: made.why };
+  const before = made?.copy ?? null;
   const problems = [];
-  const notes = [];
+  const notes = disk ? [NOTICE_ONCE] : [];
   const from = context.requests().length;
   await context.halt();
   let up = false;
@@ -950,19 +1232,30 @@ export async function lm18(context) {
     const down = await context.open(APP_PAGE);
     if (down?.screen !== "connectionNeeded") problems.push(`with the server stopped, the start did not show connectionNeeded: ${describeOutcome(down)}`);
     if (await context.holdsMarker(member)) problems.push("with the server stopped, the document holds a marker of the member");
+    if (before !== null) {
+      const stopped = await context.copyOnDisk(member);
+      if (!sameCopy(before, stopped)) problems.push(`with the server stopped, the copy on disk is ${describeKept(before, stopped)}, not the same copy sealed for the member`);
+    }
     const document = await context.mark();
     await context.resume();
     up = true;
     // Try again, unless the start's own attempt came first (its button is then gone).
     if ((await context.now())?.screen === "connectionNeeded") await context.click('[data-testid="start-tryAgain"]').catch(() => undefined);
+    // The start's attempt, in the same web folder: the page, or the notice again.
     const back = await context.waitFor(async () => {
       const now = await context.now();
-      return appOpened(now) ? now : null;
+      return now && (appOpened(now) || now.screen === NOTICE_SCREEN) ? now : null;
     }, BACK_WITHIN);
+    const again = await throughNotice(context, back, { disk, fresh: false, opened: (outcome) => appOpened(outcome) });
     const signIns = context.requests().slice(from).filter(isSignIn).length;
-    if (back === null) problems.push(`with the server back, the page did not open within ${BACK_WITHIN / 1000} s (${describeOutcome(await context.now())})`);
+    if (again.problem) problems.push(`with the server back, ${again.problem}`);
+    else if (back === null) problems.push(`with the server back, the page did not open within ${BACK_WITHIN / 1000} s (${describeOutcome(await context.now())})`);
+    else if (before !== null) {
+      const reopened = await context.copyOnDisk(member);
+      if (!sameCopy(before, reopened)) problems.push(`with the server back, the page opened on a copy on disk that is ${describeKept(before, reopened)}, not the same copy sealed for the member`);
+    }
     if (signIns !== 0) problems.push(`${signIns} sign-in request(s) since the server stopped`);
-    if (!problems.length) notes.push(`with the server stopped: connectionNeeded, no member marker in the document; back: ${APP_PAGE} opened (${back?.document === document ? "in the same document" : "in a new document"}), no sign-in request`);
+    notes.push(`with the server stopped: connectionNeeded, no member marker in the document; back: ${APP_PAGE} opened (${back?.document === document ? "in the same document" : "in a new document"}), no sign-in request`);
 
     await context.halt();
     up = false;
@@ -982,6 +1275,10 @@ export async function lm18(context) {
   } finally {
     if (!up) await context.resume();
   }
-  if (!problems.length) notes.push(DISK_LATER);
-  return verdictOf(problems, notes);
+  notes.push(
+    disk
+      ? "the copy untouched: the same copy, sealed for the member, with the server stopped and once the page opened again; no notice again"
+      : "a Memory start: no encryption notice; it keeps its copy in memory only, so the copy untouched on disk is a Disk start's (the disk pass, K18)",
+  );
+  return verdictOf(problems, problems.length ? [] : notes);
 }
