@@ -35,5 +35,6 @@ Each record states one decision: its context, what was decided, the alternatives
 | [0029](0029-window-state-race-test-bounds-a-rare-windows-absence.md) | The window state's race test allows a rare absence on Windows: at most one read in 10,000 missing the file over the 37 ms; half saves never | Accepted |
 | [0030](0030-desktop-sign-in-and-sessions.md) | Desktop sign-in and sessions: `d1.` bearer tokens on three endpoints, the record in Credential Manager, `account-ended` as the one answer that deletes, and the certification account (as built in phase 8) | Accepted; P8-R's three parts are the owner's, built as recommended |
 | [0031](0031-one-web-folder-per-member-session.md) | One WebView2 data folder per member session, chosen by the start before the window exists, removed whole after a restart; D4's additions as built (phase 8) | Accepted; RV-F1 and RV-F2 not settled when written |
+| [0032](0032-encryption-gate-and-memory-only-mode.md) | The encryption gate and memory-only mode: fveapi's reading confirms a drive's protection, and a PC it does not confirm keeps member data in memory only (D4 under ADR 0021, as built in phase 8) | Draft: its structure, until 8w's measurements and RV-G2 |
 
 The plan that ties them together is `docs/2.0/PLAN.md`. The open decisions are in `docs/2.0/DECISION_REGISTER.md`.
