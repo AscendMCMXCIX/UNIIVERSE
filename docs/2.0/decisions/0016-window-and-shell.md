@@ -4,6 +4,7 @@
 - **Amended by [ADR 0022](0022-connectivity-required.md)**, 11 Dec 2026: the first frame becomes the outline of the page the start opens. A small script ahead of the bundle chooses it from a stored route pattern, with no ids or query. It is still styled by the design tokens' classes alone. It shows no member data, and adds "Connecting to the server…" after 2 s. The show rule stays unless phase 8 measures it above 1 s median on Windows; then the window is shown at the frame's first paint.
 - **Amended by [ADR 0028](0028-window-state-read-retries-a-missing-file.md)**, 19 Dec 2026: the window state's read tries a missing file (NotFound) again too, within the same bound of five attempts and 37 ms, after Windows was seen to leave the file's name empty for a moment while a save's rename replaced it. The evidence below states the rule before it.
 - **Amended by [ADR 0030](0030-desktop-sign-in-and-sessions.md)**, 19 Dec 2026 (phase 8): the website's server routes (`/api` and below) are never loaded as a document on the app's origin, and general autofill is off. Whether the show rule meets the frame's 1 s median on Windows is measured in phase 8 (8w).
+- **Amended by [ADR 0031](0031-one-web-folder-per-member-session.md)**, 19 Dec 2026 (phase 8): the window's data directory is the web folder the start chose before the window's builder ran, one per member session, and the app restarts at sign-out, at a member switch and at an `account-ended` removal.
 
 ## Context
 

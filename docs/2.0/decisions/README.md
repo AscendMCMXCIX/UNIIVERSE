@@ -17,12 +17,12 @@ Each record states one decision: its context, what was decided, the alternatives
 | [0011](0011-on-demand-cache-follows-the-log.md) | Cached on-demand data follows the change log | Accepted; amended by 0022 |
 | [0012](0012-desktop-action-call.md) | The desktop's action call: the web's own actions, run on the server through one endpoint | Accepted; amended by 0015, 0018, 0022 and 0030 |
 | [0013](0013-platform-differences.md) | Where the desktop differs inside shared code: one platform flag, the server's facts, nine seams | Accepted; amended by 0014, 0015, 0018 and 0030 |
-| [0014](0014-desktop-images.md) | Images on the desktop: one URI scheme in front of a disk cache, with no remote image host in the page's policy | Accepted; amended by 0023, 0025 and 0030 |
+| [0014](0014-desktop-images.md) | Images on the desktop: one URI scheme in front of a disk cache, with no remote image host in the page's policy | Accepted; amended by 0023, 0025, 0030 and 0031 |
 | [0015](0015-release-build.md) | The desktop's release build: none of the test flavor's hooks, data or source maps, a scan that refuses them, and a policy within budget | Accepted; amended by 0026 |
-| [0016](0016-window-and-shell.md) | The window and shell: native, with nothing new the web view can call | Accepted; amended by 0022, 0028 and 0030 |
-| [0017](0017-local-copy-lifecycle.md) | The local copy's lifecycle: one sealed copy, migrated, checked, and replaced when it cannot be used | Accepted; amended by 0024 |
+| [0016](0016-window-and-shell.md) | The window and shell: native, with nothing new the web view can call | Accepted; amended by 0022, 0028, 0030 and 0031 |
+| [0017](0017-local-copy-lifecycle.md) | The local copy's lifecycle: one sealed copy, migrated, checked, and replaced when it cannot be used | Accepted; amended by 0024 and 0031 |
 | [0018](0018-build-settings-and-version-gate.md) | Build-time settings from the server's word, and the server's minimum desktop version | Accepted; where the minimum version lives corrected by 0025 |
-| [0019](0019-decisions-under-delegation.md) | Decisions taken under the owner's delegation of 9 Dec 2026 | Accepted; amended by 0020, 0021 and 0022 |
+| [0019](0019-decisions-under-delegation.md) | Decisions taken under the owner's delegation of 9 Dec 2026 | Accepted; amended by 0020, 0021, 0022 and 0031 |
 | [0020](0020-risk-scaled-review-and-merge-approval.md) | Review scaled to risk, and the standing approval to merge into `uniiverse-2.0` (D6) | Accepted, by the owner |
 | [0021](0021-owner-decisions-11-december.md) | The owner's decisions of 11 Dec 2026: the Store, D4 with protection before download, D7, D8's approach, AW6, D9 for now, and the connectivity requirement | Accepted, by the owner |
 | [0022](0022-connectivity-required.md) | The desktop requires the internet; its local data serves performance | Accepted, under the owner's requirement (0021) |
@@ -34,5 +34,6 @@ Each record states one decision: its context, what was decided, the alternatives
 | [0028](0028-window-state-read-retries-a-missing-file.md) | The window state's read tries a missing file again too, within the same bound of 37 ms | Accepted; one sentence of its Consequences and one of its Evidence corrected by 0029 |
 | [0029](0029-window-state-race-test-bounds-a-rare-windows-absence.md) | The window state's race test allows a rare absence on Windows: at most one read in 10,000 missing the file over the 37 ms; half saves never | Accepted |
 | [0030](0030-desktop-sign-in-and-sessions.md) | Desktop sign-in and sessions: `d1.` bearer tokens on three endpoints, the record in Credential Manager, `account-ended` as the one answer that deletes, and the certification account (as built in phase 8) | Accepted; P8-R's three parts are the owner's, built as recommended |
+| [0031](0031-one-web-folder-per-member-session.md) | One WebView2 data folder per member session, chosen by the start before the window exists, removed whole after a restart; D4's additions as built (phase 8) | Accepted; RV-F1 and RV-F2 not settled when written |
 
 The plan that ties them together is `docs/2.0/PLAN.md`. The open decisions are in `docs/2.0/DECISION_REGISTER.md`.
