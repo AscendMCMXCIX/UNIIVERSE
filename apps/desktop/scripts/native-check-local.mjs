@@ -1126,6 +1126,37 @@ export async function lm26(context) {
 }
 
 // ---- LM24 ----
+/**
+ * Watches the dumps a renderer crash leaves inside the web folder (the harness's crashPage): `count`
+ * read at once and every CRASH_POLL_EVERY after, each time counted from the crash. With "gone" it
+ * stops once the dump that appeared has gone, or at `within`; with "stays", `within` after the dump
+ * appeared, or once it went. Either stops once no dump has appeared within CRASH_SEEN_WITHIN. When
+ * the dump appeared and went (null for never), and the most it saw at once.
+ * @param {{ count: () => number, now?: () => number, sleep?: (ms: number) => Promise<void> }} io
+ * @param {{ until: "gone" | "stays", within: number }} options
+ * @returns {Promise<{ appeared: number | null, gone: number | null, most: number }>}
+ */
+export async function watchCrash({ count, now = Date.now, sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)) }, { until, within }) {
+  const started = now();
+  /** @type {number | null} */
+  let appeared = null;
+  /** @type {number | null} */
+  let gone = null;
+  let most = 0;
+  for (;;) {
+    const at = now() - started;
+    const dumps = count();
+    most = Math.max(most, dumps);
+    if (appeared === null && dumps > 0) appeared = at;
+    else if (appeared !== null && gone === null && dumps === 0) gone = at;
+    if (appeared === null) {
+      if (at >= CRASH_SEEN_WITHIN) break;
+    } else if (until === "gone" ? gone !== null || at >= within : gone !== null || at >= appeared + within) break;
+    await sleep(CRASH_POLL_EVERY);
+  }
+  return { appeared, gone, most };
+}
+
 /** A page crash, for a detail. @param {import("./native-check-local.d.mts").PageCrash | null} crash */
 const describeCrash = (crash) =>
   crash === null

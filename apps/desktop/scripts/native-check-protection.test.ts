@@ -6,6 +6,9 @@ import {
   CALIBRATION_VARIABLE,
   CHANGED_WITHIN,
   CRASH_GONE_WITHIN,
+  CRASH_POLL_EVERY,
+  CRASH_SEEN_WITHIN,
+  CRASH_STAYS_FOR,
   CRASH_SWITCH,
   CRASH_SWITCHES,
   GUID_FORM_READS,
@@ -34,6 +37,7 @@ import {
   lm28Verdict,
   protectionOf,
   savesOrPrints,
+  watchCrash,
   wideScanVerdict,
   type CalibrationOffSeen,
   type DiskPassAction,
@@ -847,3 +851,48 @@ function stand({ calls, ...over }: Partial<ProtectionContext> & { calls: string[
   void crashes;
   return context;
 }
+
+describe("watching a renderer crash's dumps inside the web folder (LM24's harness)", () => {
+  /** The dumps the web folder holds at each poll (the last repeated), on a clock that each sleep moves on. */
+  const polled = (counts: number[]) => {
+    let at = 0;
+    let polls = 0;
+    return {
+      io: {
+        count: () => counts[Math.min(polls++, counts.length - 1)] ?? 0,
+        now: () => at,
+        sleep: async (ms: number) => {
+          at += ms;
+        },
+      },
+      polls: () => polls,
+    };
+  };
+
+  it("'gone': when the dump appeared and when it went, counted from the crash, polled every CRASH_POLL_EVERY", async () => {
+    const { io } = polled([0, 0, 1, 2, 1, 0, 3]);
+    expect(await watchCrash(io, { until: "gone", within: CRASH_GONE_WITHIN })).toEqual({ appeared: 2 * CRASH_POLL_EVERY, gone: 5 * CRASH_POLL_EVERY, most: 2 });
+  });
+
+  it("'gone': stops at its limit with the dump still there", async () => {
+    const { io, polls } = polled([1]);
+    expect(await watchCrash(io, { until: "gone", within: CRASH_GONE_WITHIN })).toEqual({ appeared: 0, gone: null, most: 1 });
+    expect(polls()).toBe(CRASH_GONE_WITHIN / CRASH_POLL_EVERY + 1);
+  });
+
+  it("stops once no dump has appeared within CRASH_SEEN_WITHIN, whatever it waits for", async () => {
+    for (const until of ["gone", "stays"] as const) {
+      const { io, polls } = polled([0]);
+      expect(await watchCrash(io, { until, within: CRASH_STAYS_FOR }), until).toEqual({ appeared: null, gone: null, most: 0 });
+      expect(polls(), until).toBe(CRASH_SEEN_WITHIN / CRASH_POLL_EVERY + 1);
+    }
+  });
+
+  it("'stays': watches `within` after the dump appeared, and says when it went if it did", async () => {
+    const stayed = polled([0, 1]);
+    expect(await watchCrash(stayed.io, { until: "stays", within: CRASH_STAYS_FOR })).toEqual({ appeared: CRASH_POLL_EVERY, gone: null, most: 1 });
+    expect(stayed.polls()).toBe(CRASH_STAYS_FOR / CRASH_POLL_EVERY + 2);
+    const went = polled([0, 1, 1, 0]);
+    expect(await watchCrash(went.io, { until: "stays", within: CRASH_STAYS_FOR })).toEqual({ appeared: CRASH_POLL_EVERY, gone: 3 * CRASH_POLL_EVERY, most: 1 });
+  });
+});

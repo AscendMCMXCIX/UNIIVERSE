@@ -271,6 +271,11 @@ export interface Lm26Seen {
 }
 export declare function lm26Verdict(seen: Lm26Seen): RowVerdict;
 export declare function lm26(context: ProtectionContext): Promise<RowVerdict>;
+/** The harness's watch of a renderer crash's dumps inside the web folder (when they appeared and went, from the crash; the most at once). */
+export declare function watchCrash(
+  io: { count: () => number; now?: () => number; sleep?: (ms: number) => Promise<void> },
+  options: { until: "gone" | "stays"; within: number },
+): Promise<{ appeared: number | null; gone: number | null; most: number }>;
 export interface Lm24Seen {
   disk: { launched: Launched | null; status: ProtectionStatus | null; crash: PageCrash | null } | null;
   removed: DiskPassDone | null;

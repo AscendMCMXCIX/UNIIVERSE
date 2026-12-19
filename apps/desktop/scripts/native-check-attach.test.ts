@@ -695,9 +695,12 @@ describe("F0 in native-check.mjs", () => {
 
   it("starts the WebDriver build itself, with no WEBVIEW2_* variable and the run's refusing proxy, never through tauri-driver's launch", () => {
     const start = between("async function startAttached(", "\n}\n");
+    expect(start.startsWith("async function startAttached({ variables = {} } = {}) {")).toBe(true);
     expect(start).toContain("const env = attachEnvironment(process.env, refusingProxy);");
     // The disk pass (K18) puts TEMP and TMP on its volume's drive, and changes nothing else.
-    expect(start).toContain('spawn(app, [], { env: launchTemp ? withVariable(withVariable(env, "TEMP", launchTemp), "TMP", launchTemp) : env, stdio: "ignore" })');
+    expect(start).toContain('const temp = launchTemp ? withVariable(withVariable(env, "TEMP", launchTemp), "TMP", launchTemp) : env;');
+    // A row's own variables (8ab: LM23's WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS, which the shell must remove; LM28's TEMP and TMP) go over the rest, none by default.
+    expect(start).toContain('spawn(app, [], { env: Object.entries(variables).reduce((all, [name, value]) => withVariable(all, name, value), temp), stdio: "ignore" })');
     expect(start.match(/\bspawn\(/g)).toHaveLength(1);
     expect(start).not.toMatch(/WEBVIEW2_|launchEnvironment|tauri:options/);
     // Only local mode's disk pass sets launchTemp, from the state file of the volume it mounted.

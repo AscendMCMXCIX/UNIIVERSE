@@ -55,7 +55,30 @@ describe("the disk pass's script, as text", () => {
     expect(refusal).toBeGreaterThan(-1);
     expect(refusal).toBeLessThan(source.indexOf("switch ($Action) {"));
   });
+
+  it("offers the actions the protection rows ask for (8ab: LM25 and LM26's Suspend and Resume, LM28's second VHDX), each one run by the switch", () => {
+    const set = /\[ValidateSet\(([^)]*)\)\] \[string\] \$Action/.exec(source)?.[1];
+    expect(set?.split(",").map((name) => name.trim().replace(/'/g, ""))).toEqual(ACTIONS);
+    for (const action of ACTIONS) expect(lines, action).toContain(`'${action}' { Invoke-${action} }`);
+  });
+
+  it("suspends and resumes BitLocker on the run's own volume only, through the state file's letter, and waits for the gate to read each", () => {
+    const body = (name: string) => source.slice(source.indexOf(`function ${name} {`), source.indexOf("\n}\n", source.indexOf(`function ${name} {`)));
+    const suspend = body("Invoke-Suspend");
+    expect(suspend).toContain("$value = Read-State");
+    expect(suspend).toContain('Suspend-BitLocker -MountPoint "$($value.letter):"');
+    expect(suspend).toContain("Wait-GateClass $value.letter 'suspended'");
+    const resume = body("Invoke-Resume");
+    expect(resume).toContain("$value = Read-State");
+    expect(resume).toContain('Resume-BitLocker -MountPoint "$($value.letter):"');
+    expect(resume).toContain("Wait-GateOn $value.letter");
+    // Neither adds, removes or prints a key protector, or takes a password.
+    for (const text of [suspend, resume]) expect(text).not.toMatch(/KeyProtector|-protectors -delete|-Password|\$secure/);
+  });
 });
+
+/** The script's actions, in its ValidateSet's order. */
+const ACTIONS = ["Mount", "RemovePath", "AddPath", "Suspend", "Resume", "MountSecond", "UnmountSecond", "Cleanup"];
 
 // Windows PowerShell itself on Windows (the script's target); pwsh elsewhere, where it is installed.
 // PSModulePath is left out: one inherited from pwsh keeps Windows PowerShell from loading its own modules.
@@ -113,7 +136,7 @@ if ($problems.Count) { $problems } else { 'parsed' }`;
     "refuses every action outside GitHub Actions, before it touches anything",
     () => {
       const state = join(scratch(), "state.json");
-      for (const action of ["Mount", "RemovePath", "AddPath", "Cleanup"]) {
+      for (const action of ACTIONS) {
         const run = spawnSync(shell, ["-NoProfile", "-NonInteractive", "-File", SCRIPT, "-Action", action, "-State", state], { encoding: "utf8", env: shellEnv, timeout: 110_000 });
         expect(run.status, action).toBe(2);
         expect(run.stdout, action).toContain("refused: it runs in GitHub Actions only");
