@@ -7,8 +7,9 @@
 //! included, to another origin), and no updater configuration that does not require signed versions.
 //! The main window is the shell's to build and show (docs/2.0/decisions/0016-window-and-shell.md),
 //! its navigation goes through the shell's policy, its native title stays the product's name, and
-//! release builds have no developer tools. The app keeps to one instance, and a second launch looks
-//! for the app's own window alone, by a class that is the running build's identifier. The window is
+//! release builds have no developer tools. The app keeps to one instance, a second launch looks for
+//! the app's own window alone, by a class that is the running build's identifier, and only a process
+//! that holds the instance lock reads or writes the session. The window is
 //! placed while hidden, where it was last left, its size and position are recorded from its first
 //! show on, and they are saved before an update's installer starts. The shell prints no address.
 
@@ -572,6 +573,35 @@ fn the_image_scheme_is_registered_with_the_app_s_version_and_the_release_origins
             assert!(!source.contains("Origins::new("), "{file}");
         }
     }
+}
+
+#[test]
+fn the_app_uses_the_session_only_while_it_holds_the_instance_lock() {
+    // One writer for the session's credentials across processes (P8D-08). The commands ask their
+    // host whether this process holds the instance lock (`Host::instance_held`). tests/commands.rs
+    // (RC15) gives a test host's own answer, so the app's answer is pinned here: whether window.rs
+    // put the lock in Tauri's managed state, which it does only once it holds it (RV-N2-3).
+    let commands = text("src/commands.rs");
+    assert!(commands.contains("\nuse crate::instance::InstanceLock;\n"));
+    let app = &commands[position(&commands, "impl<R: Runtime> Host for AppHandle<R> {")..];
+    let app = &app[..position(app, "\n}\n")];
+    assert!(app.contains(
+        "    fn instance_held(&self) -> bool {\n        self.try_state::<InstanceLock>().is_some()\n    }\n"
+    ));
+    // That is the one answer in commands.rs: the trait declares it without a body.
+    assert_eq!(
+        commands
+            .matches("fn instance_held(&self) -> bool {")
+            .count(),
+        1
+    );
+    // window.rs manages the lock in one place, the arm where the launch holds it.
+    let window = text("src/window.rs");
+    assert_eq!(window.matches("manage(lock)").count(), 1);
+    let held = position(&window, "Launch::Continue(Some(lock)) => {");
+    let managed = position(&window, "app.manage(lock);");
+    let unheld = position(&window, "Launch::Continue(None) => {}");
+    assert!(held < managed && managed < unheld);
 }
 
 #[test]
