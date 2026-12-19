@@ -14,11 +14,14 @@ import { describe, expect, it } from "vitest";
     10 GB the repository's caches share;
   - the native check has a time limit of its own, minutes long, well inside its job's;
   - the package checks (D2 and A7) run only on a run by hand with its package_checks input ticked,
-    and the BitLocker probe (D4) only with its bitlocker_probe input: every step of theirs is gated
-    on the Windows job's variable that only its input sets (PACKAGE_CHECKS, BITLOCKER_PROBE), so a
-    pull request's run never has them; each has a time limit of its own; a package check that fails
-    fails the run, the probe never does and runs last, after the failure upload; and that upload takes
-    the package checks' screenshots and logs only, never a package, an installer or a certificate;
+    the BitLocker probe (D4) only with its bitlocker_probe input, and the memory-only prototype (8ac)
+    only with its memory_prototype input: every step of theirs is gated on the Windows job's variable
+    that only its input sets (PACKAGE_CHECKS, BITLOCKER_PROBE, MEMORY_PROTOTYPE), so a pull request's
+    run never has them; each has a time limit of its own; a package check that fails fails the run,
+    the probe never does and runs last, after the failure upload; and that upload takes the package
+    checks' screenshots and logs only, never a package, an installer or a certificate;
+  - the Windows job's limit is 100 minutes, and 180 only on a run by hand with memory_prototype ticked,
+    whose hour of use does not fit in 100: that line and the gates are the only readers of the inputs;
   - its Edge driver step takes a driver only of the WebView2 runtime's whole version. The step's own
     script runs here with stand-in drivers wherever PowerShell does, except on Windows, where a
     stand-in msedgedriver.exe cannot be a script (there the native check compares the two versions
@@ -117,6 +120,7 @@ const INPUTS: Record<string, string> = {
 const DISPATCH_INPUTS: Record<string, string> = {
   package_checks: "the package checks (D2's MSIX check and A7's standard-user install) in the Windows job",
   bitlocker_probe: "D4's BitLocker probe, the Windows job's last step before its upload",
+  memory_prototype: "8ac's memory-only prototype in the Windows job's test shell: starts both ways and an hour of use",
 };
 /** The Windows job's package-check steps, in order: each gated on PACKAGE_CHECKS, which only package_checks sets. */
 const PACKAGE_STEPS = ["release-kept", "msix-pack", "msix-run", "standard-user", "package-cleanup"];
@@ -126,11 +130,26 @@ const PACKAGE_MARKS = ["package-check.ps1", "package-check.mjs", "standard-user-
 const PROBE_STEPS = ["bitlocker-probe"];
 /** What marks a step as the probe's: its script, its gate. */
 const PROBE_MARKS = ["bitlocker-probe.ps1", "BITLOCKER_PROBE"];
-/** Each input's one reader, a variable of the Windows job, with the steps gated on it (in order) and what marks a step as theirs. */
+/** The memory-only prototype's step (8ac): gated on MEMORY_PROTOTYPE, which only memory_prototype sets. */
+const MEMORY_STEPS = ["memory-prototype"];
+/** What marks a step as the prototype's: its scripts, its data, its gate. */
+const MEMORY_MARKS = ["memory-prototype.mjs", "memory-data", "make-scale-data", "MEMORY_PROTOTYPE"];
+/**
+ * Each input's one step reader, a variable of the Windows job, with the steps gated on it (in order),
+ * what marks a step as theirs, and the longest limit one of its steps may have: minutes long, and for
+ * the prototype its hour of use with its starts and data.
+ */
 const GATES = [
-  { input: "package_checks", variable: "PACKAGE_CHECKS", steps: PACKAGE_STEPS, marks: PACKAGE_MARKS },
-  { input: "bitlocker_probe", variable: "BITLOCKER_PROBE", steps: PROBE_STEPS, marks: PROBE_MARKS },
+  { input: "package_checks", variable: "PACKAGE_CHECKS", steps: PACKAGE_STEPS, marks: PACKAGE_MARKS, longest: 30 },
+  { input: "bitlocker_probe", variable: "BITLOCKER_PROBE", steps: PROBE_STEPS, marks: PROBE_MARKS, longest: 30 },
+  { input: "memory_prototype", variable: "MEMORY_PROTOTYPE", steps: MEMORY_STEPS, marks: MEMORY_MARKS, longest: 90 },
 ];
+/**
+ * The Windows job's limit: 100 minutes on every run but one by hand with memory_prototype ticked,
+ * which has 180 (the job takes about 68 minutes, the prototype's step about 75, limited to 90). The
+ * one reader of an input outside the gates.
+ */
+const JOB_LIMIT = "    timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && inputs.memory_prototype && 180 || 100 }}";
 /** A gate's line in the Windows job's env: true only on a run by hand with its input ticked. */
 const gateLine = (gate: (typeof GATES)[number]) => `      ${gate.variable}: \${{ github.event_name == 'workflow_dispatch' && inputs.${gate.input} }}`;
 /** Files only the website, its tests or the docs read: a change to them alone runs no Desktop job. */
@@ -177,8 +196,9 @@ describe("the Desktop workflow", () => {
     /** The timeout-minutes of a job's or a step's own lines. */
     const limit = (lines: string[], indent: string) => Number(lines.find((line) => line.startsWith(`${indent}timeout-minutes: `))?.slice(indent.length + "timeout-minutes: ".length));
     // The job's own limit: a run with the package checks, about 67 minutes as measured, with room to
-    // spare, and one with both inputs (the workflow's comment has the arithmetic).
-    expect(limit(under(windows), "    ")).toBe(100);
+    // spare, and one with both of their inputs (the workflow's comment has the arithmetic): 100, and
+    // 180 only for a run by hand with the memory-only prototype, whose hour does not fit in 100.
+    expect(under(windows).filter((line) => line.startsWith("    timeout-minutes: "))).toEqual([JOB_LIMIT]);
     for (const name of NATIVE_CHECKS) {
       const step = lineOf(`      - name: ${name}`, windows);
       const check = limit(under(step), "        ");
@@ -229,16 +249,17 @@ describe("the Desktop workflow", () => {
     }
   });
 
-  it("runs the package checks and the BitLocker probe only by hand, each with its own input ticked, never on a pull request", () => {
+  it("runs the package checks, the BitLocker probe and the memory-only prototype only by hand, each with its own input ticked, never on a pull request", () => {
     const windows = lineOf("  windows:", JOBS);
     // Each input has its gate, and each gate its input.
     expect(GATES.map((gate) => gate.input)).toEqual(Object.keys(DISPATCH_INPUTS));
     // The gates are the Windows job's whole env (comments aside): each true only on a run by hand with
     // its input ticked. A pull request's run has no inputs, and its event is not workflow_dispatch.
     expect(under(lineOf("    env:", windows)).filter(isContent)).toEqual(GATES.map(gateLine));
-    // The inputs are read there and nowhere else.
+    // The inputs are read there and nowhere else, but for the job's limit, which reads memory_prototype
+    // alone, and as its gate does (JOB_LIMIT).
     const content = LINES.filter(isContent);
-    expect(content.filter((line) => /\binputs\b(?!:)/.test(line))).toEqual(GATES.map(gateLine));
+    expect(content.filter((line) => /\binputs\b(?!:)/.test(line))).toEqual([JOB_LIMIT, ...GATES.map(gateLine)]);
     const steps = stepsOf(windows);
     for (const gate of GATES) {
       // Set there and nowhere else (no workflow, job or step env, no GITHUB_ENV write), and otherwise
@@ -255,14 +276,14 @@ describe("the Desktop workflow", () => {
         expect(ifs, step.first).toHaveLength(1);
         expect(ifs[0], step.first).toMatch(new RegExp(`^        if: \\$\\{\\{ !cancelled\\(\\) && env\\.${gate.variable} == 'true'( && [^|]+)? \\}\\}$`));
         expect(ifs[0], step.first).not.toMatch(/\|\||always\(\)|failure\(\)/);
-        // A limit of its own, minutes long.
+        // A limit of its own, minutes long (the prototype's: its hour, its starts and its data).
         const limit = Number(step.lines.find((line) => line.startsWith("        timeout-minutes: "))?.slice("        timeout-minutes: ".length));
         expect(limit, step.first).toBeGreaterThan(0);
-        expect(limit, step.first).toBeLessThanOrEqual(30);
+        expect(limit, step.first).toBeLessThanOrEqual(gate.longest);
       }
     }
-    expect(under(lineOf("  linux:", JOBS)).filter((line) => /PACKAGE_CHECKS|BITLOCKER_PROBE|package-check|standard-user|bitlocker/i.test(line))).toEqual([]);
-    expect(under(windows)).toContain("    timeout-minutes: 100");
+    expect(under(lineOf("  linux:", JOBS)).filter((line) => /PACKAGE_CHECKS|BITLOCKER_PROBE|MEMORY_PROTOTYPE|package-check|standard-user|bitlocker|memory-prototype|memory-data|make-scale-data/i.test(line))).toEqual([]);
+    expect(under(windows)).toContain(JOB_LIMIT);
   });
 
   it("places the package checks among the Windows job's steps, lets each fail the job, and uploads no package, installer or certificate", () => {
@@ -288,6 +309,26 @@ describe("the Desktop workflow", () => {
     expect(paths).toContain("${{ runner.temp }}/package-check/*.log");
     for (const path of paths.filter((p) => p.includes("package-check"))) expect(path).toMatch(/^\$\{\{ runner\.temp \}\}\/package-check\/\*\.(png|log)$/);
     for (const path of paths) expect(path).not.toMatch(/\.msix|\.exe|\.cer|\.pfx|\.p12|\.json|installer|release/i);
+  });
+
+  it("runs the memory-only prototype after the package checks and before the failure upload, in the test shell's WebDriver build, failing the job when it fails, inside the longer limit its input gives the job", () => {
+    const windows = lineOf("  windows:", JOBS);
+    const steps = stepsOf(windows);
+    const order = steps.map((step) => step.first);
+    // After every package step, so it never delays their evidence; then the failure upload, which runs if it failed.
+    expect(order.indexOf("      - id: memory-prototype")).toBeGreaterThan(order.indexOf("      - id: package-cleanup"));
+    expect(order.indexOf("      - uses: actions/upload-artifact@v7")).toBe(order.indexOf("      - id: memory-prototype") + 1);
+    const step = steps.find((candidate) => candidate.first === "      - id: memory-prototype")!.lines;
+    // It needs the demo image (the data is made from it) and the WebDriver build of the test shell.
+    expect(step).toContain("        if: ${{ !cancelled() && env.MEMORY_PROTOTYPE == 'true' && steps.demo.outcome == 'success' && steps.webdriver-build.outcome == 'success' }}");
+    expect(step).toContain("        timeout-minutes: 90");
+    expect(step).toContain("        working-directory: apps/desktop");
+    expect(step).toContain("        shell: pwsh");
+    expect(step.filter((line) => line.includes("continue-on-error"))).toEqual([]);
+    // The data first, stopping the step if it fails (pwsh goes on past a failed command), then the
+    // measurements in the shell: its hour, and its starts.
+    const run = script(lineOf("        run: |", lineOf("      - id: memory-prototype", windows)));
+    expect(run.split("\n")).toEqual(["pnpm memory-data", "if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }", "node scripts/memory-prototype.mjs --target shell --starts 7 --minutes 60"]);
   });
 
   it("runs the BitLocker probe last, after the failure upload, on its gate alone, never failing the job, and ends it by its own budget before the step's limit", () => {
