@@ -421,7 +421,10 @@ impl<'a> Upstream<'a> {
         let sessions = self
             .sessions
             .ok_or_else(|| Error::CredentialStore("the session is not available here".into()))?;
-        Ok(sessions.live_token((self.now)()).await?.map(|(token, _)| token))
+        Ok(sessions
+            .live_token((self.now)())
+            .await?
+            .map(|(token, _)| token))
     }
 
     /// The live session's key (`image_session`), None when no session is live.
@@ -667,7 +670,10 @@ mod tests {
         let call = client
             .page_call("POST", "/api/desktop/actions/run")
             .unwrap();
-        assert_eq!(call.url.as_str(), "https://uniiverse.example/api/desktop/actions/run");
+        assert_eq!(
+            call.url.as_str(),
+            "https://uniiverse.example/api/desktop/actions/run"
+        );
         assert_eq!(call.method, Method::POST);
         assert_eq!(call.timeout, ACTION_TIMEOUT);
         for path in [
@@ -687,7 +693,10 @@ mod tests {
         ] {
             for method in ["GET", "POST"] {
                 let refused = client.page_call(method, path).unwrap_err();
-                assert!(matches!(refused, Error::Path(_)), "{method} {path}: {refused:?}");
+                assert!(
+                    matches!(refused, Error::Path(_)),
+                    "{method} {path}: {refused:?}"
+                );
             }
         }
         // The action call's own path with another method, and any other method anywhere.

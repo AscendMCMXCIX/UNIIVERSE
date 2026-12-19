@@ -366,7 +366,10 @@ pub enum SessionState {
     /// A newer app's record, kept as it is.
     Newer,
     #[serde(rename_all = "camelCase")]
-    Ended { user_id: String, ended_at: i64 },
+    Ended {
+        user_id: String,
+        ended_at: i64,
+    },
     #[serde(rename_all = "camelCase")]
     Live {
         user_id: String,
@@ -483,7 +486,10 @@ fn refusal_body(body: &Value) -> Value {
     let text = |name: &str| body.get(name).and_then(Value::as_str).map(clean);
     let mut out = Map::new();
     out.insert("ok".into(), Value::Bool(false));
-    out.insert("error".into(), text("error").map_or(Value::Null, Value::String));
+    out.insert(
+        "error".into(),
+        text("error").map_or(Value::Null, Value::String),
+    );
     if let Some(message) = text("message") {
         out.insert("message".into(), Value::String(message));
     }
@@ -536,7 +542,12 @@ async fn end_account<H: Host>(host: &H, sessions: &Sessions, sent: &Token) -> bo
 /// removes the record while it holds `sent` (K3); any other 401 ends a live record holding `sent`,
 /// keeping the token for the end check. A 401 for an older token changes nothing. Whether this
 /// answer ended the stored session.
-async fn on_unauthorized<H: Host>(host: &H, sessions: &Sessions, sent: &Token, body: &Value) -> bool {
+async fn on_unauthorized<H: Host>(
+    host: &H,
+    sessions: &Sessions,
+    sent: &Token,
+    body: &Value,
+) -> bool {
     if account_ended(body) {
         return end_account(host, sessions, sent).await;
     }
@@ -999,7 +1010,10 @@ mod tests {
         // A check that was out across a change keeps nothing.
         let generation = pending.generation();
         pending.changed();
-        assert!(matches!(pending.keep(generation, Some(8)), Err(Error::Update(_))));
+        assert!(matches!(
+            pending.keep(generation, Some(8)),
+            Err(Error::Update(_))
+        ));
         assert_eq!(pending.take(), None);
 
         // A change drops an update found before it.
@@ -1032,7 +1046,10 @@ mod tests {
             ["error", "message", "ok", "retryAfter"]
         );
         // No code, an unreadable body, a wait that is not whole seconds: null, and nothing else.
-        assert_eq!(refusal_body(&Value::Null), json!({ "ok": false, "error": null }));
+        assert_eq!(
+            refusal_body(&Value::Null),
+            json!({ "ok": false, "error": null })
+        );
         assert_eq!(
             refusal_body(&json!({ "error": 5, "retryAfter": 1.5 })),
             json!({ "ok": false, "error": null })

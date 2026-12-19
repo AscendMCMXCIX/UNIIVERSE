@@ -302,7 +302,13 @@ impl Harness {
 
     /// The record as stored, decoded.
     fn record(&self) -> Option<Record> {
-        match self.credentials.record.get().unwrap().map(|bytes| decode(&bytes)) {
+        match self
+            .credentials
+            .record
+            .get()
+            .unwrap()
+            .map(|bytes| decode(&bytes))
+        {
             None => None,
             Some(Decoded::Record(record)) => Some(record),
             Some(other) => panic!("not a record: {other:?}"),
@@ -467,12 +473,20 @@ async fn rc3_an_attempt_sent_twice_signs_in_once() {
     assert_eq!(first, again);
     assert_eq!((first.status, first.body), (200, json!({ "ok": true })));
     other.await.unwrap().unwrap();
-    assert_eq!(h.sign_ins(), 2, "the repeat sent nothing; the other attempt sent its own");
+    assert_eq!(
+        h.sign_ins(),
+        2,
+        "the repeat sent nothing; the other attempt sent its own"
+    );
 
     // A refusal is kept too: the same attempt again sends nothing.
     Script::queue(&h.script.sign_in, json_answer(401, refused("credentials")));
-    let refusal = sign_in_attempt(&h.app, &attempt(10), "demo", "wrong").await.unwrap();
-    let repeat = sign_in_attempt(&h.app, &attempt(10), "demo", "wrong").await.unwrap();
+    let refusal = sign_in_attempt(&h.app, &attempt(10), "demo", "wrong")
+        .await
+        .unwrap();
+    let repeat = sign_in_attempt(&h.app, &attempt(10), "demo", "wrong")
+        .await
+        .unwrap();
     assert_eq!(refusal.status, 401);
     assert_eq!(refusal, repeat);
     assert_eq!(h.sign_ins(), 3);
@@ -489,15 +503,21 @@ async fn rc3_the_arguments_are_checked_before_anything_is_sent() {
         "0d6f4a52-8c1b-4e7a-9f3d-2b5c6e7f8a90 ",
     ];
     for bad in not_uuids {
-        let error = sign_in_attempt(&h.app, bad, "demo", "pw").await.unwrap_err();
+        let error = sign_in_attempt(&h.app, bad, "demo", "pw")
+            .await
+            .unwrap_err();
         assert_eq!(error.kind(), "invalid", "{bad:?}");
     }
     let long_name = "n".repeat(257);
-    let error = sign_in_attempt(&h.app, ATTEMPT, &long_name, "pw").await.unwrap_err();
+    let error = sign_in_attempt(&h.app, ATTEMPT, &long_name, "pw")
+        .await
+        .unwrap_err();
     assert_eq!(error.kind(), "tooLarge");
     assert!(!error.to_string().contains(&long_name));
     let long_password = "p".repeat(1_025);
-    let error = sign_in_attempt(&h.app, ATTEMPT, "demo", &long_password).await.unwrap_err();
+    let error = sign_in_attempt(&h.app, ATTEMPT, "demo", &long_password)
+        .await
+        .unwrap_err();
     assert_eq!(error.kind(), "tooLarge");
     assert!(!error.to_string().contains(&long_password));
     assert_eq!(h.server.connections(), 0);
@@ -514,7 +534,10 @@ async fn rc4_sign_out_answers_before_any_network() {
     h.sign_in(1).await.unwrap();
     h.picture_on_disk(&token(1));
     let never = gate();
-    Script::queue(&h.script.end, Answer::untyped(200, Vec::new()).gated(never.clone()));
+    Script::queue(
+        &h.script.end,
+        Answer::untyped(200, Vec::new()).gated(never.clone()),
+    );
     let started = Instant::now();
     let reply = sign_out_now(&h.app).await.unwrap();
     // When it answers, before this test lets anything else run: no record, nothing sent, and no
@@ -536,9 +559,14 @@ async fn rc4_sign_out_answers_before_any_network() {
     assert_eq!(h.ends(), vec![bearer(1), bearer(1)]);
     assert!(h.pending().await.is_empty());
     let sent = h.server.recorded();
-    let end = sent.iter().rposition(|r| r.path == "/api/desktop/session/end");
+    let end = sent
+        .iter()
+        .rposition(|r| r.path == "/api/desktop/session/end");
     let sign_in = sent.iter().rposition(|r| r.path == "/api/desktop/session");
-    assert!(end.unwrap() < sign_in.unwrap(), "the pending end goes before the sign-in");
+    assert!(
+        end.unwrap() < sign_in.unwrap(),
+        "the pending end goes before the sign-in"
+    );
 }
 
 #[tokio::test]
@@ -555,7 +583,11 @@ async fn rc4_the_pending_end_keeps_an_item_until_a_200_or_a_401() {
 
     for n in [4, 5, 6] {
         let token = Token::parse(&token(n)).unwrap();
-        assert!(h.sessions().push_pending(token, T0 + HOUR, T0).await.unwrap());
+        assert!(h
+            .sessions()
+            .push_pending(token, T0 + HOUR, T0)
+            .await
+            .unwrap());
     }
     for answer in [
         json_answer(503, json!(null)),
@@ -586,13 +618,22 @@ async fn rc5_a_malformed_sign_in_answer_stores_nothing() {
     // With no token that can be read: nothing goes anywhere.
     let unreadable = [
         ("no token", json_answer(200, without(1, "token"))),
-        ("a short token", json_answer(200, with(1, "token", json!("d1.short")))),
+        (
+            "a short token",
+            json_answer(200, with(1, "token", json!("d1.short"))),
+        ),
         (
             "a token with a space",
             json_answer(200, with(1, "token", json!(format!("{} x", token(1))))),
         ),
-        ("not JSON", Answer::new(200, "application/json", "{not json")),
-        ("an array", json_answer(200, json!([granted(&token(1), USER)]))),
+        (
+            "not JSON",
+            Answer::new(200, "application/json", "{not json"),
+        ),
+        (
+            "an array",
+            json_answer(200, json!([granted(&token(1), USER)])),
+        ),
     ];
     for (n, (label, answer)) in (1..).zip(unreadable) {
         Script::queue(&h.script.sign_in, answer);
@@ -607,13 +648,28 @@ async fn rc5_a_malformed_sign_in_answer_stores_nothing() {
     let readable = [
         ("ok false", with(20, "ok", json!(false))),
         ("no session", without(21, "session")),
-        ("a session that is no object", with(22, "session", json!("x"))),
-        ("a user id that is no UUID", with(23, "session", json!({ "userId": "admin" }))),
+        (
+            "a session that is no object",
+            with(22, "session", json!("x")),
+        ),
+        (
+            "a user id that is no UUID",
+            with(23, "session", json!({ "userId": "admin" })),
+        ),
         ("no server time", without(24, "serverTime")),
-        ("a server time as text", with(25, "serverTime", json!(SERVER_T0.to_string()))),
+        (
+            "a server time as text",
+            with(25, "serverTime", json!(SERVER_T0.to_string())),
+        ),
         ("a fractional expiry", with(26, "expiresAt", json!(1.5e12))),
-        ("an expiry at the server's time", with(27, "expiresAt", json!(SERVER_T0))),
-        ("an expiry before it", with(28, "expiresAt", json!(SERVER_T0 - 1))),
+        (
+            "an expiry at the server's time",
+            with(27, "expiresAt", json!(SERVER_T0)),
+        ),
+        (
+            "an expiry before it",
+            with(28, "expiresAt", json!(SERVER_T0 - 1)),
+        ),
         (
             "a lifetime over the limit",
             with(29, "expiresAt", json!(SERVER_T0 + MAX_LIFETIME_MS + 1)),
@@ -674,7 +730,10 @@ async fn rc6_unknown_fields_and_a_large_snapshot_never_refuse_a_sign_in() {
 async fn rc7_a_refresh_updates_the_record_for_the_same_member_only() {
     let h = harness().await;
     h.sign_in(1).await.unwrap();
-    Script::queue(&h.script.session, json_answer(200, session_answer(USER, "Renamed")));
+    Script::queue(
+        &h.script.session,
+        json_answer(200, session_answer(USER, "Renamed")),
+    );
     match h.refresh().await {
         SessionState::Live {
             snapshot,
@@ -725,7 +784,10 @@ async fn rc7_a_refresh_updates_the_record_for_the_same_member_only() {
     }
 
     // Another member's session: this one ends, and keeps no token (P8).
-    Script::queue(&h.script.session, json_answer(200, session_answer(OTHER_USER, "Other")));
+    Script::queue(
+        &h.script.session,
+        json_answer(200, session_answer(OTHER_USER, "Other")),
+    );
     match h.refresh().await {
         SessionState::Ended { user_id, .. } => assert_eq!(user_id, USER),
         other => panic!("not ended: {other:?}"),
@@ -798,17 +860,27 @@ async fn rc8_page_script_reaches_the_action_call_alone() {
         ("POST", "/api/desktop/%61ctions/run", "path"),
         ("POST", "/api/desktop/actions/../session", "path"),
         ("POST", "/api/admin/users", "path"),
-        ("POST", "https://elsewhere.example/api/desktop/actions/run", "path"),
+        (
+            "POST",
+            "https://elsewhere.example/api/desktop/actions/run",
+            "path",
+        ),
         ("GET", "/api/desktop/actions/run", "method"),
         ("DELETE", "/api/desktop/actions/run", "method"),
         ("post", "/api/desktop/actions/run", "method"),
         ("PUT", "/api/desktop/session", "method"),
     ];
     for (method, path, kind) in refused_calls {
-        let error = page_request(&h.app, method, path, Some(json!({}))).await.unwrap_err();
+        let error = page_request(&h.app, method, path, Some(json!({})))
+            .await
+            .unwrap_err();
         assert_eq!(error.kind(), kind, "{method} {path}");
     }
-    assert_eq!(h.server.recorded().len(), before, "nothing reached the server");
+    assert_eq!(
+        h.server.recorded().len(),
+        before,
+        "nothing reached the server"
+    );
     let reply = h.action().await.unwrap();
     assert_eq!((reply.status, reply.ended), (200, false));
     assert_eq!(h.actions(), vec![bearer(1)]);
@@ -900,7 +972,12 @@ async fn rc11_every_request_names_the_version_and_a_sign_in_carries_no_credentia
     assert_eq!(sent.len(), 4);
     let agent = format!("UNIIVERSE-Desktop/{VERSION}");
     for request in &sent {
-        assert_eq!(request.user_agent.as_deref(), Some(agent.as_str()), "{}", request.path);
+        assert_eq!(
+            request.user_agent.as_deref(),
+            Some(agent.as_str()),
+            "{}",
+            request.path
+        );
         assert!(request.header("cookie").is_none());
         assert!(request.header("origin").is_none());
     }
@@ -935,6 +1012,8 @@ async fn rc12_every_request_gives_up_at_its_own_limit() {
     let started = Instant::now();
     assert_eq!(h.action().await.unwrap_err().kind(), "noAnswer");
     assert!(within(started));
+    // A lost answer ends no session.
+    assert_eq!(h.live().await, Some(token(1)));
     // The refresh: no answer is no change.
     Script::queue(&h.script.session, slow());
     let started = Instant::now();
@@ -1048,15 +1127,24 @@ async fn rc15_without_the_instance_lock_the_session_is_neither_read_nor_written(
     let stored = h.credentials.record.get().unwrap();
     let sent = h.server.recorded().len();
     h.app.0.held.store(false, Ordering::SeqCst);
-    assert_eq!(status(&h.app, true).await.unwrap_err().kind(), "credentialStore");
+    assert_eq!(
+        status(&h.app, true).await.unwrap_err().kind(),
+        "credentialStore"
+    );
     assert_eq!(h.sign_in(2).await.unwrap_err().kind(), "credentialStore");
-    assert_eq!(sign_out_now(&h.app).await.unwrap_err().kind(), "credentialStore");
+    assert_eq!(
+        sign_out_now(&h.app).await.unwrap_err().kind(),
+        "credentialStore"
+    );
     assert_eq!(h.action().await.unwrap_err().kind(), "credentialStore");
     assert_eq!(send_pending_ends(&h.app).await, 0);
     assert_eq!(end_check(&h.app, Trigger::Start).await, EndCheck::Skipped);
     // The image scheme gets no session either: refused, never another process's.
     let upstream = h.app.0.shell.upstream(false).unwrap();
-    assert_eq!(upstream.member_session().await.unwrap_err().kind(), "credentialStore");
+    assert_eq!(
+        upstream.member_session().await.unwrap_err().kind(),
+        "credentialStore"
+    );
     assert_eq!(h.credentials.record.get().unwrap(), stored);
     assert_eq!(h.server.recorded().len(), sent);
 }
@@ -1120,13 +1208,19 @@ async fn rc18_account_ended_on_the_action_call_removes_the_record() {
 async fn rc18_account_ended_on_the_refresh_and_the_end_check_removes_the_record() {
     let h = harness().await;
     h.sign_in(1).await.unwrap();
-    Script::queue(&h.script.session, json_answer(401, refused("account-ended")));
+    Script::queue(
+        &h.script.session,
+        json_answer(401, refused("account-ended")),
+    );
     assert_eq!(h.refresh().await, SessionState::None);
     assert!(h.record().is_none());
 
     let h = harness().await;
     h.ended_with_token().await;
-    Script::queue(&h.script.session, json_answer(401, refused("account-ended")));
+    Script::queue(
+        &h.script.session,
+        json_answer(401, refused("account-ended")),
+    );
     assert_eq!(end_check(&h.app, Trigger::Start).await, EndCheck::Removed);
     assert!(h.record().is_none());
     assert_eq!(h.checks(), vec![bearer(1)]);
@@ -1155,7 +1249,10 @@ async fn rc18_no_other_answer_removes_anything() {
         [
             ("signed-out", json_answer(401, refused("signed-out"))),
             ("a bare 401", Answer::untyped(401, Vec::new())),
-            ("an unknown code", json_answer(401, refused("something-new"))),
+            (
+                "an unknown code",
+                json_answer(401, refused("something-new")),
+            ),
             ("403", json_answer(403, refused("browser"))),
             ("426", json_answer(426, refused("outdated"))),
             ("429", json_answer(429, refused("throttled"))),
@@ -1179,7 +1276,10 @@ async fn rc18_no_other_answer_removes_anything() {
     let slow = Answer::untyped(200, Vec::new()).delayed(Duration::from_secs(3));
     Script::queue(&h.script.session, slow);
     h.advance(HOUR);
-    assert_eq!(end_check(&h.app, Trigger::Focus).await, EndCheck::Unanswered);
+    assert_eq!(
+        end_check(&h.app, Trigger::Focus).await,
+        EndCheck::Unanswered
+    );
     assert_eq!(h.record(), stored);
     assert_eq!(h.checks().len(), 10);
 
@@ -1190,7 +1290,11 @@ async fn rc18_no_other_answer_removes_anything() {
         Script::queue(&h.script.action, answer);
         let reply = h.action().await.unwrap();
         assert_eq!(reply.ended, reply.status == 401, "{label}");
-        assert!(h.record().is_some(), "{label}");
+        if reply.ended {
+            assert_eq!(h.ended_token().await, Some(token(1)), "{label}");
+        } else {
+            assert_eq!(h.live().await, Some(token(1)), "{label}");
+        }
     }
 }
 
@@ -1211,11 +1315,17 @@ async fn rc19_the_end_check_runs_once_at_start() {
 async fn rc19_after_refused_sign_ins_at_most_once_a_minute() {
     let h = harness().await;
     h.ended_with_token().await;
-    assert_eq!(end_check(&h.app, Trigger::Refused).await, EndCheck::Kept(200));
+    assert_eq!(
+        end_check(&h.app, Trigger::Refused).await,
+        EndCheck::Kept(200)
+    );
     h.advance(59_999);
     assert_eq!(end_check(&h.app, Trigger::Refused).await, EndCheck::Skipped);
     h.advance(1);
-    assert_eq!(end_check(&h.app, Trigger::Refused).await, EndCheck::Kept(200));
+    assert_eq!(
+        end_check(&h.app, Trigger::Refused).await,
+        EndCheck::Kept(200)
+    );
     assert_eq!(h.checks().len(), 2);
 }
 
@@ -1285,9 +1395,15 @@ async fn the_image_scheme_s_session_follows_the_live_record() {
     let upstream = h.app.0.shell.upstream(true).unwrap();
     assert_eq!(upstream.member_session().await.unwrap(), None);
     h.sign_in(1).await.unwrap();
-    assert_eq!(upstream.member_session().await.unwrap(), Some(key(&token(1))));
+    assert_eq!(
+        upstream.member_session().await.unwrap(),
+        Some(key(&token(1)))
+    );
     h.sign_in(2).await.unwrap();
-    assert_eq!(upstream.member_session().await.unwrap(), Some(key(&token(2))));
+    assert_eq!(
+        upstream.member_session().await.unwrap(),
+        Some(key(&token(2)))
+    );
     h.advance(24 * HOUR);
     assert_eq!(upstream.member_session().await.unwrap(), None);
 }

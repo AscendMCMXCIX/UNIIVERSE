@@ -19,8 +19,9 @@ use tokio::sync::Semaphore;
 use uniiverse_desktop::images::route::Origins;
 use uniiverse_desktop::images::store::{digest_hex, Key, Written, SESSION_CHARS};
 use uniiverse_desktop::images::{Images, Limits, ResponderGuard, Source, APP_ORIGIN, SANDBOX};
-use uniiverse_desktop::secure::TokenStore;
-use uniiverse_desktop::server::{parse_origin, ServerClient};
+use uniiverse_desktop::secure::SessionStore;
+use uniiverse_desktop::server::{parse_origin, ServerClient, Timeouts, Upstream};
+use uniiverse_desktop::session::{decode, encode, Decoded, Facts, Live, Record, Sessions, Token};
 use url::Url;
 
 /// The version the image state is made with. It is not the package's own, so a client that named
@@ -28,8 +29,8 @@ use url::Url;
 const VERSION: &str = "9.8.7-test.1";
 /// The build whose session the shell here keeps: the store keeps each build's apart (src/secure.rs).
 const IDENTIFIER: &str = "app.uniiverse.desktop";
-const TOKEN: &str = "synthetic-session-token";
-const OTHER_TOKEN: &str = "another-synthetic-session-token";
+const TOKEN: &str = "synthetic-session-token-0000000000000000000";
+const OTHER_TOKEN: &str = "another-synthetic-session-token-00000000000";
 const UUID: &str = "3f2a6c1e-9b4d-4e8f-a1b2-c3d4e5f60718";
 const CREST: &str =
     "latest/plugins/rcp-fe-lol-static-assets/global/default/images/ranked-mini-crests/gold.svg";
@@ -170,20 +171,24 @@ impl Upstreams {
 }
 
 /// The server client as lib.rs makes it, on `origin`, with the version the image state has.
-fn server_client(origin: &str, credentials: &Arc<CredentialStore>, version: &str) -> ServerClient {
-    ServerClient::new(
-        parse_origin(origin).unwrap(),
-        TokenStore::new(credentials.clone(), IDENTIFIER, "127.0.0.1"),
-        version,
-    )
-    .unwrap()
+fn server_client(origin: &str, version: &str) -> ServerClient {
+    ServerClient::new(parse_origin(origin).unwrap(), version, Timeouts::default()).unwrap()
 }
 
-/// The shell's side: the image state, the server client, the credential store and a cache folder.
+/// The device's time, in milliseconds since the epoch, as the shell's clock reads it.
+fn now() -> i64 {
+    let since = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+    i64::try_from(since.unwrap().as_millis()).unwrap()
+}
+
+/// The shell's side: the image state, the server client, the session record on the mock
+/// credential store (as the shell's own thread reads it, and as a test writes it), and a cache
+/// folder.
 struct Shell {
     images: Images,
     server: Option<ServerClient>,
-    credentials: Arc<CredentialStore>,
+    sessions: Sessions,
+    credentials: SessionStore,
     cache: tempfile::TempDir,
 }
 
@@ -193,23 +198,49 @@ impl Shell {
     }
 
     fn with_version(up: &Upstreams, limits: Limits, version: &str) -> Shell {
-        let credentials: Arc<CredentialStore> = keyring_core::mock::Store::new().unwrap();
+        let store: Arc<CredentialStore> = keyring_core::mock::Store::new().unwrap();
         let origins = Origins::new(&up.ddragon.origin, &up.cdragon.origin).unwrap();
+        let sessions = SessionStore::new(store.clone(), IDENTIFIER, "127.0.0.1");
         Shell {
             images: Images::with_origins(version, limits, origins),
-            server: Some(server_client(&up.server.origin, &credentials, version)),
-            credentials,
+            server: Some(server_client(&up.server.origin, version)),
+            sessions: Sessions::start(sessions).unwrap(),
+            credentials: SessionStore::new(store, IDENTIFIER, "127.0.0.1"),
             cache: tempfile::tempdir().unwrap(),
         }
     }
 
-    fn tokens(&self) -> TokenStore {
-        TokenStore::new(self.credentials.clone(), IDENTIFIER, "127.0.0.1")
+    /// The session record holds a live session with `token`, as after a sign-in.
+    fn sign_in(&self, token: &str) {
+        let now = now();
+        let token = Token::parse(token).unwrap();
+        let live = Live::new(
+            token,
+            UUID,
+            now,
+            now + 3_600_000,
+            30,
+            None,
+            Facts::default(),
+        );
+        let record = encode(&Record::Live(live.unwrap())).unwrap();
+        self.credentials.record.set(&record).unwrap();
     }
 
-    /// The credential store holds `token`, as after a sign-in.
-    fn sign_in(&self, token: &str) {
-        self.tokens().set(token).unwrap();
+    /// The record is gone, as after a sign-out.
+    fn sign_out(&self) {
+        self.credentials.record.delete().unwrap();
+    }
+
+    /// The live session's token, as stored: one of the test's.
+    fn live_token(&self) -> Option<&'static str> {
+        let bytes = self.credentials.record.get().unwrap()?;
+        let Decoded::Record(Record::Live(live)) = decode(&bytes) else {
+            return None;
+        };
+        [TOKEN, OTHER_TOKEN]
+            .into_iter()
+            .find(|token| Token::parse(token).as_ref() == Some(live.token()))
     }
 
     /// A GET of imagecache://localhost/`path` from the main window, kept after its answer.
@@ -246,9 +277,13 @@ impl Shell {
             .body(Vec::new())
             .unwrap_or_else(|e| panic!("{address}: {e}"));
         let dir = self.cache.path().to_path_buf();
+        // What lib.rs gives the scheme: the live session's token, read from the record for each
+        // request.
+        let upstream =
+            (self.server.as_ref()).map(|server| Upstream::new(server, Some(&self.sessions), &now));
         let (response, pending) = self
             .images
-            .serve(self.server.as_ref(), label, &request, move || Some(dir))
+            .serve(upstream, label, &request, move || Some(dir))
             .await;
         (response, pending.keep().await)
     }
@@ -500,7 +535,7 @@ async fn a_server_401_refuses_that_session_s_pictures_and_leaves_its_token() {
     assert_refused(&response, StatusCode::UNAUTHORIZED);
     assert_eq!(written, None);
     // The token is left alone: an image can race a newer sign-in (server.rs).
-    assert_eq!(shell.tokens().get().unwrap().as_deref(), Some(TOKEN));
+    assert_eq!(shell.live_token(), Some(TOKEN));
     // That session's pictures: no request goes out, and its folder is not served.
     for path in [&avatar, &banner] {
         assert_refused(&shell.get(path).await.0, StatusCode::UNAUTHORIZED);
@@ -771,7 +806,7 @@ async fn pictures_waiting_for_a_permit_when_their_session_is_refused_never_go_ou
     assert_eq!(up.server.recorded().len(), 4);
     assert_eq!(up.connections(), (4, 0, 0));
     // The token is left alone, and a later picture of that session is refused with no request.
-    assert_eq!(shell.tokens().get().unwrap().as_deref(), Some(TOKEN));
+    assert_eq!(shell.live_token(), Some(TOKEN));
     assert_refused(&shell.get(&avatar(12)).await.0, StatusCode::UNAUTHORIZED);
     assert_eq!(up.connections(), (4, 0, 0));
 }
@@ -1182,7 +1217,7 @@ async fn the_server_s_version_gate_is_answered_502_and_refuses_nothing() {
     assert_refused(&response, StatusCode::BAD_GATEWAY);
     assert_eq!(written, None);
     // Not a 401: the token stays, and nothing is kept.
-    assert_eq!(shell.tokens().get().unwrap().as_deref(), Some(TOKEN));
+    assert_eq!(shell.live_token(), Some(TOKEN));
     assert!(shell.kept().is_empty());
     // The session is not refused and the answer not remembered: the next request asks again.
     let (response, written) = shell.get(&avatar).await;
@@ -1414,7 +1449,7 @@ async fn a_server_error_is_answered_502_and_nothing_is_kept() {
     let (response, written) = shell.get("server/api/branding/logo?v=1").await;
     assert_refused(&response, StatusCode::BAD_GATEWAY);
     assert_eq!(written, None);
-    assert_eq!(shell.tokens().get().unwrap().as_deref(), Some(TOKEN));
+    assert_eq!(shell.live_token(), Some(TOKEN));
     assert!(shell.kept().is_empty());
 }
 
@@ -1501,7 +1536,7 @@ async fn a_sign_out_moves_every_session_s_pictures_out_and_deletes_them() {
     }
     assert_image(&shell.get(&item("3078.png")).await.0, &png(), "image/png");
     assert_eq!(shell.private_folders().len(), 2);
-    shell.tokens().delete().unwrap();
+    shell.sign_out();
     assert!(shell.images.signed_out(shell.dir()).await);
     // v1/private is empty when the sign-out answers; trash is emptied after.
     assert!(shell.private_folders().is_empty());
@@ -1527,7 +1562,7 @@ async fn a_picture_fetched_across_a_sign_out_is_not_kept() {
     let fetch = shell.get(&avatar);
     let sign_out = async {
         wait_until(|| up.server.recorded().len() == 1).await;
-        shell.tokens().delete().unwrap();
+        shell.sign_out();
         assert!(shell.images.signed_out(shell.dir()).await);
         gate.add_permits(1);
     };
@@ -1562,4 +1597,64 @@ async fn a_sign_out_finds_the_folders_an_earlier_run_left() {
     assert!(!folder.exists());
     assert!(shell.private_folders().is_empty());
     wait_until(|| shell.trash().is_empty()).await;
+}
+
+/// RC17 (PLAN-phase8.md K10): what the web view sends with an image load stays with it. A member's
+/// picture, the team's branding, a public lineup's picture and Data Dragon's art each go out with
+/// none of the web view's own headers: its Origin, its Referer, its cookies or its fetch metadata.
+#[tokio::test]
+async fn rc17_an_image_fetch_carries_none_of_the_web_view_s_headers() {
+    let up = upstreams(
+        (0..3)
+            .map(|_| Answer::new(200, "image/png", png()))
+            .collect(),
+        vec![Answer::new(200, "image/png", png())],
+        vec![],
+    )
+    .await;
+    let shell = Shell::new(&up, limits());
+    shell.sign_in(TOKEN);
+    let referer = format!("{APP_ORIGIN}/team");
+    let web_view = [
+        ("accept", CHROMIUM_IMAGE_ACCEPT),
+        ("origin", APP_ORIGIN),
+        ("referer", referer.as_str()),
+        ("cookie", "web-view-cookie=1"),
+        ("sec-fetch-dest", "image"),
+        ("sec-fetch-mode", "no-cors"),
+        ("sec-fetch-site", "cross-site"),
+        ("sec-ch-ua-platform", "\"Windows\""),
+    ];
+    for path in [
+        format!("server/api/avatars/{UUID}?v=1"),
+        "server/api/branding/logo?v=1".to_owned(),
+        format!("server/api/public/avatars/{UUID}?v=1"),
+        item("3078.png"),
+    ] {
+        let address = format!("imagecache://localhost/{path}");
+        let (response, _) = shell
+            .request_with("main", Method::GET, &address, &web_view)
+            .await;
+        assert_image(&response, &png(), "image/png");
+    }
+    let sent: Vec<_> = (up.server.recorded().into_iter())
+        .chain(up.ddragon.recorded())
+        .collect();
+    assert_eq!(sent.len(), 4);
+    for request in &sent {
+        for (name, value) in &request.headers {
+            let web_view_s = ["origin", "referer", "cookie"].contains(&name.as_str())
+                || name.starts_with("sec-");
+            assert!(!web_view_s, "{}: {name}", request.path);
+            assert!(!value.contains("tauri") && !value.contains("web-view-cookie"));
+        }
+    }
+    // The member's picture carries the session's bearer; nothing else carries any credential.
+    assert_eq!(
+        sent[0].authorization.as_deref(),
+        Some(format!("Bearer {TOKEN}").as_str())
+    );
+    assert!(sent[1..]
+        .iter()
+        .all(|request| request.authorization.is_none()));
 }

@@ -429,9 +429,8 @@ impl Images {
     /// was emptied; false when the store is not open, or it took longer (it then goes on).
     pub async fn empty_trash_now(&self, limit: Duration) -> bool {
         let cell = self.store.clone();
-        let emptied = tokio::task::spawn_blocking(move || {
-            cell.get().map(Store::empty_trash).is_some()
-        });
+        let emptied =
+            tokio::task::spawn_blocking(move || cell.get().map(Store::empty_trash).is_some());
         matches!(tokio::time::timeout(limit, emptied).await, Ok(Ok(true)))
     }
 
@@ -490,7 +489,9 @@ impl Images {
             None if third_party => None,
             None => return refused(StatusCode::SERVICE_UNAVAILABLE),
         };
-        let origin = server.filter(|_| !third_party).map(|server| server.origin());
+        let origin = server
+            .filter(|_| !third_party)
+            .map(|server| server.origin());
         let Some(upstream) = target.upstream_on(origin, &self.origins) else {
             return refused(StatusCode::NOT_FOUND);
         };

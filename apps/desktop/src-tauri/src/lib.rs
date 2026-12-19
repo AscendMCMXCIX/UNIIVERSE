@@ -80,9 +80,7 @@ fn image_request<R: Runtime>(
         // Members' pictures through the live session alone, in a process that holds the instance
         // lock (P8D-08).
         let upstream = shell.upstream(app.try_state::<instance::InstanceLock>().is_some());
-        let (response, pending) = images
-            .serve(upstream, &label, &request, cache_dir)
-            .await;
+        let (response, pending) = images.serve(upstream, &label, &request, cache_dir).await;
         guard.respond(response);
         pending.keep().await;
     });

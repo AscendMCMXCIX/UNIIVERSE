@@ -145,7 +145,10 @@ mod tests {
                 AUTHORIZATION,
                 HeaderValue::from_str(&format!("Bearer {}", old.secret())).unwrap(),
             );
-            headers.insert(USER_AGENT, HeaderValue::from_static("UNIIVERSE-Desktop/1.0.0"));
+            headers.insert(
+                USER_AGENT,
+                HeaderValue::from_static("UNIIVERSE-Desktop/1.0.0"),
+            );
             headers
         };
         let bearer = |headers: &HeaderMap| {
@@ -174,7 +177,12 @@ mod tests {
             "https://uniiverse.example.evil.example/x",
         ] {
             let mut other = headers();
-            rewrite_authorization(&mut other, &Url::parse(elsewhere).unwrap(), &origin, Some(&live));
+            rewrite_authorization(
+                &mut other,
+                &Url::parse(elsewhere).unwrap(),
+                &origin,
+                Some(&live),
+            );
             assert_eq!(bearer(&other), None, "{elsewhere}");
         }
     }
