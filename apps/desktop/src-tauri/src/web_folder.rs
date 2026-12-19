@@ -60,9 +60,15 @@ pub const ALLOWED: [&str; 7] = [
     "webview",
     "image-cache",
 ];
-/// The waits before each new attempt to read the state file after an error other than NotFound,
-/// as `window_state::read` waits: on Windows Defender or the search indexer can hold a file just
-/// written, as at a start right after a sign-out's restart. 37 ms at most.
+/// The waits before each new attempt to read the state file after any error, NotFound included,
+/// as `window_state::read` waits: 37 ms at most. On Windows Defender or the search indexer can hold
+/// a file just written, as at a start right after a sign-out's restart. And the file can be read
+/// while a write replaces it: by a process that runs without the identity lock (`instance` lets
+/// one through when the lock cannot be taken) beside the instance that writes, by the native
+/// check, and by a restart's new process while the old one still writes. On Windows a rename
+/// over the file can leave its name with no file for a moment (window_state's race test met
+/// NotFound in about 1 read in 40 while another thread renamed), and a NotFound that passes must
+/// never read as a first start, which would condemn or sweep the folder in use.
 const READ_RETRY_DELAYS: [Duration; 4] = [
     Duration::from_millis(2),
     Duration::from_millis(5),
@@ -239,24 +245,25 @@ pub enum Read {
 }
 
 /// The state file in `app_folder`. Only a regular file is read, never a link, a pipe or a device,
-/// and only up to `MAX_BYTES`. A read failing with an error other than NotFound is tried again
-/// (`READ_RETRY_DELAYS`); a failure that remains reads as damaged.
+/// and only up to `MAX_BYTES`. A read failing with any error but `InvalidData`, NotFound included,
+/// is tried again (`READ_RETRY_DELAYS`); then the last attempt's error decides: NotFound reads as
+/// missing, any other as damaged.
 pub fn read(app_folder: &Path) -> Read {
     read_with(&app_folder.join(STATE_FILE), read_bytes)
 }
 
 /// `read`'s work on the file at `path`, with `attempt` as its step that reads the file (tests make
-/// it fail). NotFound is final, and so is a file that is not a regular one (`InvalidData`); any
-/// other error is tried again after each of `READ_RETRY_DELAYS`.
+/// it fail). A file that is not a regular one (`InvalidData`) is final; any other error, NotFound
+/// included, is tried again after each of `READ_RETRY_DELAYS`, and the last one decides.
 fn read_with(path: &Path, mut attempt: impl FnMut(&Path) -> io::Result<Vec<u8>>) -> Read {
     let mut delays = READ_RETRY_DELAYS.iter();
     loop {
         match attempt(path) {
             Ok(bytes) => return parse(&bytes),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Read::Missing,
             Err(error) if error.kind() == io::ErrorKind::InvalidData => return Read::Damaged,
-            Err(_) => match delays.next() {
+            Err(error) => match delays.next() {
                 Some(delay) => thread::sleep(*delay),
+                None if error.kind() == io::ErrorKind::NotFound => return Read::Missing,
                 None => return Read::Damaged,
             },
         }
@@ -1056,11 +1063,12 @@ mod tests {
     }
 
     #[test]
-    fn state_read_tries_again_after_a_refusal_but_not_after_not_found() {
+    fn state_read_tries_again_after_any_error_not_found_included() {
         let dir = tempfile::tempdir().unwrap();
         write(dir.path(), &state(None, true, None)).unwrap();
         let path = dir.path().join(STATE_FILE);
         let refusal = || io::Error::from(io::ErrorKind::PermissionDenied);
+        let not_found = || io::Error::from(io::ErrorKind::NotFound);
         let mut attempts = 0;
         let found = read_with(&path, |path| {
             attempts += 1;
@@ -1072,6 +1080,19 @@ mod tests {
         });
         assert_eq!(found, Read::Ok(state(None, true, None)));
         assert_eq!(attempts, 3);
+        // A rename replacing the file can leave its name with no file for a moment (as
+        // window_state's race test met on Windows): a transient NotFound is no first start.
+        let mut attempts = 0;
+        let raced = read_with(&path, |path| {
+            attempts += 1;
+            if attempts < READ_RETRY_DELAYS.len() + 1 {
+                Err(not_found())
+            } else {
+                read_bytes(path)
+            }
+        });
+        assert_eq!(raced, Read::Ok(state(None, true, None)), "found at the last attempt");
+        assert_eq!(attempts, READ_RETRY_DELAYS.len() + 1);
         let mut attempts = 0;
         let refused = read_with(&path, |_| {
             attempts += 1;
@@ -1079,13 +1100,46 @@ mod tests {
         });
         assert_eq!(refused, Read::Damaged);
         assert_eq!(attempts, READ_RETRY_DELAYS.len() + 1, "bounded");
+        // No file at every attempt: missing, after the same bounded waits.
         let mut attempts = 0;
+        let started = Instant::now();
         let missing = read_with(&path, |_| {
             attempts += 1;
-            Err(io::Error::from(io::ErrorKind::NotFound))
+            Err(not_found())
         });
         assert_eq!(missing, Read::Missing);
-        assert_eq!(attempts, 1, "NotFound is final");
+        assert_eq!(attempts, READ_RETRY_DELAYS.len() + 1, "NotFound is tried again");
+        assert!(started.elapsed() >= READ_RETRY_DELAYS.iter().sum::<Duration>());
+        // The last attempt's error decides: refusals, then no file, is missing; the reverse is
+        // damaged.
+        let mut attempts = 0;
+        let last_missing = read_with(&path, |_| {
+            attempts += 1;
+            Err(if attempts <= READ_RETRY_DELAYS.len() {
+                refusal()
+            } else {
+                not_found()
+            })
+        });
+        assert_eq!(last_missing, Read::Missing);
+        let mut attempts = 0;
+        let last_refused = read_with(&path, |_| {
+            attempts += 1;
+            Err(if attempts <= READ_RETRY_DELAYS.len() {
+                not_found()
+            } else {
+                refusal()
+            })
+        });
+        assert_eq!(last_refused, Read::Damaged);
+        // A file that is not a regular one is final: never tried again.
+        let mut attempts = 0;
+        let not_regular = read_with(&path, |_| {
+            attempts += 1;
+            Err(io::Error::from(io::ErrorKind::InvalidData))
+        });
+        assert_eq!(not_regular, Read::Damaged);
+        assert_eq!(attempts, 1, "InvalidData is final");
     }
 
     /// The file held as Defender or the search indexer can hold a file just written, sharing
