@@ -17,16 +17,18 @@
   the proxy passed every request through and recorded its status and nothing of its values; next
   start answers again after a restart; and its stop ends its processes and drops the run's database.
 
-  The order: the harness's checks, SC1–SC12, SC15–SC17, then SC13 and SC14, the throttle and the
-  password-change limit, last (P8-ATK-6), and SC12 on everything the server printed. SC2 is 8d's (migration 0077 applied), SC3–SC5 8e's (the two kinds of token, browsers
-  refused, "Sign out of other devices"), SC6–SC9, SC12 and SC13 8g's (the desktop's sign-in, its
-  refusals, the refresh, the sign-out; the server's output holds no token, password or username; the
-  throttle), SC10, SC11 and SC14 8h's (a password change through the action call; a deactivation
-  between two calls, through SQL and by an administrator; the password-change limit), and SC4 covers
-  the session's paths since 8g. A member's desktop sessions are opened through the sign-in (POST
-  /api/desktop/session), as the shell opens them; a website session for its cookie, and the rows a
-  check makes by hand (SC3's, and the inactive member's, which cannot sign in), are written with SQL,
-  as are SC11's deactivation through SQL and its administrator (a normal member made one: is_admin).
+  The order: the harness's checks, SC1–SC11, SC15–SC17, the harness's recording and restart, then
+  SC13 and SC14, the throttle and the password-change limit, last (P8-ATK-6), and SC12 on
+  everything the server printed, after them all. SC2 is 8d's (migration 0077 applied), SC3–SC5
+  8e's (the two kinds of token, browsers refused, "Sign out of other devices"), SC6–SC9, SC12 and
+  SC13 8g's (the desktop's sign-in, its refusals, the refresh, the sign-out; the server's output
+  holds no token, password or username; the throttle), SC10, SC11 and SC14 8h's (a password change
+  through the action call; a deactivation between two calls, through SQL and by an administrator;
+  the password-change limit), and SC4 covers the session's paths since 8g. A member's desktop
+  sessions are opened through the sign-in (POST /api/desktop/session), as the shell opens them; a
+  website session for its cookie, and the rows a check makes by hand (SC3's, and the inactive
+  member's, which cannot sign in), are written with SQL, as are SC11's deactivation through SQL and
+  its administrator (a normal member made one: is_admin).
 
   SC15–SC17 are the certification account's (ADR 0021's D2; 8z), written in 8w, on the harness's
   certification kind: the account as 8z's module makes it, switched on by SQL in its format, with a
@@ -35,8 +37,11 @@
   403 certification, a member's picture and card banner an empty 403, and the account's row and every
   table's row count are unchanged; SC17, once the harness has closed the window by SQL as the Owner's
   "Switch off now" does, the refresh answers account-ended and the window's old password gets the
-  generic refusal, a wrong password's answer exactly. Their verdicts are scripts/server-check-verdicts.mjs's,
-  which its unit test holds to each way the server could answer otherwise.
+  generic refusal, a wrong password's answer exactly. Their verdicts are
+  scripts/server-check-verdicts.mjs's, which its unit test holds to each way the server could
+  answer otherwise. The whole check with them passed on Windows, 60 of 60 against next start on the
+  image's PostgreSQL 17.12, in Desktop run 50537823650 (19 Dec 2026, at 87d9156), and in the
+  development container on PostgreSQL 16.15.
 
   Each check's requests carry an x-forwarded-for of their own from 198.51.100.0/24 (TEST-NET-2,
   RFC 5737): next start keeps the one a client sends, and the website's throttles key on it, so no

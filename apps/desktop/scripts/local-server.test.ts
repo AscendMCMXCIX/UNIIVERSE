@@ -458,6 +458,58 @@ describe("the recording proxy", () => {
       await proxy.close();
     }
   });
+
+  // Desktop run 50537823650 (Node 24 on the Windows runner): LM15 ends the app mid-request, the
+  // server's answer came back to a client that had gone, and Node 24's pipeline threw
+  // ERR_STREAM_UNABLE_TO_PIPE out of the proxy's handler, which ended local mode B.
+  it("ends the server's side when the client leaves before the answer, as a client's own connection would (an app ended mid-request: LM15), throws nothing, and goes on serving", async () => {
+    let arrived!: () => void;
+    const reached = new Promise<void>((resolve) => (arrived = resolve));
+    let answer!: () => void;
+    const answerNow = new Promise<void>((resolve) => (answer = resolve));
+    let ended!: (how: "left" | "finished") => void;
+    const serverSide = new Promise<"left" | "finished">((resolve) => (ended = resolve));
+    const slow = createServer((req, res) => {
+      req.resume();
+      req.on("end", () => {
+        res.once("close", () => ended(res.writableFinished ? "finished" : "left"));
+        arrived();
+        // It answers when the test says so, on a connection the proxy has not closed.
+        void answerNow.then(() => {
+          if (res.destroyed) return;
+          res.writeHead(200, { "Content-Type": "text/plain" });
+          res.end("late");
+        });
+      });
+    });
+    await new Promise<void>((resolve) => slow.listen(0, "127.0.0.1", resolve));
+    const proxy = await startRecordingProxy({ host: "127.0.0.1", port: 0, upstream: { host: "127.0.0.1", port: (slow.address() as AddressInfo).port } });
+    const uncaught: unknown[] = [];
+    const onUncaught = (error: unknown) => void uncaught.push(error);
+    process.on("uncaughtException", onUncaught);
+    try {
+      const client = httpRequest({ host: "127.0.0.1", port: proxy.port, method: "POST", path: "/api/desktop/session/end", headers: { "Content-Length": "0" }, agent: false });
+      client.on("error", () => undefined);
+      client.end();
+      await reached;
+      // The app's process ended: its connection reset, as TerminateProcess leaves it.
+      client.socket!.resetAndDestroy();
+      const told = await Promise.race([serverSide, new Promise<"not told">((resolve) => setTimeout(() => resolve("not told"), 2000))]);
+      answer();
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      const after = await send(proxy.port, "GET", "/api/health", ["Host", "127.0.0.1"]);
+      expect({ told, uncaught: uncaught.map((error) => (error as NodeJS.ErrnoException).code ?? String(error)), after: after.status }).toEqual({ told: "left", uncaught: [], after: 200 });
+      // The request is recorded, with no status: no answer came back before the client left.
+      expect(proxy.requests().map((record) => [record.method, record.path, record.status])).toEqual([
+        ["POST", "/api/desktop/session/end", null],
+        ["GET", "/api/health", 200],
+      ]);
+    } finally {
+      process.off("uncaughtException", onUncaught);
+      await proxy.close();
+      await new Promise<void>((resolve) => slow.close(() => resolve()));
+    }
+  });
 });
 
 describe("the ledger and the server's output", () => {
