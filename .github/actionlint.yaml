@@ -1,0 +1,6 @@
+# GitHub-hosted runner labels newer than the label list of actionlint 1.7.7 (January 2025), which the
+# Workflow lint check pins: the iOS Simulator workflow's macOS 26 and Xcode 27 images.
+self-hosted-runner:
+  labels:
+    - macos-26
+    - xcode-27

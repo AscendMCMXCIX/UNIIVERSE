@@ -2597,8 +2597,8 @@ Three levels, each saying what it proves:
   A window built on `DetailModal` gets this for free; anything else as tall as its content (a
   `<dialog>`, a popover) needs its scrolling part to grow from its content too (`flex-auto`), and
   `src/components/ui/overlay-sizing.test.ts` checks the overlays it lists.
-- **The iOS Simulator** (10 Nov 2026; a workflow kept on two throw-away branches, never on `main`,
-  to be deleted unless the owner wants it kept): Mobile Safari on iOS 26.5 and 26.2 and a Home Screen
+- **The iOS Simulator** (on `main` since the cold-launch fix, on demand: docs/IOS_SIMULATOR.md; the
+  first runs, 10 Nov 2026, on two throw-away branches): Mobile Safari on iOS 26.5 and 26.2 and a Home Screen
   web app on iOS 26.5, in the Simulator on GitHub's macOS runners, against a demo build, with real
   touches (branches `ios-sim/account-menu-baseline` and `ios-sim/account-menu-fix`, runs 42802301642
   and 42802307377). On main's code the account panel was 95px tall with one of six controls in reach
