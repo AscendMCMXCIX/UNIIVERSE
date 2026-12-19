@@ -21,6 +21,7 @@
 
 pub mod check;
 pub mod fetch;
+pub mod memory;
 pub mod route;
 pub mod store;
 
@@ -31,8 +32,9 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tauri::http::{header, HeaderMap, HeaderValue, Method, Request, Response, StatusCode};
 
 use crate::error::Error;
-use crate::server::Upstream;
+use crate::server::{PictureGate, Upstream};
 use fetch::{Breakers, Failure, Flights, InFlight, Misses, Permits, ReadError, Sent, Slot};
+use memory::MemoryPartition;
 use route::Origins;
 use store::{Entry, Key, Ticket, Written};
 
@@ -280,6 +282,8 @@ pub struct Images {
     /// Data Dragon's and CommunityDragon's client; None if it could not be built (503 then).
     third_party: Option<reqwest::Client>,
     store: Arc<OnceLock<Store>>,
+    /// Members' pictures that may not go to the disk (encryption-gate.md §3.6).
+    memory: Arc<MemoryPartition>,
     breakers: Breakers,
     misses: Misses,
     flights: Flights,
@@ -308,10 +312,16 @@ impl Images {
             flights: Flights::default(),
             permits: Permits::default(),
             store: Arc::default(),
+            memory: Arc::default(),
             user_agent,
             limits,
             origins,
         }
+    }
+
+    /// The memory partition of members' pictures.
+    pub fn memory(&self) -> &MemoryPartition {
+        &self.memory
     }
 
     /// `UNIIVERSE-Desktop/<version>`, as every request the shell sends names itself.
@@ -411,6 +421,8 @@ impl Images {
         cache_dir: impl FnOnce() -> Option<PathBuf> + Send + 'static,
         change: impl FnOnce(&Store) -> usize + Send + 'static,
     ) -> Option<usize> {
+        // The memory partition follows the same generations: emptied at each sign-in and sign-out.
+        self.memory.clear();
         if !self.open_store(cache_dir).await {
             return None;
         }
@@ -496,6 +508,13 @@ impl Images {
             return refused(StatusCode::NOT_FOUND);
         };
         let key = Key::of(source, &upstream);
+        // In a Memory process (or a blocked start), a member's picture is neither read from the
+        // disk nor written to it: the memory partition alone (encryption-gate.md §3.6).
+        let memory_only = source == Source::Member
+            && server
+                .and_then(|server| server.gate())
+                .is_some_and(|gate| gate.memory_only());
+        let memory_generation = self.memory.generation();
         // A member's picture belongs to the live session, named by its token's hash: none is
         // asked for, or read from disk, while no session is live.
         let session = match (source, server) {
@@ -517,7 +536,11 @@ impl Images {
                         Some(session) => Some(store.ticket(&session).ok_or(())?),
                         None => None,
                     };
-                    let entry = store.read(&target, &key, ticket.as_ref());
+                    let entry = if memory_only {
+                        None
+                    } else {
+                        store.read(&target, &key, ticket.as_ref())
+                    };
                     Ok((ticket, entry))
                 }
             })
@@ -534,6 +557,16 @@ impl Images {
         {
             return (image(&target, entry), Pending::default());
         }
+        // A member's picture kept in memory: in a Memory process, and in a Disk process for those
+        // the disk could not take.
+        if let Some(ticket) = &ticket {
+            if let Some(entry) = self.memory.get(ticket.session(), &key) {
+                if entry.fresh(&target, now(), &self.limits) {
+                    return (image(&target, &entry), Pending::default());
+                }
+                cached = cached.or(Some(entry));
+            }
+        }
         let slot = Slot {
             session: ticket.as_ref().map(|ticket| ticket.session().to_owned()),
             key: key.clone(),
@@ -541,7 +574,7 @@ impl Images {
         // One fetch at a time for an image that is kept: a request that waited reads the disk
         // again, where the one it waited for may have kept it.
         let mut flight = None;
-        if self.limits.kept(source) {
+        if self.limits.kept(source) && !memory_only {
             let (held, waited) = self.flights.enter(slot.clone()).await;
             flight = Some(held);
             if waited {
@@ -713,12 +746,21 @@ impl Images {
         };
         let answer = image(&target, &entry);
         let keep = self.limits.kept(source) && same_session(ticket.as_ref(), used.as_deref());
+        // A member's picture that may not go to the disk goes to the memory partition, for the
+        // session it was fetched for, if no sign-in or sign-out came since its fetch began.
+        let memory = ticket.as_ref().map(|ticket| MemoryHold {
+            partition: Arc::clone(&self.memory),
+            generation: memory_generation,
+            session: ticket.session().to_owned(),
+        });
         let write = keep.then(|| Write {
             store: self.store.clone(),
             target,
             key,
             entry,
             ticket,
+            memory,
+            disk: !memory_only,
         });
         (answer, Pending { write, flight })
     }
@@ -753,27 +795,64 @@ struct Write {
     key: Key,
     entry: Entry,
     ticket: Option<Ticket>,
+    /// A member's picture: where it goes when the disk may not take it.
+    memory: Option<MemoryHold>,
+    /// Whether the disk may take it at all: false in a Memory process.
+    disk: bool,
+}
+
+/// A member's picture's place in the memory partition: its session, and the partition's
+/// generation when its fetch began.
+struct MemoryHold {
+    partition: Arc<MemoryPartition>,
+    generation: u64,
+    session: String,
 }
 
 impl Pending {
-    /// Keeps the image (on a blocking thread), then lets the next request for it in. What became
-    /// of the write, or None when there was nothing to keep.
-    pub async fn keep(self) -> Option<Written> {
+    /// Keeps the image (on a blocking thread), then lets the next request for it in. A member's
+    /// picture goes to the disk only where `gate` (the drive's protection; none in the image tests)
+    /// lets it, asked just before the write in a process that holds the instance lock (`held`);
+    /// otherwise to the memory partition. What became of the write, or None when there was
+    /// nothing to keep.
+    pub async fn keep(self, gate: Option<&dyn PictureGate>, held: bool) -> Option<Written> {
         let Pending { write, flight } = self;
         let written = match write {
-            Some(write) => tokio::task::spawn_blocking(move || {
-                write.store.get().map(|store| {
-                    store.write(
-                        &write.target,
-                        &write.key,
-                        &write.entry,
-                        write.ticket.as_ref(),
-                    )
-                })
-            })
-            .await
-            .ok()
-            .flatten(),
+            Some(write) => {
+                let to_disk = write.disk
+                    && match (&write.memory, gate) {
+                        (Some(_), Some(gate)) => gate.disk_write(held).await,
+                        _ => true,
+                    };
+                match (to_disk, write.memory) {
+                    (false, Some(hold)) => Some(
+                        if hold.partition.put(
+                            hold.generation,
+                            &hold.session,
+                            write.key,
+                            write.entry,
+                        ) {
+                            Written::InMemory
+                        } else {
+                            Written::Dropped
+                        },
+                    ),
+                    (false, None) => Some(Written::NotKept),
+                    (true, _) => tokio::task::spawn_blocking(move || {
+                        write.store.get().map(|store| {
+                            store.write(
+                                &write.target,
+                                &write.key,
+                                &write.entry,
+                                write.ticket.as_ref(),
+                            )
+                        })
+                    })
+                    .await
+                    .ok()
+                    .flatten(),
+                }
+            }
             None => None,
         };
         drop(flight);

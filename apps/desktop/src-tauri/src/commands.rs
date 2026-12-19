@@ -38,8 +38,8 @@ use tauri_plugin_updater::Update;
 use crate::error::{Error, Result};
 use crate::images::Images;
 use crate::instance::InstanceLock;
-use crate::protection::{Reading, Reason};
-use crate::server::{image_session, ServerClient, Upstream};
+use crate::protection::{Reading, Reason, Residual};
+use crate::server::{image_session, PictureGate, ServerClient, Upstream, PAGE_REQUESTS};
 use crate::session::{
     self, device_expiry, reduce_facts, retention_days, Facts, Found, Keep, Live, Moved, Sessions,
     Token, DEFAULT_RETENTION_DAYS, END_CHECK_FOCUS_GAP_MS, END_CHECK_REFUSAL_GAP_MS,
@@ -47,6 +47,7 @@ use crate::session::{
 };
 use crate::updates::{self, UpdateInfo};
 use crate::web_folder::{owner_tag, FolderCheck, FolderState, Holder, Mode};
+use crate::webview_env::ProtectionCheck;
 use crate::window_state;
 
 /// The longest username a sign-in sends, in bytes; a longer one is refused and nothing is sent.
@@ -61,6 +62,18 @@ pub const REFUSAL_TEXT_CHARS: usize = 300;
 /// How long `sign_in` and `session_status` wait for the folder check's result (local-protection
 /// §3.3): with none by then, the folder is unknown.
 pub const FOLDER_CHECK_LIMIT: Duration = Duration::from_secs(5);
+/// How long `sign_in` and `session_status` wait for the start's protection checks (8ab: WebView2's
+/// policies, its crash-report folder, and in Memory the InPrivate check): with no result by then,
+/// the start is blocked (`protection`).
+pub const PROTECTION_CHECK_LIMIT: Duration = Duration::from_secs(5);
+/// How long a full confirming reading serves the writes of member data (encryption-gate.md §2.4).
+pub const READING_FRESH_FOR: Duration = Duration::from_secs(60);
+/// How long a write waits for a staler reading to be renewed (encryption-gate.md §2.4).
+pub const RENEW_LIMIT: Duration = Duration::from_secs(5);
+/// Phase 9's copy-only routes (pulls, snapshot pages, refill pages; encryption-gate.md §2.5):
+/// none yet. Their answers are refused, rather than relayed unmarked, when the disk may not take
+/// them.
+pub const COPY_ONLY_ROUTES: &[(&str, &str)] = &[];
 
 /// The shell's clocks: the device's time in milliseconds since the epoch, which the session
 /// record's rules read (src/session.rs), and a steady clock for the end check's gaps, which a
@@ -228,13 +241,89 @@ impl EndChecks {
     }
 }
 
-/// The drive's protection as this process read it (K17; encryption-gate.md §2.4, §3.11): the mode
-/// the start decided, which never changes within a process, and the latest reading with the steady
-/// time it was recorded. 8ab adds the rest.
+/// What a write of member data may do in this process now (encryption-gate.md §2.4, §2.5).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WriteGate {
+    /// A Memory process, or a start whose protection checks blocked it: nothing goes to the disk.
+    Memory,
+    /// A Disk process before `changed`, under a full confirming reading no older than
+    /// `READING_FRESH_FOR`.
+    Disk,
+    /// A Disk process after a reading refused (`changed`): nothing more goes to the disk.
+    Changed,
+    /// A Disk process whose reading before this write failed: held this time only; the next write
+    /// reads again.
+    Unread,
+}
+
+/// A relayed route, as the relay's mark treats it (encryption-gate.md §2.5).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Route {
+    /// The action call (`server::PAGE_REQUESTS`).
+    Action,
+    /// One of phase 9's copy-only routes (`COPY_ONLY_ROUTES`).
+    CopyOnly,
+    /// Any other relayed route.
+    Other,
+}
+
+/// The route of a relayed request.
+pub fn route_of(method: &str, path: &str) -> Route {
+    if COPY_ONLY_ROUTES.contains(&(method, path)) {
+        Route::CopyOnly
+    } else if PAGE_REQUESTS.contains(&(method, path)) {
+        Route::Action
+    } else {
+        Route::Other
+    }
+}
+
+/// The relay's mark for an answer on `route` under `gate` (encryption-gate.md §2.5): `disk` true
+/// only under `WriteGate::Disk`. After `changed`, or when the reading before it failed, a
+/// copy-only route's answer is refused (`protectionChanged`, `protectionUnread`), and any other
+/// answer is relayed with `disk: false`. In Memory nothing is refused.
+pub fn relay(route: Route, gate: WriteGate) -> Result<bool> {
+    match (gate, route) {
+        (WriteGate::Disk, _) => Ok(true),
+        (WriteGate::Changed, Route::CopyOnly) => Err(Error::ProtectionChanged),
+        (WriteGate::Unread, Route::CopyOnly) => Err(Error::ProtectionUnread),
+        _ => Ok(false),
+    }
+}
+
+/// A reading the shell asks for before a write when the last full confirming one is staler than
+/// `READING_FRESH_FOR` (on Windows, `Protection::read` over the gate list and the profile's
+/// folders; tests give their own). Run on a blocking thread, waited for up to `RENEW_LIMIT`.
+pub type Renewer = Arc<dyn Fn() -> Reading + Send + Sync>;
+
+/// The drive's protection as this process read it (K17; encryption-gate.md §2.4, §2.5, §3.11):
+/// the mode the start decided, which never changes within a process; the latest reading with the
+/// steady time it was recorded; the last full reading that confirmed; whether a reading refused
+/// (in Disk, `changed`); the residual places; whether the start removed a disk copy; and the
+/// start's protection checks (8ab).
 #[derive(Default)]
 pub struct ProtectionState {
     mode: OnceLock<Mode>,
-    latest: Mutex<Option<(Reading, Duration)>>,
+    readings: Mutex<Readings>,
+    /// The start's protection checks (`webview_env`): `blocked` with reason `protection` until
+    /// they pass.
+    pub check: ProtectionCheck,
+    removed: AtomicBool,
+    renewer: OnceLock<Renewer>,
+    /// One renewal at a time: a write that finds one running waits for it, then uses its reading.
+    renewing: tokio::sync::Mutex<()>,
+}
+
+#[derive(Default)]
+struct Readings {
+    latest: Option<(Reading, Duration)>,
+    /// When the last full reading that confirmed was recorded, and whether it confirmed the
+    /// profile's volumes (`keep_snapshot`, §2.2).
+    confirmed: Option<(Duration, bool)>,
+    /// A full reading refused: in a Disk process, `changed` (§2.5).
+    refused: bool,
+    /// The residual places that are not confirmed, from the latest full reading (§2.3).
+    residual: Vec<Residual>,
 }
 
 impl ProtectionState {
@@ -250,11 +339,93 @@ impl ProtectionState {
 
     /// The latest reading, with the steady time it was recorded.
     pub fn latest(&self) -> Option<(Reading, Duration)> {
-        lock(&self.latest).clone()
+        lock(&self.readings).latest.clone()
     }
 
-    fn record(&self, reading: Reading, at: Duration) {
-        *lock(&self.latest) = Some((reading, at));
+    /// Keeps `reading` as the latest, recorded at `at`. A full reading that confirms serves the
+    /// writes for `READING_FRESH_FOR`; one that refuses sets `changed` in a Disk process; one that
+    /// fails (no reading) changes neither. Whether this reading set `changed`.
+    fn record(&self, reading: Reading, at: Duration) -> bool {
+        let mut readings = lock(&self.readings);
+        let was = readings.refused;
+        if reading.full {
+            if reading.decision.confirmed {
+                readings.confirmed = Some((at, reading.profile_confirmed == Some(true)));
+            } else if reading.decision.refused {
+                readings.refused = true;
+            }
+            readings.residual = reading.residual.clone();
+        }
+        readings.latest = Some((reading, at));
+        !was && readings.refused && self.mode() == Mode::Disk
+    }
+
+    /// The protection checks blocked this start (`protection`).
+    pub fn blocked(&self) -> bool {
+        matches!(self.check.get(), Some(Err(_)))
+    }
+
+    /// Nothing of a member's goes to the disk in this process: Memory, or a blocked start.
+    pub fn memory_only(&self) -> bool {
+        self.mode() == Mode::Memory || self.blocked()
+    }
+
+    /// `changed` (§2.5): a Disk process in which a reading refused.
+    pub fn changed(&self) -> bool {
+        self.mode() == Mode::Disk && lock(&self.readings).refused
+    }
+
+    /// This start condemned a folder used in Disk mode (§3.1, §5.3): the status says `removed`.
+    pub fn mark_removed(&self) {
+        self.removed.store(true, Ordering::SeqCst);
+    }
+
+    pub fn removed(&self) -> bool {
+        self.removed.load(Ordering::SeqCst)
+    }
+
+    /// The reading a write renews a stale one with; the first set stays.
+    pub fn set_renewer(&self, renewer: Renewer) -> bool {
+        self.renewer.set(renewer).is_ok()
+    }
+
+    /// What a write may do at `now` without a new reading; none when a Disk process's last full
+    /// confirming reading is older than `READING_FRESH_FOR` (or there is none): then it reads first.
+    pub fn settled(&self, now: Duration) -> Option<WriteGate> {
+        if self.memory_only() {
+            return Some(WriteGate::Memory);
+        }
+        let readings = lock(&self.readings);
+        if readings.refused {
+            return Some(WriteGate::Changed);
+        }
+        match readings.confirmed {
+            Some((at, _)) if now.saturating_sub(at) <= READING_FRESH_FOR => Some(WriteGate::Disk),
+            _ => None,
+        }
+    }
+
+    /// `keep_snapshot` (§2.2) at `now`: a Disk process, not blocked, before `changed`, under a full
+    /// reading no older than `READING_FRESH_FOR` that confirmed the profile's volumes. Asked on the
+    /// credentials thread at each write of the record; it never reads the drive itself (the
+    /// commands renew a stale reading first, `Shell::write_gate`).
+    pub fn keep_snapshot(&self, now: Duration) -> bool {
+        self.settled(now) == Some(WriteGate::Disk)
+            && lock(&self.readings)
+                .confirmed
+                .is_some_and(|(_, profile)| profile)
+    }
+
+    /// The status's `residual`: each residual place that is not confirmed, by kind and drive.
+    fn residual(&self) -> Vec<ResidualPlace> {
+        lock(&self.readings)
+            .residual
+            .iter()
+            .map(|residual| ResidualPlace {
+                kind: residual.kind.name(),
+                drive: residual.drive.map(|drive| drive.to_string()),
+            })
+            .collect()
     }
 
     /// The status's `reason` and `drive`: none and none when the latest reading confirms; its
@@ -298,8 +469,8 @@ pub struct Shell {
     /// The folder check's result (8o; local-protection §3.3): set after the window is built, or
     /// by a start that fell back or could not end the record.
     pub data_folder: Arc<FolderCheck>,
-    /// The drive's protection: the mode and the latest reading (8o; K17).
-    pub protection: ProtectionState,
+    /// The drive's protection: the mode, the readings and the start's checks (8o, 8ab; K17).
+    pub protection: Arc<ProtectionState>,
     /// The state file is a later build's (the start's row 2): the status answers `newer`.
     newer_state: AtomicBool,
     /// The early check's answer, until the first `session_status` with `refresh` takes it (K6).
@@ -312,6 +483,12 @@ impl Shell {
         sessions: std::result::Result<Sessions, Error>,
         clock: Clock,
     ) -> Shell {
+        let protection = Arc::new(ProtectionState::default());
+        if let Ok(sessions) = &sessions {
+            // `keep_snapshot` (encryption-gate.md §2.2), asked at each write of the record.
+            let (rule, steady) = (Arc::clone(&protection), clock.clone());
+            sessions.keep_snapshot_when(Arc::new(move || rule.keep_snapshot(steady.steady())));
+        }
         Shell {
             server,
             sessions,
@@ -324,7 +501,7 @@ impl Shell {
             checks: EndChecks::default(),
             clock,
             data_folder: Arc::default(),
-            protection: ProtectionState::default(),
+            protection,
             newer_state: AtomicBool::new(false),
             early: Mutex::new(None),
         }
@@ -335,9 +512,51 @@ impl Shell {
         self.newer_state.store(true, Ordering::SeqCst);
     }
 
-    /// Keeps `reading` as the latest, with the steady time now.
-    pub fn record_reading(&self, reading: Reading) {
-        self.protection.record(reading, self.clock.steady());
+    /// Keeps `reading` as the latest, with the steady time now. A reading that refuses in a Disk
+    /// process sets `changed` (encryption-gate.md §2.5): the record's snapshot is stripped then,
+    /// in a process that holds the instance lock (`held`). Whether this reading set `changed`.
+    pub fn record_reading(&self, reading: Reading, held: bool) -> bool {
+        let changed = self.protection.record(reading, self.clock.steady());
+        if changed {
+            self.strip_snapshot(held);
+        }
+        changed
+    }
+
+    /// Moves the record's stored snapshot into memory (`Sessions::strip_snapshot`), in a process
+    /// that holds the instance lock: a start that may not keep it, and `changed`.
+    pub fn strip_snapshot(&self, held: bool) {
+        if let (true, Ok(sessions)) = (held, &self.sessions) {
+            sessions.strip_snapshot(self.clock.now());
+        }
+    }
+
+    /// What a write of member data may do now (encryption-gate.md §2.4): in a Disk process, a full
+    /// confirming reading no older than `READING_FRESH_FOR`; a staler one is renewed first, on a
+    /// blocking thread, waited for up to `RENEW_LIMIT`. One renewal runs at a time, and a write that
+    /// finds one running uses its reading. A renewal that refuses sets `changed`; one that fails, or
+    /// takes longer, holds this write alone (`Unread`). There is no timer: nothing reads while
+    /// nothing is written.
+    pub async fn write_gate(&self, held: bool) -> WriteGate {
+        let protection = &self.protection;
+        if let Some(gate) = protection.settled(self.clock.steady()) {
+            return gate;
+        }
+        let _one = protection.renewing.lock().await;
+        if let Some(gate) = protection.settled(self.clock.steady()) {
+            return gate;
+        }
+        let Some(renew) = protection.renewer.get().cloned() else {
+            return WriteGate::Unread;
+        };
+        let renewed =
+            tokio::time::timeout(RENEW_LIMIT, tokio::task::spawn_blocking(move || renew()));
+        if let Ok(Ok(reading)) = renewed.await {
+            self.record_reading(reading, held);
+        }
+        protection
+            .settled(self.clock.steady())
+            .unwrap_or(WriteGate::Unread)
     }
 
     fn server(&self) -> Result<&ServerClient> {
@@ -361,7 +580,7 @@ impl Shell {
     pub fn upstream(&self, held: bool) -> Option<Upstream<'_>> {
         let server = self.server.as_ref().ok()?;
         let sessions = self.sessions.as_ref().ok().filter(|_| held);
-        Some(Upstream::new(server, sessions, &*self.clock.wall))
+        Some(Upstream::new(server, sessions, &*self.clock.wall).with_gate(self))
     }
 
     /// No end check runs in this process any more: its start failed to end the record
@@ -387,6 +606,18 @@ impl Shell {
 
     fn forget_attempt(&self) {
         *lock(&self.last_attempt) = None;
+    }
+}
+
+/// Members' pictures follow the drive's protection (encryption-gate.md §3.6): off the disk in a
+/// Memory process or a blocked start; in a Disk process, written only under `write_gate`'s `Disk`.
+impl PictureGate for Shell {
+    fn memory_only(&self) -> bool {
+        self.protection.memory_only()
+    }
+
+    fn disk_write(&self, held: bool) -> Pin<Box<dyn Future<Output = bool> + Send + '_>> {
+        Box::pin(async move { self.write_gate(held).await == WriteGate::Disk })
     }
 }
 
@@ -475,6 +706,18 @@ pub enum SessionState {
 pub enum Block {
     /// The folder check did not give `Own` (local-protection §3.3).
     DataFolder,
+    /// The start's protection checks did not pass (encryption-gate.md §3.11): WebView2's
+    /// policies, its crash-report folder, or in Memory the InPrivate check.
+    Protection,
+}
+
+/// A residual place that is not confirmed (encryption-gate.md §2.3, §3.11): its kind
+/// (`pagingFile`, `hibernation`, `crashDump`), and its drive letter, null when it could not be
+/// read.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct ResidualPlace {
+    pub kind: &'static str,
+    pub drive: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -493,6 +736,12 @@ pub struct SessionStatus {
     pub reason: Option<Option<&'static str>>,
     /// The drive letter the reason concerns, such as "D"; null when none.
     pub drive: Option<String>,
+    /// A Disk process in which a reading refused (encryption-gate.md §2.5).
+    pub changed: bool,
+    /// This start condemned a folder used in Disk mode (encryption-gate.md §3.1, §5.3).
+    pub removed: bool,
+    /// The residual places that are not confirmed (encryption-gate.md §2.3).
+    pub residual: Vec<ResidualPlace>,
 }
 
 /// A sign-in's answer for the page: `{ok: true}` after a 200, otherwise the server's refusal,
@@ -518,6 +767,10 @@ pub struct PageReply {
     pub status: u16,
     pub body: Value,
     pub ended: bool,
+    /// Whether the page may store this answer in a copy on the disk (encryption-gate.md §2.5): a
+    /// Disk process, before `changed`, under a full confirming reading no older than
+    /// `READING_FRESH_FOR` when the answer arrived (`relay`).
+    pub disk: bool,
 }
 
 /// Whether an answer's body is the server's `account-ended` refusal (K3).
@@ -685,6 +938,10 @@ async fn refresh<H: Host>(host: &H, server: &ServerClient, sessions: &Sessions) 
     match answer.status {
         200 => match granted(&answer.body, now) {
             Ok(fresh) if fresh.user_id == user_id => {
+                // The record's snapshot is a write of member data: in a Disk process, under a
+                // fresh full reading (renewed first), or not on the disk (`keep_snapshot`).
+                shell.write_gate(host.instance_held()).await;
+                let now = shell.clock.now();
                 let updated = sessions
                     .update_if(&token, now, move |live: &mut Live| {
                         live.snapshot = Some(fresh.session);
@@ -748,11 +1005,24 @@ pub async fn status<H: Host>(host: &H, refresh_first: bool) -> Result<SessionSta
         session_changed(host, None).await;
     }
     let newer = shell.newer_state.load(Ordering::SeqCst);
-    let blocked = !newer
-        && matches!(loaded.found, Found::Live(_) | Found::Ended(_))
-        && shell.data_folder.wait(FOLDER_CHECK_LIMIT).await != FolderState::Own;
+    let recorded = !newer && matches!(loaded.found, Found::Live(_) | Found::Ended(_));
+    let blocked = if !recorded {
+        None
+    } else if shell.data_folder.wait(FOLDER_CHECK_LIMIT).await != FolderState::Own {
+        Some(Block::DataFolder)
+    } else if shell
+        .protection
+        .check
+        .wait(PROTECTION_CHECK_LIMIT)
+        .await
+        .is_err()
+    {
+        Some(Block::Protection)
+    } else {
+        None
+    };
     let mut refreshed = None;
-    if refresh_first && !newer && !blocked && matches!(loaded.found, Found::Live(_)) {
+    if refresh_first && !newer && blocked.is_none() && matches!(loaded.found, Found::Live(_)) {
         let done = match early {
             // The sender is gone only if its task was: no answer came.
             Some(answer) => answer.await.unwrap_or(Refreshed::NotUpdated),
@@ -764,18 +1034,16 @@ pub async fn status<H: Host>(host: &H, refresh_first: bool) -> Result<SessionSta
             session_changed(host, None).await;
         }
     }
-    let session = match loaded.found {
+    let session = match (loaded.found, blocked) {
         _ if newer => SessionState::Newer,
-        _ if blocked => SessionState::Blocked {
-            reason: Block::DataFolder,
-        },
-        Found::None => SessionState::None,
-        Found::Newer => SessionState::Newer,
-        Found::Ended(ended) => SessionState::Ended {
+        (_, Some(reason)) => SessionState::Blocked { reason },
+        (Found::None, None) => SessionState::None,
+        (Found::Newer, None) => SessionState::Newer,
+        (Found::Ended(ended), None) => SessionState::Ended {
             user_id: ended.user_id,
             ended_at: ended.ended_at,
         },
-        Found::Live(live) => SessionState::Live {
+        (Found::Live(live), None) => SessionState::Live {
             user_id: live.user_id,
             signed_in_at: live.signed_in_at,
             expires_at: live.expires_at,
@@ -795,6 +1063,9 @@ pub async fn status<H: Host>(host: &H, refresh_first: bool) -> Result<SessionSta
         updates: host.updates(),
         copy: shell.protection.mode(),
         drive,
+        changed: shell.protection.changed(),
+        removed: shell.protection.removed(),
+        residual: shell.protection.residual(),
     })
 }
 
@@ -906,6 +1177,9 @@ async fn sign_in_once<H: Host>(
         }
     };
     let expires_at = live.expires_at;
+    // The record's snapshot is a write of member data: in a Disk process, under a fresh full
+    // reading (renewed first), or not on the disk (`keep_snapshot`).
+    host.shell().write_gate(host.instance_held()).await;
     match sessions.replace(live, now).await {
         Ok(moved) => {
             session_changed(host, Some(image_session(&token))).await;
@@ -957,6 +1231,16 @@ pub async fn sign_in_attempt<H: Host>(
     if shell.data_folder.wait(FOLDER_CHECK_LIMIT).await != FolderState::Own {
         return Err(Error::DataFolder);
     }
+    // Never in a start whose protection checks did not pass (8ab): nothing is sent.
+    if shell
+        .protection
+        .check
+        .wait(PROTECTION_CHECK_LIMIT)
+        .await
+        .is_err()
+    {
+        return Err(Error::Protection);
+    }
     let _one = shell.sign_in_lock.lock().await;
     if let Some(outcome) = shell.cached_attempt(attempt) {
         return outcome;
@@ -998,15 +1282,23 @@ pub async fn page_request<H: Host>(
     let server = shell.server()?;
     let sessions = shell.sessions(host.instance_held())?;
     let call = server.page_call(method, path)?;
+    let route = route_of(method, path);
+    // A copy-only route is not sent once the disk may take none of its answers (`changed`).
+    if route == Route::CopyOnly && shell.protection.changed() {
+        return Err(Error::ProtectionChanged);
+    }
     let Some((token, _)) = sessions.live_token(shell.clock.now()).await? else {
         return Err(Error::SignedOut);
     };
     let answer = server.request(&call, body, &token).await?;
     let ended = answer.status == 401 && on_unauthorized(host, sessions, &token, &answer.body).await;
+    // The relay's mark, as the answer arrives (encryption-gate.md §2.5).
+    let disk = relay(route, shell.write_gate(host.instance_held()).await)?;
     Ok(PageReply {
         status: answer.status,
         body: answer.body,
         ended,
+        disk,
     })
 }
 
@@ -1264,6 +1556,9 @@ mod tests {
             copy: Mode::Disk,
             reason: Some(None),
             drive: None,
+            changed: false,
+            removed: false,
+            residual: Vec::new(),
         };
         assert_eq!(
             serde_json::to_value(&status).unwrap(),
@@ -1279,7 +1574,10 @@ mod tests {
                 "updates": false,
                 "copy": "disk",
                 "reason": null,
-                "drive": null
+                "drive": null,
+                "changed": false,
+                "removed": false,
+                "residual": []
             })
         );
         let ended = SessionStatus {
@@ -1292,12 +1590,19 @@ mod tests {
             copy: Mode::Memory,
             reason: Some(Some("off")),
             drive: Some("D".into()),
+            changed: true,
+            removed: true,
+            residual: vec![ResidualPlace {
+                kind: "pagingFile",
+                drive: Some("D".into()),
+            }],
         };
         assert_eq!(
             serde_json::to_value(&ended).unwrap(),
             json!({
                 "state": "ended", "userId": "u", "endedAt": 3, "server": "s", "updates": true,
-                "copy": "memory", "reason": "off", "drive": "D"
+                "copy": "memory", "reason": "off", "drive": "D", "changed": true,
+                "removed": true, "residual": [{ "kind": "pagingFile", "drive": "D" }]
             })
         );
         let none = SessionStatus {
@@ -1307,12 +1612,16 @@ mod tests {
             copy: Mode::Memory,
             reason: Some(Some("unknown")),
             drive: None,
+            changed: false,
+            removed: false,
+            residual: Vec::new(),
         };
         assert_eq!(
             serde_json::to_value(&none).unwrap(),
             json!({
                 "state": "none", "server": "s", "updates": false, "copy": "memory",
-                "reason": "unknown", "drive": null
+                "reason": "unknown", "drive": null, "changed": false, "removed": false,
+                "residual": []
             })
         );
         // A blocked record: its own reason alone, and nothing of the record.
@@ -1325,6 +1634,9 @@ mod tests {
             copy: Mode::Memory,
             reason: None,
             drive: Some("C".into()),
+            changed: false,
+            removed: false,
+            residual: Vec::new(),
         };
         let text = serde_json::to_string(&blocked).unwrap();
         assert_eq!(text.matches("\"reason\"").count(), 1, "{text}");
@@ -1332,7 +1644,7 @@ mod tests {
             serde_json::from_str::<Value>(&text).unwrap(),
             json!({
                 "state": "blocked", "reason": "dataFolder", "server": "s", "updates": false,
-                "copy": "memory", "drive": "C"
+                "copy": "memory", "drive": "C", "changed": false, "removed": false, "residual": []
             })
         );
     }

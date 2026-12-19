@@ -768,6 +768,28 @@ fn same_name(name: &OsStr, expected: &str) -> bool {
         .is_some_and(|name| name.eq_ignore_ascii_case(expected))
 }
 
+/// Removes everything under `folder`, by the sweep's rules (`clear`, `remove`): the folder is
+/// entered only if it is a real folder, never through a link or a junction (one is counted as
+/// left); a link inside is removed itself, never followed. The folder itself stays. Counts only.
+/// For WebView2's crash reports in Memory (src/webview_env.rs, `delete_reports`).
+pub fn delete_under(folder: &Path) -> Swept {
+    let mut swept = Swept::default();
+    match fs::symlink_metadata(folder) {
+        Ok(metadata) if metadata.is_dir() => {
+            clear(
+                folder,
+                |_| false,
+                &mut |path, kind| remove(path, kind),
+                &mut swept,
+            );
+        }
+        Ok(_) => swept.left += 1,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(_) => swept.left += 1,
+    }
+    swept
+}
+
 /// Removes the entry at `path`, of type `kind` as read without following it: a real folder whole,
 /// a link to a folder or a junction as itself (on Windows), anything else as a file.
 fn remove(path: &Path, kind: FileType) -> io::Result<()> {
@@ -1200,7 +1222,7 @@ pub fn start<R: Runtime>(app: &AppHandle<R>, app_folder: Option<&Path>, locked: 
         // Row 1: the record is not read without the lock (P8D-08).
         Holder::None
     };
-    let mode = decide_mode(app, reading);
+    let mode = decide_mode(app, reading, locked);
     let origin = shell
         .server
         .as_ref()
@@ -1269,7 +1291,11 @@ fn begin_reading<R: Runtime>(_: &AppHandle<R>, _: Option<&Path>) -> Option<prote
 /// The mode (K17): Disk only if the start's reading confirms within its limits (fveapi at most
 /// 2 s, the shell at most 250 ms more); Memory otherwise, and with no reader. The reading is the
 /// status's latest until the full one, completed on its own thread, replaces it.
-fn decide_mode<R: Runtime>(app: &AppHandle<R>, reading: Option<protection::Pending>) -> Mode {
+fn decide_mode<R: Runtime>(
+    app: &AppHandle<R>,
+    reading: Option<protection::Pending>,
+    locked: bool,
+) -> Mode {
     let shell = app.state::<Shell>();
     let Some(mut pending) = reading else {
         shell.protection.set_mode(Mode::Memory);
@@ -1282,7 +1308,7 @@ fn decide_mode<R: Runtime>(app: &AppHandle<R>, reading: Option<protection::Pendi
         Mode::Memory
     };
     protection::note(&first);
-    shell.record_reading(first);
+    shell.record_reading(first, locked);
     shell.protection.set_mode(mode);
     let app = app.clone();
     let completed = thread::Builder::new()
@@ -1290,7 +1316,7 @@ fn decide_mode<R: Runtime>(app: &AppHandle<R>, reading: Option<protection::Pendi
         .spawn(move || {
             let full = pending.complete();
             protection::note(&full);
-            app.state::<Shell>().record_reading(full);
+            app.state::<Shell>().record_reading(full, locked);
         });
     // Without its thread the full reading never comes; the first stays the latest.
     drop(completed);

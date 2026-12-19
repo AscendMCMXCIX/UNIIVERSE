@@ -617,15 +617,19 @@ fn the_image_scheme_is_registered_with_the_app_s_version_and_the_release_origins
     let handler = &lib[position(&lib, "fn image_request")..position(&lib, "pub fn run()")];
     let guarded = position(handler, "images::ResponderGuard::new(");
     // Members' pictures with the live session alone, in a process that holds the instance lock.
-    let upstream = position(
+    let held = position(
         handler,
-        "let upstream = shell.upstream(app.try_state::<instance::InstanceLock>().is_some());",
+        "let held = app.try_state::<instance::InstanceLock>().is_some();",
     );
+    let upstream = position(handler, "let upstream = shell.upstream(held);");
     let served = position(handler, ".serve(upstream, &label, &request, cache_dir)");
-    assert!(guarded < upstream && upstream < served);
+    assert!(guarded < held && held < upstream && upstream < served);
     let answered = position(handler, "guard.respond(response);");
-    let kept = position(handler, "pending.keep().await;");
-    assert!(guarded < served && served < answered && answered < kept);
+    // A member's picture is kept on the disk only where the drive's protection lets it, asked of
+    // the shell just before the write (8ab; encryption-gate.md §3.6).
+    let gate = position(handler, "let gate: &dyn server::PictureGate = &*shell;");
+    let kept = position(handler, "pending.keep(Some(gate), held).await;");
+    assert!(guarded < served && served < answered && answered < gate && gate < kept);
     // No build path sets other origins for Data Dragon or CommunityDragon: only tests do.
     for (path, source) in sources() {
         let file = path.replace('\\', "/");

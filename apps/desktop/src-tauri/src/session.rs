@@ -25,10 +25,16 @@
 //!
 //! The token is never serialised towards the page, logged or shown: `Token` has no `Serialize` and
 //! no `Display`, its `Debug` prints `Token(..)`, and the views (`Found`) carry none.
+//!
+//! **The snapshot on the disk** (`keep_snapshot`, encryption-gate.md §2.2; PLAN-phase8.md 8ab): a
+//! sign-in and an update store the snapshot only while the shell's rule (`Sessions::keep_snapshot_when`)
+//! allows it, asked on the credentials thread at each such write. Otherwise the record holds
+//! `snapshot: null` and the snapshot stays in this process's memory, where `load` shows it for its
+//! own session; `strip_snapshot` moves a stored one there. Nothing of it is written to the disk.
 
 use std::ops::RangeInclusive;
 use std::panic::{catch_unwind, AssertUnwindSafe};
-use std::sync::mpsc;
+use std::sync::{mpsc, Arc, Mutex, OnceLock, PoisonError};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -661,7 +667,7 @@ fn save(store: &SessionStore, record: Option<&Record>) -> Result<()> {
     }
 }
 
-fn load(store: &SessionStore, now: i64) -> Result<Loaded> {
+fn load(store: &SessionStore, now: i64, memory: &Memory) -> Result<Loaded> {
     let mut loaded = Loaded {
         found: Found::None,
         left_live: false,
@@ -675,7 +681,7 @@ fn load(store: &SessionStore, now: i64) -> Result<Loaded> {
         Some(Decoded::Record(record)) => {
             let (record, change) = on_status(record, now);
             let record = record.map(fitted);
-            loaded.found = view(record.as_ref());
+            loaded.found = memory.shown(view(record.as_ref()));
             loaded.left_live = change.left_live;
             loaded.unsaved = change.changed && save(store, record.as_ref()).is_err();
         }
@@ -699,14 +705,16 @@ fn held_until(record: &Record, now: i64) -> Option<(Token, i64)> {
     (until > now).then_some((token, until))
 }
 
-fn replace(store: &SessionStore, live: Live, now: i64) -> Result<Moved> {
+fn replace(store: &SessionStore, live: Live, now: i64, memory: &Memory) -> Result<Moved> {
     // The previous record's token, if another (`held_until`): a record that cannot be read does
     // not stop a sign-in.
     let previous = match settled(store, now) {
         Ok(Some(record)) => held_until(&record, now).filter(|(token, _)| *token != live.token),
         _ => None,
     };
-    store.record.set(&encode(&Record::Live(fit(live)))?)?;
+    store
+        .record
+        .set(&encode(&Record::Live(memory.split(live)))?)?;
     Ok(match previous {
         None => Moved::Nothing,
         Some((token, until)) => moved(push_pending(store, token, until, now)),
@@ -740,6 +748,7 @@ fn update_if(
     sent: &Token,
     now: i64,
     f: impl FnOnce(&mut Live),
+    memory: &Memory,
 ) -> Result<bool> {
     let Some(Record::Live(stored)) = settled(store, now)? else {
         return Ok(false);
@@ -748,6 +757,10 @@ fn update_if(
         return Ok(false);
     }
     let mut next = stored.clone();
+    // The session as `f` sees it: its snapshot in memory, when the record holds none.
+    if next.snapshot.is_none() {
+        next.snapshot = memory.held(&next);
+    }
     f(&mut next);
     // What a refresh may not change: the session's identity, its times but an earlier expiry,
     // and anything out of its bounds.
@@ -766,8 +779,103 @@ fn update_if(
         next.snapshot = None;
     }
     next.facts = next.facts.kept();
-    save(store, Some(&Record::Live(fit(next))))?;
+    save(store, Some(&Record::Live(memory.split(next))))?;
     Ok(true)
+}
+
+/// Moves a live record's stored snapshot into memory (`Memory::held`), leaving `snapshot: null`
+/// on the disk. Whether it stripped one.
+fn strip_snapshot(store: &SessionStore, now: i64, memory: &Memory) -> Result<bool> {
+    let Some(Record::Live(mut live)) = settled(store, now)? else {
+        return Ok(false);
+    };
+    let Some(snapshot) = live.snapshot.take() else {
+        return Ok(false);
+    };
+    memory.hold(&live, Some(snapshot));
+    save(store, Some(&Record::Live(live)))?;
+    Ok(true)
+}
+
+/// Whether the record may keep the session's snapshot on the disk now (`keep_snapshot`,
+/// encryption-gate.md §2.2), asked on the credentials thread at each write that would store one.
+pub type KeepRule = Arc<dyn Fn() -> bool + Send + Sync>;
+
+/// The snapshot the record did not keep, for the live session it belongs to.
+struct Held {
+    user_id: String,
+    signed_in_at: i64,
+    snapshot: Value,
+}
+
+/// What the shell keeps in memory beside the record: the rule for the snapshot on the disk (unset:
+/// always kept), and the snapshot it did not keep.
+#[derive(Default)]
+struct Memory {
+    keep: OnceLock<KeepRule>,
+    held: Mutex<Option<Held>>,
+}
+
+impl Memory {
+    fn keeps(&self) -> bool {
+        self.keep.get().is_none_or(|rule| rule())
+    }
+
+    fn slot(&self) -> std::sync::MutexGuard<'_, Option<Held>> {
+        self.held.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The snapshot held for `live`'s session, if any.
+    fn held(&self, live: &Live) -> Option<Value> {
+        self.slot()
+            .as_ref()
+            .filter(|held| held.user_id == live.user_id && held.signed_in_at == live.signed_in_at)
+            .map(|held| held.snapshot.clone())
+    }
+
+    /// Holds `snapshot` for `live`'s session, in place of any other; none holds nothing.
+    fn hold(&self, live: &Live, snapshot: Option<Value>) {
+        *self.slot() = snapshot.map(|snapshot| Held {
+            user_id: live.user_id.clone(),
+            signed_in_at: live.signed_in_at,
+            snapshot,
+        });
+    }
+
+    /// Nothing held: the record left live.
+    fn forget(&self) {
+        *self.slot() = None;
+    }
+
+    /// `live` as a write stores it: fitted (a snapshot too large for the record is kept nowhere);
+    /// its snapshot on the disk when the rule allows it, otherwise held here and stored as null.
+    fn split(&self, live: Live) -> Live {
+        let mut live = fit(live);
+        if self.keeps() {
+            self.forget();
+        } else {
+            let snapshot = live.snapshot.take();
+            self.hold(&live, snapshot);
+        }
+        live
+    }
+
+    /// A live view with the snapshot held for its session, when the record holds none.
+    fn shown(&self, found: Found) -> Found {
+        match found {
+            Found::Live(mut view) if view.snapshot.is_none() => {
+                view.snapshot = self
+                    .slot()
+                    .as_ref()
+                    .filter(|held| {
+                        held.user_id == view.user_id && held.signed_in_at == view.signed_in_at
+                    })
+                    .map(|held| held.snapshot.clone());
+                Found::Live(view)
+            }
+            other => other,
+        }
+    }
 }
 
 fn take(store: &SessionStore) -> Result<Found> {
@@ -959,6 +1067,7 @@ type Job = Box<dyn FnOnce(&SessionStore) + Send>;
 /// so its read, comparison and write cannot interleave with another's.
 pub struct Sessions {
     jobs: mpsc::Sender<Job>,
+    memory: Arc<Memory>,
 }
 
 fn stopped() -> Error {
@@ -977,7 +1086,29 @@ impl Sessions {
                 }
             })
             .map_err(|e| Error::CredentialStore(e.to_string()))?;
-        Ok(Sessions { jobs })
+        Ok(Sessions {
+            jobs,
+            memory: Arc::default(),
+        })
+    }
+
+    /// The rule for the snapshot on the disk (`keep_snapshot`; the shell sets it once, at its
+    /// start): asked at every sign-in's and update's write. The first rule set stays.
+    pub fn keep_snapshot_when(&self, rule: KeepRule) -> bool {
+        self.memory.keep.set(rule).is_ok()
+    }
+
+    /// Moves the live record's stored snapshot into memory, leaving `snapshot: null` on the disk:
+    /// a start that may not keep it, and a reading that refuses (encryption-gate.md §2.2, §2.5).
+    /// Queued on the credentials thread without waiting, so a caller without a runtime can ask;
+    /// any later operation sees it done.
+    pub fn strip_snapshot(&self, now: i64) {
+        let memory = Arc::clone(&self.memory);
+        let job: Job = Box::new(move |store| {
+            let _ = catch_unwind(AssertUnwindSafe(|| strip_snapshot(store, now, &memory)));
+        });
+        // A stopped thread writes nothing: there is nothing to strip.
+        let _ = self.jobs.send(job);
     }
 
     /// Runs `job` on the credentials thread. A job that panics fails alone; the thread goes on.
@@ -1001,7 +1132,8 @@ impl Sessions {
     /// the record (best effort: `unsaved`). Garbage is deleted and reads as none; a newer record is
     /// kept. A store that cannot be read is an error, and nothing is deleted.
     pub async fn load(&self, now: i64) -> Result<Loaded> {
-        self.run(move |store| load(store, now)).await
+        let memory = Arc::clone(&self.memory);
+        self.run(move |store| load(store, now, &memory)).await
     }
 
     /// The token and the member's id, while the session is live at `now`.
@@ -1044,7 +1176,9 @@ impl Sessions {
     /// stored. The previous record's token, if another, goes to the pending end while the server
     /// may still hold its session: a live record's, or the one an ended record kept.
     pub async fn replace(&self, live: Live, now: i64) -> Result<Moved> {
-        self.run(move |store| replace(store, live, now)).await
+        let memory = Arc::clone(&self.memory);
+        self.run(move |store| replace(store, live, now, &memory))
+            .await
     }
 
     /// A 401 for `sent`: a live record with that token ends at `now`, keeping the token or not as
@@ -1052,8 +1186,15 @@ impl Sessions {
     /// changed the record: a 401 for an older token changes nothing.
     pub async fn forget_if(&self, sent: &Token, now: i64, keep: Keep) -> Result<bool> {
         let sent = sent.clone();
-        self.run(move |store| forget_if(store, &sent, now, keep))
-            .await
+        let memory = Arc::clone(&self.memory);
+        self.run(move |store| {
+            let changed = forget_if(store, &sent, now, keep)?;
+            if changed {
+                memory.forget();
+            }
+            Ok(changed)
+        })
+        .await
     }
 
     /// A refresh's 200 for `sent`, for the same member: `f` updates the live record's snapshot,
@@ -1066,13 +1207,21 @@ impl Sessions {
         f: impl FnOnce(&mut Live) + Send + 'static,
     ) -> Result<bool> {
         let sent = sent.clone();
-        self.run(move |store| update_if(store, &sent, now, f)).await
+        let memory = Arc::clone(&self.memory);
+        self.run(move |store| update_if(store, &sent, now, f, &memory))
+            .await
     }
 
     /// Deletes whatever is stored, a newer record and garbage too (a removal: the server holds no
     /// session to end). A store that cannot be read is an error, and nothing is deleted.
     pub async fn take(&self) -> Result<Found> {
-        self.run(take).await
+        let memory = Arc::clone(&self.memory);
+        self.run(move |store| {
+            let found = take(store)?;
+            memory.forget();
+            Ok(found)
+        })
+        .await
     }
 
     /// The removal for an `account-ended` answer to `sent` (PLAN-phase8.md K3): the record is
@@ -1081,14 +1230,28 @@ impl Sessions {
     /// Whether it deleted the record.
     pub async fn take_if(&self, sent: &Token) -> Result<bool> {
         let sent = sent.clone();
-        self.run(move |store| take_if(store, &sent)).await
+        let memory = Arc::clone(&self.memory);
+        self.run(move |store| {
+            let taken = take_if(store, &sent)?;
+            if taken {
+                memory.forget();
+            }
+            Ok(taken)
+        })
+        .await
     }
 
     /// A sign-out: the record's token goes to the pending end while the server may still hold its
     /// session, a live record's or the one an ended record kept; then the record is deleted,
     /// whatever it holds. A store that cannot be read is an error, and nothing is moved or deleted.
     pub async fn take_to_pending(&self, now: i64) -> Result<Taken> {
-        self.run(move |store| take_to_pending(store, now)).await
+        let memory = Arc::clone(&self.memory);
+        self.run(move |store| {
+            let taken = take_to_pending(store, now)?;
+            memory.forget();
+            Ok(taken)
+        })
+        .await
     }
 
     /// The pending end's tokens at `now`; expired ones are dropped.

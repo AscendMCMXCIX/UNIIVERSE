@@ -6,8 +6,12 @@
 
 mod common;
 
+use std::collections::VecDeque;
 use std::fs;
+use std::future::Future;
 use std::path::{Path, PathBuf};
+use std::pin::Pin;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -20,7 +24,7 @@ use uniiverse_desktop::images::route::Origins;
 use uniiverse_desktop::images::store::{digest_hex, Key, Written, SESSION_CHARS};
 use uniiverse_desktop::images::{Images, Limits, ResponderGuard, Source, APP_ORIGIN, SANDBOX};
 use uniiverse_desktop::secure::SessionStore;
-use uniiverse_desktop::server::{parse_origin, ServerClient, Timeouts, Upstream};
+use uniiverse_desktop::server::{parse_origin, PictureGate, ServerClient, Timeouts, Upstream};
 use uniiverse_desktop::session::{decode, encode, Decoded, Facts, Live, Record, Sessions, Token};
 use url::Url;
 
@@ -181,15 +185,61 @@ fn now() -> i64 {
     i64::try_from(since.unwrap().as_millis()).unwrap()
 }
 
+/// The drive's protection as the image scheme asks it (`server::PictureGate`), standing in for the
+/// shell's (src/commands.rs, `write_gate`): a Memory process, or a Disk process whose reading before
+/// each write of a member's picture gives the next of `disk` (false once they run out: a reading
+/// that refused or failed). How often it was asked is counted.
+struct Gate {
+    memory: bool,
+    disk: Mutex<VecDeque<bool>>,
+    asked: AtomicUsize,
+}
+
+impl Gate {
+    fn memory() -> Arc<Gate> {
+        Arc::new(Gate {
+            memory: true,
+            disk: Mutex::default(),
+            asked: AtomicUsize::new(0),
+        })
+    }
+
+    fn disk(answers: &[bool]) -> Arc<Gate> {
+        Arc::new(Gate {
+            memory: false,
+            disk: Mutex::new(answers.iter().copied().collect()),
+            asked: AtomicUsize::new(0),
+        })
+    }
+
+    fn asked(&self) -> usize {
+        self.asked.load(Ordering::SeqCst)
+    }
+}
+
+impl PictureGate for Gate {
+    fn memory_only(&self) -> bool {
+        self.memory
+    }
+
+    fn disk_write(&self, held: bool) -> Pin<Box<dyn Future<Output = bool> + Send + '_>> {
+        assert!(held, "asked only in a process that holds the instance lock");
+        self.asked.fetch_add(1, Ordering::SeqCst);
+        let answer = self.disk.lock().unwrap().pop_front().unwrap_or(false);
+        Box::pin(std::future::ready(answer))
+    }
+}
+
 /// The shell's side: the image state, the server client, the session record on the mock
-/// credential store (as the shell's own thread reads it, and as a test writes it), and a cache
-/// folder.
+/// credential store (as the shell's own thread reads it, and as a test writes it), a cache
+/// folder, and the drive's protection, when a test gives one (lib.rs gives the shell's).
 struct Shell {
     images: Images,
     server: Option<ServerClient>,
     sessions: Sessions,
     credentials: SessionStore,
     cache: tempfile::TempDir,
+    gate: Option<Arc<Gate>>,
 }
 
 impl Shell {
@@ -207,6 +257,15 @@ impl Shell {
             sessions: Sessions::start(sessions).unwrap(),
             credentials: SessionStore::new(store, IDENTIFIER, "127.0.0.1"),
             cache: tempfile::tempdir().unwrap(),
+            gate: None,
+        }
+    }
+
+    /// The same, asking `gate` where members' pictures go, as lib.rs asks the shell.
+    fn with_gate(self, gate: Arc<Gate>) -> Shell {
+        Shell {
+            gate: Some(gate),
+            ..self
         }
     }
 
@@ -278,14 +337,20 @@ impl Shell {
             .unwrap_or_else(|e| panic!("{address}: {e}"));
         let dir = self.cache.path().to_path_buf();
         // What lib.rs gives the scheme: the live session's token, read from the record for each
-        // request.
-        let upstream =
-            (self.server.as_ref()).map(|server| Upstream::new(server, Some(&self.sessions), &now));
+        // request, and the drive's protection, if the test gives one.
+        let gate = self.gate.as_deref().map(|gate| gate as &dyn PictureGate);
+        let upstream = (self.server.as_ref()).map(|server| {
+            let upstream = Upstream::new(server, Some(&self.sessions), &now);
+            match gate {
+                Some(gate) => upstream.with_gate(gate),
+                None => upstream,
+            }
+        });
         let (response, pending) = self
             .images
             .serve(upstream, label, &request, move || Some(dir))
             .await;
-        (response, pending.keep().await)
+        (response, pending.keep(gate, true).await)
     }
 
     fn layout(&self) -> PathBuf {
@@ -1657,4 +1722,86 @@ async fn rc17_an_image_fetch_carries_none_of_the_web_view_s_headers() {
     assert!(sent[1..]
         .iter()
         .all(|request| request.authorization.is_none()));
+}
+
+/// 8ab (encryption-gate.md §3.6): in a Memory process a member's picture is fetched, answered and
+/// kept in the memory partition, and nothing of it reaches the disk: no file in its session's
+/// folder, none in the temporary folder, and a picture an earlier Disk run left there is not read.
+/// In a Disk process a picture whose write the drive's protection refuses (after `changed`, or a
+/// reading that failed) goes to memory too; one it allows goes to the disk. Art stays on the disk.
+#[tokio::test]
+async fn no_member_file_in_memory() {
+    let up = upstreams(
+        vec![
+            Answer::new(200, "image/png", png()),
+            Answer::new(200, "image/png", padded(64)),
+            Answer::new(200, "image/png", padded(96)),
+        ],
+        vec![Answer::new(200, "image/png", png())],
+        vec![],
+    )
+    .await;
+    let gate = Gate::memory();
+    let shell = Shell::new(&up, limits()).with_gate(gate.clone());
+    shell.sign_in(TOKEN);
+    // A picture of this session that an earlier Disk run left on the disk.
+    let left = shell.layout().join("private").join(session_key(TOKEN));
+    fs::create_dir_all(&left).unwrap();
+    let address = format!(
+        "{}/api/desktop/images/avatars/{}?v=1",
+        up.server.origin,
+        member_id(2)
+    );
+    fs::write(left.join(entry_name(Source::Member, &address)), padded(32)).unwrap();
+    let (response, written) = shell.get(&avatar(1)).await;
+    assert_image(&response, &png(), "image/png");
+    assert_eq!(written, Some(Written::InMemory));
+    // Answered from memory after, with no request and no disk.
+    let (again, written) = shell.get(&avatar(1)).await;
+    assert_image(&again, &png(), "image/png");
+    assert_eq!(written, None);
+    // The earlier run's file is not read: the picture is fetched, and kept in memory.
+    let (fetched, written) = shell.get(&avatar(2)).await;
+    assert_image(&fetched, &padded(64), "image/png");
+    assert_eq!(written, Some(Written::InMemory));
+    assert_eq!(up.server.recorded().len(), 2);
+    // Art: on the disk as ever.
+    let (_, written) = shell.get(&item("1001.png")).await;
+    assert_eq!(written, Some(Written::Stored));
+    assert_eq!(shell.public().len(), 1);
+    // Nothing of a member's on the disk but the earlier run's file; nothing in the temporary folder.
+    assert_eq!(files(&shell.layout().join("private")).len(), 1);
+    assert!(files(&shell.cache.path().join("image-cache").join("tmp")).is_empty());
+    assert_eq!(gate.asked(), 0, "a Memory process never asks the drive");
+    assert_eq!(shell.images.memory().len(), 2);
+    // A sign-out empties the partition.
+    assert!(shell.images.signed_out(shell.dir()).await);
+    assert!(shell.images.memory().is_empty());
+    // A Disk process: the first write refused (memory), the second allowed (disk).
+    let up = upstreams(
+        vec![
+            Answer::new(200, "image/png", png()),
+            Answer::new(200, "image/png", padded(64)),
+        ],
+        vec![],
+        vec![],
+    )
+    .await;
+    let gate = Gate::disk(&[false, true]);
+    let shell = Shell::new(&up, limits()).with_gate(gate.clone());
+    shell.sign_in(TOKEN);
+    let (_, written) = shell.get(&avatar(1)).await;
+    assert_eq!(written, Some(Written::InMemory));
+    assert!(shell.private(TOKEN).is_empty());
+    let (_, written) = shell.get(&avatar(2)).await;
+    assert_eq!(written, Some(Written::Stored));
+    assert_eq!(shell.private(TOKEN).len(), 1);
+    assert_eq!(gate.asked(), 2);
+    // The one in memory is answered from memory, the other from the disk: nothing is fetched.
+    let (_, written) = shell.get(&avatar(1)).await;
+    assert_eq!(written, None);
+    let (_, written) = shell.get(&avatar(2)).await;
+    assert_eq!(written, None);
+    assert_eq!(up.server.recorded().len(), 2);
+    assert!(files(&shell.cache.path().join("image-cache").join("tmp")).is_empty());
 }

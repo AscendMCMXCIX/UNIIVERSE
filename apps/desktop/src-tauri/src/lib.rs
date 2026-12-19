@@ -17,6 +17,7 @@ pub mod server;
 pub mod session;
 pub mod updates;
 pub mod web_folder;
+pub mod webview_env;
 mod window;
 mod window_state;
 
@@ -81,10 +82,13 @@ fn image_request<R: Runtime>(
         let cache_dir = move || paths.path().app_cache_dir().ok();
         // Members' pictures through the live session alone, in a process that holds the instance
         // lock (P8D-08).
-        let upstream = shell.upstream(app.try_state::<instance::InstanceLock>().is_some());
+        let held = app.try_state::<instance::InstanceLock>().is_some();
+        let upstream = shell.upstream(held);
         let (response, pending) = images.serve(upstream, &label, &request, cache_dir).await;
         guard.respond(response);
-        pending.keep().await;
+        // A member's picture goes to the disk only where the drive's protection lets it (8ab).
+        let gate: &dyn server::PictureGate = &*shell;
+        pending.keep(Some(gate), held).await;
     });
 }
 
