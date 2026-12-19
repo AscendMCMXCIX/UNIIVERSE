@@ -9,7 +9,9 @@ import type { DbHandle } from "@/server/db/create";
     - attemptSignIn: the website's own check, moved unchanged from its sign-in action (the throttle
       claimed first, the stand-in hash for an account that cannot sign in, 400 ms and one message).
       auth-actions.test.ts and throttle.test.ts hold its behaviour on the web, unchanged; here, the
-      answer the desktop's sign-in will read;
+      answer the desktop's sign-in will read, and the passwords it checks (verifyPassword's calls,
+      counted): a throttled attempt checks none, and on Postgres a burst of twenty parallel wrong
+      attempts checks at most eight (SP5);
     - createSessionForSignIn, the locked opening: one transaction that reads the account's row FOR
       SHARE, opens a session only if the password just checked is still the account's and the
       account may still sign in, and builds the session's snapshot.
@@ -36,6 +38,19 @@ vi.mock("@/server/repositories/users", async (orig) => {
         await hook.run(db);
       }
       return real.getUser(db, id);
+    },
+  };
+});
+/** Every password checked: verifyPassword's calls, each running the real check. */
+const checks = vi.hoisted(() => ({ passwords: 0 }));
+
+vi.mock("@/server/auth/password", async (orig) => {
+  const real = await orig<typeof import("@/server/auth/password")>();
+  return {
+    ...real,
+    verifyPassword: async (...args: Parameters<typeof real.verifyPassword>) => {
+      checks.passwords += 1;
+      return real.verifyPassword(...args);
     },
   };
 });
@@ -102,6 +117,14 @@ async function verified(username: string, password: string, client?: SessionClie
 const sessionCount = async (userId: string, on: Db = db) => (await on.select({ id: sessions.id }).from(sessions).where(eq(sessions.userId, userId))).length;
 const failureRows = async () => Number(rowsOf(await db.execute(sql`SELECT count(*)::int AS n FROM auth_failures`))[0]!.n);
 const noteOf = async (token: string) => (await db.select({ userId: endedDesktopSessions.userId }).from(endedDesktopSessions).where(eq(endedDesktopSessions.tokenHash, hashSessionToken(token))))[0] ?? null;
+const lastLoginOf = async (id: string) => (await db.select({ at: users.lastLoginAt }).from(users).where(eq(users.id, id)))[0]!.at;
+
+/** What `run` answers, and how many passwords it checked. */
+async function counting<T>(run: () => Promise<T>): Promise<[T, number]> {
+  const before = checks.passwords;
+  const value = await run();
+  return [value, checks.passwords - before];
+}
 
 /** Each change that ends what a checked password may open: the account it needs, and the change. */
 const CHANGES = [
@@ -174,18 +197,60 @@ describe("attemptSignIn: the website's check, moved unchanged", () => {
   });
 
   it("refuses after eight failures from the address, before any check, with the seconds to wait and the throttle's sentence", async () => {
-    const { username } = await account();
-    for (let i = 0; i < 8; i++) await attemptSignIn(db, { username: "core-nobody", password: WRONG, ip: IP });
-    const refused = await attemptSignIn(db, { username, password: PASSWORD, ip: IP });
+    const { id, username } = await account();
+    // Each failure checks one password: an unknown username's against the stand-in hash.
+    const [, eight] = await counting(async () => {
+      for (let i = 0; i < 8; i++) await attemptSignIn(db, { username: "core-nobody", password: WRONG, ip: IP });
+    });
+    expect(eight, "passwords checked by the eight failures").toBe(8);
+    const [refused, checked] = await counting(() => attemptSignIn(db, { username, password: PASSWORD, ip: IP }));
     expect(refused).toMatchObject({ ok: false, code: "throttled" });
+    // Before any check: the right password was not checked, and the account was not marked signed in.
+    expect(checked, "passwords checked by the throttled attempt").toBe(0);
+    expect(await lastLoginOf(id), "the account's last sign-in after the throttled attempt").toBeNull();
     const retryAfter = refused.ok ? 0 : "retryAfter" in refused ? refused.retryAfter : 0;
     expect(retryAfter).toBeGreaterThan(14 * 60);
     expect(retryAfter).toBeLessThanOrEqual(15 * 60);
     expect(!refused.ok && refused.message).toBe(tooManyAttempts(retryAfter));
-    // A refused attempt leaves nothing behind; another address is not refused.
+    // A refused attempt leaves nothing behind; another address is not refused, and its check is the one made.
     expect(await failureRows()).toBe(16);
-    expect((await attemptSignIn(db, { username, password: PASSWORD, ip: "198.51.100.24" })).ok).toBe(true);
+    const [other, otherChecked] = await counting(() => attemptSignIn(db, { username, password: PASSWORD, ip: "198.51.100.24" }));
+    expect(other.ok).toBe(true);
+    expect(otherChecked, "passwords checked from another address").toBe(1);
+    expect(await lastLoginOf(id)).not.toBeNull();
   });
+});
+
+describe.skipIf(!onPostgres)("SP5: a burst of parallel attempts (Postgres, on the pool's connections)", () => {
+  /*
+    Twenty wrong attempts for one username from one address, all in flight together: at once, as the
+    design's burst; and started 10 ms apart, so that the first ones claim and are counted before the
+    later ones claim, and the throttle's bound of eight is reached while the checks run in parallel.
+    Whatever the timing, only the attempts let through check a password, at most eight of them, and
+    each stays counted on both keys (the account with the address, and the address alone).
+  */
+  for (const [started, apart] of [["at once", 0], ["10 ms apart", 10]] as const) {
+    it(`twenty parallel wrong attempts for one username and address, started ${started}, check at most eight passwords, and keep two rows for each attempt let through`, async () => {
+      const { username } = await account();
+      const [answers, checked] = await counting(() =>
+        Promise.all(
+          Array.from({ length: 20 }, async (_, k) => {
+            if (apart) await new Promise((resolve) => setTimeout(resolve, k * apart));
+            return attemptSignIn(db, { username, password: WRONG, ip: IP });
+          }),
+        ),
+      );
+      const through = answers.filter((a) => !a.ok && a.code === "credentials").length;
+      // Every attempt is let through and refused as a wrong password, or refused by the throttle unchecked.
+      expect(answers.filter((a) => !a.ok && a.code === "throttled").length, "attempts refused by the throttle").toBe(20 - through);
+      // At most eight see room (all twenty may be refused, when they all claim before any counts).
+      expect(through, "attempts let through").toBeLessThanOrEqual(8);
+      // Only the attempts let through checked a password: at most eight checks.
+      expect(checked, "passwords checked by the burst, against the attempts let through").toBe(through);
+      // Each of them stays counted on both keys; the refused left nothing.
+      expect(await failureRows(), "failure rows kept").toBe(2 * through);
+    });
+  }
 });
 
 describe("createSessionForSignIn: the locked opening", () => {

@@ -10,7 +10,8 @@ import type { DbHandle } from "@/server/db/create";
     - the sign-in: its 200 (a desktop session's token, the web's own session for the account, the
       server's five facts, the server's time and the session's end in milliseconds, never a cookie,
       never cached); every refusal, in the design's order, and which of them come before the
-      database, any failure counted or any row; the website's throttle; one answer, after the same
+      database, any failure counted or any row; the website's throttle, whose refusal checks no
+      password (verifyPassword's calls, counted); one answer, after the same
       wait, for every account that cannot sign in (SP6), the certification account's with no window,
       an ended one or a closed one included; temporary passwords and unfinished setup; the
       certification account in an open window (PLAN-phase8 8z): its fixed session, never an
@@ -38,6 +39,8 @@ const state = vi.hoisted(() => ({
   factsFail: false,
   /** Every session lookup through the prelude's getAuthState. */
   authLookups: 0,
+  /** Every password checked: verifyPassword's calls, each running the real check. */
+  passwordChecks: 0,
   cookies: new Map<string, string>(),
   /** Every cookie jar opened, inside a desktop request or not. */
   cookieReads: 0,
@@ -123,6 +126,16 @@ vi.mock("@/server/auth/session", async (original) => {
     getAuthState: (db: Parameters<typeof real.getAuthState>[0]) => {
       state.authLookups++;
       return real.getAuthState(db);
+    },
+  };
+});
+vi.mock("@/server/auth/password", async (original) => {
+  const real = await original<typeof import("@/server/auth/password")>();
+  return {
+    ...real,
+    verifyPassword: async (...args: Parameters<typeof real.verifyPassword>) => {
+      state.passwordChecks++;
+      return real.verifyPassword(...args);
     },
   };
 });
@@ -570,12 +583,17 @@ describe("the sign-in's refusals", () => {
     expect(email.body).toEqual({ ok: false, error: "credentials", message: explainLoginFailure("member@example.invalid") });
   });
 
-  it("is the website's throttle: after eight wrong passwords from one address the ninth attempt gets 429 with Retry-After, the right password too, and nothing more is counted or opened", async () => {
+  it("is the website's throttle: after eight wrong passwords from one address the ninth attempt gets 429 with Retry-After, the right password too, and nothing more is checked, counted or opened", async () => {
     const member = await account();
+    const checks = state.passwordChecks;
     for (let n = 1; n <= 8; n++) expect((await signIn(member.username, WRONG)).status, `wrong password ${n}`).toBe(401);
+    expect(state.passwordChecks - checks, "passwords checked by the eight wrong ones").toBe(8);
     const failures = await failureRows();
     for (const [what, password] of [["a ninth wrong password", WRONG], ["the right password", member.password]] as const) {
+      const before = state.passwordChecks;
       const answer = await signIn(member.username, password);
+      // Refused before the check: no password was checked.
+      expect(state.passwordChecks - before, `${what}: passwords checked`).toBe(0);
       const retryAfter = answer.body.retryAfter as number;
       expect(answer.status, what).toBe(429);
       expect(Number.isInteger(retryAfter) && retryAfter >= 1 && retryAfter <= 900, `${what}: retryAfter in whole seconds within the window`).toBe(true);
@@ -585,9 +603,11 @@ describe("the sign-in's refusals", () => {
     }
     expect(await failureRows()).toBe(failures);
     expect(await sessionRows(member.id)).toBe(0);
-    // Another address is counted apart.
+    // Another address is counted apart, and its sign-in checks the password.
     address = nextAddress();
+    const elsewhere = state.passwordChecks;
     expect((await signIn(member.username, member.password)).status).toBe(200);
+    expect(state.passwordChecks - elsewhere, "passwords checked from another address").toBe(1);
   });
 
   it("gives every account that cannot sign in the wrong password's answer, after the same wait (SP6), and opens nothing", async () => {
