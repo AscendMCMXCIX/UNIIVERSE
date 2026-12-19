@@ -18,6 +18,7 @@ const SAMPLES: Record<(typeof DEVICE_ITEMS)[number]["id"], { raw: string; says: 
   "recent-champions": { raw: JSON.stringify(["Ahri", "Zed", "Lux"]), says: "3 champions" },
   "resource-favourites": { raw: JSON.stringify(["d-opgg"]), says: "1 site" },
   "card-preview": { raw: "actual", says: "Actual size" },
+  "launch-insets": { raw: JSON.stringify({ s: "393x852@3", p: { t: 59, r: 0, b: 34, l: 0 } }), says: "Measured for this screen" },
 };
 
 describe("On this device", () => {
@@ -58,7 +59,7 @@ describe("On this device", () => {
     walk("src");
     const writers = files.filter((f) => /localStorage\.setItem\(/.test(readFileSync(f, "utf8")));
     expect(writers.length).toBeGreaterThan(0);
-    for (const f of writers) expect(readFileSync(f, "utf8"), `${f}: its key comes from device-storage`).toMatch(/deviceBase\("(champion-lookup|recent-champions|resource-favourites|card-preview)"\)/);
+    for (const f of writers) expect(readFileSync(f, "utf8"), `${f}: its key comes from device-storage`).toMatch(/deviceBase\("(champion-lookup|recent-champions|resource-favourites|card-preview|launch-insets)"\)/);
     // Each listed item has its writer.
     const all = writers.map((f) => readFileSync(f, "utf8")).join("\n");
     for (const item of DEVICE_ITEMS) expect(all, item.id).toContain(`deviceBase("${item.id}")`);

@@ -104,11 +104,11 @@ export function AppShell({ status, children }: { status: ShellStatus; children: 
     <BrandNamesProvider names={b}>
       <InstallAppProvider>
         {/* The keyboard's first stop: straight to the page, past the frame's links. */}
-        <a href="#content" className="sr-only rounded-md bg-chrome px-4 py-2 text-sm font-semibold text-fg shadow-lg focus:not-sr-only focus:fixed focus:left-3 focus:top-[max(0.75rem,env(safe-area-inset-top))] focus:z-[60]" data-testid="skip-link">
+        <a href="#content" className="sr-only rounded-md bg-chrome px-4 py-2 text-sm font-semibold text-fg shadow-lg focus:not-sr-only focus:fixed focus:left-3 focus:top-[max(0.75rem,var(--safe-top))] focus:z-[60]" data-testid="skip-link">
           Skip to content
         </a>
         <ScrollOnNavigate />
-        <div className="flex min-h-dvh flex-col lg:flex-row">
+        <div className="flex min-h-app flex-col lg:flex-row">
           <SiteBackdrop branding={b} />
           <AccountGuard identity={status.identity} />
           <CollapsibleSidebar
