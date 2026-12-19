@@ -2875,9 +2875,11 @@ async fn a_state_that_cannot_be_kept_keeps_no_record() {
         let mut state = h.state();
         state.folder = FolderId::try_from("00112233445566ff".to_owned()).unwrap();
         web_folder::write(h.app_folder(), &state).unwrap();
+        None
     };
     let damaged = |h: &Harness| {
         fs::write(h.app_folder().join(web_folder::STATE_FILE), b"{").unwrap();
+        None
     };
     let newer = |h: &Harness| {
         let text = json!({ "format": FORMAT + 1, "folder": h.state().folder.as_str() });
@@ -2886,26 +2888,44 @@ async fn a_state_that_cannot_be_kept_keeps_no_record() {
             text.to_string(),
         )
         .unwrap();
+        None
     };
-    // A switch whose new folder cannot be named: `webview` is a file.
-    let no_new_folder = |h: &Harness| {
+    // A switch whose new state cannot be written: `webview` is a file, so that no new folder can
+    // be named (a path under a file is not a directory).
+    #[cfg(not(windows))]
+    let no_new_state = |h: &Harness| {
         let root = h.app_folder().join(WEB_ROOT);
         fs::rename(&root, h.app_folder().join("webview-moved")).unwrap();
         fs::write(&root, b"").unwrap();
+        None
     };
-    /// How a case breaks the state before the sign-in's commit.
-    type Breaks<'a> = &'a dyn Fn(&Harness);
+    // Windows answers NotFound for a path under a file, a name the switch takes as free (run
+    // 50507129353): there the state's temporary file is held open with no sharing, so that the
+    // write cannot remove it.
+    #[cfg(windows)]
+    let no_new_state = |h: &Harness| {
+        use std::os::windows::fs::OpenOptionsExt;
+        let held = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .share_mode(0)
+            .open(h.app_folder().join(web_folder::TEMPORARY_FILE))
+            .unwrap();
+        Some(held)
+    };
+    /// How a case breaks the state before the sign-in's commit: what it holds open meanwhile.
+    type Breaks<'a> = &'a dyn Fn(&Harness) -> Option<fs::File>;
     let cases: [(&str, Breaks, &str); 4] = [
         ("another folder", &other_folder, USER),
         ("damaged", &damaged, USER),
         ("newer", &newer, USER),
-        ("no new folder", &no_new_folder, OTHER_USER),
+        ("no new state", &no_new_state, OTHER_USER),
     ];
     for (label, break_it, user) in cases {
         let h = harness().await;
         h.sign_in(1).await.unwrap();
         h.app.settle().await;
-        break_it(&h);
+        let _held = break_it(&h);
         let error = h.sign_in_as(2, user).await.unwrap_err();
         assert_eq!(error.kind(), "storage", "{label}");
         assert_eq!(

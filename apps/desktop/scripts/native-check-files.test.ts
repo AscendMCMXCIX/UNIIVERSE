@@ -22,6 +22,7 @@ import {
   pictureVerdict,
   png,
   removeFiles,
+  sweptFrom,
   type Unread,
   userDirs,
 } from "./native-check-files.mjs";
@@ -189,15 +190,37 @@ describe("the scan for a member's picture, wherever the app or its web view coul
     expect(nativeCheck).toMatch(/avatar: png\(3, 3, \[randomInt\(256\), randomInt\(256\), randomInt\(256\)\]\)/);
   });
 
-  it("counts the web view's profile as looked in only when it was found and could be listed", () => {
+  it("counts the web view's profile as looked in only when it was found and could be listed, or is gone from the app's folder", () => {
     const root = folder();
     writeFileSync(join(root, "a-file"), "x");
     expect(listable(root)).toBe(true);
     expect(listable(join(root, "a-file"))).toBe(false);
     expect(listable(join(root, "not-there"))).toBe(false);
     // On Windows a scan with no profile, or one it could not list, is not scoped, and says why.
-    expect(nativeCheck).toContain("const scoped = !windows || (found.length > 0 && found.every(listable));");
+    expect(nativeCheck).toContain("const scoped = !windows || (found.length > 0 && found.every((profile) => listable(profile) || swept.includes(profile)));");
     expect(nativeCheck).toMatch(/found\.length === 0 \? "was not found[^"]*" : "could not be listed"/);
+  });
+
+  it("takes a profile found earlier as gone only when it lived under the app's folder, which the scan reads whole, and nothing is at its path (8p: the sweep after a sign-out)", () => {
+    const app = folder();
+    const profile = join(app, "webview", "0123456789abcdef", "EBWebView");
+    mkdirSync(profile, { recursive: true });
+    // There, listable or not: not gone.
+    expect(sweptFrom(profile, app)).toBe(false);
+    rmSync(join(app, "webview", "0123456789abcdef"), { recursive: true });
+    expect(sweptFrom(profile, app)).toBe(true);
+    // Windows does not tell cases apart: the app's folder as another case names it.
+    expect(sweptFrom(profile, app.toUpperCase(), { caseless: true })).toBe(true);
+    expect(sweptFrom(profile, app.toUpperCase())).toBe(false);
+    // Outside the app's folder, or the app's folder itself: never taken as gone.
+    const elsewhere = join(folder(), "EBWebView");
+    expect(sweptFrom(elsewhere, app)).toBe(false);
+    expect(sweptFrom(join(app, "..", "not-there"), app)).toBe(false);
+    rmSync(app, { recursive: true });
+    expect(sweptFrom(app, app)).toBe(false);
+    // What the scan says of it, and that only a profile it found earlier and cannot list is checked.
+    expect(nativeCheck).toContain("const swept = found.filter((profile) => !listable(profile) && sweptFrom(profile, memberDataFolder, { caseless: windows }));");
+    expect(nativeCheck).toMatch(/swept\.length > 0 \? `; the web view's profile found earlier is gone from the app's folder/);
   });
 });
 

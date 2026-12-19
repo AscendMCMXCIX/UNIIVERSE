@@ -276,6 +276,7 @@ import {
   pictureVerdict,
   png,
   removeFiles,
+  sweptFrom,
   userDirs,
 } from "./native-check-files.mjs";
 import {
@@ -1138,10 +1139,12 @@ let webViewFolders = null;
  * cache, and WebKitGTK's storage and caches); on Windows the app's own folder (%LOCALAPPDATA%\<identifier>:
  * its image cache, window state and EBWebView), the profile msedgedriver gave the session's web view
  * and the run's root. `scoped` says whether every place was looked in: on Windows only once the
- * session's web view profile was found and could be listed. A file a running web view keeps open
- * without read sharing cannot be read, nor a folder that refuses its listing: the scan reports each
- * (M1-VER-2), and the detail gives how many, each one's size and its path under its place, never a
- * folder above it. pictureVerdict judges the scan.
+ * session's web view profile was found and could be listed, or is gone from the app's folder, whose
+ * scan covers its place (sweptFrom: since 8o the profile is the app's web folder, which the start
+ * after a sign-out sweeps, 8p). A file a running web view keeps open without read sharing cannot be
+ * read, nor a folder that refuses its listing: the scan reports each (M1-VER-2), and the detail gives
+ * how many, each one's size and its path under its place, never a folder above it. pictureVerdict
+ * judges the scan.
  */
 function pictureScan() {
   if (windows && webViewFolders === null) webViewFolders = webViewDataFolders(webViewCommandLines(), basename(app));
@@ -1150,10 +1153,12 @@ function pictureScan() {
   const scan = filesHolding(roots, PICTURES.avatar);
   const kinds = holderKinds(scan.holding, { entry: kept.avatar, imageCache: join(cacheFolder, IMAGE_CACHE), webViews: webViewFolders ?? [] }, { caseless: windows });
   const found = webViewFolders ?? [];
-  const scoped = !windows || (found.length > 0 && found.every(listable));
+  const swept = found.filter((profile) => !listable(profile) && sweptFrom(profile, memberDataFolder, { caseless: windows }));
+  const scoped = !windows || (found.length > 0 && found.every((profile) => listable(profile) || swept.includes(profile)));
   const unscanned = found.length === 0 ? "was not found (no msedgewebview2.exe of the app's named one)" : "could not be listed";
   const said = describeHolders(scan, kinds, { pictureLength: PICTURES.avatar.length, places });
-  return { ...scan, kinds, scoped, said: `${said}${scoped ? "" : `; the web view's profile ${unscanned}, so it was not scanned`}` };
+  const gone = swept.length > 0 ? `; the web view's profile found earlier is gone from the app's folder, whose scan covers its place` : "";
+  return { ...scan, kinds, scoped, said: `${said}${gone}${scoped ? "" : `; the web view's profile ${unscanned}, so it was not scanned`}` };
 }
 /** How long after sign-out the last file holding the member's picture may take to go: sign-out moves the session's folder into the image cache's trash, which the shell then empties in the background. */
 const LEFT_WITHIN = 10_000;
