@@ -4,10 +4,11 @@
   On the desktop every server action runs on the server: the desktop's build turns each export of
   a "use server" module into a call to POST /api/desktop/actions/run, and the server runs the
   action named here, with the desktop's session, its own guard and its own input checks. Only the
-  actions listed in DESKTOP_ACTIONS can be called that way: the 82 the interface calls
+  actions listed in DESKTOP_ACTIONS can be called that way: the 82 of the inventory
   (docs/2.0/FEATURE_PARITY.md, "Writes") less the three that start a browser session, 79. Every other
   export of a "use server" module is in NOT_ON_DESKTOP with the reason, the four of the certification
-  account's panel among them, which the interface calls on the website alone. src/lib/desktop-actions.test.ts
+  account's panel among them, which the interface calls on the website alone (its component draws
+  them there alone; the test lists them, WEBSITE_ONLY). src/lib/desktop-actions.test.ts
   fails when an action is in neither list, when the interface calls an action the list lacks, or
   when a listed action takes or returns a value the wire cannot carry (src/lib/action-wire.ts).
 
@@ -183,7 +184,8 @@ export const NOT_ON_DESKTOP: Readonly<Record<string, string>> = {
   setAccessLevelAction: ACCESS_DIALOG,
   setAccessGroupsAction: ACCESS_DIALOG,
   // The certification account's panel (Admin → People; ADR 0021's D2): the website's alone. Its
-  // component draws the controls on the web only (PLATFORM), so the desktop never calls them.
+  // component draws the controls on the web only (PLATFORM), so the desktop never calls them, and
+  // the desktop build's stub of each refuses without a request (src/lib/desktop-actions.test.ts, WEBSITE_ONLY).
   createCertificationAccountAction: CERTIFICATION_PANEL,
   openCertificationWindowAction: CERTIFICATION_PANEL,
   extendCertificationWindowAction: CERTIFICATION_PANEL,

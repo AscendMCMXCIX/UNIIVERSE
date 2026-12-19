@@ -1,12 +1,11 @@
 import { randomInt } from "node:crypto";
 import { and, eq, sql } from "drizzle-orm";
 import type { Db } from "@/server/db/types";
-import { auditEvents, certificationWindows, sessions, users } from "@/server/db/schema";
+import { auditEvents, certificationWindows, users } from "@/server/db/schema";
 import type { AuditAction } from "@/domain/audit";
 import { formatDateTime } from "@/lib/format";
 import { safeDetails, type AuditActor } from "@/server/audit/log";
 import { findUserByUsername, UserError } from "@/server/repositories/users";
-import { SESSION_MAX_AGE_MS } from "./config";
 import { hashPassword } from "./password";
 import { CERTIFICATION_RIGHTS } from "./permissions";
 import { detachEndedNotes, endAccountSessions } from "./sessions";
@@ -242,21 +241,19 @@ export async function closeExpiredCertificationWindows(db: Db): Promise<number> 
   return (await closeCertificationWindow(db, HOUSEKEEPING, "expired")).closed ? 1 : 0;
 }
 
-/** What Admin → People shows of the account: off, on until its end, or ended and waiting for the housekeeping, and its live desktop sessions. */
+/**
+ * What Admin → People shows of the account: off, on until its end, or ended and waiting for the
+ * housekeeping. Never how many sessions it has: Admin never shows that of any account (docs/PRIVACY.md,
+ * "Sign-in sessions in Admin"), so the count never leaves the server.
+ */
 export interface CertificationView {
   state: "off" | "on" | "ended";
   /** The window's end (on or ended), as an ISO time. */
   endsAt: string | null;
-  /** Desktop sessions of the account still live (within their 24 hours). */
-  liveDesktopSessions: number;
 }
 
-/** The panel's view of the account (listAccountViews): its window as getUser read it, and its live desktop sessions counted. */
-export async function certificationView(db: Db, account: { id: string; certificationWindow: { endsAt: Date; open: boolean } | null }): Promise<CertificationView> {
+/** The panel's view of the account (listAccountViews): its window as getUser read it, open or not by the database's clock. */
+export function certificationView(account: { certificationWindow: { endsAt: Date; open: boolean } | null }): CertificationView {
   const window = account.certificationWindow;
-  const [row] = await db
-    .select({ n: sql<number>`count(*)` })
-    .from(sessions)
-    .where(and(eq(sessions.userId, account.id), eq(sessions.client, "desktop"), sql`${sessions.expiresAt} > now()`, sql`${sessions.createdAt} > now() - ${SESSION_MAX_AGE_MS}::double precision * interval '1 millisecond'`));
-  return { state: !window ? "off" : window.open ? "on" : "ended", endsAt: window ? window.endsAt.toISOString() : null, liveDesktopSessions: Number(row?.n ?? 0) };
+  return { state: !window ? "off" : window.open ? "on" : "ended", endsAt: window ? window.endsAt.toISOString() : null };
 }

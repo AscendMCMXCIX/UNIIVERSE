@@ -342,7 +342,7 @@ export interface AccountView {
 export async function listAccountViews(db: Db, now: Date = new Date()): Promise<AccountView[]> {
   const accounts = await listUsers(db);
   const marked = accounts.find((u) => u.certification);
-  const certification = marked ? await certificationView(db, marked) : null;
+  const certification = marked ? certificationView(marked) : null;
   return accounts.map((u) => ({
     userId: u.id,
     username: u.username,

@@ -297,7 +297,8 @@ describe("its window", () => {
     const id = await freshAccount();
     await openCertificationWindow(db, OWNER);
     const tokens = [(await createSession(db, id, { client: "desktop" })).token, (await createSession(db, id, { client: "desktop" })).token];
-    expect((await listAccountViews(db)).find((a) => a.userId === id)!.certification).toEqual({ state: "on", endsAt: (await windowRow())!.endsAt.toISOString(), liveDesktopSessions: 2 });
+    // Its state and end alone: Admin never shows how many sessions an account has (docs/PRIVACY.md, "Sign-in sessions in Admin").
+    expect((await listAccountViews(db)).find((a) => a.userId === id)!.certification).toEqual({ state: "on", endsAt: (await windowRow())!.endsAt.toISOString() });
     expect(await closeCertificationWindow(db, OWNER, "owner")).toEqual({ closed: true });
     expect((await accountRow())!.isActive).toBe(false);
     expect(await windowRow()).toBeNull();
@@ -311,7 +312,7 @@ describe("its window", () => {
     const records = (await auditOf("certification.closed")).length;
     expect(await closeCertificationWindow(db, OWNER, "owner")).toEqual({ closed: false });
     expect((await auditOf("certification.closed")).length).toBe(records);
-    expect((await listAccountViews(db)).find((a) => a.userId === id)!.certification).toEqual({ state: "off", endsAt: null, liveDesktopSessions: 0 });
+    expect((await listAccountViews(db)).find((a) => a.userId === id)!.certification).toEqual({ state: "off", endsAt: null });
   });
 
   it("is closed by the daily housekeeping once ended (expired, its sessions noted), and left alone while open", async () => {
