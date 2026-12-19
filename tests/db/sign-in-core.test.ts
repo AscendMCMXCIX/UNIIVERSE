@@ -46,10 +46,14 @@ const checks = vi.hoisted(() => ({ passwords: 0 }));
 
 vi.mock("@/server/auth/password", async (orig) => {
   const real = await orig<typeof import("@/server/auth/password")>();
+  // Only a real check counts (RV-S3-AR1): a scrypt hash at hashPassword's own cost, with its salt and key.
+  // verifyPassword refuses any other hash at once, or checks a cheaper one faster, so the time would tell.
+  const cost = (await real.hashPassword("stand-in-cost")).split("$")[1];
   return {
     ...real,
     verifyPassword: async (...args: Parameters<typeof real.verifyPassword>) => {
-      checks.passwords += 1;
+      const [scheme, n, salt, key] = args[1].split("$");
+      if (scheme === "scrypt" && n === cost && salt && key) checks.passwords += 1;
       return real.verifyPassword(...args);
     },
   };

@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { testDb } from "./helpers";
 import type { DbHandle } from "@/server/db/create";
 
@@ -28,7 +28,7 @@ import type { DbHandle } from "@/server/db/create";
   checks compare, and report booleans and counts.
 */
 
-const state = vi.hoisted(() => ({ db: null as unknown, cookies: new Map<string, string>(), session: undefined as unknown }));
+const state = vi.hoisted(() => ({ db: null as unknown, cookies: new Map<string, string>(), session: undefined as unknown, afters: [] as unknown[] }));
 
 vi.mock("@/server/bootstrap", () => ({ getAppDb: async () => state.db }));
 vi.mock("next/headers", () => ({
@@ -42,7 +42,7 @@ vi.mock("next/headers", () => ({
   headers: async () => new Headers({ "user-agent": "vitest", "x-forwarded-for": "192.0.2.77" }),
 }));
 vi.mock("next/cache", () => ({ revalidatePath: () => undefined, revalidateTag: () => undefined }));
-vi.mock("next/server", async (orig) => ({ ...(await orig<object>()), after: () => undefined }));
+vi.mock("next/server", async (orig) => ({ ...(await orig<object>()), after: (task: unknown) => void state.afters.push(task) }));
 vi.mock("next/navigation", () => ({
   redirect: (to: string) => {
     throw Object.assign(new Error(`NEXT_REDIRECT ${to}`), { digest: `NEXT_REDIRECT;replace;${to};307;` });
@@ -158,6 +158,7 @@ afterAll(async () => {
 beforeEach(() => {
   state.cookies.clear();
   state.session = undefined;
+  state.afters.length = 0;
 });
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -583,6 +584,9 @@ describe("the panel's four actions", () => {
 
 describe("the password", () => {
   it("is in the opening's answer alone: never in a log line, the activity log or any table, and no request goes to Riot", async () => {
+    const keptKey = process.env.RIOT_API_KEY;
+    process.env.RIOT_API_KEY = "RGAPI-00000000-0000-0000-0000-000000000000";
+    onTestFinished(() => { if (keptKey === undefined) delete process.env.RIOT_API_KEY; else process.env.RIOT_API_KEY = keptKey; });
     let fetches = 0;
     vi.stubGlobal("fetch", async () => {
       fetches++;
@@ -624,11 +628,13 @@ describe("the password", () => {
 
 describe("its own path on the desktop (the design's last row: no request to Riot)", () => {
   it("signs in with its window's password, refreshes, is refused every action and both pictures, and signs out, with no request leaving the server", async () => {
-    const kept = Object.fromEntries(["UNIIVERSE_REQUIRE_AUTH", "DATABASE_URL", "UNIIVERSE_AUTH_SECRET"].map((key) => [key, process.env[key]]));
+    const kept = Object.fromEntries(["UNIIVERSE_REQUIRE_AUTH", "DATABASE_URL", "UNIIVERSE_AUTH_SECRET", "RIOT_API_KEY"].map((key) => [key, process.env[key]]));
     // As deployed: accounts required and set up.
     process.env.UNIIVERSE_REQUIRE_AUTH = "true";
     process.env.DATABASE_URL = process.env.DATABASE_URL || "postgres://test-only";
     process.env.UNIIVERSE_AUTH_SECRET = "test-secret-0123456789abcdef0123456789";
+    // As deployed, a Riot key is configured (a stand-in, as account-payload.test.ts sets one): without it, createRiotClient answers null and no Riot request can reach the counter.
+    process.env.RIOT_API_KEY = "RGAPI-00000000-0000-0000-0000-000000000000";
     try {
       // Every request the server would make, to Riot or anywhere: counted, and none leaves.
       let fetches = 0;
@@ -662,6 +668,8 @@ describe("its own path on the desktop (the design's last row: no request to Riot
       expect({ avatar: avatar.status, banner: banner.status }, "the pictures").toEqual({ avatar: 403, banner: 403 });
       const ended = await signOutRoute(new Request("http://localhost/api/desktop/session/end", { method: "POST", headers: bearer }));
       expect(ended.status, "the sign-out").toBe(200);
+      // What the path left to after() runs too, as it would after each answer.
+      for (const task of state.afters.splice(0)) await (typeof task === "function" ? (task as () => unknown)() : task);
       expect(fetches, "requests made along the account's own path").toBe(0);
     } finally {
       for (const [key, value] of Object.entries(kept)) {

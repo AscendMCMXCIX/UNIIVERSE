@@ -75,6 +75,12 @@ describe("structured logging", () => {
     expect(inProduction).toEqual({ name: "Error", message: "lookup failed for [redacted]", stack: undefined });
   });
 
+  it("redacts a token on a message line that starts like a stack frame", () => {
+    const web = `s1.${"b".repeat(43)}`;
+    const out = JSON.stringify(redact({ error: new Error(`refresh failed\nat noon for ${web}`) }));
+    expect(out).not.toContain(web);
+  });
+
   it("redacts a long value in time linear in its length (no backtracking on a long run)", () => {
     const long = "eyJ".repeat(40_000); // 120,000 characters, one run of the token alphabet with no dot
     const started = performance.now();

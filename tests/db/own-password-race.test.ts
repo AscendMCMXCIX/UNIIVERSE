@@ -16,6 +16,13 @@ import type { DbHandle } from "@/server/db/create";
   Each order is forced, not timed: verifyPassword pauses at its first call until the administrator's
   change has committed. Both engines. Synthetic accounts, passwords random per run, never printed.
 
+  Two changes leave the caller's session row in place, so a single condition of the write must refuse
+  each. Reset password is two statements (setTemporaryPassword: the UPDATE of the hash, then
+  revokeAllSessions): a write between them is refused only by its check that the account still holds
+  the hash the action read; the reset runs until its revocation, which pauses, and the action answers
+  before the revocation goes on. A deactivation by SQL leaves the sessions and the hash: the write is
+  refused only by its check that the account is active.
+
   On PostgreSQL also the other order: the administrator's change comes while the new password is being
   written, after its checks under the account's row lock (repositories/users.ts, setOwnPassword), and
   must wait for that write, then apply on top of it: a Reset password stays in force, a withdrawal finds
@@ -32,6 +39,8 @@ const state = vi.hoisted(() => ({
   pause: null as null | { reached: () => void; release: Promise<void> },
   /** When set, the next sessionStillHeld call, once answered, opens `reached` and waits for `release`. */
   held: null as null | { reached: () => void; release: Promise<void> },
+  /** When set, the next revokeAllSessions call opens `reached` and waits for `release` before it revokes. */
+  revoke: null as null | { reached: () => void; release: Promise<void> },
 }));
 
 vi.mock("@/server/bootstrap", () => ({ getAppDb: async () => state.db }));
@@ -63,6 +72,15 @@ vi.mock("@/server/auth/sessions", async (orig) => {
         await pause.release;
       }
       return answer;
+    },
+    revokeAllSessions: async (...args: Parameters<typeof real.revokeAllSessions>) => {
+      const pause = state.revoke;
+      if (pause) {
+        state.revoke = null;
+        pause.reached();
+        await pause.release;
+      }
+      return real.revokeAllSessions(...args);
     },
   };
 });
@@ -124,6 +142,7 @@ afterAll(async () => {
 beforeEach(async () => {
   state.pause = null;
   state.held = null;
+  state.revoke = null;
   state.redirects = [];
   await resetThrottle(db);
 });
@@ -160,6 +179,16 @@ function pauseNextCheck(): { reached: Promise<void>; release: () => void } {
   let release!: () => void;
   const releaseP = new Promise<void>((r) => (release = r));
   state.pause = { reached, release: releaseP };
+  return { reached: reachedP, release };
+}
+
+/** Pauses the next revokeAllSessions call (Reset password's second statement) until the returned `release`; `reached` resolves once it is there. */
+function pauseNextRevocation(): { reached: Promise<void>; release: () => void } {
+  let reached!: () => void;
+  const reachedP = new Promise<void>((r) => (reached = r));
+  let release!: () => void;
+  const releaseP = new Promise<void>((r) => (release = r));
+  state.revoke = { reached, release: releaseP };
   return { reached: reachedP, release };
 }
 
@@ -216,6 +245,19 @@ describe("Settings' password change, raced by an administrator's change during i
       expect(answer).toEqual({ ok: false, error: PASSWORD_CHANGED_ELSEWHERE });
     }, 60_000);
 
+    it(`(${via}) a deactivation by SQL, which leaves the sessions and the hash (as the server check's SC11 does), stays in force: the change is refused and nothing is written`, async () => {
+      const m = await member();
+      const pause = pauseNextCheck();
+      const changing = as(via, m, () => changeOwnPasswordAction({ current: PASSWORD, next: NEW_PASSWORD, confirm: NEW_PASSWORD }));
+      await pause.reached;
+      await db.execute(sql`UPDATE users SET is_active = false, updated_at = now() WHERE id = ${m.id}`);
+      pause.release();
+      const answer = await changing;
+      const [row] = await db.select({ hash: users.passwordHash, active: users.isActive }).from(users).where(eq(users.id, m.id));
+      expect({ active: row!.active, old: await verifyPassword(PASSWORD, row!.hash!), chosen: await verifyPassword(NEW_PASSWORD, row!.hash!) }).toEqual({ active: false, old: true, chosen: false });
+      expect(answer).toEqual({ ok: false, error: PASSWORD_CHANGED_ELSEWHERE });
+    }, 60_000);
+
     it(`(${via}) with nothing in between, the change is saved: the new password signs in, the caller's session stays and the others end`, async () => {
       const m = await member();
       expect(await as(via, m, () => changeOwnPasswordAction({ current: PASSWORD, next: NEW_PASSWORD, confirm: NEW_PASSWORD }))).toEqual({ ok: true, data: null });
@@ -264,6 +306,43 @@ describe("the first sign-in's permanent password, raced by an administrator's ch
       expect({ caller: await sessionHeld(caller), other: await sessionHeld(m.other) }).toEqual({ caller: true, other: false });
       const [row] = await db.select({ mustChange: users.mustChangePassword }).from(users).where(eq(users.id, m.id));
       expect(row!.mustChange).toBe(false);
+    }, 60_000);
+  }
+});
+
+describe("a member's own new password whose write comes between Reset password's UPDATE and its revocation", () => {
+  for (const via of ["web", "desktop"] as const) {
+    it(`(${via}) Settings' change is refused: the reset's temporary password signs in, the member's new one does not`, async () => {
+      const m = await member();
+      const pause = pauseNextCheck();
+      const changing = as(via, m, () => changeOwnPasswordAction({ current: PASSWORD, next: NEW_PASSWORD, confirm: NEW_PASSWORD }));
+      await pause.reached;
+      const revocation = pauseNextRevocation();
+      const resetting = resetPasswordToTemporary(db, ownerId, m.id);
+      // The reset's UPDATE has committed; its revocation has not run, so the caller's session row is still there.
+      await revocation.reached;
+      pause.release();
+      const answer = await changing;
+      revocation.release();
+      const reset = await resetting;
+      expect({ temporary: await signsIn(m.username, reset.password), chosen: await signsIn(m.username, NEW_PASSWORD) }).toEqual({ temporary: true, chosen: false });
+      expect(answer).toEqual({ ok: false, error: PASSWORD_CHANGED_ELSEWHERE });
+    }, 60_000);
+
+    it(`(${via}) the permanent password is refused: the second reset's temporary password signs in, the chosen one does not`, async () => {
+      const m = await member(true);
+      const pause = pauseNextCheck();
+      const choosing = as(via, m, () => choosePermanent(NEW_PASSWORD));
+      await pause.reached;
+      const revocation = pauseNextRevocation();
+      const resetting = resetPasswordToTemporary(db, ownerId, m.id);
+      await revocation.reached;
+      pause.release();
+      const answer = await choosing;
+      revocation.release();
+      const reset = await resetting;
+      expect({ reset: await signsIn(m.username, reset.password), chosen: await signsIn(m.username, NEW_PASSWORD) }).toEqual({ reset: true, chosen: false });
+      expect(answer).toBe(PASSWORD_CHANGED_ELSEWHERE);
     }, 60_000);
   }
 });
