@@ -16,9 +16,11 @@
   and its data folder in their command lines, counted only); the app's data folder is removed
   (%LOCALAPPDATA%\<identifier> on Windows; in the disk pass, K18, the mounted folder is emptied
   instead, and its mount point never removed); every credential naming the build's identifier is
-  deleted; auth_failures is cleared, except inside LM20. Outside CI the first reset refuses to run if
-  the app's data folder, or a credential naming the identifier, was there before the check: it would
-  be a member's. What it says is counts and booleans.
+  deleted; auth_failures is cleared, except inside LM20. The folder and the credentials are read once
+  the app has ended, so what it writes as it ends is cleared too. Outside CI the first reset refuses
+  to run if the app's data folder, or a credential naming the identifier, was there before the check
+  or appears as the reset ends the app (the check has started nothing yet): it would be a member's.
+  What it says is counts and booleans.
 
   The disk pass (K18, Windows, CI only): scripts/disk-pass.ps1 mounts a BitLocker volume of its own at
   %LOCALAPPDATA%\app.uniiverse.desktop and gives it a drive letter, whose \tmp is the launches' TEMP
@@ -214,30 +216,38 @@ export function resetRefusal({ ci, first, folderThere, credentials }) {
 /**
  * The reset between local mode's checks, through `ops` (the platform's own, from native-check.mjs):
  * refused first if it may not run (resetRefusal), before anything is touched; then the app's
- * processes ended, its data folder cleared (removed, or in the disk pass emptied), the identifier's
- * credentials deleted, and auth_failures cleared unless `keepAuthFailures` (LM20). Each part counted
- * before and after: `ok` only once nothing is left.
+ * processes ended; then its data folder and the identifier's credentials read again, since an app
+ * may write them as it ends (a sign-in that lands, a launch's first files; RV-H-1), and refused on
+ * that read too (outside CI, at the first reset, the check has started nothing: what an app writes
+ * as it ends is not the check's); then the folder cleared (removed, or in the disk pass emptied), the
+ * credentials deleted, and auth_failures cleared unless `keepAuthFailures` (LM20). The processes
+ * counted before their end and after it; the folder and the credentials once the app has ended,
+ * before their clearing and after it, whatever the first read found: `ok` only once nothing is left.
  * @param {import("./native-check-local.d.mts").ResetOperations} ops
  * @param {{ ci: boolean, first: boolean, keepAuthFailures?: boolean }} options
  * @returns {Promise<import("./native-check-local.d.mts").ResetResult>}
  */
 export async function reset(ops, { ci, first, keepAuthFailures = false }) {
-  const folderBefore = ops.folderThere();
-  const credentialsBefore = await ops.credentials();
-  const refused = resetRefusal({ ci, first, folderThere: folderBefore, credentials: credentialsBefore });
+  const refused = resetRefusal({ ci, first, folderThere: ops.folderThere(), credentials: await ops.credentials() });
   if (refused) return { ok: false, refused, processes: null, folder: null, credentials: null, authFailures: null };
   const processesBefore = await ops.processes();
   if (processesBefore > 0) await ops.endProcesses();
   const processesAfter = processesBefore > 0 ? await ops.processes() : 0;
+  const processes = { before: processesBefore, after: processesAfter };
+  // Read again once the app has ended: the first read served the refusal only.
+  const folderBefore = ops.folderThere();
+  const credentialsBefore = await ops.credentials();
+  const late = resetRefusal({ ci, first, folderThere: folderBefore, credentials: credentialsBefore });
+  if (late) return { ok: false, refused: late, processes, folder: null, credentials: null, authFailures: null };
   if (folderBefore) await ops.clearFolder();
-  const folderAfter = folderBefore ? ops.folderThere() : false;
+  const folderAfter = ops.folderThere();
   const deleted = credentialsBefore > 0 ? await ops.deleteCredentials() : 0;
-  const credentialsAfter = credentialsBefore > 0 ? await ops.credentials() : 0;
+  const credentialsAfter = await ops.credentials();
   const authFailures = keepAuthFailures ? null : await ops.clearAuthFailures();
   return {
     ok: processesAfter === 0 && !folderAfter && credentialsAfter === 0 && (authFailures === null || authFailures.left === 0),
     refused: null,
-    processes: { before: processesBefore, after: processesAfter },
+    processes,
     folder: { before: folderBefore, after: folderAfter },
     credentials: { before: credentialsBefore, deleted, after: credentialsAfter },
     authFailures,
