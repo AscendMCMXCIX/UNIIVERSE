@@ -44,6 +44,12 @@ export interface Seal {
   pgMajor: number;
   /** The version of the app that made it. */
   app: string;
+  /**
+   * The account the copy holds data for (8s; PLAN-phase8 K1, kept as defence in depth inside a web
+   * folder): openCopy refuses a copy sealed for another account, or for none, and never deletes it.
+   * Null for none: a seal made before 8s names none, and reads as sealed for none, never as unsealed.
+   */
+  account: string | null;
 }
 
 /** The seal's file, as the root gives it: read whole, or replaced through a writable. */
@@ -83,7 +89,12 @@ export type CopyState =
   | { state: "sealed"; seal: Seal };
 
 /** The seal's text, read: null when it is not JSON of a seal's shape (the copy is then incomplete). */
-function parseSeal(text: string): Seal | { format: unknown; copyId?: string } | null {
+/**
+ * The seal's text, read: a seal of this format, with the account it names (null for none, also when
+ * the field is missing or not a usable id); another format's, of which only the copy's id is read;
+ * or null for one that does not parse.
+ */
+export function parseSeal(text: string): Seal | { format: unknown; copyId?: string } | null {
   let value: unknown;
   try {
     value = JSON.parse(text);
@@ -97,7 +108,8 @@ function parseSeal(text: string): Seal | { format: unknown; copyId?: string } | 
   if (typeof seal.format === "number" && seal.format !== COPY_FORMAT) return { format: seal.format, ...(copyId ? { copyId } : {}) };
   const { format, createdAt, createdBy, pgMajor, app } = seal;
   if (format !== COPY_FORMAT || copyId === undefined || typeof createdAt !== "string" || (createdBy !== "image" && createdBy !== "empty") || typeof pgMajor !== "number" || typeof app !== "string") return null;
-  return { format, copyId, createdAt, createdBy, pgMajor, app } satisfies Seal;
+  const account = typeof seal.account === "string" && seal.account !== "" ? seal.account : null;
+  return { format, copyId, createdAt, createdBy, pgMajor, app, account } satisfies Seal;
 }
 
 const isSeal = (value: ReturnType<typeof parseSeal>): value is Seal => value !== null && value.format === COPY_FORMAT;

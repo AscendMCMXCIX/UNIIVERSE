@@ -9,12 +9,24 @@
   </head>
   <body class="min-h-full bg-bg text-fg">
     <!--
-      The first frame: drawn on the theme's background from the window's first paint, and replaced
-      by the app's first render (docs/2.0/decisions/0016-window-and-shell.md). Styled by the design
-      tokens' classes only, with no style element here: Tauri gives each one a nonce, and a nonce in
-      style-src turns off 'unsafe-inline' for the style attributes and elements the pages render.
+      The first frame (docs/2.0/decisions/0016-window-and-shell.md, as ADR 0022 decision 1 amends it):
+      drawn on the theme's background from the window's first paint, and replaced by the start's first
+      render (src/platform/start.ts). It holds no member data: an outline per page layout, of which the
+      script below shows the one the stored route pattern names (the neutral one, a blank page,
+      otherwise), and after 2 s the line "Connecting to the server…". Styled by the design tokens'
+      classes only, with no style element here: Tauri gives each one a nonce, and a nonce in style-src
+      turns off 'unsafe-inline' for the style attributes and elements the pages render.
     -->
-    <div id="app"><p role="status" data-testid="first-frame" class="fixed inset-0 grid place-items-center text-sm text-fg-muted">Opening UNIIVERSE…</p></div>
+    <div id="app"><div data-testid="first-frame" data-frame class="fixed inset-0 bg-bg"><div data-frame-outline="neutral" aria-hidden="true" class="h-full"></div><div data-frame-outline="app" aria-hidden="true" class="flex h-full" hidden><div class="hidden w-64 shrink-0 bg-chrome lg:block"></div><div class="min-w-0 flex-1 px-4 py-5 sm:px-6 lg:px-8 lg:py-7"><div class="h-8 w-48 rounded-lg bg-surface"></div><div class="mt-6 h-40 rounded-panel bg-surface"></div><div class="mt-4 h-64 rounded-panel bg-surface"></div></div></div><div data-frame-outline="plain" aria-hidden="true" class="grid h-full place-items-center px-4" hidden><div class="h-80 w-full max-w-sm rounded-card bg-surface"></div></div><p role="status" data-frame-line class="fixed inset-x-0 bottom-10 text-center text-sm text-fg-muted"></p></div></div>
+    <!--
+      The frame's script (8s): classic, ahead of the bundle, so it runs while the page is still being
+      read. The route pattern is the page the last start opened, kept by the router
+      (src/platform/web-folder.ts, PATTERN_KEY): a pattern, never an address. The member's pages get the
+      app's outline; the pages that stand alone get the plain one (src/router/route-pattern.ts holds the
+      same rule; frame.test.ts holds the two equal for every route); anything else, and the routes whose
+      layout depends on rights, the neutral one. Tauri hashes it into the page's policy.
+    -->
+    <script>(function(){var f=document.querySelector("[data-frame]");if(!f)return;var p=null;try{p=window.localStorage.getItem("uniiverse:route-pattern")}catch(e){}var o="neutral";if(typeof p==="string"&&/^(\/([a-z][a-z-]*|\[[A-Za-z]+\]|\[\[?\.\.\.[A-Za-z]+\]\]?))+$/.test(p)&&!/^\/(admin|public)(\/|$)/.test(p)){o=/^\/(login|welcome|welcome\/personalise|privacy|setup|recover|invite\/\[token\]|preview\/login|preview\/setup)$/.test(p)?"plain":"app"}if(o!=="neutral"){var a=f.querySelectorAll("[data-frame-outline]");for(var i=0;i<a.length;i++)a[i].hidden=a[i].getAttribute("data-frame-outline")!==o}setTimeout(function(){var l=f.querySelector("[data-frame-line]");if(f.isConnected&&l)l.textContent="Connecting to the server…"},2000)})();</script>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

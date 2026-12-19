@@ -51,6 +51,7 @@ import { hostname, userInfo } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "@playwright/test";
+import { showsSignIn } from "./native-check-modes.mjs";
 import { POOL, actionAnswer, anonymize, commandMessage, restartPool, settle, storeVerdict, summaryCell, verdict } from "./package-check-verdict.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -68,8 +69,9 @@ const DATA_FOLDER = "app.uniiverse.desktop";
 const APP_ORIGIN = "https://tauri.localhost";
 const ORIGINS = [APP_ORIGIN, "http://tauri.localhost", "tauri://localhost"];
 const SESSION_TARGET = "desktop-session:app.uniiverse.desktop@127.0.0.1:3000.UNIIVERSE";
-// Kept in step with native-check.mjs (the release start's outcome) and src/testing/start-inputs.ts.
+// Kept in step with native-check.mjs (the release start's outcome: showsSignIn, 8s) and src/testing/start-inputs.ts.
 const HOOK_NAMES = ["__desktopDb", "__desktopRouter", "__desktopNavTimings", "__desktopBoot"];
+// Phase 7's release start, which D2.11's restart still expects (openedCopy, below).
 const RELEASE_ALERT = "Something went wrong while opening this page.";
 const COPY = "uniiverse-copy";
 const realData = join(process.env.LOCALAPPDATA, DATA_FOLDER);
@@ -92,7 +94,7 @@ const D2 = {
   install: "D2.1 the MSIX package installs (Add-AppxPackage; a certificate made and trusted on this runner only)",
   start: "D2.2 the app starts from its package, with package identity",
   page: "D2.3 the page is the release flavor on the app's origin in WebView2: a secure context, an origin-private file system API, none of the test hooks",
-  opened: "D2.4 the release start opens the local copy inside the package: / goes to /public with the router's alert, never a stop screen or 'UNIIVERSE could not start'",
+  opened: "D2.4 signed out, the release start inside the package shows the sign-in form: / goes to /login, never an alert, a stop screen or 'UNIIVERSE could not start' (8s: phase 8's N1)",
   store: "D2.5 PGlite made its store on the origin-private file system inside the package, and the page writes and reads a file there",
   places: "D2.6 the shell's own files and WebView2's profile are each in one known place",
   pages: "D2.7 the app's pages render inside the package (the member's Team Hub)",
@@ -346,7 +348,8 @@ async function invoke(page, command, args = {}) {
 }
 /**
  * The release start's outcome, as native-check.mjs reads it: the start screen's stop screen (its
- * reason and its title: src/platform/start-screen.tsx), a start failure, or the router's alert.
+ * reason and its title: src/platform/start-screen.tsx), a start failure, the router's alert, or a
+ * page with its heading (the sign-in form's, signed out: 8s), and a session screen's kind.
  */
 const startOutcome = (page) =>
   until(async () => {
@@ -360,13 +363,23 @@ const startOutcome = (page) =>
         alert: document.querySelector('[role="alert"]')?.textContent.trim() ?? null,
         stop: stop?.getAttribute("data-reason") ?? null,
         title: stop?.querySelector("h1")?.textContent.trim() ?? null,
+        heading: document.querySelector("h1")?.textContent.trim() || null,
+        session: document.querySelector('[data-testid="start-session"]')?.getAttribute("data-kind") ?? null,
       };
     });
-    return now.ok && (now.value.failed || now.value.stop !== null || now.value.alert !== null) ? now.value : null;
+    return now.ok && (now.value.failed || now.value.stop !== null || now.value.alert !== null || now.value.heading !== null) ? now.value : null;
   }, 90_000);
+/**
+ * Phase 7's release start, which opened the copy at launch, with nobody signed in: D2.11's restart
+ * still expects it. Since 8s the release build opens a copy only on a signed-in start on a drive
+ * native confirms (8ab's copy mode), so until 8ab re-points D2.5 and D2.11 at such a start, both
+ * fail on a package_checks dispatch (PLAN.md §8).
+ */
 const openedCopy = (o) => Boolean(o) && !o.failed && o.stop === null && o.path === "/public" && o.alert === RELEASE_ALERT;
 const describeOutcome = (o) =>
-  o ? `at ${o.path}: ${o.stop !== null ? `the start screen's ${o.stop} stop screen, "${o.title}"` : o.failed ? o.text : `alert "${o.alert}"`}` : "neither a start failure, a stop screen nor an alert within 90 s";
+  o
+    ? `at ${o.path}: ${o.stop !== null ? `the start screen's ${o.stop} stop screen, "${o.title}"` : o.failed ? o.text : o.alert !== null ? `alert "${o.alert}"` : o.session !== null ? `the ${o.session} screen, "${o.heading}"` : `heading "${o.heading}"`}`
+    : "neither a start failure, a stop screen, an alert nor a page within 90 s";
 /** PGlite's store on the origin-private file system: the copy's folder, its state.txt, its pool's file names. */
 async function readCopy(page) {
   const state = await inPage(
@@ -487,7 +500,7 @@ async function checkBuild() {
     shape.ok ? `${shape.value.origin}; secure ${shape.value.secure}; OPFS ${shape.value.opfs}; test hooks ${shape.value.hooks.length ? shape.value.hooks.join(", ") : "none"}` : shape.error,
   );
   const first = await startOutcome(page);
-  record(D2.opened, openedCopy(first), describeOutcome(first));
+  record(D2.opened, showsSignIn(first), describeOutcome(first));
   const copyBefore = await settledCopy(page);
   const nonce = randomUUID();
   const wrote = await inPage(page, writeNonce, nonce);

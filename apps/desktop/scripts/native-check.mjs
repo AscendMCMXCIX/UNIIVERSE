@@ -68,9 +68,9 @@
     Linux where installed, Get-Clipboard on Windows);
   - release mode: the release build has none of the test flavor's hooks, at launch or at an address
     that asks for them, its address parameters (?as=, ?store=, ?riot=) change nothing, and it holds
-    no demo image and asks for none; its start opens its own local copy (uniiverse-copy, its seal
-    saying it was made empty) with nobody signed in, or, where the web view has no OPFS, shows the
-    start screen's unsupported stop screen;
+    no demo image and asks for none; signed out, its start opens no copy (phase 8's N1, 8s): "/"
+    goes to /login and its sign-in form, the page's private file system is refused, no database
+    worker loads, and the origin's private file system, read outside the app, holds nothing;
   - test mode: the test build has the test flavor's four hooks, starts on its disk store in a copy of
     its own where the web view has OPFS (made from the demo image, as its seal says), or, where it has
     none, shows the start screen's unsupported stop screen, and renders the member's Team Hub on the
@@ -290,7 +290,7 @@ import {
   reset as resetMachine,
   serverMode,
 } from "./native-check-local.mjs";
-import { buildMode, CHECK, CHECKS, copyNames, diskStoreWithoutOpfs, ownCopy, refusalLayer, requestKind, runsIn, shellOf, undecided, userAgentOf, userAgentProblems } from "./native-check-modes.mjs";
+import { buildMode, CHECK, CHECKS, copyFound, copyNames, diskStoreWithoutOpfs, NO_OPFS, ownCopy, refusalLayer, requestKind, runsIn, shellOf, showsSignIn, signedOutStart, undecided, userAgentOf, userAgentProblems } from "./native-check-modes.mjs";
 import { buildWin32Tool, centreOn, defaultPlacement, describeEnd, endProcessTree, fitOn, identity, normalOnScreen, outerRect, placedFromWin32, primaryMonitor, processTree, runWin32Tool, webViewDataFolders } from "./native-check-win32.mjs";
 import { describeHandOff, judgeFirstAppearance, noteLook, notSeenYet, onInterrupt, pageStayed, putBack, setAside } from "./native-check-window.mjs";
 
@@ -2414,8 +2414,9 @@ try {
   // ---- Navigation and new windows: the shell's policy (src-tauri/src/links.rs) ----
   // The page has stayed while the window holds the same document, which the check marks
   // (native-check-window.mjs, pageStayed): not while its address is the same, since the app's own
-  // router moves the address within the document (the release build's start sends "/" to /public,
-  // on Windows at times while these checks run: Desktop run 48705294799).
+  // router moves the address within the document (the release build's start sends "/" to /login
+  // while signed out, 8s, and before 8s sent it to /public, on Windows at times while these checks
+  // run: Desktop run 48705294799).
   /** Gives the page's document a mark of its own: a new document, at any address, has none. */
   const markDocument = async () => {
     const mark = randomUUID();
@@ -3309,7 +3310,8 @@ try {
   /**
    * Where the app's start has come to in the window's document: the start screen's stop screen
    * (src/platform/start-screen.tsx: its reason, data-reason, and its title), the start's failure in
-   * place of the page, a page with its heading, or the router's alert; with the test flavor's hooks
+   * place of the page, a page with its heading (a session screen's with its kind, data-kind: 8s), or
+   * the router's alert; with the test flavor's hooks
    * the window holds and the paths the document's resource timings list. Null while it is still
    * starting.
    */
@@ -3319,6 +3321,7 @@ try {
         return { path: location.pathname, failed: text.startsWith("UNIIVERSE could not start"), text: text.slice(0, 160),
           stop: stop?.getAttribute("data-reason") ?? null, title: stop?.querySelector("h1")?.textContent.trim() ?? null,
           heading: document.querySelector("h1")?.textContent.trim() || null, alert: document.querySelector('[role="alert"]')?.textContent.trim() ?? null,
+          session: document.querySelector('[data-testid="start-session"]')?.getAttribute("data-kind") ?? null,
           hooks: ${JSON.stringify(hookNames)}.filter((name) => name in window),
           resources: performance.getEntriesByType("resource").map((entry) => { try { return new URL(entry.name).pathname; } catch { return entry.name; } }) };`)
     ).value;
@@ -3346,7 +3349,7 @@ try {
   };
   const describeOutcome = (seen) =>
     seen
-      ? `at ${seen.path}: ${seen.stop !== null ? `the start screen's ${seen.stop} stop screen, "${seen.title}"` : seen.failed ? seen.text : seen.alert !== null ? `alert "${seen.alert}"` : `heading "${seen.heading}"`}`
+      ? `at ${seen.path}: ${seen.stop !== null ? `the start screen's ${seen.stop} stop screen, "${seen.title}"` : seen.failed ? seen.text : seen.alert !== null ? `alert "${seen.alert}"` : seen.session !== null ? `the ${seen.session} screen, "${seen.heading}"` : `heading "${seen.heading}"`}`
       : "no start failure, stop screen, alert or page within 60 s";
   /** An outcome as the address-parameter check compares two: what came, and where. */
   const endedWith = (seen) =>
@@ -3355,59 +3358,87 @@ try {
       : `${seen.stop !== null ? `the ${seen.stop} stop screen` : seen.failed ? "the start stopped" : seen.alert !== null ? `the alert "${seen.alert}"` : `"${seen.heading}"`} at ${seen.path}`;
   if (mode === "release") {
     // The release shell embeds the release build (vite.config.ts's release flavor): no test hooks,
-    // the local copy, nobody signed in (src/platform/start-inputs.ts). Without OPFS (WebKitGTK) its
-    // start shows the start screen's unsupported stop screen (src/platform/start-screen.tsx), rather
-    // than an empty window or a bare failure; with OPFS it opens the empty copy, and "/" goes to
-    // /public, which shows the router's alert until the first sync, as e2e/release.spec.ts holds in
-    // Chromium. WebView2 has an origin-private file system, so on Windows the start must open the
-    // copy on it: a WebView2 without one fails there. The test flavor's address parameters (?as=,
-    // ?store=, ?riot=) are not the release build's, so /team ends where
+    // and the session's status from native (src/platform/start-inputs.ts, 8s). The run's session was
+    // signed out above, so a start opens no copy: "/" goes to /login, whose sign-in form shows with no
+    // alert, stop screen or failure (phase 8's N1, signedOutStart; e2e/release.spec.ts holds the
+    // same in Chromium). Native's status names no copy mode yet (8ab), so every start of it is a
+    // Memory start: the page's private file system is refused (src/platform/opfs-guard.ts), no
+    // database worker loads (WebView2's resource timings list the app's own loads; WebKitGTK's list
+    // none of the tauri: scheme's), and the origin's private file system, read from a document of the
+    // origin that runs none of the app's script (the build's stylesheet, opened as a document), holds
+    // nothing, after the start at / and again after /team's two. The test flavor's address
+    // parameters (?as=, ?store=, ?riot=) are not the release build's, so /team ends where
     // /team?as=member&store=memory&riot=on does; and the release shell holds no demo image, nor does
     // any document of it ask for one.
-    const launched = await until(
-      "the start's outcome",
-      async () => {
-        const now = await startState();
-        return now && (now.failed || now.stop !== null || now.alert !== null) ? now : null;
-      },
-      60000,
-    ).catch(() => null);
-    const roots = page.opfs ? await originPrivateRoot() : null;
-    const madeBy = page.opfs ? await sealMadeBy() : null;
-    if (page.opfs) record(CHECK.start, launched?.path === "/public" && launched.alert === "Something went wrong while opening this page.", describeOutcome(launched));
-    else if (windows) record(CHECK.start, false, `this WebView2 offers no origin-private file system, which the app's local copy needs (${describeOutcome(launched)})`);
-    else {
-      record(CHECK.start, launched?.stop === "unsupported", `without OPFS the start shows the start screen's unsupported stop screen, rather than an empty window or a bare failure: ${describeOutcome(launched)}`);
-      if (launched?.stop) info(`the start screen reads: "${launched.title}"`);
-    }
+    const launched = await openedAt("/");
+    /** What the page's own call to the private file system meets: "reachable", or the error's name. */
+    const reach = (await inPage(`try { await navigator.storage.getDirectory(); return "reachable"; } catch (error) { return error?.name ?? "error"; }`).catch(() => null))?.value ?? null;
+    const stylesheet = (await inPage(`return document.querySelector('link[rel="stylesheet"][href^="/assets/"]')?.getAttribute("href") ?? null;`).catch(() => null))?.value ?? null;
+    /**
+     * The origin-private file system's root, read in the build's stylesheet opened as a document: the
+     * origin's, where none of the app's script runs, so no start hides it. Its names, or null and why
+     * they were not read (NO_OPFS where the web view offers none). The window is left there.
+     */
+    const rootOutside = async () => {
+      if (stylesheet === null) return { names: null, why: "the page names no stylesheet of the build" };
+      try {
+        await wd("POST", `/session/${session}/url`, { url: `${page.origin}${stylesheet}` });
+        await until("the stylesheet as a document", async () => (await inPage("return document.readyState === 'complete' ? location.pathname : null;")).value === stylesheet, 30_000);
+        const read = await inPage(`if (typeof navigator.storage?.getDirectory !== "function") return { opfs: false };
+          const root = await navigator.storage.getDirectory(); const names = []; for await (const name of root.keys()) names.push(name); return { opfs: true, names: names.sort() };`);
+        if (!read.ok) return { names: null, why: `the root could not be read there (${read.error})` };
+        return read.value.opfs ? { names: read.value.names, why: null } : { names: null, why: NO_OPFS };
+      } catch (error) {
+        return { names: null, why: `the stylesheet did not open as a document (${error instanceof Error ? error.message : error})` };
+      }
+    };
+    const rootSaid = (root) => (root.names === null ? `not read: ${root.why}` : root.names.length ? `holds ${root.names.join(", ")}` : "holds nothing");
+    const afterLaunch = await rootOutside();
     const asking = "/team?as=member&store=memory&riot=on";
     const plain = await openedAt("/team");
     const asked = await openedAt(asking);
-    record(CHECK.addressParameters, plain !== null && asked !== null && endedWith(plain) === endedWith(asked), `/team: ${describeOutcome(plain)}; ${asking}: ${describeOutcome(asked)}`);
     const documents = [
       ["/", launched],
       ["/team", plain],
       [asking, asked],
     ];
-    record(
-      CHECK.noHooks,
-      documents.every(([, seen]) => seen !== null && seen.hooks.length === 0),
-      documents.map(([address, seen]) => `${address}: ${seen === null ? "not read" : seen.hooks.length ? seen.hooks.join(", ") : `none of ${hookNames.length}`}`).join("; "),
-    );
     // The resource timings of each document: the demo image, which only the test flavor fetches, and
     // source maps, which no release build ships; and the app's own scripts, which show that the
     // timings list the app's own loads. WebView2's do; WebKitGTK's list none of the tauri: scheme's
     // (only the document's navigation), so on Linux the timings cannot show what the app asked for,
     // and e2e/release.spec.ts holds that in Chromium. On both, the shell's own folder must hold no demo
     // image: its address then gets the app's page (Tauri's fallback for an asset it does not have),
-    // where the test shell's gets the image itself. The probe comes after the timings were read.
-    const unwanted = documents.flatMap(([address, seen]) => (seen?.resources ?? []).filter((path) => path.endsWith("/demo-db.tar.gz") || path.endsWith(".map")).map((path) => `${address}: ${path}`));
-    const scriptsSeen = documents.map(([address, seen]) => [address, seen === null ? null : seen.resources.filter((path) => /^\/assets\/[^/]+\.js$/.test(path)).length]);
-    const timingsListLoads = scriptsSeen.every(([, count]) => count !== null && count > 0);
+    // where the test shell's gets the image itself. The probe comes after the timings were read, in
+    // the last document.
     const held = (
       await inPage(`const response = await fetch("/demo-db.tar.gz"); const bytes = new Uint8Array(await response.arrayBuffer());
         return { status: response.status, type: response.headers.get("content-type"), bytes: bytes.length, gzip: bytes[0] === 0x1f && bytes[1] === 0x8b };`).catch(() => null)
     )?.value ?? null;
+    const afterTeam = await rootOutside();
+    // Back in the app's own document for the checks after these.
+    await backHome().catch(() => {});
+
+    const scriptsAt = (seen) => (seen?.resources ?? []).filter((path) => /^\/assets\/[^/]+\.js$/.test(path)).length;
+    const workersAt = (seen) => (seen?.resources ?? []).filter((path) => /^\/assets\/db\.worker-[^/]+\.js$/.test(path)).length;
+    record(
+      CHECK.start,
+      signedOutStart({ windows, outcome: launched, reach, appScripts: scriptsAt(launched), workers: workersAt(launched), root: afterLaunch }),
+      [
+        `/: ${describeOutcome(launched)}`,
+        `the page's call to the private file system: ${reach === null ? "not read" : reach === "reachable" ? "answered" : `refused (${reach})`}`,
+        windows ? `its resource timings list ${scriptsAt(launched)} of the app's scripts and ${workersAt(launched)} database worker(s)` : "WebKitGTK's resource timings list none of the app's own (tauri:) loads",
+        `the origin-private file system, read outside the app: ${rootSaid(afterLaunch)}`,
+      ].join("; "),
+    );
+    record(CHECK.addressParameters, plain !== null && asked !== null && endedWith(plain) === endedWith(asked), `/team: ${describeOutcome(plain)}; ${asking}: ${describeOutcome(asked)}`);
+    record(
+      CHECK.noHooks,
+      documents.every(([, seen]) => seen !== null && seen.hooks.length === 0),
+      documents.map(([address, seen]) => `${address}: ${seen === null ? "not read" : seen.hooks.length ? seen.hooks.join(", ") : `none of ${hookNames.length}`}`).join("; "),
+    );
+    const unwanted = documents.flatMap(([address, seen]) => (seen?.resources ?? []).filter((path) => path.endsWith("/demo-db.tar.gz") || path.endsWith(".map")).map((path) => `${address}: ${path}`));
+    const scriptsSeen = documents.map(([address, seen]) => [address, seen === null ? null : scriptsAt(seen)]);
+    const timingsListLoads = scriptsSeen.every(([, count]) => count !== null && count > 0);
     record(
       CHECK.noDemoImage,
       unwanted.length === 0 && (timingsListLoads || !windows) && held !== null && !held.gzip,
@@ -3419,16 +3450,14 @@ try {
         `the shell's /demo-db.tar.gz: ${held === null ? "not read" : held.gzip ? `a gzip image of ${held.bytes} bytes` : `no image (${held.status}, ${held.type ?? "no type"}, ${held.bytes} bytes)`}`,
       ].join("; "),
     );
-    if (page.opfs) {
-      // Both flavors keep their copy under the same names, each in its own shell's profile: the seal
-      // says whose it is (ownCopy), as e2e/release.spec.ts holds in Chromium.
-      record(
-        CHECK.copy,
-        roots !== null && ownCopy("release", names, roots, madeBy) && plain?.path === "/login" && plain.heading === "Sign in",
-        `the origin-private file system holds ${roots?.length ? roots.join(", ") : "nothing"}; its seal says the copy was made ${madeBy === null ? "(no seal read)" : `"${madeBy}"`}; /team: ${describeOutcome(plain)}`,
-      );
-    } else if (windows) record(CHECK.copy, false, "this WebView2 offers no origin-private file system, which the app's local copy needs");
-    else skip(CHECK.copy, `WebKitGTK has no origin-private file system, so the release build's start stops before it opens a copy (above); the copy's name is held on Windows, and by e2e/release.spec.ts in Chromium`);
+    // Signed out, the release build keeps no copy (8s), whatever the address asks: both flavors keep
+    // theirs under the same names, each in its own shell's profile; the test shell's is held in test
+    // mode (diskStore), and the release build's, made empty and sealed with the account, by
+    // e2e/release.spec.ts in Chromium and by the local mode's disk pass (LM3).
+    const kept = copyFound(afterTeam);
+    const teamSaid = `/team: ${describeOutcome(plain)}; ${asking}: ${describeOutcome(asked)}; the origin-private file system, read outside the app after them: ${rootSaid(afterTeam)}`;
+    if (kept === "unsupported" && !windows) skip(CHECK.copy, `WebKitGTK has no origin-private file system, so no copy could be kept (${teamSaid}); held on Windows, and by e2e/release.spec.ts in Chromium`);
+    else record(CHECK.copy, kept === "none" && showsSignIn(plain) && showsSignIn(asked), teamSaid);
   } else {
     // The test shell embeds the test flavor (src/testing/start-inputs.ts): the web app's synthetic
     // demo database, ?as= and ?store=memory, and the hooks the checks read. At launch its start makes
