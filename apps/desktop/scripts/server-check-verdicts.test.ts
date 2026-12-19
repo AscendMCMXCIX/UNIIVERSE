@@ -1,3 +1,6 @@
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { DESKTOP_ACTIONS, type DesktopActionName } from "@/lib/desktop-actions";
 import { CERTIFICATION_RIGHTS } from "@/server/auth/permissions";
@@ -54,6 +57,15 @@ describe("the harness's six kinds, as the database stores them", () => {
     expect(kindsVerdict(members, changed("normal", { certification: true }), MEMBER_KINDS).ok).toBe(false);
     expect(kindsVerdict(members, rows.slice(1), MEMBER_KINDS).ok).toBe(false);
     expect(kindsVerdict(members, changed("temporary", { expires_ahead: false }), MEMBER_KINDS).ok).toBe(false);
+  });
+
+  it("is where both harnesses get their administrators: SC11's and local mode's 8p administrator are the administrator kind, never a normal member given is_admin by SQL (8w)", () => {
+    const here = dirname(fileURLToPath(import.meta.url));
+    const serverCheck = readFileSync(join(here, "server-check.mjs"), "utf8");
+    const nativeCheck = readFileSync(join(here, "native-check.mjs"), "utf8");
+    for (const script of [serverCheck, nativeCheck]) expect(script).not.toMatch(/SET\s+is_admin\s*=\s*true/i);
+    expect(serverCheck).toContain('administrator: await syntheticMember(sql, "administrator"),');
+    expect(nativeCheck).toContain('members.admin = await createSyntheticMember(local.sql, { kind: "administrator" });');
   });
 
   it("fails on a member without a profile or the website's hash, or with a window", () => {

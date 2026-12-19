@@ -3492,9 +3492,9 @@ async function runLocalMode() {
       const IDENTITY_CHECKS = ["lm13", "lm14", "lm15", "lm16", "lm17", "lm21", "lm21b", "lm21c", "lm22"];
       if (!windows) for (const name of IDENTITY_CHECKS) skip(LOCAL_CHECKS[name].name, "an identity change restarts the app (K2), and only an attached session (K8, WebView2's DevTools port) can follow it into its new process: tauri-driver starts the app here and cannot attach to the one a restart starts; WebKitGTK has no origin-private file system either, so a signed-in start shows its unsupported screen");
       else {
-        // LM16's B, LM21-LM21c's accounts (one each, so that each starts from an active account) and their administrator (is_admin, as the server check's).
-        for (const key of ["second", "lm21", "lm21b", "lm21c", "admin"]) members[key] = await createSyntheticMember(local.sql, { kind: "normal" });
-        await local.sql`UPDATE users SET is_admin = true WHERE id = ${members.admin.id}`;
+        // LM16's B, LM21-LM21c's accounts (one each, so that each starts from an active account) and their administrator (the harness's administrator kind: is_admin, as the server check's).
+        for (const key of ["second", "lm21", "lm21b", "lm21c"]) members[key] = await createSyntheticMember(local.sql, { kind: "normal" });
+        members.admin = await createSyntheticMember(local.sql, { kind: "administrator" });
         info("8p's members: four more normal accounts and an administrator (is_admin), their passwords random per run");
         /**
          * Step B has 15 minutes (desktop.yml's local-b; 8w sets the limits from the times measured): a check

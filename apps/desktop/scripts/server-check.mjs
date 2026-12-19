@@ -27,8 +27,9 @@
   the password-change limit), and SC4 covers the session's paths since 8g. A member's desktop
   sessions are opened through the sign-in (POST /api/desktop/session), as the shell opens them; a
   website session for its cookie, and the rows a check makes by hand (SC3's, and the inactive
-  member's, which cannot sign in), are written with SQL, as are SC11's deactivation through SQL and
-  its administrator (a normal member made one: is_admin).
+  member's, which cannot sign in), are written with SQL, as is SC11's deactivation through SQL; SC11's
+  administrator is the harness's administrator kind (is_admin, as Admin's "administrator" switch
+  stores it).
 
   SC15–SC17 are the certification account's (ADR 0021's D2; 8z), written in 8w, on the harness's
   certification kind: the account as 8z's module makes it, switched on by SQL in its format, with a
@@ -710,8 +711,8 @@ async function sc10({ sql, client, member }) {
  * the action call with the administrator's own desktop session): the account's sessions of both kinds
  * end in the same transaction, the desktop one noted with the account's id and the website one not,
  * so the device's next call is told its account ended (PLAN-phase8 K3), at the action call and the
- * refresh, and a member's picture gets an empty 401. The administrator is a normal member made one
- * with SQL (is_admin), as Admin's "administrator" switch stores it.
+ * refresh, and a member's picture gets an empty 401. The administrator is the harness's administrator
+ * kind (is_admin, as Admin's "administrator" switch stores it).
  */
 async function sc11({ sql, client, bySql, byAdmin, administrator }) {
   const avatarOf = (member) => `/api/desktop/images/avatars/${member.id}?v=1`;
@@ -729,7 +730,6 @@ async function sc11({ sql, client, bySql, byAdmin, administrator }) {
     JSON.stringify({ before: before.status, action: { status: action.status, error: action.body?.error }, refresh: { status: refreshed.status, error: refreshed.body?.error }, picture: { status: picture.status, length: picture.bytes.length }, left, noted }),
   );
 
-  await sql`UPDATE users SET is_admin = true WHERE id = ${administrator.id}`;
   const admin = await desktopSession(client, administrator);
   const member = await sessionFor(sql, client, byAdmin);
   const live = await client.call("ownSocialLinksAction", [], member.bearer);
@@ -1000,7 +1000,7 @@ try {
     client: clientOf(server.origin, ADDRESS.SC11),
     bySql: await syntheticMember(sql, "normal"),
     byAdmin: await syntheticMember(sql, "normal"),
-    administrator: await syntheticMember(sql, "normal"),
+    administrator: await syntheticMember(sql, "administrator"),
   });
 
   // SC15–SC17 (8z), on the certification account the harness switched on: its sign-in, what it cannot
