@@ -13,8 +13,10 @@ import type { DbHandle } from "@/server/db/create";
   The stand-in does what the shell does (apps/desktop/src-tauri/src/server.rs): it sends the body as
   JSON with the stored token as a bearer header, forgets the token on a 401 for the token it still
   holds, and passes the answer's JSON back (null when there is none) with `ended`, true for that 401
-  alone. The shell's own checks of paths, methods and redirects are tested in its Rust tests and the
-  native check.
+  alone; and it answers session_status with the session it holds, read again from the server's
+  database when asked with `refresh` (8v: after a session action, the page refreshes the session,
+  then loads the redirect as a new document, which the stand-in window records). The shell's own
+  checks of paths, methods and redirects are tested in its Rust tests and the native check.
 */
 
 const state = vi.hoisted(() => ({
@@ -48,7 +50,6 @@ import { setAccountActive } from "@/server/auth/account-admin";
 import { createUser, getUser } from "@/server/repositories/users";
 import { installCapture } from "@/server/sync/capture";
 import { registerRouter, type DesktopRouter } from "../../apps/desktop/src/router/context";
-import { RedirectSignal } from "../../apps/desktop/src/router/signals";
 import { onSignedOut } from "../../apps/desktop/src/platform/native";
 import { callServerAction, DesktopActionError, SERVER_ERROR_MESSAGE } from "../../apps/desktop/src/platform/server-actions";
 
@@ -62,7 +63,12 @@ const shell = {
   sent: [] as { method: string; path: string; authorization: string }[],
   statuses: [] as number[],
   bodies: [] as unknown[],
-  async invoke(command: string, args: { method: string; path: string; body?: unknown }) {
+  async invoke(command: string, args: { method: string; path: string; body?: unknown; refresh?: boolean }) {
+    if (command === "session_status") {
+      navigation.push(`session_status refresh=${args.refresh === true}`);
+      const found = shell.token ? await findSession(handle.db, shell.token) : null;
+      return found ? { state: "live", refreshed: args.refresh === true, mustChangePassword: (await getUser(handle.db, found.userId))!.mustChangePassword } : { state: "none" };
+    }
     if (command !== "server_request") throw `Command ${command} not allowed by ACL`;
     if (!shell.token) throw { kind: "signedOut", message: "not signed in" };
     const sentWith = shell.token;
@@ -109,7 +115,8 @@ beforeAll(async () => {
   await installCapture(handle.db);
   for (const name of ["olive", "pat", "temp"]) ids[name] = (await createUser(handle.db, { username: name, password: PASSWORD, role: name === "olive" ? "owner" : "player", setupCompletedAt: new Date() })).id;
   await handle.db.update(users).set({ mustChangePassword: true }).where(eq(users.id, ids.temp!));
-  (globalThis as { window?: unknown }).window = { __TAURI_INTERNALS__: shell };
+  // A new document: location.replace, recorded (apps/desktop/src/router/document.ts, loadDocument).
+  (globalThis as { window?: unknown }).window = { __TAURI_INTERNALS__: shell, location: { replace: (path: string) => void navigation.push(`load ${path}`) } };
   registerRouter(router);
 });
 afterAll(async () => {
@@ -151,13 +158,20 @@ describe("the desktop's action call, client to server", () => {
     expect(navigation).toEqual(["refresh"]);
   });
 
-  it("follows the action's redirect, pushed, and rejects the call with it handled", async () => {
+  it("after a temporary password is made permanent, refreshes the session, then loads the redirect as a new document; the device's own session goes on (8v)", async () => {
     const token = await signInAs("temp");
-    const error = await callServerAction("setPermanentPasswordAction", [{ next: "A-new-password-7", confirm: "A-new-password-7" }]).catch((e: unknown) => e);
-    expect(error).toBeInstanceOf(RedirectSignal);
-    expect(error).toMatchObject({ url: "/", mode: "push", handled: true });
-    expect(navigation.at(-1)).toBe("push /");
-    // The password is set and the device's own session goes on.
+    const call = callServerAction("setPermanentPasswordAction", [{ next: "A-new-password-7", confirm: "A-new-password-7" }]);
+    let settled = false;
+    call.then(
+      () => (settled = true),
+      () => (settled = true),
+    );
+    await vi.waitFor(() => expect(navigation.at(-1)).toBe("load /"));
+    // The session, asked of the server once the password was set; then the new document; never a push.
+    expect(navigation).toEqual(["session_status refresh=true", "load /"]);
+    expect(shell.sent.map(({ path }) => path)).toEqual(["/api/desktop/actions/run"]);
+    expect(settled).toBe(false);
+    // The password is set and the device's own session goes on, with the new password's state.
     expect((await getUser(handle.db, ids.temp!))!.mustChangePassword).toBe(false);
     expect(await findSession(handle.db, token)).not.toBeNull();
   });

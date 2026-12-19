@@ -81,7 +81,7 @@ const SCREENS: Record<Exclude<SessionScreenKind, "connectionNeeded">, SessionScr
     ],
     actions: ["continue", "signOut"],
   },
-  setupOnWebsite: { title: "Finish setting up on the website", body: ["Your account's first setup is done on the website. Finish it there, then come back to the app."], actions: ["openWebsite", "signOut"] },
+  setupOnWebsite: { title: "Finish setting up on the website", body: ["Your account's first setup is done on the website. Finish it there, then come back to the app and choose Continue."], actions: ["openWebsite", "continue", "signOut"] },
   signingOut: { title: "Signing out…", body: [], actions: [] },
   signOutUnfinished: { title: "Signing out did not finish", body: ["This PC could not finish signing out. Try again."], actions: ["signOut"] },
   accountEnded: { title: "Data from an earlier session was removed", body: ["Data from an earlier session was removed from this PC."], actions: ["continue"] },

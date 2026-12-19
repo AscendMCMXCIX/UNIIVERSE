@@ -89,7 +89,7 @@ export interface RecordingProxy {
   requests(): RecordedRequest[];
   close(): Promise<void>;
 }
-export declare function startRecordingProxy(options: { host?: string; port?: number; upstream: { host: string; port: number } }): Promise<RecordingProxy>;
+export declare function startRecordingProxy(options: { host?: string; port?: number; upstream: { host: string; port: number }; records?: RecordedRequest[] }): Promise<RecordingProxy>;
 
 export interface LocalServer {
   origin: string;
@@ -101,6 +101,10 @@ export interface LocalServer {
   output(): string;
   requests(): RecordedRequest[];
   restart(): Promise<void>;
+  /** Stops the server as a member's PC meets a stopped one: the proxy closed, next start ended; the database stays. */
+  halt(): Promise<void>;
+  /** Starts both again after halt, on the same ports and database; the recording goes on. */
+  resume(): Promise<void>;
   stop(): Promise<void>;
 }
 export declare function startLocalServer(options: {

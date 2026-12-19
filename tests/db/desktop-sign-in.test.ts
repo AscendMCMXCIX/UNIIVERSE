@@ -10,8 +10,12 @@ import type { DbHandle } from "@/server/db/create";
     - the sign-in: its 200 (a desktop session's token, the web's own session for the account, the
       server's five facts, the server's time and the session's end in milliseconds, never a cookie,
       never cached); every refusal, in the design's order, and which of them come before the
-      database, any failure counted or any row; the website's throttle; one answer, after the same
-      wait, for every account that cannot sign in (SP6); temporary passwords and unfinished setup;
+      database, any failure counted or any row; the website's throttle, whose refusal checks no
+      password (verifyPassword's calls, counted); one answer, after the same
+      wait, for every account that cannot sign in (SP6), the certification account's with no window,
+      an ended one or a closed one included; temporary passwords and unfinished setup; the
+      certification account in an open window (PLAN-phase8 8z): its fixed session, never an
+      administrator;
       a failure on the way (503, nothing written, one line logged that names nobody);
     - who a bearer token is, on the action call, a member's picture and the refresh alike: expired,
       revoked, deactivated, deleted or malformed;
@@ -35,6 +39,8 @@ const state = vi.hoisted(() => ({
   factsFail: false,
   /** Every session lookup through the prelude's getAuthState. */
   authLookups: 0,
+  /** Every password checked: verifyPassword's calls, each running the real check. */
+  passwordChecks: 0,
   cookies: new Map<string, string>(),
   /** Every cookie jar opened, inside a desktop request or not. */
   cookieReads: 0,
@@ -123,6 +129,16 @@ vi.mock("@/server/auth/session", async (original) => {
     },
   };
 });
+vi.mock("@/server/auth/password", async (original) => {
+  const real = await original<typeof import("@/server/auth/password")>();
+  return {
+    ...real,
+    verifyPassword: async (...args: Parameters<typeof real.verifyPassword>) => {
+      state.passwordChecks++;
+      return real.verifyPassword(...args);
+    },
+  };
+});
 
 import { randomBytes } from "node:crypto";
 import { format } from "node:util";
@@ -138,6 +154,7 @@ import { SESSION_COOKIE, getAuthState } from "@/server/auth/session";
 import { createSession, hashSessionToken, revokeAllSessions, revokeSession } from "@/server/auth/sessions";
 import { tooManyAttempts } from "@/server/auth/sign-in";
 import { deleteAccount, setAccountActive, withdrawTemporaryPassword } from "@/server/auth/account-admin";
+import { CERTIFICATION_RIGHTS, CERTIFICATION_USERNAME, certificationPassword, closeCertificationWindow, createCertificationAccount, openCertificationWindow } from "@/server/auth/certification-account";
 import { createUser, setPassword, setTemporaryPassword, updateUser } from "@/server/repositories/users";
 import { createPlayer, getOrCreateTeam } from "@/server/repositories/team";
 import { desktopServerFacts } from "@/server/desktop/server-facts";
@@ -266,6 +283,24 @@ async function account(kind: "normal" | "temporary" | "unfinished" | "passwordle
   if (options.picture) await db.insert(userAvatars).values({ userId: id, contentType: "image/png", data: picturePng });
   if (kind === "temporary") return { id, username, password: (await setTemporaryPassword(db, id)).password };
   return { id, username, password: PASSWORD };
+}
+
+const CERTIFICATION_ACTOR = { userId: null, username: "desktop-sign-in test" };
+
+/**
+ * The certification account afresh (an earlier one deleted), its window as asked: none, open, ended
+ * (moved back by SQL, not yet closed) or closed. Its password: its window's, or with no window one of
+ * a window's form, which it never had.
+ */
+async function certificationAccount(window: "none" | "open" | "ended" | "closed"): Promise<Member> {
+  const [earlier] = await db.select({ id: users.id }).from(users).where(eq(users.certification, true));
+  if (earlier) await deleteAccount(db, null, earlier.id);
+  const { userId } = await createCertificationAccount(db, CERTIFICATION_ACTOR);
+  if (window === "none") return { id: userId, username: CERTIFICATION_USERNAME, password: certificationPassword() };
+  const { password } = await openCertificationWindow(db, CERTIFICATION_ACTOR);
+  if (window === "ended") await db.execute(sql`UPDATE certification_windows SET opened_at = now() - interval '8 days', ends_at = now() - interval '1 day'`);
+  if (window === "closed") await closeCertificationWindow(db, CERTIFICATION_ACTOR, "owner");
+  return { id: userId, username: CERTIFICATION_USERNAME, password };
 }
 
 /** A member signed in through the endpoint: its desktop token. */
@@ -411,6 +446,29 @@ describe("the desktop's sign-in", () => {
     expect((await refresh(bearerOf(token))).status).toBe(200);
   });
 
+  it("signs the certification account in with its open window's password: 200, its fixed session (the four views, never an administrator, no profile) and a desktop row", async () => {
+    const certification = await certificationAccount("open");
+    const answer = await signIn(certification.username, certification.password);
+    expect(answer.status).toBe(200);
+    const session = answer.body.session as Record<string, unknown>;
+    expect({ certification: session.certification, admin: session.admin, playerId: session.playerId, role: session.role, capabilities: session.capabilities, mustChangePassword: session.mustChangePassword, setupComplete: session.setupComplete }).toEqual({
+      certification: true,
+      admin: false,
+      playerId: null,
+      role: "player",
+      capabilities: [...CERTIFICATION_RIGHTS],
+      mustChangePassword: false,
+      setupComplete: true,
+    });
+    const token = String(answer.body.token);
+    const row = await rowOf(token);
+    expect({ userId: row?.userId, client: row?.client }).toEqual({ userId: certification.id, client: "desktop" });
+    // The refresh lets the session through: it reads the account's own fixed session and the facts.
+    const refreshed = await refresh(bearerOf(token));
+    expect(refreshed.status).toBe(200);
+    expect((refreshed.body.session as Record<string, unknown>).certification).toBe(true);
+  });
+
   it("keeps no agent but the shell's product token and version: anything else, or none, leaves the row's agent empty", async () => {
     const member = await account();
     const agents: Array<[string | null, string]> = [
@@ -525,12 +583,17 @@ describe("the sign-in's refusals", () => {
     expect(email.body).toEqual({ ok: false, error: "credentials", message: explainLoginFailure("member@example.invalid") });
   });
 
-  it("is the website's throttle: after eight wrong passwords from one address the ninth attempt gets 429 with Retry-After, the right password too, and nothing more is counted or opened", async () => {
+  it("is the website's throttle: after eight wrong passwords from one address the ninth attempt gets 429 with Retry-After, the right password too, and nothing more is checked, counted or opened", async () => {
     const member = await account();
+    const checks = state.passwordChecks;
     for (let n = 1; n <= 8; n++) expect((await signIn(member.username, WRONG)).status, `wrong password ${n}`).toBe(401);
+    expect(state.passwordChecks - checks, "passwords checked by the eight wrong ones").toBe(8);
     const failures = await failureRows();
     for (const [what, password] of [["a ninth wrong password", WRONG], ["the right password", member.password]] as const) {
+      const before = state.passwordChecks;
       const answer = await signIn(member.username, password);
+      // Refused before the check: no password was checked.
+      expect(state.passwordChecks - before, `${what}: passwords checked`).toBe(0);
       const retryAfter = answer.body.retryAfter as number;
       expect(answer.status, what).toBe(429);
       expect(Number.isInteger(retryAfter) && retryAfter >= 1 && retryAfter <= 900, `${what}: retryAfter in whole seconds within the window`).toBe(true);
@@ -540,9 +603,11 @@ describe("the sign-in's refusals", () => {
     }
     expect(await failureRows()).toBe(failures);
     expect(await sessionRows(member.id)).toBe(0);
-    // Another address is counted apart.
+    // Another address is counted apart, and its sign-in checks the password.
     address = nextAddress();
+    const elsewhere = state.passwordChecks;
     expect((await signIn(member.username, member.password)).status).toBe(200);
+    expect(state.passwordChecks - elsewhere, "passwords checked from another address").toBe(1);
   });
 
   it("gives every account that cannot sign in the wrong password's answer, after the same wait (SP6), and opens nothing", async () => {
@@ -593,6 +658,9 @@ describe("the sign-in's refusals", () => {
           return member;
         },
       },
+      { what: "the certification account with no window, a password of a window's form", arrange: () => certificationAccount("none") },
+      { what: "the certification account whose window has ended, not yet closed, its own password", arrange: () => certificationAccount("ended") },
+      { what: "the certification account whose window was closed, its password", arrange: () => certificationAccount("closed") },
       changedDuring("a password changed", false, (id) => setPassword(db, id, NEW_PASSWORD)),
       changedDuring("a temporary password withdrawn", true, (id) => withdrawTemporaryPassword(db, null, id)),
       changedDuring("a deactivation", false, (id) => setAccountActive(db, null, id, false)),

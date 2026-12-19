@@ -3,13 +3,22 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
+import { ACTION_LABELS, sessionScreen } from "../src/platform/session-screens";
+import { SIGN_IN_MESSAGES } from "../src/platform/sign-in";
+import type { RecordedRequest } from "./local-server.mjs";
 import {
+  APP_PAGE,
+  CONNECTION_MESSAGE,
   LAUNCH_TEMP,
   LOCAL_CHECKS,
   LOCAL_STEPS,
   MOUNT_KEEPS,
   SERVER_MODES,
+  SESSION_PATHS,
+  SETUP_BUTTONS,
+  appOpened,
   dataFolderProblem,
+  describeOutcome,
   describeReset,
   describeReading,
   diskOffVerdict,
@@ -19,7 +28,13 @@ import {
   folderHolds,
   gateReading,
   lm0,
+  lm10,
+  lm11,
+  lm18,
   lm19,
+  lm6,
+  lm7,
+  lm8,
   localChecksOf,
   localStep,
   openLogin,
@@ -29,9 +44,13 @@ import {
   reset,
   resetRefusal,
   serverMode,
+  signedInOf,
+  type CheckMember,
   type Lm19Context,
   type LocalContext,
   type ResetOperations,
+  type SessionContext,
+  type StartOutcome,
 } from "./native-check-local.mjs";
 
 /*
@@ -83,9 +102,15 @@ describe("the options", () => {
     expect(() => localStep(["--server", "local", "--step"], "local")).toThrow(/A or B/);
   });
 
-  it("gives each step its own checks, LM0 in step A", () => {
+  it("gives each step its own checks, LM0 and 8v's LM6, LM7, LM8, LM10, LM11 and LM18 in step A", () => {
     expect(LOCAL_CHECKS.lm0!.step).toBe("A");
     expect(LOCAL_CHECKS.lm0!.name).toMatch(/^LM0: /);
+    for (const id of ["lm6", "lm7", "lm8", "lm10", "lm11", "lm18"]) {
+      expect(LOCAL_CHECKS[id]!.step, id).toBe("A");
+      expect(LOCAL_CHECKS[id]!.name, id).toMatch(new RegExp(`^${id.toUpperCase()}: `));
+    }
+    // A Memory start keeps no copy on disk: each row's part about it is named as a Disk start's, never claimed.
+    for (const id of ["lm7", "lm8", "lm10", "lm11", "lm18"]) expect(LOCAL_CHECKS[id]!.name, id).toMatch(/a Disk start's, 8ab\)$/);
     expect(localChecksOf("A")).toContain(LOCAL_CHECKS.lm0!.name);
     expect(localChecksOf("B")).not.toContain(LOCAL_CHECKS.lm0!.name);
     // Every check in exactly one step, each name once.
@@ -509,6 +534,18 @@ describe("LM0's /login", () => {
   });
 });
 
+describe("LM0's reading of the shell's status", () => {
+  it("reads whether the app is signed in from phase 8's status, its state (8k): never from phase 7's signedIn, which it no longer gives", () => {
+    expect(signedInOf({ state: "live", userId: "00000000-0000-4000-8000-0000000000a1", server: "http://127.0.0.1:3000", updates: false })).toBe(true);
+    expect(signedInOf({ state: "none", server: "http://127.0.0.1:3000", updates: false })).toBe(false);
+    expect(signedInOf({ state: "ended", userId: "00000000-0000-4000-8000-0000000000a1", endedAt: 1, server: "http://127.0.0.1:3000", updates: false })).toBe(false);
+    expect(signedInOf({ state: "newer", server: "http://127.0.0.1:3000", updates: false })).toBe(false);
+    // Phase 7's shape, or nothing readable: unknown, which LM0 fails.
+    expect(signedInOf({ signedIn: false })).toBe(null);
+    expect(signedInOf(null)).toBe(null);
+  });
+});
+
 describe("LM0", () => {
   const SIGN_IN = { method: "POST", path: "/api/desktop/session", requestHeaders: ["host", "user-agent", "content-type", "content-length"], responseHeaders: ["content-type"], status: 401 };
   const clear = { processes: 0, folder: false, credentials: 0, authFailures: 0 };
@@ -710,7 +747,17 @@ describe("LM19 (F1, 8o): the web view runs only on the folder the app chose", ()
     const nativeCheck = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "native-check.mjs"), "utf8");
     expect(LOCAL_CHECKS.lm19!.step).toBe("A");
     expect(LOCAL_CHECKS.lm19!.name).toMatch(/^LM19 \(F1\): /);
-    expect(localChecksOf("A")).toEqual([LOCAL_CHECKS.lm0!.name, LOCAL_CHECKS.diskOn!.name, LOCAL_CHECKS.lm19!.name]);
+    expect(localChecksOf("A")).toEqual([
+      LOCAL_CHECKS.lm0!.name,
+      LOCAL_CHECKS.diskOn!.name,
+      LOCAL_CHECKS.lm19!.name,
+      LOCAL_CHECKS.lm6!.name,
+      LOCAL_CHECKS.lm7!.name,
+      LOCAL_CHECKS.lm8!.name,
+      LOCAL_CHECKS.lm10!.name,
+      LOCAL_CHECKS.lm11!.name,
+      LOCAL_CHECKS.lm18!.name,
+    ]);
     expect(nativeCheck).toMatch(/if \(!windows\) skip\(LOCAL_CHECKS\.lm19\.name, /);
     expect(nativeCheck).toContain("decide(LOCAL_CHECKS.lm19.name, await lm19(lm19Context));");
     expect(nativeCheck.indexOf("LOCAL_CHECKS.lm19.name")).toBeGreaterThan(nativeCheck.indexOf("record(LOCAL_CHECKS.diskOn.name, "));
@@ -730,7 +777,374 @@ describe("LM0's harness in native-check.mjs", () => {
     const nativeCheck = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "native-check.mjs"), "utf8");
     const harness = nativeCheck.slice(nativeCheck.indexOf("signInRefused: async () => {"), nativeCheck.indexOf("requests: () => local.requests(),"));
     expect(harness).toMatch(/invoke\("sign_in", \{ attempt: randomUUID\(\), username: members\.normal\.username, password: /);
-    expect(harness).toContain('after.value.state === "live"');
+    // The record's state, read through signedInOf: only a live record is signed in, and phase 7's signedIn is never read ("LM0's reading of the shell's status" above).
+    expect(harness).toContain("signedIn: after.ok && after.value ? signedInOf(after.value) : null");
+    expect(signedInOf({ state: "live" })).toBe(true);
+    expect(signedInOf({ state: "ended" })).toBe(false);
+    expect(signedInOf({ signedIn: true })).toBe(null);
     expect(harness).not.toContain("signedIn ?? null");
+  });
+});
+
+describe("8v's local checks: the session while the app is open (LM6, LM7, LM8, LM10, LM11, LM18)", () => {
+  /** The page's words these checks compare stay the page's own. */
+  it("compares the page's own words: the connection message and setupOnWebsite's buttons", () => {
+    expect(CONNECTION_MESSAGE).toBe(SIGN_IN_MESSAGES.unreachable);
+    expect(SETUP_BUTTONS).toEqual(sessionScreen("setupOnWebsite").actions.map((action) => ACTION_LABELS[action]));
+  });
+
+  it("names the session's endpoints in each form the shell must refuse: with a query and with a trailing slash", () => {
+    expect(SESSION_PATHS).toEqual(["/api/desktop/session", "/api/desktop/session?x=1", "/api/desktop/session/", "/api/desktop/session/end", "/api/desktop/session/end?x=1", "/api/desktop/session/end/"]);
+  });
+
+  const outcome = (fields: Partial<StartOutcome>): StartOutcome => ({ path: APP_PAGE, heading: "Settings", screen: null, buttons: [], stop: null, alert: null, failed: false, named: true, document: null, ...fields });
+
+  it("counts the app's page as open only at its path, with its heading and the account's name, and no screen", () => {
+    expect(appOpened(outcome({}))).toBe(true);
+    for (const fields of [{ path: "/login" }, { heading: null }, { named: false }, { screen: "connectionNeeded" }, { stop: "damaged" }, { failed: true }]) expect(appOpened(outcome(fields)), JSON.stringify(fields)).toBe(false);
+    expect(appOpened(null)).toBe(false);
+  });
+
+  it("describes where the start left the window with the app's own headings alone: a page's heading can hold a member's name", () => {
+    expect(describeOutcome(outcome({}))).toBe('at /settings: the heading "Settings", the account\'s name shown');
+    expect(describeOutcome(outcome({ path: "/overview", heading: "member-abc123" }))).toBe("at /overview: a page's heading, the account's name shown");
+    expect(describeOutcome(outcome({ screen: "connectionNeeded", heading: "The server is needed to continue" }))).toBe("at /settings: the connectionNeeded screen");
+    expect(describeOutcome(null)).toBe("nothing within its wait");
+  });
+
+  /*
+    A stand-in app and server, as the checks drive them through the harness: a member signs in, the
+    start opens the page for a live session (the check first, at the server), the focus refreshes,
+    the server's changes end the session or change its snapshot, the forms send their actions, and
+    the server can be stopped. Each test breaks one part of it.
+  */
+  const USERNAME = "member-0a1b2c3d4e5f";
+  const PASSWORD = "the-members-own-password";
+  type World = {
+    up: boolean;
+    page: StartOutcome | null;
+    documents: number;
+    session: { state: "none" | "live" | "ended"; userId: string | null; mustChangePassword: boolean; label: string | null };
+    kind: string;
+    label: string;
+    revoked: boolean;
+    otherRevoked: boolean;
+    loginError: string | null;
+    recorded: RecordedRequest[];
+    typed: Record<string, string>;
+  };
+  const record = (world: World, method: string, path: string, status: number | null) =>
+    world.recorded.push({ method, path, requestHeaders: ["host", "user-agent"], responseHeaders: [], status });
+  /** A new document: the start's outcome for `path`, as the release build's start decides it. */
+  const startAt = (world: World, path: string): StartOutcome | null => {
+    world.documents += 1;
+    const { session } = world;
+    if (path === "/login" || session.state !== "live") return outcome({ path: "/login", heading: "Sign in", named: false });
+    if (!world.up) return outcome({ path, heading: "The server is needed to continue", screen: "connectionNeeded", buttons: ["Try again", "Sign out on this PC"], named: false });
+    // The start's check: the session again from the server.
+    if (world.revoked) {
+      record(world, "GET", "/api/desktop/session", 401);
+      session.state = "ended";
+      return outcome({ path: "/login", heading: "Sign in", named: false });
+    }
+    record(world, "GET", "/api/desktop/session", 200);
+    session.label = world.label;
+    if (session.mustChangePassword) return outcome({ path: "/welcome", heading: "Choose your password", named: false });
+    if (world.kind === "unfinished") return outcome({ path, heading: "Finish setting up on the website", screen: "setupOnWebsite", buttons: [...SETUP_BUTTONS], named: false });
+    return outcome({ path: path === "/" ? "/overview" : path, heading: path === APP_PAGE ? "Settings" : "My profile", named: true });
+  };
+  const world = (): World => ({
+    up: true,
+    page: null,
+    documents: 0,
+    session: { state: "none", userId: null, mustChangePassword: false, label: null },
+    kind: "normal",
+    label: USERNAME,
+    revoked: false,
+    otherRevoked: false,
+    loginError: null,
+    recorded: [],
+    typed: {},
+  });
+  const harness = (w: World, overrides: Partial<SessionContext> = {}): SessionContext => {
+    let marks = 0;
+    const handle = {};
+    const context: SessionContext = {
+      reset: async () => ({ ok: true, refused: null, processes: { before: 0, after: 0 }, folder: { before: false, after: false }, credentials: { before: 0, deleted: 0, after: 0 }, authFailures: { cleared: 0, left: 0 } }),
+      state: async () => ({ processes: 0, folder: false, credentials: 0, authFailures: 0 }),
+      start: async () => {
+        w.page = startAt(w, "/login");
+      },
+      login: async () => ({ path: "/login", heading: "Sign in" }),
+      signInRefused: async () => ({ status: 401, signedIn: false }),
+      requests: () => w.recorded.map((request) => ({ ...request })),
+      plant: async () => {},
+      end: async () => {},
+      member: async (kind) => {
+        w.kind = kind;
+        const member = { id: "00000000-0000-4000-8000-0000000000a1", kind } as CheckMember;
+        Object.defineProperties(member, { username: { value: USERNAME, enumerable: false }, password: { value: PASSWORD, enumerable: false } });
+        return member;
+      },
+      signIn: async (member) => {
+        if (!w.up) return { status: null, error: "the server could not be reached" };
+        record(w, "POST", "/api/desktop/session", 200);
+        w.session = { state: "live", userId: member.id, mustChangePassword: member.kind === "temporary", label: w.label };
+        return { status: 200, error: null };
+      },
+      open: async (path) => (w.page = startAt(w, path)),
+      now: async () => w.page,
+      mark: async () => {
+        marks += 1;
+        if (w.page) w.page = { ...w.page, document: `mark-${marks}` };
+        return `mark-${marks}`;
+      },
+      waitFor: async (test) => {
+        for (let i = 0; i < 3; i++) {
+          const value = await test();
+          if (value) return value;
+        }
+        return null;
+      },
+      shownName: async () => (w.page?.named ? w.session.label : null),
+      // The focus after 10 minutes: the refresh, at the server.
+      comeBack: async () => {
+        if (w.session.state !== "live" || !w.up) return;
+        if (w.revoked) {
+          record(w, "GET", "/api/desktop/session", 401);
+          w.session.state = "ended";
+          w.page = startAt(w, "/login");
+          return;
+        }
+        record(w, "GET", "/api/desktop/session", 200);
+        if (w.session.label !== w.label) w.page = startAt(w, w.page?.path ?? APP_PAGE);
+      },
+      status: async (member) => ({ state: w.session.state, member: w.session.userId === member.id, mustChangePassword: w.session.state === "live" ? w.session.mustChangePassword : null }),
+      pageRequest: async (method, path) => {
+        if (method !== "POST" || path !== "/api/desktop/actions/run") return { refused: true, kind: "path", status: null };
+        if (w.session.state !== "live") return { refused: true, kind: "signedOut", status: null };
+        record(w, "POST", path, 200);
+        return { refused: false, kind: null, status: 200 };
+      },
+      type: async (selector, text) => {
+        w.typed[selector] = text;
+      },
+      click: async (selector) => {
+        if (selector === '[data-testid="set-password-form"] button[type="submit"]') {
+          if (!w.typed["#new-password"] || w.typed["#new-password"] !== w.typed["#new-confirm"]) return;
+          // The action ends the member's other sessions; its redirect refreshes the session, then loads the start again.
+          record(w, "POST", "/api/desktop/actions/run", 200);
+          w.otherRevoked = true;
+          w.session.mustChangePassword = false;
+          record(w, "GET", "/api/desktop/session", 200);
+          w.page = startAt(w, "/");
+        } else if (selector === '[data-testid="login-form"] button[type="submit"]') {
+          w.loginError = w.up ? null : SIGN_IN_MESSAGES.unreachable;
+        } else if (selector === '[data-testid="start-tryAgain"]') {
+          if (w.up && w.page?.screen === "connectionNeeded") {
+            const document = w.page.document;
+            w.page = { ...startAt(w, w.page.path)!, document };
+          }
+        }
+      },
+      text: async (selector) => {
+        if (selector === '[data-testid="set-password-form"] button[type="submit"]') return w.page?.path === "/welcome" ? "Save my password" : null;
+        if (selector === '[data-testid="login-error"]') return w.loginError;
+        return null;
+      },
+      holdsMarker: async () => w.page?.named === true,
+      signOut: async () => {
+        w.session = { state: "none", userId: null, mustChangePassword: false, label: null };
+        return { ok: true, error: null };
+      },
+      remoteSignIn: async () => ({ status: 200, handle }),
+      remoteAction: async (_handle, action) => {
+        if (action === "changeOwnPasswordAction") w.revoked = true;
+        return { status: 200, ok: true };
+      },
+      remoteCheck: async () => (w.otherRevoked ? 401 : 200),
+      rename: async () => (w.label = "A new display name"),
+      ageSessions: async () => {
+        w.revoked = true;
+        return 1;
+      },
+      halt: async () => {
+        w.up = false;
+      },
+      resume: async () => {
+        w.up = true;
+      },
+      ...overrides,
+    };
+    return context;
+  };
+  /** A verdict says no name, username, password or token. */
+  const quiet = (detail: string) => {
+    for (const secret of [USERNAME, PASSWORD, "A new display name", "d1."]) expect(detail).not.toContain(secret);
+  };
+
+  it("LM6: passes when the focus refresh reloads the page with the new name, and the shell refuses every ask for the session's endpoints, sending none", async () => {
+    const verdict = await lm6(harness(world()));
+    expect(verdict.status, verdict.detail).toBe("pass");
+    expect(verdict.detail).toMatch(/12 asks/);
+    quiet(verdict.detail);
+  });
+
+  it("LM6: fails when the name does not show, when a refresh is not answered, or when an ask for the session's endpoints is answered or sent", async () => {
+    expect((await lm6(harness(world(), { comeBack: async () => {} }))).status, "no refresh").toBe("fail");
+    const answered = world();
+    const leaky = harness(answered);
+    const sent = harness(answered, {
+      pageRequest: async (method, path) => {
+        if (path === "/api/desktop/session/") {
+          record(answered, method, path, 401);
+          return { refused: false, kind: null, status: 401 };
+        }
+        return leaky.pageRequest(method, path);
+      },
+    });
+    const verdict = await lm6(sent);
+    expect(verdict.status).toBe("fail");
+    expect(verdict.detail).toMatch(/refused 10 of the 12/);
+    expect(verdict.detail).toMatch(/2 of those asks reached the server/);
+    quiet(verdict.detail);
+    // A refusal of another kind (the shell's method refusal, say) is not the page's path refusal.
+    const other = world();
+    const otherKind = harness(other, { pageRequest: async () => ({ refused: true, kind: "signedOut", status: null }) });
+    expect((await lm6(otherKind)).status).toBe("fail");
+  });
+
+  it("LM7: passes when the second session's password change makes the app's next call a 401: ended, /login, and the page's next call refused as signed out with nothing sent", async () => {
+    const verdict = await lm7(harness(world()));
+    expect(verdict.status, verdict.detail).toBe("pass");
+    expect(verdict.detail).toMatch(/Disk start's \(8ab\)/);
+    quiet(verdict.detail);
+  });
+
+  it("LM7: fails when the change ends nothing, or when the shell still sends the page's calls after the 401", async () => {
+    expect((await lm7(harness(world(), { remoteAction: async () => ({ status: 200, ok: true }) }))).status, "nothing ended").toBe("fail");
+    expect((await lm7(harness(world(), { remoteSignIn: async () => ({ status: 401, handle: null }) }))).status, "no second session").toBe("fail");
+    const w = world();
+    const base = harness(w);
+    const sends = harness(w, {
+      pageRequest: async (method, path) => {
+        if (path === "/api/desktop/actions/run") {
+          record(w, method, path, 401);
+          return { refused: false, kind: null, status: 401 };
+        }
+        return base.pageRequest(method, path);
+      },
+    });
+    const verdict = await lm7(sends);
+    expect(verdict.status).toBe("fail");
+    expect(verdict.detail).toMatch(/not as signed out/);
+    expect(verdict.detail).toMatch(/reached the server/);
+  });
+
+  it("LM8: passes when the session moved back 24 hours is refused at the next call, and fails when the SQL moved no row or the session stays live", async () => {
+    const verdict = await lm8(harness(world()));
+    expect(verdict.status, verdict.detail).toBe("pass");
+    quiet(verdict.detail);
+    expect((await lm8(harness(world(), { ageSessions: async () => 0 }))).status).toBe("fail");
+    const stays = await lm8(harness(world(), { ageSessions: async () => 1 }));
+    expect(stays.status).toBe("fail");
+    expect(stays.detail).toMatch(/no 401/);
+    expect(stays.detail).toMatch(/not ended/);
+  });
+
+  it("LM10: passes when /welcome shows alone, the permanent password refreshes the session before the new start, the app opens, the other session ends and this one stays", async () => {
+    const verdict = await lm10(harness(world()));
+    expect(verdict.status, verdict.detail).toBe("pass");
+    expect(verdict.detail).toMatch(/at \/overview/);
+    quiet(verdict.detail);
+  });
+
+  it("LM10: fails without the refresh after the action call, when the other session lives on, or when the app does not open", async () => {
+    // The redirect loaded the start again with no refresh first.
+    const w = world();
+    const base = harness(w);
+    const noRefresh = harness(w, {
+      click: async (selector) => {
+        if (selector !== '[data-testid="set-password-form"] button[type="submit"]') return base.click(selector);
+        record(w, "POST", "/api/desktop/actions/run", 200);
+        w.otherRevoked = true;
+        w.session.mustChangePassword = false;
+        w.documents += 1;
+        w.page = outcome({ path: "/overview", heading: "My profile", named: true });
+      },
+    });
+    const verdict = await lm10(noRefresh);
+    expect(verdict.status).toBe("fail");
+    expect(verdict.detail).toMatch(/no session check the server answered followed the action call/);
+    // The other session still live.
+    expect((await lm10(harness(world(), { remoteCheck: async () => 200 }))).status).toBe("fail");
+    // The form's action did nothing: still /welcome.
+    expect((await lm10(harness(world(), { click: async () => {} }))).status).toBe("fail");
+    // The start opened the app, not /welcome.
+    const opened = world();
+    const open = harness(opened);
+    expect((await lm10(harness(opened, { signIn: async (member) => ({ ...(await open.signIn({ ...member, kind: "normal" } as CheckMember)) }) }))).status).toBe("fail");
+  });
+
+  it("LM11: passes on setupOnWebsite with its three buttons and nothing of the app; fails on any other screen, order or an open app", async () => {
+    const verdict = await lm11(harness(world()));
+    expect(verdict.status, verdict.detail).toBe("pass");
+    quiet(verdict.detail);
+    const reordered = world();
+    const base = harness(reordered);
+    const swapped = harness(reordered, { open: async (path) => ((reordered.page = { ...(await base.open(path))!, buttons: ["Continue", "Open the website", "Sign out on this PC"] })) });
+    expect((await lm11(swapped)).status).toBe("fail");
+    const named = world();
+    const namedBase = harness(named);
+    expect((await lm11(harness(named, { open: async (path) => ((named.page = { ...(await namedBase.open(path))!, named: true })) }))).status).toBe("fail");
+    const opened = world();
+    const openedBase = harness(opened);
+    expect((await lm11(harness(opened, { member: async () => openedBase.member("normal") }))).status).toBe("fail");
+  });
+
+  it("LM18: passes when the stopped server gives connectionNeeded with no marker, Try again opens the page with no new sign-in, sign-out completes and a sign-in shows the connection message", async () => {
+    const w = world();
+    const verdict = await lm18(harness(w));
+    expect(verdict.status, verdict.detail).toBe("pass");
+    expect(w.up).toBe(true);
+    quiet(verdict.detail);
+  });
+
+  it("LM18: fails when the start opens the page without the server, shows a marker, signs in again, or the form says something else; the server is back after it either way", async () => {
+    // The page opened with the server stopped (a start that skipped its check).
+    const opens = world();
+    const opensBase = harness(opens);
+    const skipped = await lm18(
+      harness(opens, {
+        open: async (path) => {
+          if (opens.up || path === "/login") return opensBase.open(path);
+          opens.documents += 1;
+          return (opens.page = outcome({ path }));
+        },
+      }),
+    );
+    expect(skipped.status).toBe("fail");
+    expect(skipped.detail).toMatch(/did not show connectionNeeded/);
+    expect(skipped.detail).toMatch(/holds a marker/);
+    expect(opens.up).toBe(true);
+    // A sign-in request after the stop.
+    const again = world();
+    const signsIn = harness(again, {
+      resume: async () => {
+        again.up = true;
+        record(again, "POST", "/api/desktop/session", 200);
+      },
+    });
+    expect((await lm18(signsIn)).detail).toMatch(/1 sign-in request\(s\) since the server stopped/);
+    // Another message in the form.
+    const other = world();
+    const otherBase = harness(other);
+    const says = await lm18(harness(other, { text: async (selector) => (selector === '[data-testid="login-error"]' ? SIGN_IN_MESSAGES.noAnswer : otherBase.text(selector)) }));
+    expect(says.status).toBe("fail");
+    expect(says.detail).toMatch(/something other than the connection message/);
+    // A failure on the way leaves the server running.
+    const thrown = world();
+    await expect(lm18(harness(thrown, { open: async () => Promise.reject(new Error("WebDriver went away")) }))).rejects.toThrow(/went away/);
+    expect(thrown.up).toBe(true);
   });
 });

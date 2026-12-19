@@ -15,7 +15,11 @@ import type { DbHandle } from "@/server/db/create";
       account is active, and account-ended after a later deactivation;
     - the desktop's own sign-out: no note, and signed-out, even after a later deactivation;
     - an expiry: signed-out; noted when the housekeeping deletes the row a week later (P8-R's
-      recommended window), and account-ended after a later deactivation.
+      recommended window), and account-ended after a later deactivation;
+    - the certification account's window closed, by the Owner or by the housekeeping (PLAN-phase8
+      8z): noted, and account-ended. While its window is open, its session is refused at the action
+      call (403 certification) and at the picture (an empty 403), and refreshed; once the window has
+      ended it is account-ended, before the housekeeping closes it.
   A website sign-out leaves desktop sessions alone, and a password change on the desktop keeps that
   session and ends the others. A reactivation ends nothing (nothing is left): one with a new temporary
   password detaches the account's notes, so every token from before is told the account ended; a
@@ -90,6 +94,7 @@ import { deleteAccount, reactivateWithTemporaryPassword, resetPasswordToTemporar
 import { signOutEverywhere } from "@/server/auth/member-admin";
 import { recoverOwnerAccount } from "@/server/auth/recovery";
 import { eraseSubject } from "@/server/privacy/erasure";
+import { CERTIFICATION_USERNAME, closeCertificationWindow, createCertificationAccount, openCertificationWindow } from "@/server/auth/certification-account";
 import { ensureVerificationAccount, VERIFY_USERNAME } from "@/server/jobs/verify-account";
 import { changeOwnPasswordAction } from "@/server/actions/users";
 import { logoutAction, setPermanentPasswordAction } from "@/server/actions/auth";
@@ -186,13 +191,15 @@ async function notesOf(...opened: Opened[]): Promise<Record<string, Note>> {
 const noted = (userId: string | null, o: Opened): Note => ({ userId, endedAt: o.endsAt });
 const each = <T,>(opened: Opened[], value: (o: Opened) => T): Record<string, T> => Object.fromEntries(opened.map((o) => [o.label, value(o)]));
 
-type Answer = "live" | "signed-out" | "account-ended";
+type Answer = "live" | "certification" | "signed-out" | "account-ended";
 
 /**
  * What the server answers a desktop token, at the refresh, the action call and a member's picture, which
  * must agree: "live" (the refresh and the action call 200, the picture anything but 401), "signed-out" or
  * "account-ended" (401 with that error at both, and the picture's empty 401: the shell never acts on a
- * picture's 401, K3). Anything else is reported as its statuses and errors, never a body.
+ * picture's 401, K3). "certification" is the certification account's live session (PLAN-phase8 8z): the
+ * refresh 200, the action call 403 certification, the picture an empty 403. Anything else is reported as
+ * its statuses and errors, never a body.
  */
 async function answerTo(token: string, pictureOf: string): Promise<Answer | string> {
   const bearer = { authorization: `Bearer ${token}` };
@@ -209,6 +216,7 @@ async function answerTo(token: string, pictureOf: string): Promise<Answer | stri
   };
   const [refreshError, actionError, pictureText] = [await errorOf(refreshed), await errorOf(action), await picture.text()];
   if (refreshed.status === 200 && action.status === 200 && picture.status !== 401) return "live";
+  if (refreshed.status === 200 && action.status === 403 && actionError === "certification" && picture.status === 403 && pictureText === "") return "certification";
   for (const error of ["signed-out", "account-ended"] as const) {
     if (refreshed.status === 401 && refreshError === error && action.status === 401 && actionError === error && picture.status === 401 && pictureText === "") return error;
   }
@@ -240,6 +248,16 @@ async function actionCall(o: Opened, name: string, args: unknown[]): Promise<{ s
   const response = await actionRoute(new Request(ACTION_URL, { method: "POST", headers: shell({ authorization: `Bearer ${o.token}`, "content-type": "application/json" }), body: JSON.stringify({ action: name, args: encodeWire(args) }) }));
   const body = (await response.json()) as Record<string, unknown>;
   return { status: response.status, body, result: "result" in body ? decodeWire(body.result as never) : undefined };
+}
+
+/** The certification account (PLAN-phase8 8z), made afresh and switched on: the account, and its window's password. */
+async function certificationAccount(): Promise<{ m: Member; password: string }> {
+  const [existing] = await db.select({ id: users.id }).from(users).where(eq(users.certification, true));
+  if (existing) await deleteAccount(db, ownerId, existing.id);
+  const actor = { userId: ownerId, username: "revocation-owner" };
+  const { userId } = await createCertificationAccount(db, actor);
+  const { password } = await openCertificationWindow(db, actor);
+  return { m: { id: userId, username: CERTIFICATION_USERNAME }, password };
 }
 
 /** Runs `work` as the browser holding `cookies`, and gives what it returned, or the digest of the redirect it threw. */
@@ -496,6 +514,12 @@ describe("revocation after phase 8 (the server design §3.13), one test per way 
     // The key works again: the password is set again (setPassword), and every session ends.
     ended.push(await pastDesktop(verify, "before the password set again", HOUR));
     expect((await ensureVerificationAccount(db, production)).summary.state).toBe("password-updated");
+    // Begun within a minute of that change, as a sign-in that checked the old password could have opened it: the next
+    // run, unchanged, ends it (endRacedSessions), and a desktop row it ends is noted as any other (RV-S2-1).
+    const raced = await pastDesktop(verify, "begun as the password settled", 0);
+    ended.push(raced);
+    expect((await ensureVerificationAccount(db, production)).summary.state).toBe("unchanged");
+    expect({ rows: await rowsOf(verify), notes: await notesOf(raced) }, "the verify job's unchanged run").toEqual({ rows: [], notes: each([raced], (o) => noted(verify.id, o)) });
     // The account changed (given administrator) while its password is the derived one: withdrawn, every session ends.
     ended.push(await pastDesktop(verify, "before the change", HOUR));
     await updateUser(db, verify.id, { isAdmin: true });
@@ -557,6 +581,40 @@ describe("revocation after phase 8 (the server design §3.13), one test per way 
     expect(await rowsOf(m), "after the housekeeping").toEqual(hashes(bySignIn, byEnd));
     expect(await notesOf(bySignIn, byEnd, old, oldWeb)).toEqual({ "by its sign-in": null, "by its stored end": null, "a week ago": noted(m.id, old), "a browser, a week ago": null });
     await expectSignedOutThenEnded(m, [bySignIn, byEnd, old]);
+  });
+
+  it("the certification account's window switched off by the Owner ends every session, the desktop ones noted, live or ended, and told the account ended (PLAN-phase8 8z)", async () => {
+    const { m, password } = await certificationAccount();
+    const a = await desktop(m, "desktop A", password);
+    const b = await pastDesktop(m, "desktop B, two hours ago", 2 * HOUR);
+    const expired = await pastDesktop(m, "desktop C, its stored end passed", HOUR, new Date(Date.now() - 1000));
+    expect(await answersOf(m, a, b, expired), "while the window is open").toEqual({ "desktop A": "certification", "desktop B, two hours ago": "certification", "desktop C, its stored end passed": "signed-out" });
+    expect(await closeCertificationWindow(db, { userId: ownerId, username: "revocation-owner" }, "owner")).toEqual({ closed: true });
+    expect(await rowsOf(m), "the rows left").toEqual([]);
+    expect(await notesOf(a, b, expired)).toEqual(each([a, b, expired], (o) => noted(m.id, o)));
+    expect(await answersOf(m, a, b, expired)).toEqual(each([a, b, expired], () => "account-ended"));
+    // The password went with the window.
+    expect((await signIn(m.username, password)).body.error).toBe("credentials");
+  });
+
+  it("the certification account's ended window: account-ended from its end, before the housekeeping; the housekeeping's close then notes every desktop session (PLAN-phase8 8z)", async () => {
+    const { m, password } = await certificationAccount();
+    const a = await desktop(m, "desktop A", password);
+    const b = await pastDesktop(m, "desktop B, two hours ago", 2 * HOUR);
+    expect(await answersOf(m, a, b), "while the window is open").toEqual(each([a, b], () => "certification"));
+    // The window ends, by the database's clock; the housekeeping has not run.
+    await db.execute(sql`UPDATE certification_windows SET opened_at = now() - interval '8 days', ends_at = now() - interval '1 second'`);
+    expect(await answersOf(m, a, b), "before the housekeeping").toEqual(each([a, b], () => "account-ended"));
+    expect(await rowsOf(m), "the rows before the housekeeping").toEqual(hashes(a, b));
+    expect(await notesOf(a, b), "the notes before the housekeeping").toEqual(each([a, b], () => null));
+    expect((await signIn(m.username, password)).body.error).toBe("credentials");
+
+    const result = await runJob(db, "integrity", "cli");
+    expect(result.ok).toBe(true);
+    expect(await rowsOf(m), "the rows after the housekeeping").toEqual([]);
+    expect(await notesOf(a, b), "the notes after the housekeeping").toEqual(each([a, b], (o) => noted(m.id, o)));
+    expect(await answersOf(m, a, b), "after the housekeeping").toEqual(each([a, b], () => "account-ended"));
+    expect((await db.select({ active: users.isActive }).from(users).where(eq(users.id, m.id)))[0]?.active).toBe(false);
   });
 
   it("a password changed during a sign-in: the session is never opened, and nothing is noted", async () => {

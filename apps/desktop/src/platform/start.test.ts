@@ -18,7 +18,7 @@ import { CONNECTION_MESSAGES, sessionScreen, type ConnectionReason } from "./ses
   real inputs (e2e/).
 */
 
-const { log, nodes, inputs, element, held, reportCaught, windowLog, opening, shell, folder, windowSide } = vi.hoisted(() => {
+const { log, nodes, inputs, element, held, reportCaught, windowLog, opening, shell, folder, windowSide, watching } = vi.hoisted(() => {
   const log: unknown[][] = [];
   /** What each render was given, as it was given. */
   const nodes: unknown[] = [];
@@ -67,7 +67,9 @@ const { log, nodes, inputs, element, held, reportCaught, windowLog, opening, she
   const folder = { noticeShown: true, finding: { state: "sealed", account: "" } as unknown };
   /** The window's side: its restore and online listeners, and whether it knows of a network. */
   const windowSide = { listeners: [] as Array<() => void>, online: true };
-  return { log, nodes, inputs, element, held, reportCaught, windowLog, opening, shell, folder, windowSide };
+  /** The session's watch (session-watch.ts) the start began, and native's ended-session listeners. */
+  const watching = { started: [] as Array<{ session: unknown; deps: Record<string, (...args: unknown[]) => unknown> }>, checks: 0, signedOut: [] as Array<() => void> };
+  return { log, nodes, inputs, element, held, reportCaught, windowLog, opening, shell, folder, windowSide, watching };
 });
 
 const ACCOUNT = "4b3a2c1d-0e9f-4a8b-8c7d-6e5f4a3b2c1d";
@@ -104,11 +106,24 @@ vi.mock("./web-folder", () => ({
 vi.mock("./start-window", () => ({
   onRestoreOrOnline: (listener: () => void) => (windowSide.listeners.push(listener), () => void windowSide.listeners.splice(windowSide.listeners.indexOf(listener), 1)),
   online: () => windowSide.online,
-  openWebsite: () => void log.push(["openWebsite"]),
+  openWebsite: (path?: string) => void log.push(["openWebsite", path]),
   hideWindowOpfs: () => void log.push(["hideWindowOpfs"]),
 }));
 vi.mock("./refusing-db", () => ({ refusingDb: () => (log.push(["refusingDb"]), Promise.resolve({ db: "refusing" })) }));
-vi.mock("../router/document", () => ({ loadDocument: (path: string) => (log.push(["loadDocument", path]), new Promise(() => {})) }));
+vi.mock("../router/document", () => ({
+  loadDocument: (path: string) => (log.push(["loadDocument", path]), new Promise(() => {})),
+  toSignIn: () => (log.push(["toSignIn"]), new Promise(() => {})),
+}));
+vi.mock("./session-watch", () => ({
+  watchSession: (session: unknown, deps: Record<string, (...args: unknown[]) => unknown>) => {
+    watching.started.push({ session, deps });
+    return { check: () => void (watching.checks += 1), stop: () => {} };
+  },
+}));
+vi.mock(import("./native"), async (importOriginal) => ({
+  ...(await importOriginal()),
+  onSignedOut: (listener: () => void) => (watching.signedOut.push(listener), () => void watching.signedOut.splice(watching.signedOut.indexOf(listener), 1)),
+}));
 vi.mock("./db-create", () => ({ openDesktopDb: (client: unknown, options: unknown) => (log.push(["openDesktopDb", client, options]), Promise.resolve({ db: "db" })) }));
 vi.mock("./db-client", () => ({ setDbHandle: (handle: unknown) => void log.push(["setDbHandle", handle instanceof Promise]) }));
 vi.mock("./session-state", () => ({ setDesktopSession: (session: unknown) => void log.push(["setDesktopSession", session]) }));
@@ -166,6 +181,9 @@ beforeEach(() => {
   Object.assign(folder, { noticeShown: true, finding: { state: "sealed", account: ACCOUNT } });
   windowSide.listeners.length = 0;
   windowSide.online = true;
+  watching.started.length = 0;
+  watching.checks = 0;
+  watching.signedOut.length = 0;
   page.body.textContent = "";
   vi.stubGlobal("document", page);
 });
@@ -428,13 +446,19 @@ describe("the start's decision (K1), from the status", () => {
     expect(steps()).not.toContain("openCopy");
   });
 
-  it("row 12: setup on the website, with no copy; its action opens the website", async () => {
+  it("row 12: setup on the website, with no copy; Open the website opens its /welcome, and Continue loads the start page again as a new document (8v)", async () => {
     shell.checked = live({ refreshed: true, snapshot: { ...SNAPSHOT, playerId: "p-1", setupComplete: false } });
     await start();
     expect(lastSession()).toEqual({ screen: "setupOnWebsite" });
+    expect(sessionScreen("setupOnWebsite").actions).toEqual(["openWebsite", "continue", "signOut"]);
     expect(steps()).not.toContain("openCopy");
     sessionActions().openWebsite!();
-    expect(log.at(-1)).toEqual(["openWebsite"]);
+    expect(log.at(-1)).toEqual(["openWebsite", "/welcome"]);
+    sessionActions().continue!();
+    expect(log.at(-1)).toEqual(["loadDocument", "/"]);
+    // Nothing of the copy, and no session to watch: the app is not mounted.
+    expect(steps()).not.toContain("openCopy");
+    expect(watching.started).toEqual([]);
   });
 
   it("row 13, Disk only: the notice before the first copy; Continue marks it shown, then opens the copy", async () => {
@@ -459,6 +483,69 @@ describe("the start's decision (K1), from the status", () => {
     shell.checked = live({ refreshed: true, changed: true, reason: "suspended" });
     await start();
     expect((renders().at(-1) as unknown[]).at(-1)).toEqual(["ChangedLine", "suspended"]);
+  });
+});
+
+describe("the session while the app is open (8v)", () => {
+  it("is watched once the app is mounted with the copy: the record's account, its end and the check's session", async () => {
+    shell.checked = live({ refreshed: true, expiresAt: 1_766_150_000_000 });
+    await start();
+    expect(watching.started).toHaveLength(1);
+    expect(watching.started[0]!.session).toEqual({ userId: ACCOUNT, expiresAt: 1_766_150_000_000, snapshot: SNAPSHOT });
+    // After the first page: the app is on screen before anything can take it away.
+    expect(steps().at(-1)).toBe("started");
+  });
+
+  it("asks native's status through the start's own inputs, loads the sign-in, and reloads the page, as the watch decides", async () => {
+    await start();
+    const { deps } = watching.started[0]!;
+    log.length = 0;
+    await deps.status!({ refresh: true });
+    expect(log).toEqual([["sessionStatus", true]]);
+    log.length = 0;
+    deps.toSignIn!();
+    expect(log).toEqual([["toSignIn"]]);
+    log.length = 0;
+    deps.reload!();
+    expect(log).toEqual([["reloadWindow"]]);
+  });
+
+  it("is checked at once when native reports the session ended (an action call's 401 for its token)", async () => {
+    await start();
+    expect(watching.signedOut).toHaveLength(1);
+    watching.signedOut[0]!();
+    expect(watching.checks).toBe(1);
+  });
+
+  it("is watched on the password step too (row 11), with the check's session", async () => {
+    const temporary = { ...SNAPSHOT, mustChangePassword: true };
+    shell.checked = live({ refreshed: true, snapshot: temporary });
+    await start();
+    expect(steps()).not.toContain("openCopy");
+    expect(watching.started.map(({ session }) => session)).toEqual([{ userId: ACCOUNT, expiresAt: 2, snapshot: temporary }]);
+    expect(watching.signedOut).toHaveLength(1);
+  });
+
+  it("is watched only after Continue on the notice, once the app is mounted", async () => {
+    folder.noticeShown = false;
+    await start();
+    expect(watching.started).toEqual([]);
+    sessionActions().continue!();
+    await settle();
+    expect(watching.started).toHaveLength(1);
+  });
+
+  it.each([
+    ["signed out", () => (shell.status = { ...COMMON, state: "none" })],
+    ["a stop screen", () => (folder.finding = { state: "unreadable" })],
+    ["the check's 401", () => (shell.checked = { ...COMMON, state: "ended", userId: ACCOUNT, endedAt: 9, copy: "disk" })],
+    ["a copy that stops the start", () => (opening.run = async () => Promise.reject(new CopyStop("busy", { stage: "open", message: "held" }, "copy-1", "kept")))],
+  ])("is not watched where no app is mounted for a live session: %s", async (_name, arrange) => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    arrange();
+    await start();
+    expect(watching.started).toEqual([]);
+    expect(watching.signedOut).toEqual([]);
   });
 });
 

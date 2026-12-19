@@ -174,9 +174,39 @@ impl Upstreams {
     }
 }
 
-/// The server client as lib.rs makes it, on `origin`, with the version the image state has.
-fn server_client(origin: &str, version: &str) -> ServerClient {
-    ServerClient::new(parse_origin(origin).unwrap(), version, Timeouts::default()).unwrap()
+/// The server client as lib.rs makes it, on `origin`, with the version the image state has and
+/// `timeouts`: the app's own (`Timeouts::default()`) unless a test gives its own.
+fn server_client(origin: &str, version: &str, timeouts: Timeouts) -> ServerClient {
+    ServerClient::new(parse_origin(origin).unwrap(), version, timeouts).unwrap()
+}
+
+/// The server client's limits for RC12's image half (RV-N1-R1), as tests/commands.rs's `spaced`:
+/// each its own, 600 ms from any other, so that a fetch given another request's limit gives up
+/// outside its own window (`gave_up_at`).
+fn spaced() -> Timeouts {
+    let ms = Duration::from_millis;
+    Timeouts {
+        image: ms(300),
+        branding: ms(900),
+        end: ms(1_500),
+        sign_in: ms(2_100),
+        refresh: ms(2_700),
+        action: ms(3_300),
+        connect: ms(3_900),
+    }
+}
+
+/// Asserts that `what`, asked for at `started`, gave up at `limit`: no sooner (less 50 ms for the
+/// timer's grain), and less than 400 ms after it, short of every other limit of `spaced`.
+#[track_caller]
+fn gave_up_at(what: &str, started: Instant, limit: Duration) {
+    let took = started.elapsed();
+    let window =
+        limit.saturating_sub(Duration::from_millis(50))..limit + Duration::from_millis(400);
+    assert!(
+        window.contains(&took),
+        "{what} gave up after {took:?}, its limit {limit:?}"
+    );
 }
 
 /// The device's time, in milliseconds since the epoch, as the shell's clock reads it.
@@ -248,12 +278,22 @@ impl Shell {
     }
 
     fn with_version(up: &Upstreams, limits: Limits, version: &str) -> Shell {
+        Shell::with_client(up, limits, version, Timeouts::default())
+    }
+
+    /// The shell, its server client with `timeouts`, as tests/commands.rs's `harness_with` gives its
+    /// own (RV-N1-R1).
+    fn with_timeouts(up: &Upstreams, limits: Limits, timeouts: Timeouts) -> Shell {
+        Shell::with_client(up, limits, VERSION, timeouts)
+    }
+
+    fn with_client(up: &Upstreams, limits: Limits, version: &str, timeouts: Timeouts) -> Shell {
         let store: Arc<CredentialStore> = keyring_core::mock::Store::new().unwrap();
         let origins = Origins::new(&up.ddragon.origin, &up.cdragon.origin).unwrap();
         let sessions = SessionStore::new(store.clone(), IDENTIFIER, "127.0.0.1");
         Shell {
             images: Images::with_origins(version, limits, origins),
-            server: Some(server_client(&up.server.origin, version)),
+            server: Some(server_client(&up.server.origin, version, timeouts)),
             sessions: Sessions::start(sessions).unwrap(),
             credentials: SessionStore::new(store, IDENTIFIER, "127.0.0.1"),
             cache: tempfile::tempdir().unwrap(),
@@ -1456,6 +1496,56 @@ async fn past_its_deadline_a_request_is_answered_504() {
         took >= Duration::from_millis(700) && took < Duration::from_secs(2),
         "{took:?}"
     );
+    assert!(shell.kept().is_empty());
+}
+
+/// RC12's image half (RV-N1-R1): a member's picture and a public lineup's give up at the image's
+/// limit, and the branding at its own, each well before the image scheme's deadlines; the server
+/// answers each only after 5 s. Answered 504, and nothing kept.
+#[tokio::test]
+async fn rc12_each_server_image_gives_up_at_its_own_limit() {
+    let late = Answer::new(200, "image/png", png()).delayed(Duration::from_secs(5));
+    let up = upstreams_with(Some(serve_each(late).await), None).await;
+    let timeouts = spaced();
+    let deadlines = Limits {
+        deadline: Duration::from_secs(2),
+        branding_deadline: Duration::from_secs(3),
+        ..limits()
+    };
+    let shell = Shell::with_timeouts(&up, deadlines, timeouts);
+    shell.sign_in(TOKEN);
+    let asked = [
+        (
+            "a member's picture",
+            format!("server/api/avatars/{UUID}?v=1"),
+            timeouts.image,
+        ),
+        (
+            "a public lineup's picture",
+            format!("server/api/public/avatars/{UUID}?v=1"),
+            timeouts.image,
+        ),
+        (
+            "the branding",
+            "server/api/branding/logo?v=1".to_owned(),
+            timeouts.branding,
+        ),
+    ];
+    for (what, path, limit) in &asked {
+        let started = Instant::now();
+        let (response, written) = shell.get(path).await;
+        gave_up_at(what, started, *limit);
+        assert_refused(&response, StatusCode::GATEWAY_TIMEOUT);
+        assert_eq!(written, None, "{what}");
+    }
+    // Each went out once, the member's picture alone with the session's bearer.
+    let sent = up.server.recorded();
+    assert_eq!(sent.len(), 3);
+    assert_eq!(
+        sent[0].authorization.as_deref(),
+        Some(format!("Bearer {TOKEN}").as_str())
+    );
+    assert!(sent[1..].iter().all(|r| r.authorization.is_none()));
     assert!(shell.kept().is_empty());
 }
 

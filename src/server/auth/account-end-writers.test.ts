@@ -7,19 +7,23 @@ import ts from "typescript";
   Where accounts end, and where sessions are deleted (docs/2.0/PLAN.md, phase 8, K3 and its
   correction 9). A desktop PC learns that its member's account ended only from the notes the server
   writes as the account's sessions go (auth/sessions.ts: endAccountSessions, revokeAllSessions,
-  revokeOtherSessions, deleteEndedSessions). A new place that deactivates or deletes an account, or
-  deletes sessions, without them would leave that member's data on their PCs. So, under src/server:
-    - users.is_active is written in setAccountActive and updateUser alone, and set to false only
-      inside a transaction that also runs endAccountSessions (updateUser's deactivation branch);
+  revokeOtherSessions, revokeSessionsBegunBefore, deleteEndedSessions). A new place that deactivates
+  or deletes an account, or deletes sessions, without them would leave that member's data on their
+  PCs. So, under src/server:
+    - users.is_active is written in setAccountActive and updateUser, and for the certification account
+      (auth/certification-account.ts) in openCertificationWindow, which sets it true, and
+      closeCertificationWindow, alone; it is set to false only inside a transaction that also runs
+      endAccountSessions (updateUser's deactivation branch; closeCertificationWindow);
     - a users row is deleted in deleteAccount and the erasure's applyPlan alone, each after
       endAccountSessions in the same transaction;
-    - every delete from sessions is in auth/sessions.ts, but the verify job's endRacedSessions, with
-      its reason below;
+    - every delete from sessions is in auth/sessions.ts, the verify job's endRacedSessions included
+      (revokeSessionsBegunBefore): its account can hold desktop sessions as any member's can;
     - accountEnded has one caller, the desktop's answer to a token with no live session
       (desktop/session-call.ts: noLiveSession), which the desktop prelude and the refresh's own lookup
       alone use, so nothing changes on the website: an ended account's website token is refused as it
       always was;
-    - detachEndedNotes has one caller, reactivateWithTemporaryPassword, inside its transaction, so a
+    - detachEndedNotes has two callers, each inside its transaction: reactivateWithTemporaryPassword and
+      openCertificationWindow (a new certification window, whose earlier tokens stay ended), so a
       plain reactivation and owner recovery never clear a note.
   Read from the source with TypeScript's parser. Writes in raw SQL are looked for too. A site this
   check does not know fails it until it is listed here, with its reason, or goes through the
@@ -28,11 +32,11 @@ import ts from "typescript";
 
 const SERVER = path.resolve(__dirname, "..");
 
-/** Deletes from sessions outside auth/sessions.ts, with why each needs no note. */
-const OTHER_SESSION_DELETES: Record<string, string> = {
-  "jobs/verify-account.ts: endRacedSessions":
-    "ends the Production check's own website sessions begun before the verification account's password settled; that account is never a desktop member's",
-};
+/**
+ * Deletes from sessions outside auth/sessions.ts, with why each needs no note: none. The verify job's
+ * endRacedSessions was listed here until RV-S2-1 found that its account's desktop rows went unnoted.
+ */
+const OTHER_SESSION_DELETES: Record<string, string> = {};
 
 const sources = (function walk(dir: string): string[] {
   return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
@@ -124,14 +128,19 @@ function rawSql(pattern: RegExp): string[] {
 const where = (sites: Site[]) => [...new Set(sites.map((s) => s.where))].sort();
 
 describe("where an account ends", () => {
-  it("writes users.is_active in setAccountActive and updateUser alone, and in no raw SQL", () => {
+  it("writes users.is_active in setAccountActive, updateUser and the certification account's open and close alone, and in no raw SQL", () => {
     const writes = builderCalls("update", "users").filter(({ node }) => {
       const set = setObject(node as ts.CallExpression);
       // A spread patch may hold isActive (updateUser's); a named one is read as it is.
       return !set || set.properties.some((p) => ts.isSpreadAssignment(p) || (p.name && p.name.getText() === "isActive"));
     });
-    expect(where(writes)).toEqual(["auth/account-admin.ts: setAccountActive", "repositories/users.ts: updateUser"]);
+    expect(where(writes)).toEqual(["auth/account-admin.ts: setAccountActive", "auth/certification-account.ts: closeCertificationWindow", "auth/certification-account.ts: openCertificationWindow", "repositories/users.ts: updateUser"]);
     expect(rawSql(/UPDATE\s+"?users"?\s+SET[^;]*\bis_active\b/i)).toEqual([]);
+    // The open only ever activates: its one write sets isActive to true, literally.
+    const opens = writes.filter((s) => s.where === "auth/certification-account.ts: openCertificationWindow");
+    expect(opens).toHaveLength(1);
+    const isActive = setObject(opens[0]!.node as ts.CallExpression)!.properties.find((p) => p.name?.getText() === "isActive");
+    expect(isActive && ts.isPropertyAssignment(isActive) && isActive.initializer.kind === ts.SyntaxKind.TrueKeyword, "openCertificationWindow sets isActive: true").toBe(true);
   });
 
   it("ends the account's sessions in the same transaction as each write that may deactivate it", () => {
@@ -156,6 +165,13 @@ describe("where an account ends", () => {
     const thenStatements = ts.isBlock(branch.thenStatement) ? branch.thenStatement.statements : [];
     expect(thenStatements.length > 0 && ts.isReturnStatement(thenStatements[thenStatements.length - 1]!), "the branch returns").toBe(true);
     for (const write of writes.filter((s) => !inBranch(s))) expect(write.node.pos).toBeGreaterThan(branch.end);
+
+    // closeCertificationWindow: its one write, and endAccountSessions, in one transaction.
+    const closeWrites = builderCalls("update", "users").filter((s) => s.where === "auth/certification-account.ts: closeCertificationWindow");
+    const closeEnds = callsTo("endAccountSessions").filter((s) => s.where === "auth/certification-account.ts: closeCertificationWindow");
+    expect(closeWrites).toHaveLength(1);
+    expect(closeEnds).toHaveLength(1);
+    expect(transactionOf(closeWrites[0]!.node) !== null && transactionOf(closeWrites[0]!.node) === transactionOf(closeEnds[0]!.node)).toBe(true);
   });
 
   it("deletes a users row in deleteAccount and the erasure alone, each after endAccountSessions in the same transaction", () => {
@@ -193,9 +209,9 @@ describe("the notes' readers and their one writer that detaches", () => {
     expect(where(callsTo("noLiveSession"))).toEqual(["desktop/session-call.ts: runDesktopSessionCall", "desktop/session-endpoints.ts: desktopSessionSnapshot"]);
   });
 
-  it("detachEndedNotes runs in reactivateWithTemporaryPassword alone, inside its transaction", () => {
+  it("detachEndedNotes runs in reactivateWithTemporaryPassword and openCertificationWindow alone, each inside its transaction", () => {
     const calls = callsTo("detachEndedNotes");
-    expect(where(calls)).toEqual(["auth/account-admin.ts: reactivateWithTemporaryPassword"]);
+    expect(where(calls)).toEqual(["auth/account-admin.ts: reactivateWithTemporaryPassword", "auth/certification-account.ts: openCertificationWindow"]);
     expect(calls.every((s) => transactionOf(s.node) !== null)).toBe(true);
   });
 });

@@ -9,6 +9,11 @@ import type { DbHandle } from "@/server/db/create";
   (the allowlist only), the arguments and results through the wire, and every answer: a result, a
   redirect, not found, a failure with its digest, and the refusals. Next.js cookies and the cache
   are replaced by small fakes, as in desktop-session.test.ts.
+
+  The certification account's session (PLAN-phase8 8z) is refused every action on the allowlist with
+  403 certification, after the allowlist's lookup and before the arguments are decoded or the
+  action's module loads: every export of every action module is counted here, and none is called;
+  no table changes (each table's checksum, on both engines).
 */
 
 const state = vi.hoisted(() => ({
@@ -20,6 +25,40 @@ const state = vi.hoisted(() => ({
   revalidated: [] as string[],
   bookmark: null as null | "throw" | "throw-unreadable" | "not-found" | "redirect" | "revalidate-then-throw" | "unencodable" | "query-fails",
 }));
+
+/** Every call of an action module's export, by name: the certification account's calls must make none. */
+const counted = vi.hoisted(() => {
+  const calls: string[] = [];
+  /** The module's exports, each function counted when called, then run as it is. */
+  function wrap<T extends object>(module: T): T {
+    return Object.fromEntries(
+      Object.entries(module).map(([name, value]) => [
+        name,
+        typeof value === "function"
+          ? (...args: unknown[]) => {
+              calls.push(name);
+              return (value as (...a: unknown[]) => unknown)(...args);
+            }
+          : value,
+      ]),
+    ) as T;
+  }
+  return { calls, wrap };
+});
+vi.mock("@/server/actions/account", async (original) => counted.wrap(await original<object>()));
+vi.mock("@/server/actions/accounts", async (original) => counted.wrap(await original<object>()));
+vi.mock("@/server/actions/audit", async (original) => counted.wrap(await original<object>()));
+vi.mock("@/server/actions/auth", async (original) => counted.wrap(await original<object>()));
+vi.mock("@/server/actions/branding", async (original) => counted.wrap(await original<object>()));
+vi.mock("@/server/actions/champion-preview", async (original) => counted.wrap(await original<object>()));
+vi.mock("@/server/actions/match-history", async (original) => counted.wrap(await original<object>()));
+vi.mock("@/server/actions/member-admin", async (original) => counted.wrap(await original<object>()));
+vi.mock("@/server/actions/player-peek", async (original) => counted.wrap(await original<object>()));
+vi.mock("@/server/actions/players", async (original) => counted.wrap(await original<object>()));
+vi.mock("@/server/actions/privacy", async (original) => counted.wrap(await original<object>()));
+vi.mock("@/server/actions/resources", async (original) => counted.wrap(await original<object>()));
+vi.mock("@/server/actions/settings", async (original) => counted.wrap(await original<object>()));
+vi.mock("@/server/actions/users", async (original) => counted.wrap(await original<object>()));
 
 vi.mock("@/server/bootstrap", () => ({
   getAppDb: async () => {
@@ -47,7 +86,7 @@ vi.mock("next/cache", () => ({ revalidatePath: (path: string) => void state.reva
 vi.mock("@/server/actions/matches", async (original) => {
   const real = await original<typeof import("@/server/actions/matches")>();
   const { notFound, redirect } = await import("next/navigation");
-  return {
+  return counted.wrap({
     ...real,
     setTeamBookmarkAction: async (...args: Parameters<typeof real.setTeamBookmarkAction>) => {
       if (state.bookmark === "throw") throw new Error(`Database said no about ${String(args[0])}`);
@@ -72,7 +111,7 @@ vi.mock("@/server/actions/matches", async (original) => {
       }
       return real.setTeamBookmarkAction(...args);
     },
-  };
+  });
 });
 
 import { format } from "node:util";
@@ -89,6 +128,8 @@ import { createUser, getUser } from "@/server/repositories/users";
 import { installCapture } from "@/server/sync/capture";
 import { decodeCursor } from "@/sync/protocol";
 import { AUDIT_BATCH_TEST_COOKIE } from "@/server/demo/test-hooks";
+import { DESKTOP_ACTIONS } from "@/lib/desktop-actions";
+import { createCertificationAccount, openCertificationWindow } from "@/server/auth/certification-account";
 
 let handle: DbHandle;
 const ids: Record<string, string> = {};
@@ -451,6 +492,39 @@ describe("the desktop's action call", () => {
     state.dbFails = false;
     expect(await findSession(handle.db, token)).not.toBeNull();
     expect((await getUser(handle.db, ids.pat!))!.displayName).not.toBe("Never saved");
+  });
+
+  it("refuses the certification account's session every action on the allowlist: 403 certification, before the arguments are decoded or the module loads; nothing is called, and no table changes", async () => {
+    const db = handle.db;
+    const actor = { userId: ids.olive!, username: "olive" };
+    const { userId } = await createCertificationAccount(db, actor);
+    await openCertificationWindow(db, actor);
+    const { token } = await desktopSession(userId);
+    type Row = Record<string, unknown>;
+    const rowsOf = (r: unknown): Row[] => (r as { rows?: Row[] }).rows ?? (r as Row[]);
+    /** Each table's checksum: its rows as text, in order. */
+    async function checksums(): Promise<Record<string, string>> {
+      const tables = rowsOf(await db.execute(sql`SELECT table_name FROM information_schema.tables WHERE table_schema = current_schema() AND table_type = 'BASE TABLE' ORDER BY table_name`)).map((t) => String(t.table_name));
+      const out: Record<string, string> = {};
+      for (const table of tables) out[table] = String(rowsOf(await db.execute(sql.raw(`SELECT md5(coalesce(string_agg(t::text, '|' ORDER BY t::text), '')) AS sum FROM "${table}" t`)))[0]!.sum);
+      return out;
+    }
+    const before = await checksums();
+    expect(Object.keys(before)).toEqual(expect.arrayContaining(["users", "sessions", "certification_windows", "audit_events"]));
+    counted.calls.length = 0;
+    const names = Object.keys(DESKTOP_ACTIONS);
+    expect(names.length).toBeGreaterThan(70);
+    for (const name of names) expect(await run(token, name, []), name).toEqual({ status: 403, body: { ok: false, error: "certification" } });
+    // Arguments the wire cannot decode: refused all the same, so nothing was decoded first.
+    const undecodable = [{ $: "no-such-kind", v: 1 }];
+    expect(() => decodeWire(undecodable)).toThrow();
+    expect(await answer(await POST(request(token, JSON.stringify({ action: "ownSocialLinksAction", args: undecodable }))))).toEqual({ status: 403, body: { ok: false, error: "certification" } });
+    // An action off the allowlist is unknown to it, as to anyone: the panel's own included.
+    expect(await run(token, "openCertificationWindowAction", [])).toEqual({ status: 404, body: { ok: false, error: "unknown-action" } });
+    expect(counted.calls).toEqual([]);
+    expect(await checksums()).toEqual(before);
+    // The same token's member is still signed in: a refusal ends nothing.
+    expect(await findSession(db, token)).not.toBeNull();
   });
 
   it("gives the game window's reads, which may store what Riot returns, the cursor a write gets", async () => {

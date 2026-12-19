@@ -58,7 +58,10 @@ import { registerAccount } from "@/server/auth/signup";
 import { FixtureStaticProvider } from "@/server/riot/static/fixture";
 import { syncStaticData } from "@/server/riot/static/sync";
 import { getUser } from "@/server/repositories/users";
-import { players, users } from "@/server/db/schema";
+import { players, sessions, users } from "@/server/db/schema";
+import { CERTIFICATION_USERNAME, createCertificationAccount, openCertificationWindow } from "@/server/auth/certification-account";
+import { deleteAccount } from "@/server/auth/account-admin";
+import { explainLoginFailure } from "@/domain/login-messages";
 import { resetThrottle } from "@/server/auth/throttle";
 import * as accounts from "@/server/actions/users";
 import * as auth from "@/server/actions/auth";
@@ -223,6 +226,26 @@ describe("sign-in", () => {
   it("throttles repeated failures from one address", async () => {
     for (let i = 0; i < 8; i++) await login("Nobody", "wrong-password-1");
     expect((await login("Ascend", "Owner-pass-123")).error).toMatch(/Too many failed attempts/);
+  });
+});
+
+describe("the certification account on the website (ADR 0021's D2; PLAN-phase8 8z)", () => {
+  it("never signs in, even with its open window's own password: the generic refusal after the same wait, no session row and no cookie", async () => {
+    const owner = { userId: ownerId, username: "Ascend" };
+    const { userId } = await createCertificationAccount(handle.db, owner);
+    try {
+      const { password } = await openCertificationWindow(handle.db, owner);
+      for (const tried of [password, "Wrong-horse-12345"]) {
+        const started = Date.now();
+        expect(await login(CERTIFICATION_USERNAME, tried)).toEqual({ error: explainLoginFailure(CERTIFICATION_USERNAME) });
+        expect(Date.now() - started).toBeGreaterThanOrEqual(395);
+        expect(state.cookies.size, "cookies set").toBe(0);
+        expect(state.redirects).toEqual([]);
+      }
+      expect(await handle.db.select({ id: sessions.id }).from(sessions).where(eq(sessions.userId, userId))).toEqual([]);
+    } finally {
+      await deleteAccount(handle.db, ownerId, userId);
+    }
   });
 });
 

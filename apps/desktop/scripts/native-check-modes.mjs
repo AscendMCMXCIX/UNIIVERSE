@@ -269,6 +269,74 @@ export function formSignInProblems({ version, refusedText, wrong, right }) {
 }
 
 /**
+ * @typedef {{ mounted: boolean, landed: string | null, newDocument: boolean, state: string | null, member: boolean }} WatchedEnd
+ *   what the window and the shell showed after a session ended while the app showed it: whether the
+ *   app's page had shown first, the path the window was at after, whether that was a new document,
+ *   and the session's state after, and whether it named the member
+ */
+
+/**
+ * Where the window must be once the session has ended, and in a document of its own.
+ * @param {string} what
+ * @param {WatchedEnd} seen
+ * @returns {string[]}
+ */
+function endedAtSignIn(what, seen) {
+  const problems = [];
+  if (!seen.mounted) return [`${what}: the app's page did not show first`];
+  if (seen.landed !== "/login" || !seen.newDocument) problems.push(`${what}: the window was at ${seen.landed ?? "no path read"}${seen.newDocument ? "" : " in the same document"}, not at /login in a new one`);
+  if (seen.state !== "ended" || !seen.member) problems.push(`${what}: the session's state was ${seen.state ?? "not read"}${seen.state === "ended" && !seen.member ? ", not the member's" : ""}, not ended`);
+  return problems;
+}
+
+/** How long after a session's end the open app may take to show the sign-in: the watch's own margin, a check, and a new document's start. */
+export const ENDED_SHOWN_WITHIN = 30_000;
+
+/**
+ * Phase 8's N5 (CHECK.sessionEnds, 8v): a session that ends while the app shows it, in the release
+ * build, in the release shell, through WebDriver. First the server refuses the page's own action with
+ * the bearer refusal (`expired`: the action's request, one); then a session whose end a refresh moved
+ * to 15 s ahead is waited out with the window left alone (`waited`: `within`, the ms from the end to
+ * the sign-in). Either way the window shows /login in a new document, and the session is ended, not
+ * signed out. In stub mode the copy is in memory (native's status names no copy mode yet, 8ab), so
+ * the copy kept on disk is LM8's. What failed, each in words; none when N5 passes.
+ * @param {{ expired: WatchedEnd & { requests: number }, waited: WatchedEnd & { moved: boolean, within: number | null } }} seen
+ * @returns {string[]}
+ */
+export function sessionEndsProblems({ expired, waited }) {
+  const problems = endedAtSignIn("after the 401", expired);
+  if (expired.mounted && expired.requests !== 1) problems.push(`the page's action made ${expired.requests} requests, not 1`);
+  if (!waited.moved) problems.push("the refresh did not move the session's end to 15 s ahead");
+  problems.push(...endedAtSignIn("after the session's end", waited));
+  if (waited.mounted && waited.landed === "/login" && (waited.within === null || waited.within > ENDED_SHOWN_WITHIN)) {
+    problems.push(`the sign-in showed ${waited.within === null ? "at no time read" : `${Math.round(waited.within / 1000)} s`} after the session's end, not within ${ENDED_SHOWN_WITHIN / 1000} s`);
+  }
+  return problems;
+}
+
+/**
+ * Phase 8's N6 (CHECK.sessionRefreshed, 8v): the refresh while the app shows a session, in the release
+ * build, through WebDriver. The window's focus, more than 10 minutes after the last refresh (the
+ * page's clock moved on), refreshes the session: a changed label (`changed`) shows after the window
+ * reloads itself, in a new document; a refresh that answers for another account (`other`) ends the
+ * session, and the window shows /login. `refreshes` counts the session checks the server got from
+ * the shell after the focus. What failed, each in words; none when N6 passes.
+ * @param {{ changed: { mounted: boolean, before: boolean, refreshes: number, newDocument: boolean, after: boolean }, other: WatchedEnd & { refreshes: number } }} seen
+ * @returns {string[]}
+ */
+export function sessionRefreshProblems({ changed, other }) {
+  const problems = [];
+  if (!changed.mounted || !changed.before) problems.push(changed.mounted ? "the first label did not show" : "the app's page did not show first");
+  else {
+    if (changed.refreshes < 1) problems.push("the focus sent no refresh");
+    if (!changed.newDocument || !changed.after) problems.push(changed.newDocument ? "the new label did not show after the reload" : "the window did not reload after the refresh");
+  }
+  if (other.mounted && other.refreshes < 1) problems.push("the focus sent no refresh for the other account's answer");
+  problems.push(...endedAtSignIn("after a refresh for another account", other));
+  return problems;
+}
+
+/**
  * Phase 8's N14 (CHECK.connectionNeeded; 8o, ADR 0022 decision 1): signed in, the app ended without
  * a sign-out and its web folder claimed for the member, the next start, with the server absent,
  * keeps the record (the start's row 8) and sends its early check, which meets no server; the page
@@ -429,6 +497,16 @@ export const CHECKS = Object.freeze({
   copy: { name: "signed out, the release build keeps no copy: /team and its address-parameter twin ask for a sign-in, and after their starts the origin's private file system still holds nothing", mode: "release", hooks: false },
   formSignIn: {
     name: "typed into the release build's own sign-in form, a wrong password shows the server's text and stores nothing, and the right one makes one POST /api/desktop/session with the shell's User-Agent and no bearer, then loads the page it was asked for; the token is in no command's answer, nor in the page's storage, cookies, address or document (phase 8's N2)",
+    mode: "release",
+    hooks: false,
+  },
+  sessionEnds: {
+    name: "a session that ends while the app shows it: the server's 401 for the page's own action, and a session's end waited out with the window left alone, each show /login in a new document, the session ended (phase 8's N5; in stub mode the copy is in memory, and the copy kept on disk is LM8's)",
+    mode: "release",
+    hooks: false,
+  },
+  sessionRefreshed: {
+    name: "the window's focus refreshes a session whose last refresh is over 10 minutes old: a changed label shows after the window reloads, and a refresh that answers for another account ends the session and shows /login (phase 8's N6)",
     mode: "release",
     hooks: false,
   },

@@ -11,7 +11,8 @@ export const dynamic = "force-dynamic";
   so the device sees exactly what a browser signed in as the same member sees. GET only.
 
   Every refusal is its status alone, with an empty body: 403 (a request from a browser: an Origin
-  or Sec-Fetch-Site header), 401 (no desktop bearer token, or no live desktop session for it; a
+  or Sec-Fetch-Site header; or the certification account's session, which no member's picture is
+  for: PLAN-phase8 8z), 401 (no desktop bearer token, or no live desktop session for it; a
   token whose account has ended gets this same empty 401, since the shell never acts on a
   picture's 401: docs/2.0/PLAN.md, phase 8, K3), 404 (no such picture, or not this member's to see)
   or 503 (a deployment missing its production setup, or a server that cannot answer: its database

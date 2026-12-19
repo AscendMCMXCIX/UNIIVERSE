@@ -24,7 +24,12 @@ import { fromBrowser } from "./browser";
       401 "account-ended" when the token's account has ended since (deactivated, deleted or erased,
       or reactivated with a new temporary password: auth/sessions.ts's accountEnded, docs/2.0/PLAN.md,
       phase 8, K3), which tells the device to remove the member's data;
-    - the database or the session's lookup failing: 503.
+    - the database or the session's lookup failing: 503;
+    - the certification account's session (auth/certification-account.ts; PLAN-phase8 8z): 403
+      "certification" before the endpoint's work, unless the endpoint lets it through with the last
+      argument, { certification: "allow" }, and answers it itself: the action call (which refuses it
+      for every action) and the session's refresh do; the pictures do not
+      (src/app/desktop-routes.test.ts holds the list).
   A 401 says the session is over; a 503 says the server cannot answer now, so a device keeps its
   token. Then the endpoint's work, with the database and the session, still inside the desktop
   request. Each endpoint words its own refusals: the action call's JSON, the pictures' empty answers.
@@ -45,8 +50,20 @@ import { fromBrowser } from "./browser";
 /** The prelude's refusals: a browser asks (403), no session asks (401), or the server cannot answer (503). */
 export type DesktopRefusal = 401 | 403 | 503;
 
-/** Why a 401, when it says more than "no live session": the token's account has ended since (K3). */
-export type DesktopRefusalReason = "account-ended";
+/**
+ * Why a refusal, when it says more than its status: a 401's "account-ended", the token's account has
+ * ended since (K3); a 403's "certification", the certification account's session at an endpoint that
+ * does not let it through (PLAN-phase8 8z).
+ */
+export type DesktopRefusalReason = "account-ended" | "certification";
+
+/**
+ * What an endpoint lets through beyond the prelude's default: `certification: "allow"`, the
+ * certification account's session, which the endpoint's work then answers itself (PLAN-phase8 8z).
+ */
+export interface DesktopSessionCallOptions {
+  certification?: "allow";
+}
 
 /** An endpoint's refusals, worded its own way: the action call's and the session's JSON, the pictures' empty answers. */
 export type DesktopRefuser = (status: DesktopRefusal, reason?: DesktopRefusalReason) => Response;
@@ -163,11 +180,12 @@ export async function noLiveSession(db: Db, token: string, refusal: DesktopRefus
 
 /**
  * Runs `work` for the member the request's bearer token names, or answers `refusal(status)` before
- * it (`refusal(401, "account-ended")` for a token whose account has ended since), or `refusal(503)`
- * when `work` fails. `stopped` is the stage logged when the database, the session's lookup or `work`
- * fails, e.g. "[desktop action] the call stopped before its action".
+ * it (`refusal(401, "account-ended")` for a token whose account has ended since;
+ * `refusal(403, "certification")` for the certification account's session, unless `options` lets it
+ * through), or `refusal(503)` when `work` fails. `stopped` is the stage logged when the database, the
+ * session's lookup or `work` fails, e.g. "[desktop action] the call stopped before its action".
  */
-export async function runDesktopSessionCall(request: Request, work: (db: Db, session: Session) => Promise<Response>, refusal: DesktopRefuser, stopped: string): Promise<Response> {
+export async function runDesktopSessionCall(request: Request, work: (db: Db, session: Session) => Promise<Response>, refusal: DesktopRefuser, stopped: string, options?: DesktopSessionCallOptions): Promise<Response> {
   // A browser never reaches the desktop's endpoints, whatever it carries.
   if (fromBrowser(request.headers)) return refusal(403);
   const token = desktopBearer(request.headers.get("authorization"));
@@ -189,6 +207,8 @@ export async function runDesktopSessionCall(request: Request, work: (db: Db, ses
       logDesktopStop(stopped, error);
       return refusal(503);
     }
+    // The certification account's session reaches only the endpoints that let it through.
+    if (session.certification === true && options?.certification !== "allow") return refusal(403, "certification");
     try {
       return await work(db, session);
     } catch (error) {

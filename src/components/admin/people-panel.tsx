@@ -17,6 +17,7 @@ import { useAddressItem } from "@/components/ui/address-item";
 import { cn } from "@/lib/cn";
 import { RelativeTime } from "@/components/ui/relative-time";
 import { accountStatus } from "./account-actions";
+import { CertificationStateBadge } from "./certification-account";
 import { ErasureResultHost } from "./erase-person";
 import { PersonView } from "./person-view";
 import { PagedFooter, rangeText, rangeWords, usePagedRows } from "@/components/ui/paged-list";
@@ -68,9 +69,10 @@ export function riotStatus(state: PlayerAdminRow["riot"]["state"]): {
   return { label: "Riot updating", tone: "info" };
 }
 
-/** The one chip a row shows: the most urgent thing about the person, or nothing when all is well. */
+/** The one chip a row shows: the most urgent thing about the person, or nothing when all is well. The certification account's is its state (CertificationStateBadge). */
 export function urgentState(p: PersonEntry): { label: string; tone: BadgeTone } | null {
   const a = p.account;
+  if (a?.certification) return null;
   if (a && !a.isActive) return { label: "Deactivated", tone: "bad" };
   if (p.player?.riot.state === "error") return { label: "Riot needs attention", tone: "bad" };
   if (a?.password.state === "expired") return { label: "Password expired", tone: "warn" };
@@ -92,7 +94,8 @@ const matches = (p: PersonEntry, f: StatusFilter): boolean => {
     case "awaiting-login":
     case "setup":
     case "deactivated":
-      return !!p.account && accountStatus(p.account) === f;
+      // The certification account is off (inactive) between windows by design: no account status of a member's fits it.
+      return !!p.account && !p.account.certification && accountStatus(p.account) === f;
     case "personal":
       return !!p.player && !p.player.teamMember;
     case "delayed":
@@ -153,7 +156,12 @@ function PersonButton({ p, onOpen, testId, you = false }: { p: PersonEntry; onOp
             {state.label}
           </Badge>
         ) : null}
-        {a?.role === "owner" ? (
+        {a?.certification ? <CertificationStateBadge view={a.certification} className="min-w-0 max-w-full shrink [overflow-wrap:anywhere]" /> : null}
+        {a?.certification ? (
+          <Badge tone="neutral" className="shrink-0">
+            <span data-testid="certification-badge">Certification</span>
+          </Badge>
+        ) : a?.role === "owner" ? (
           <Badge tone="neutral" className="shrink-0">
             Owner
           </Badge>
@@ -206,6 +214,9 @@ function inGroups(lines: readonly ListItem[]): Array<{ group: ListItem["group"];
   return out;
 }
 
+/** The certification account's group note (ADR 0021's D2): who uses it, and when. */
+const CERTIFICATION_NOTE = "Microsoft Store's testers sign in to the desktop app with it, only while the Owner has it switched on for a submission. It can only view.";
+
 /** The first paint's rows in the workspace before the list measures (wsTierClass): fewer than fit the floor's room under the toolbar. */
 const PEOPLE_TIERS = { gate: 5, mid: 8, tall: 11 };
 const ACCOUNT_WORDS = { one: "account", many: "accounts" };
@@ -224,7 +235,9 @@ function Group({ title, count, note, testId, className, paged = false, children 
  * (64px on phones), grouped, each with the one most urgent state and no action buttons. A row
  * opens the person view, kept in the address (?person=): every action on an account lives there.
  * The Production check's account is kept automatically: Deactivate and Delete only
- * (auth/account-admin.ts guardVerificationAccount refuses the rest).
+ * (auth/account-admin.ts guardKeptAccount refuses the rest). The certification account (ADR 0021's
+ * D2) is a group of its own too: its "Certification" badge and state, Delete only, and the Owner's
+ * switches in its view (certification-account.tsx).
  *
  * On a desktop window (the one-screen workspace, docs/RESPONSIVE.md, "One-screen desktop pages":
  * Accounts) the groups are one list paged to the room under the search row (usePagedRows, cumulative:
@@ -303,6 +316,7 @@ export function PeoplePanel({
   const counts = Object.fromEntries(FILTERS.map((f) => [f.id, everyone.filter((p) => found(p) && matches(p, f.id)).length])) as Record<StatusFilter, number>;
 
   const kept = shown.filter((p) => p.account?.keptAutomatically);
+  const certification = shown.filter((p) => p.account?.certification);
   const withProfile = shown.filter((p) => p.player && p.account);
   const groups = [
     {
@@ -318,13 +332,13 @@ export function PeoplePanel({
     {
       key: "no-profile",
       title: "Accounts without a player profile",
-      rows: shown.filter((p) => !p.player && !p.account?.keptAutomatically),
+      rows: shown.filter((p) => !p.player && !p.account?.keptAutomatically && !p.account?.certification),
       note: "An account from before automatic profiles, or the Owner's after a recovery, which the Owner completes under My Profile.",
     },
   ];
   const accountless = shown.filter((p) => p.player && !p.account);
   // ‹ › walk the people in the order shown.
-  const order = [...groups.flatMap((g) => g.rows), ...accountless, ...kept].map((p) => p.key);
+  const order = [...groups.flatMap((g) => g.rows), ...accountless, ...kept, ...certification].map((p) => p.key);
   const open = person.id ? (byKey.get(person.id) ?? null) : null;
 
   // The workspace's list: every group's rows in the flow's order (an empty group's "Nobody yet." a line of its own).
@@ -334,6 +348,7 @@ export function PeoplePanel({
     ...visibleGroups.flatMap((g) => listItems(g.rows, { title: g.title, count: g.rows.length, note: g.note, testId: `people-group-${g.key}` }, (p) => (p.player ? "admin-player-row" : "admin-user-row"), currentUserId, `empty-${g.key}`)),
     ...listItems(accountless, { title: "Profiles without an account", count: accountless.length, note: "Nobody can sign in to these profiles (a test, a placeholder or a deleted account). Adding a player with the same Riot ID reuses it.", testId: "people-group-accountless" }, () => "admin-player-row", null, null),
     ...(canManageAccounts ? listItems(kept, { title: "Kept automatically", count: kept.length, note: "The account the Production check signs in with. Deactivate it to turn the signed-in checks off; deleted, the check makes it again.", testId: "people-group-kept" }, () => "admin-kept-row", null, null) : []),
+    ...(canManageAccounts ? listItems(certification, { title: "Certification account", count: certification.length, note: CERTIFICATION_NOTE, testId: "people-group-certification" }, () => "admin-certification-row", null, null) : []),
   ];
   // The measure's refs are this component's own (the React compiler's lint refuses refs read from the hook's result).
   const listRef = React.useRef<HTMLDivElement>(null);
@@ -448,6 +463,16 @@ export function PeoplePanel({
             <ul className="divide-y divide-border">
               {kept.map((p) => (
                 <PersonRow key={p.key} p={p} onOpen={person.open} testId="admin-kept-row" />
+              ))}
+            </ul>
+          </Group>
+        ) : null}
+
+        {canManageAccounts && certification.length ? (
+          <Group title="Certification account" count={certification.length} note={CERTIFICATION_NOTE} testId="people-group-certification">
+            <ul className="divide-y divide-border">
+              {certification.map((p) => (
+                <PersonRow key={p.key} p={p} onOpen={person.open} testId="admin-certification-row" />
               ))}
             </ul>
           </Group>
