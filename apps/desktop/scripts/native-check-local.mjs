@@ -692,6 +692,8 @@ export async function lm19(context) {
   and signs out through native), the others' through the page's own invoke, which gives the reply
   they compare. Each starts from a reset and ends with one; its
   verdict and detail are counts, kinds and booleans, never a path, a username or a token.
+  LM13 through the account menu passed on Windows, in the disk pass, in Desktop run 50549440525
+  (19 Dec 2026, at 5455525), with LM14-LM17 and LM21-LM21c (local mode B, 9 of 9).
 */
 /** By when an identity change's restart must bring a new process (LM13's 15 s). */
 export const RESTART_WITHIN = 15_000;
@@ -1192,6 +1194,8 @@ export function lm21c(context) {
   Passed on Windows as Disk starts, in the disk pass, in Desktop run 50523062484 (19 Dec 2026, at
   334e5e1): each through the notice where it was due, with the copy's parts read on disk. Their
   Memory path, as reworked there, is tested locally (the unit test's stand-in) and not yet on Windows.
+  LM18 under K2 (8u) passed on Windows in Desktop run 50549440525 (19 Dec 2026, at 5455525): the
+  restart followed into the next process, signed out with the server still stopped (local mode A, 9 of 9).
 
   What a check says is paths, counts, booleans, and the start's kinds and statuses: never a name,
   a username, a password, a token, a copy's id or account, or a heading that is not the app's own.
