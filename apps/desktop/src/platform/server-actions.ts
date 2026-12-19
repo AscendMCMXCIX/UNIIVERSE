@@ -12,6 +12,10 @@
       rejects the call with a redirect marked as handled, so the router's boundary only remounts the
       caller (Next's createRedirectErrorForAction). Only to a path of this app: an answer that
       redirects anywhere else cannot be read;
+    - after an action that changes the session itself (SESSION_ACTIONS: a temporary password made
+      permanent, the first setup finished; 8v, desktop-session.md §3.14), the session is refreshed
+      from the server (native's session_status with refresh) and the redirect loads as a new
+      document (router/document.ts), which passes the start's gate again with the new session;
     - notFound() inside the action rejects with the not-found signal;
     - an action that threw rejects with the error the web's client gets in production: React's
       message for an error in a server render, and the server's digest, which its log names. So
@@ -21,6 +25,10 @@
 
   What the web has no counterpart for fails with a DesktopActionError. Its kind says what the caller
   can rely on: only "no-answer" leaves open whether the action ran; every other kind means it did not.
+  A 401 means signed out only when native says the answer ended the session it holds (`ended`, K3);
+  a 401 for a session a newer sign-in had already replaced is "stale": nothing was done, and the
+  same call can be made again. The certification account's 403 (ADR 0021's D2; the server side is
+  8z) is "certification", with only its message, which names no product and no member.
 
   An export the desktop does on the device (NATIVE_ON_DESKTOP: the sign-in, 8t) never reaches this
   call: the build's stub runs the desktop's own function for it (onDevice, below), and this call
@@ -34,8 +42,9 @@ import { decodeWire, encodeWire, WireError } from "@/lib/action-wire";
 import { desktopAction } from "@/lib/desktop-actions";
 import { appPath } from "@/lib/return-path";
 import { currentRouter } from "../router/context";
+import { loadDocument } from "../router/document";
 import { NotFoundSignal, RedirectSignal } from "../router/signals";
-import { NativeError, serverRequest } from "./native";
+import { NativeError, serverRequest, sessionStatus } from "./native";
 import { desktopLoginAction } from "./sign-in";
 
 export const ACTION_ENDPOINT = "/api/desktop/actions/run";
@@ -47,6 +56,10 @@ export type ActionFailure =
   | "no-answer"
   /** This device has no session any more. */
   | "signed-out"
+  /** Refused for a session this device had already replaced with a newer sign-in: nothing was done, and the call can be made again. */
+  | "stale"
+  /** The certification account, which can only view (ADR 0021's D2): nothing was done. */
+  | "certification"
   /** The server is not set up for sign-ins (its production setup is missing). */
   | "unavailable"
   /**
@@ -65,6 +78,10 @@ function messageFor(failure: ActionFailure, read: boolean): string {
       return read ? "The server did not answer. Try again." : "The server did not answer, so the change may or may not have been saved. Check before trying again.";
     case "signed-out":
       return "Your session has ended. Sign in again to continue.";
+    case "stale":
+      return "This was sent with an earlier sign-in, so nothing was done. Try again.";
+    case "certification":
+      return read ? "This isn't available to this account." : "This account can only view. Nothing was changed.";
     case "unavailable":
       return "The server is not available right now. Try again later.";
     case "outdated":
@@ -124,6 +141,13 @@ function readAnswer(body: unknown): Answer | null {
   return url === null ? null : { kind: "redirect", url, ...common };
 }
 
+/**
+ * The actions that change the session itself (desktop-session.md §3.14): after either, the session is
+ * refreshed from the server and the redirect loads as a new document, so the start decides again
+ * from the new session (the copy made once the password is permanent, the setup screen gone).
+ */
+export const SESSION_ACTIONS: readonly string[] = Object.freeze(["setPermanentPasswordAction", "finishSetupAction"]);
+
 /** What an export of a "use server" module the desktop does not use does when called (NOT_ON_DESKTOP gives each reason). */
 export function notOnDesktop(name: string): never {
   throw new DesktopActionError("refused", name, `${name} is not used by the desktop app.`);
@@ -163,8 +187,9 @@ export async function callServerAction(name: string, args: unknown[]): Promise<u
 
   let status: number;
   let body: unknown;
+  let ended: boolean;
   try {
-    ({ status, body } = await serverRequest("POST", ACTION_ENDPOINT, { action: name, args: wire }));
+    ({ status, body, ended } = await serverRequest("POST", ACTION_ENDPOINT, { action: name, args: wire }));
   } catch (error) {
     if (!(error instanceof NativeError)) throw error;
     switch (error.kind) {
@@ -194,7 +219,10 @@ export async function callServerAction(name: string, args: unknown[]): Promise<u
       throw serverError(digest);
     }
     // Each of the endpoint's own refusals comes before the action runs (src/server/desktop/action-call.ts).
-    if (status === 401) throw fail("signed-out");
+    // A 401 ended this device's session only when native says so (K3): one for a session a newer
+    // sign-in had already replaced leaves the newer one, and the call can be made again.
+    if (status === 401) throw fail(ended === true ? "signed-out" : "stale");
+    if (status === 403 && code === "certification") throw fail("certification");
     if (status === 404) throw fail("outdated");
     if (status === 413) throw fail("refused", "That is too large to send to the server.");
     if (status === 503 && code === "unavailable") throw fail("unavailable");
@@ -216,6 +244,14 @@ export async function callServerAction(name: string, args: unknown[]): Promise<u
     } catch {
       throw fail("no-answer");
     }
+  }
+
+  if (answer.kind === "redirect" && SESSION_ACTIONS.includes(name)) {
+    // The session changed: native asks the server for it, then the redirect loads as a new document,
+    // which passes the start's gate with the new session. A refresh that fails changes nothing here:
+    // the new document's start checks the session itself.
+    await sessionStatus({ refresh: true }).catch(() => undefined);
+    return loadDocument(answer.url);
   }
 
   const router = currentRouter();

@@ -8,6 +8,7 @@ import { getCurrentLineup, getOrCreateTeam, listProfilesForAdmin } from "@/serve
 import { listPermissionPresets } from "@/server/repositories/permissions";
 import { accountStatesForPlayers } from "@/server/proficiency/provenance";
 import { AddPlayerAccount } from "@/components/admin/add-player-account";
+import { CreateCertificationAccount } from "@/components/admin/certification-account";
 import { PeoplePanel, type PlayerAdminRow } from "@/components/admin/people-panel";
 import { accountForBrowser, listAccountsForPlayers } from "@/server/accounts/repository";
 import { loadSocialLinks } from "@/server/repositories/profile";
@@ -34,6 +35,8 @@ export default async function AdminPeoplePage({ searchParams }: { searchParams: 
   const sp = await searchParams;
   const one = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v) ?? null;
   const accountByPlayer = new Map(accounts.filter((a) => a.playerId).map((a) => [a.playerId!, a]));
+  // The Owner creates the certification account (ADR 0021's D2) at the Add account sheet's foot, while there is none.
+  const createCertification = isOwner(session) && !accounts.some((a) => a.certification) ? <CreateCertificationAccount /> : null;
   const rows: PlayerAdminRow[] = players.map((p) => ({
     id: p.id,
     displayName: p.displayName,
@@ -55,7 +58,7 @@ export default async function AdminPeoplePage({ searchParams }: { searchParams: 
     // A flex column on a desktop window (WS_COLUMN): the list's card reaches the frame's foot, its pager there. No stack margin
     // there: the erasure result's window after the section (closed, drawn nowhere) would leave the section 20px short of the foot.
     <div className={cn("space-y-5 ws-host:space-y-0", WS_COLUMN)}>
-      <PeoplePanel addAccount={canManageAccounts ? <AddPlayerAccount /> : null} initial={{ person: one(sp.person), status: one(sp.status), q: one(sp.q) }} riotConfigured={riotKeyConfigured()} players={rows} adminAccounts={accounts.filter((a) => !a.playerId)} presets={presets} currentUserId={session.userId} viewerIsOwner={isOwner(session)} canManageAccounts={canManageAccounts} canManageRoster={hasPermission(session, "manage-players")} />
+      <PeoplePanel addAccount={canManageAccounts ? <AddPlayerAccount foot={createCertification} /> : null} initial={{ person: one(sp.person), status: one(sp.status), q: one(sp.q) }} riotConfigured={riotKeyConfigured()} players={rows} adminAccounts={accounts.filter((a) => !a.playerId)} presets={presets} currentUserId={session.userId} viewerIsOwner={isOwner(session)} canManageAccounts={canManageAccounts} canManageRoster={hasPermission(session, "manage-players")} />
     </div>
   );
 }

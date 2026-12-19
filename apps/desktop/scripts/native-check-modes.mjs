@@ -269,6 +269,74 @@ export function formSignInProblems({ version, refusedText, wrong, right }) {
 }
 
 /**
+ * @typedef {{ mounted: boolean, landed: string | null, newDocument: boolean, state: string | null, member: boolean }} WatchedEnd
+ *   what the window and the shell showed after a session ended while the app showed it: whether the
+ *   app's page had shown first, the path the window was at after, whether that was a new document,
+ *   and the session's state after, and whether it named the member
+ */
+
+/**
+ * Where the window must be once the session has ended, and in a document of its own.
+ * @param {string} what
+ * @param {WatchedEnd} seen
+ * @returns {string[]}
+ */
+function endedAtSignIn(what, seen) {
+  const problems = [];
+  if (!seen.mounted) return [`${what}: the app's page did not show first`];
+  if (seen.landed !== "/login" || !seen.newDocument) problems.push(`${what}: the window was at ${seen.landed ?? "no path read"}${seen.newDocument ? "" : " in the same document"}, not at /login in a new one`);
+  if (seen.state !== "ended" || !seen.member) problems.push(`${what}: the session's state was ${seen.state ?? "not read"}${seen.state === "ended" && !seen.member ? ", not the member's" : ""}, not ended`);
+  return problems;
+}
+
+/** How long after a session's end the open app may take to show the sign-in: the watch's own margin, a check, and a new document's start. */
+export const ENDED_SHOWN_WITHIN = 30_000;
+
+/**
+ * Phase 8's N5 (CHECK.sessionEnds, 8v): a session that ends while the app shows it, in the release
+ * build, in the release shell, through WebDriver. First the server refuses the page's own action with
+ * the bearer refusal (`expired`: the action's request, one); then a session whose end a refresh moved
+ * to 15 s ahead is waited out with the window left alone (`waited`: `within`, the ms from the end to
+ * the sign-in). Either way the window shows /login in a new document, and the session is ended, not
+ * signed out. In stub mode the copy is in memory (native's status names no copy mode yet, 8ab), so
+ * the copy kept on disk is LM8's. What failed, each in words; none when N5 passes.
+ * @param {{ expired: WatchedEnd & { requests: number }, waited: WatchedEnd & { moved: boolean, within: number | null } }} seen
+ * @returns {string[]}
+ */
+export function sessionEndsProblems({ expired, waited }) {
+  const problems = endedAtSignIn("after the 401", expired);
+  if (expired.mounted && expired.requests !== 1) problems.push(`the page's action made ${expired.requests} requests, not 1`);
+  if (!waited.moved) problems.push("the refresh did not move the session's end to 15 s ahead");
+  problems.push(...endedAtSignIn("after the session's end", waited));
+  if (waited.mounted && waited.landed === "/login" && (waited.within === null || waited.within > ENDED_SHOWN_WITHIN)) {
+    problems.push(`the sign-in showed ${waited.within === null ? "at no time read" : `${Math.round(waited.within / 1000)} s`} after the session's end, not within ${ENDED_SHOWN_WITHIN / 1000} s`);
+  }
+  return problems;
+}
+
+/**
+ * Phase 8's N6 (CHECK.sessionRefreshed, 8v): the refresh while the app shows a session, in the release
+ * build, through WebDriver. The window's focus, more than 10 minutes after the last refresh (the
+ * page's clock moved on), refreshes the session: a changed label (`changed`) shows after the window
+ * reloads itself, in a new document; a refresh that answers for another account (`other`) ends the
+ * session, and the window shows /login. `refreshes` counts the session checks the server got from
+ * the shell after the focus. What failed, each in words; none when N6 passes.
+ * @param {{ changed: { mounted: boolean, before: boolean, refreshes: number, newDocument: boolean, after: boolean }, other: WatchedEnd & { refreshes: number } }} seen
+ * @returns {string[]}
+ */
+export function sessionRefreshProblems({ changed, other }) {
+  const problems = [];
+  if (!changed.mounted || !changed.before) problems.push(changed.mounted ? "the first label did not show" : "the app's page did not show first");
+  else {
+    if (changed.refreshes < 1) problems.push("the focus sent no refresh");
+    if (!changed.newDocument || !changed.after) problems.push(changed.newDocument ? "the new label did not show after the reload" : "the window did not reload after the refresh");
+  }
+  if (other.mounted && other.refreshes < 1) problems.push("the focus sent no refresh for the other account's answer");
+  problems.push(...endedAtSignIn("after a refresh for another account", other));
+  return problems;
+}
+
+/**
  * Phase 8's N14 (CHECK.connectionNeeded; 8o, ADR 0022 decision 1): signed in, the sign-in having
  * claimed its web folder for the member (8p), the app ended without a sign-out, the next start, with
  * the server absent, keeps the record (the start's row 8) and sends its early check, which meets no
@@ -284,6 +352,44 @@ export function formSignInProblems({ version, refusedText, wrong, right }) {
  */
 export function connectionNeededStart({ signedIn, claimed, closed, screen, memberTexts, state }) {
   return signedIn === 200 && claimed && closed > 0 && screen === "connectionNeeded" && memberTexts === 0 && state === "live";
+}
+
+/** A value as N15's problems name it: none for a missing one, otherwise as JSON writes it. @param {unknown} value */
+const named = (value) => (value === undefined || value === null ? "none" : JSON.stringify(value));
+
+/**
+ * Phase 8's N15, the shell's half (CHECK.memoryStart; 8ab, K18 and correction 10): the stub check's
+ * starts run as the runner is, in Memory. native's session_status names the copy "memory", and the
+ * drive's reading as the platform gives it: on Windows "off" on C (the runner's system drive, which
+ * BitLocker does not protect); on Linux, where no reader runs, "unknown" with no drive. The start is
+ * not blocked: in Memory the shell blocks it when InPrivate does not read true within 5 s, when the
+ * crash reports' folder lies outside the web folder or cannot be read, and when a WebView2 policy
+ * sets browser arguments or an executable folder (its log says each, in a debug build only), so
+ * a start that is not blocked shows them by its behaviour. `changed` is false: only a Disk process
+ * sets it. And after the start used the origin's private file system, the web folder holds no
+ * "File System" folder, where WebView2 would keep it on the disk. The start screen's Memory line
+ * and no notice, N15's page half, are 8w's.
+ * @param {{ windows: boolean, status: unknown, fileSystems: { found: number, unlisted: number } | null }} seen
+ *   whether the platform is Windows; native's session_status as a command's answer gave it; the
+ *   File System folders under the web folder (foldersNamed), or null when it was not looked in
+ * @returns {string[]} what was wrong: none when it passed
+ */
+export function memoryStartProblems({ windows, status, fileSystems }) {
+  if (typeof status !== "object" || status === null) return ["native's status was not read"];
+  const seen = /** @type {Record<string, unknown>} */ (status);
+  if (seen.state === "blocked") return [`the start was blocked (${String(seen.reason)})`];
+  const problems = [];
+  if (seen.copy !== "memory") problems.push(`the copy's mode was ${named(seen.copy)}, not memory`);
+  const [reason, drive] = windows ? ["off", "C"] : ["unknown", null];
+  if (seen.reason !== reason) problems.push(`the drive's reason was ${named(seen.reason)}, not ${named(reason)}`);
+  if (seen.drive !== drive) problems.push(`its drive was ${named(seen.drive)}, not ${named(drive)}`);
+  if (seen.changed !== false) problems.push("changed was not false");
+  if (fileSystems === null) problems.push("the web folder was not looked in");
+  else {
+    if (fileSystems.found > 0) problems.push(`the web folder held ${fileSystems.found} File System folder(s)`);
+    if (fileSystems.unlisted > 0) problems.push(`${fileSystems.unlisted} folder(s) under the web folder could not be listed`);
+  }
+  return problems;
 }
 
 /**
@@ -346,11 +452,15 @@ export const CHECKS = Object.freeze({
   // The image scheme (src-tauri/src/images, ADR 0014), driven by script: release mode.
   imageBranding: { name: "the team's branding loads through the image scheme, and the server received no Authorization for it", mode: "release", hooks: false },
   imageAvatar: {
-    name: "a member's picture loads through the image scheme with the session's bearer, and is kept in its session's private folder alone: no other file the scan could read in the app's, the web view's or the run's folders holds it (the detail names each file it could not read, by its size and its path under its folder)",
+    name: "a member's picture loads through the image scheme with the session's bearer, and is kept where its process's copy mode puts it (8ab): in a Memory process in the shell's memory alone, no session's folder in the private folder and no file the scan could read in the app's, the web view's or the run's folders holding it; in a Disk process kept in its session's private folder alone: no other file the scan could read in the app's, the web view's or the run's folders holds it (the detail names each file it could not read, by its size and its path under its folder)",
     mode: "release",
     hooks: false,
   },
-  imageFromDisk: { name: "after a reload, with the server answering 500, both pictures still load from the disk, and nothing asks the server for them", mode: "release", hooks: false },
+  imageFromDisk: {
+    name: "after a reload, with the server answering 500, both pictures still load, the branding from the disk and the member's picture from where its copy mode keeps it (the shell's memory in a Memory process, the disk in a Disk one), and nothing asks the server for them",
+    mode: "release",
+    hooks: false,
+  },
   imageRefused: { name: "image addresses the allowlist refuses (traversal, another authority, a CommunityDragon file, no version) fire 'error' and send nothing", mode: "release", hooks: false },
   imageFetch: { name: "the page's fetch() of an image address is refused, and sends nothing", mode: "release", hooks: false },
   imageNavigation: { name: "the page cannot go to an image address: it stays, and nothing is sent", mode: "release", hooks: false },
@@ -362,7 +472,7 @@ export const CHECKS = Object.freeze({
   imageSeeded: { name: "a Data Dragon image kept in the cache loads from it with no network request", mode: "release", hooks: false },
   imageUncached: { name: "a Data Dragon image not in the cache fires 'error' within 10 s when the network refuses it, and nothing is kept", mode: "release", hooks: false },
   credentialGone: {
-    name: "with the session's credential deleted behind the app's back while a member's picture is kept, the next start finds no session and leaves the private folder empty (phase 8's N13)",
+    name: "with the session's credential deleted behind the app's back while a member's picture is kept (on the disk in a Disk process, in the shell's memory alone in a Memory one), the next start finds no session and leaves the private folder empty (phase 8's N13)",
     mode: "release",
     hooks: false,
   },
@@ -371,6 +481,11 @@ export const CHECKS = Object.freeze({
   clipboard: { name: "text a page writes to the clipboard on a click reaches the system clipboard: pasted back into the page, and read from outside where a reader is installed", mode: "release", hooks: false },
   tokenNativeOnly: { name: "the server never received the token from anywhere but the native side", mode: "both", hooks: false },
   userAgent: { name: "every request the server receives carries the shell's User-Agent, UNIIVERSE-Desktop/<the package's version>: sign-in, server calls and sign-out", mode: "both", hooks: false },
+  memoryStart: {
+    name: "the shell starts as the runner is, in Memory (phase 8's N15, the shell's half): native's status names the copy memory and the drive's reading as the platform gives it (on Windows off, on C; on Linux, with no reader, unknown and no drive), nothing blocks the start (InPrivate read true, the crash reports' folder inside the web folder, no WebView2 policy), and once the start has used the origin's private file system the web folder holds no File System folder",
+    mode: "both",
+    hooks: false,
+  },
   // The release build in the shell: release mode.
   noHooks: { name: "the release build has none of the test flavor's hooks, at launch or at an address that asks for them", mode: "release", hooks: false },
   start: {
@@ -383,6 +498,16 @@ export const CHECKS = Object.freeze({
   copy: { name: "signed out, the release build keeps no copy: /team and its address-parameter twin ask for a sign-in, and after their starts the origin's private file system still holds nothing", mode: "release", hooks: false },
   formSignIn: {
     name: "typed into the release build's own sign-in form, a wrong password shows the server's text and stores nothing, and the right one makes one POST /api/desktop/session with the shell's User-Agent and no bearer, then loads the page it was asked for; the token is in no command's answer, nor in the page's storage, cookies, address or document (phase 8's N2)",
+    mode: "release",
+    hooks: false,
+  },
+  sessionEnds: {
+    name: "a session that ends while the app shows it: the server's 401 for the page's own action, and a session's end waited out with the window left alone, each show /login in a new document, the session ended (phase 8's N5; in stub mode the copy is in memory, and the copy kept on disk is LM8's)",
+    mode: "release",
+    hooks: false,
+  },
+  sessionRefreshed: {
+    name: "the window's focus refreshes a session whose last refresh is over 10 minutes old: a changed label shows after the window reloads, and a refresh that answers for another account ends the session and shows /login (phase 8's N6)",
     mode: "release",
     hooks: false,
   },

@@ -6,8 +6,12 @@
 
 mod common;
 
+use std::collections::VecDeque;
 use std::fs;
+use std::future::Future;
 use std::path::{Path, PathBuf};
+use std::pin::Pin;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -20,7 +24,7 @@ use uniiverse_desktop::images::route::Origins;
 use uniiverse_desktop::images::store::{digest_hex, Key, Written, SESSION_CHARS};
 use uniiverse_desktop::images::{Images, Limits, ResponderGuard, Source, APP_ORIGIN, SANDBOX};
 use uniiverse_desktop::secure::SessionStore;
-use uniiverse_desktop::server::{parse_origin, ServerClient, Timeouts, Upstream};
+use uniiverse_desktop::server::{parse_origin, PictureGate, ServerClient, Timeouts, Upstream};
 use uniiverse_desktop::session::{decode, encode, Decoded, Facts, Live, Record, Sessions, Token};
 use url::Url;
 
@@ -170,9 +174,39 @@ impl Upstreams {
     }
 }
 
-/// The server client as lib.rs makes it, on `origin`, with the version the image state has.
-fn server_client(origin: &str, version: &str) -> ServerClient {
-    ServerClient::new(parse_origin(origin).unwrap(), version, Timeouts::default()).unwrap()
+/// The server client as lib.rs makes it, on `origin`, with the version the image state has and
+/// `timeouts`: the app's own (`Timeouts::default()`) unless a test gives its own.
+fn server_client(origin: &str, version: &str, timeouts: Timeouts) -> ServerClient {
+    ServerClient::new(parse_origin(origin).unwrap(), version, timeouts).unwrap()
+}
+
+/// The server client's limits for RC12's image half (RV-N1-R1), as tests/commands.rs's `spaced`:
+/// each its own, 600 ms from any other, so that a fetch given another request's limit gives up
+/// outside its own window (`gave_up_at`).
+fn spaced() -> Timeouts {
+    let ms = Duration::from_millis;
+    Timeouts {
+        image: ms(300),
+        branding: ms(900),
+        end: ms(1_500),
+        sign_in: ms(2_100),
+        refresh: ms(2_700),
+        action: ms(3_300),
+        connect: ms(3_900),
+    }
+}
+
+/// Asserts that `what`, asked for at `started`, gave up at `limit`: no sooner (less 50 ms for the
+/// timer's grain), and less than 400 ms after it, short of every other limit of `spaced`.
+#[track_caller]
+fn gave_up_at(what: &str, started: Instant, limit: Duration) {
+    let took = started.elapsed();
+    let window =
+        limit.saturating_sub(Duration::from_millis(50))..limit + Duration::from_millis(400);
+    assert!(
+        window.contains(&took),
+        "{what} gave up after {took:?}, its limit {limit:?}"
+    );
 }
 
 /// The device's time, in milliseconds since the epoch, as the shell's clock reads it.
@@ -181,15 +215,61 @@ fn now() -> i64 {
     i64::try_from(since.unwrap().as_millis()).unwrap()
 }
 
+/// The drive's protection as the image scheme asks it (`server::PictureGate`), standing in for the
+/// shell's (src/commands.rs, `write_gate`): a Memory process, or a Disk process whose reading before
+/// each write of a member's picture gives the next of `disk` (false once they run out: a reading
+/// that refused or failed). How often it was asked is counted.
+struct Gate {
+    memory: bool,
+    disk: Mutex<VecDeque<bool>>,
+    asked: AtomicUsize,
+}
+
+impl Gate {
+    fn memory() -> Arc<Gate> {
+        Arc::new(Gate {
+            memory: true,
+            disk: Mutex::default(),
+            asked: AtomicUsize::new(0),
+        })
+    }
+
+    fn disk(answers: &[bool]) -> Arc<Gate> {
+        Arc::new(Gate {
+            memory: false,
+            disk: Mutex::new(answers.iter().copied().collect()),
+            asked: AtomicUsize::new(0),
+        })
+    }
+
+    fn asked(&self) -> usize {
+        self.asked.load(Ordering::SeqCst)
+    }
+}
+
+impl PictureGate for Gate {
+    fn memory_only(&self) -> bool {
+        self.memory
+    }
+
+    fn disk_write(&self, held: bool) -> Pin<Box<dyn Future<Output = bool> + Send + '_>> {
+        assert!(held, "asked only in a process that holds the instance lock");
+        self.asked.fetch_add(1, Ordering::SeqCst);
+        let answer = self.disk.lock().unwrap().pop_front().unwrap_or(false);
+        Box::pin(std::future::ready(answer))
+    }
+}
+
 /// The shell's side: the image state, the server client, the session record on the mock
-/// credential store (as the shell's own thread reads it, and as a test writes it), and a cache
-/// folder.
+/// credential store (as the shell's own thread reads it, and as a test writes it), a cache
+/// folder, and the drive's protection, when a test gives one (lib.rs gives the shell's).
 struct Shell {
     images: Images,
     server: Option<ServerClient>,
     sessions: Sessions,
     credentials: SessionStore,
     cache: tempfile::TempDir,
+    gate: Option<Arc<Gate>>,
 }
 
 impl Shell {
@@ -198,15 +278,34 @@ impl Shell {
     }
 
     fn with_version(up: &Upstreams, limits: Limits, version: &str) -> Shell {
+        Shell::with_client(up, limits, version, Timeouts::default())
+    }
+
+    /// The shell, its server client with `timeouts`, as tests/commands.rs's `harness_with` gives its
+    /// own (RV-N1-R1).
+    fn with_timeouts(up: &Upstreams, limits: Limits, timeouts: Timeouts) -> Shell {
+        Shell::with_client(up, limits, VERSION, timeouts)
+    }
+
+    fn with_client(up: &Upstreams, limits: Limits, version: &str, timeouts: Timeouts) -> Shell {
         let store: Arc<CredentialStore> = keyring_core::mock::Store::new().unwrap();
         let origins = Origins::new(&up.ddragon.origin, &up.cdragon.origin).unwrap();
         let sessions = SessionStore::new(store.clone(), IDENTIFIER, "127.0.0.1");
         Shell {
             images: Images::with_origins(version, limits, origins),
-            server: Some(server_client(&up.server.origin, version)),
+            server: Some(server_client(&up.server.origin, version, timeouts)),
             sessions: Sessions::start(sessions).unwrap(),
             credentials: SessionStore::new(store, IDENTIFIER, "127.0.0.1"),
             cache: tempfile::tempdir().unwrap(),
+            gate: None,
+        }
+    }
+
+    /// The same, asking `gate` where members' pictures go, as lib.rs asks the shell.
+    fn with_gate(self, gate: Arc<Gate>) -> Shell {
+        Shell {
+            gate: Some(gate),
+            ..self
         }
     }
 
@@ -278,14 +377,20 @@ impl Shell {
             .unwrap_or_else(|e| panic!("{address}: {e}"));
         let dir = self.cache.path().to_path_buf();
         // What lib.rs gives the scheme: the live session's token, read from the record for each
-        // request.
-        let upstream =
-            (self.server.as_ref()).map(|server| Upstream::new(server, Some(&self.sessions), &now));
+        // request, and the drive's protection, if the test gives one.
+        let gate = self.gate.as_deref().map(|gate| gate as &dyn PictureGate);
+        let upstream = (self.server.as_ref()).map(|server| {
+            let upstream = Upstream::new(server, Some(&self.sessions), &now);
+            match gate {
+                Some(gate) => upstream.with_gate(gate),
+                None => upstream,
+            }
+        });
         let (response, pending) = self
             .images
             .serve(upstream, label, &request, move || Some(dir))
             .await;
-        (response, pending.keep().await)
+        (response, pending.keep(gate, true).await)
     }
 
     fn layout(&self) -> PathBuf {
@@ -1394,6 +1499,56 @@ async fn past_its_deadline_a_request_is_answered_504() {
     assert!(shell.kept().is_empty());
 }
 
+/// RC12's image half (RV-N1-R1): a member's picture and a public lineup's give up at the image's
+/// limit, and the branding at its own, each well before the image scheme's deadlines; the server
+/// answers each only after 5 s. Answered 504, and nothing kept.
+#[tokio::test]
+async fn rc12_each_server_image_gives_up_at_its_own_limit() {
+    let late = Answer::new(200, "image/png", png()).delayed(Duration::from_secs(5));
+    let up = upstreams_with(Some(serve_each(late).await), None).await;
+    let timeouts = spaced();
+    let deadlines = Limits {
+        deadline: Duration::from_secs(2),
+        branding_deadline: Duration::from_secs(3),
+        ..limits()
+    };
+    let shell = Shell::with_timeouts(&up, deadlines, timeouts);
+    shell.sign_in(TOKEN);
+    let asked = [
+        (
+            "a member's picture",
+            format!("server/api/avatars/{UUID}?v=1"),
+            timeouts.image,
+        ),
+        (
+            "a public lineup's picture",
+            format!("server/api/public/avatars/{UUID}?v=1"),
+            timeouts.image,
+        ),
+        (
+            "the branding",
+            "server/api/branding/logo?v=1".to_owned(),
+            timeouts.branding,
+        ),
+    ];
+    for (what, path, limit) in &asked {
+        let started = Instant::now();
+        let (response, written) = shell.get(path).await;
+        gave_up_at(what, started, *limit);
+        assert_refused(&response, StatusCode::GATEWAY_TIMEOUT);
+        assert_eq!(written, None, "{what}");
+    }
+    // Each went out once, the member's picture alone with the session's bearer.
+    let sent = up.server.recorded();
+    assert_eq!(sent.len(), 3);
+    assert_eq!(
+        sent[0].authorization.as_deref(),
+        Some(format!("Bearer {TOKEN}").as_str())
+    );
+    assert!(sent[1..].iter().all(|r| r.authorization.is_none()));
+    assert!(shell.kept().is_empty());
+}
+
 #[tokio::test]
 async fn a_miss_is_remembered_for_its_age_but_never_a_public_lineup_s() {
     let up = upstreams(
@@ -1657,4 +1812,86 @@ async fn rc17_an_image_fetch_carries_none_of_the_web_view_s_headers() {
     assert!(sent[1..]
         .iter()
         .all(|request| request.authorization.is_none()));
+}
+
+/// 8ab (encryption-gate.md §3.6): in a Memory process a member's picture is fetched, answered and
+/// kept in the memory partition, and nothing of it reaches the disk: no file in its session's
+/// folder, none in the temporary folder, and a picture an earlier Disk run left there is not read.
+/// In a Disk process a picture whose write the drive's protection refuses (after `changed`, or a
+/// reading that failed) goes to memory too; one it allows goes to the disk. Art stays on the disk.
+#[tokio::test]
+async fn no_member_file_in_memory() {
+    let up = upstreams(
+        vec![
+            Answer::new(200, "image/png", png()),
+            Answer::new(200, "image/png", padded(64)),
+            Answer::new(200, "image/png", padded(96)),
+        ],
+        vec![Answer::new(200, "image/png", png())],
+        vec![],
+    )
+    .await;
+    let gate = Gate::memory();
+    let shell = Shell::new(&up, limits()).with_gate(gate.clone());
+    shell.sign_in(TOKEN);
+    // A picture of this session that an earlier Disk run left on the disk.
+    let left = shell.layout().join("private").join(session_key(TOKEN));
+    fs::create_dir_all(&left).unwrap();
+    let address = format!(
+        "{}/api/desktop/images/avatars/{}?v=1",
+        up.server.origin,
+        member_id(2)
+    );
+    fs::write(left.join(entry_name(Source::Member, &address)), padded(32)).unwrap();
+    let (response, written) = shell.get(&avatar(1)).await;
+    assert_image(&response, &png(), "image/png");
+    assert_eq!(written, Some(Written::InMemory));
+    // Answered from memory after, with no request and no disk.
+    let (again, written) = shell.get(&avatar(1)).await;
+    assert_image(&again, &png(), "image/png");
+    assert_eq!(written, None);
+    // The earlier run's file is not read: the picture is fetched, and kept in memory.
+    let (fetched, written) = shell.get(&avatar(2)).await;
+    assert_image(&fetched, &padded(64), "image/png");
+    assert_eq!(written, Some(Written::InMemory));
+    assert_eq!(up.server.recorded().len(), 2);
+    // Art: on the disk as ever.
+    let (_, written) = shell.get(&item("1001.png")).await;
+    assert_eq!(written, Some(Written::Stored));
+    assert_eq!(shell.public().len(), 1);
+    // Nothing of a member's on the disk but the earlier run's file; nothing in the temporary folder.
+    assert_eq!(files(&shell.layout().join("private")).len(), 1);
+    assert!(files(&shell.cache.path().join("image-cache").join("tmp")).is_empty());
+    assert_eq!(gate.asked(), 0, "a Memory process never asks the drive");
+    assert_eq!(shell.images.memory().len(), 2);
+    // A sign-out empties the partition.
+    assert!(shell.images.signed_out(shell.dir()).await);
+    assert!(shell.images.memory().is_empty());
+    // A Disk process: the first write refused (memory), the second allowed (disk).
+    let up = upstreams(
+        vec![
+            Answer::new(200, "image/png", png()),
+            Answer::new(200, "image/png", padded(64)),
+        ],
+        vec![],
+        vec![],
+    )
+    .await;
+    let gate = Gate::disk(&[false, true]);
+    let shell = Shell::new(&up, limits()).with_gate(gate.clone());
+    shell.sign_in(TOKEN);
+    let (_, written) = shell.get(&avatar(1)).await;
+    assert_eq!(written, Some(Written::InMemory));
+    assert!(shell.private(TOKEN).is_empty());
+    let (_, written) = shell.get(&avatar(2)).await;
+    assert_eq!(written, Some(Written::Stored));
+    assert_eq!(shell.private(TOKEN).len(), 1);
+    assert_eq!(gate.asked(), 2);
+    // The one in memory is answered from memory, the other from the disk: nothing is fetched.
+    let (_, written) = shell.get(&avatar(1)).await;
+    assert_eq!(written, None);
+    let (_, written) = shell.get(&avatar(2)).await;
+    assert_eq!(written, None);
+    assert_eq!(up.server.recorded().len(), 2);
+    assert!(files(&shell.cache.path().join("image-cache").join("tmp")).is_empty());
 }

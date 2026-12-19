@@ -30,6 +30,10 @@ import { TOO_LARGE, answer, logDesktopStop, noLiveSession, readBody, runDesktopS
     account: a wrong password, an unknown, inactive or passwordless account, an expired temporary
     password, a password changed during the sign-in), 403 browser, 413 too-large, 415 bad-request (a
     media type other than JSON), 429 throttled (with Retry-After), 503 unavailable.
+  The certification account (auth/certification-account.ts; PLAN-phase8 8z) signs in here alone, and
+  only with its open window's password; otherwise it gets the credentials refusal every account that
+  cannot sign in gets. Its refresh is let through the prelude, which refuses its session at every
+  endpoint that does not (403 certification).
   No refusal tells the device to delete anything (K3): only the refresh's and the action call's
   account-ended does. The refresh's answers are the action call's: 200 { ok: true, session, facts,
   serverTime, expiresAt } (never the token, and the end never moves: there is no renewal), or 401
@@ -54,7 +58,7 @@ const reply = (status: number, body: Record<string, unknown>, headers: Record<st
 
 /** The refusals the refresh and the sign-out share with the action call. */
 function sessionRefusal(status: DesktopRefusal, reason?: DesktopRefusalReason): Response {
-  if (status === 403) return reply(403, { ok: false, error: "browser" });
+  if (status === 403) return reply(403, { ok: false, error: reason === "certification" ? "certification" : "browser" });
   if (status === 401) return reply(401, { ok: false, error: reason === "account-ended" ? "account-ended" : "signed-out" });
   return reply(503, { ok: false, error: "unavailable" });
 }
@@ -127,7 +131,7 @@ export async function desktopSignIn(request: Request): Promise<Response> {
     const db = await getAppDb();
     // A desktop request with no token: nothing the sign-in runs can start or end a browser session, or read a cookie.
     return await runAsDesktopRequest(null, async () => {
-      const checked = await attemptSignIn(db, { username: read.username, password: read.password, ip: clientIp(request.headers) });
+      const checked = await attemptSignIn(db, { username: read.username, password: read.password, ip: clientIp(request.headers), client: "desktop" });
       if (!checked.ok) return refusedSignIn(checked);
       const facts = desktopServerFacts();
       const opened = await createSessionForSignIn(db, checked.user, { client: "desktop", userAgent: storedDesktopAgent(request.headers.get("user-agent")) });
@@ -160,6 +164,8 @@ export async function desktopSessionSnapshot(request: Request): Promise<Response
     },
     sessionRefusal,
     "[desktop session] the snapshot stopped",
+    // The refresh reads only the session the token names, the certification account's fixed one included.
+    { certification: "allow" },
   );
 }
 

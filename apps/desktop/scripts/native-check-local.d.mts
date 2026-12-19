@@ -1,6 +1,6 @@
 /** Types of scripts/native-check-local.mjs, for its unit test and the type check. */
 import type { readdirSync, rmSync } from "node:fs";
-import type { RecordedRequest } from "./local-server.mjs";
+import type { MemberKind, RecordedRequest } from "./local-server.mjs";
 
 export declare const SERVER_MODES: readonly ["synthetic", "local"];
 export declare function serverMode(argv: readonly string[]): "synthetic" | "local";
@@ -68,6 +68,8 @@ export declare function diskOffVerdict(seen: {
   on: GateReading | null;
 }): { pass: boolean; detail: string };
 
+/** Whether the app is signed in, from session_status's state (phase 8); null when it names none. */
+export declare function signedInOf(status: unknown): boolean | null;
 /** What a reset clears, as the machine reads it. */
 export interface MachineState {
   processes: number;
@@ -214,7 +216,7 @@ export interface IdentityContext {
   webData(who: string, folder: string | null): Promise<{ read: number; autofill: number; logins: number }>;
   /** The administrator's action call (Node fetch, no Origin) on the member: whether it was done. */
   admin(action: "deactivate" | "reactivate" | "signOutEverywhere", who: string): Promise<boolean>;
-  /** Stops (false) or starts again (true) the local server, its recording proxy kept. */
+  /** Stops (false) or starts again (true) the local server and its recording proxy, the recording kept (the server's halt and resume). */
   server(up: boolean): Promise<void>;
   /** Ends the app as a member closes it, its folder kept. */
   close(): Promise<void>;
@@ -230,7 +232,7 @@ export declare function interruptedOutcome(seen: {
   credential: boolean;
   gone: boolean | null;
 }): { kind: "signedIn" | "signedOut" | "mix"; said: string };
-type LocalVerdict = Promise<{ status: "pass" | "fail"; detail: string }>;
+type LocalVerdict = Promise<{ status: "pass" | "fail" | "skip"; detail: string }>;
 export declare function lm13(context: IdentityContext): LocalVerdict;
 export declare function lm14(context: IdentityContext): LocalVerdict;
 export declare function lm15(context: IdentityContext, options?: { random?: () => number }): LocalVerdict;
@@ -239,3 +241,94 @@ export declare function lm17(context: IdentityContext): LocalVerdict;
 export declare function lm21(context: IdentityContext): LocalVerdict;
 export declare function lm21b(context: IdentityContext): LocalVerdict;
 export declare function lm21c(context: IdentityContext): LocalVerdict;
+
+// ---- 8v: the session while the app is open (LM6, LM7, LM8, LM10, LM11, LM18) ----
+/** A synthetic member as a check holds it: its username and password are not enumerable, and never printed. */
+export interface CheckMember {
+  id: string;
+  kind: MemberKind;
+  readonly username: string;
+  readonly password: string;
+}
+/** Where the start left the window's document. */
+export interface StartOutcome {
+  path: string;
+  /** The first heading's text, or null. */
+  heading: string | null;
+  /** A session screen's kind (data-kind: setupOnWebsite, connectionNeeded…), or null. */
+  screen: string | null;
+  /** The session screen's buttons, by their labels. */
+  buttons: string[];
+  /** The start screen's stop reason (data-reason), or null. */
+  stop: string | null;
+  /** An alert's text, or null. */
+  alert: string | null;
+  /** Whether the start failed in place of the page. */
+  failed: boolean;
+  /** Whether the app shows the account's name: it is open for a member. */
+  named: boolean;
+  /** The document's mark (null in a document the check has not marked). */
+  document: string | null;
+}
+/** A second desktop session the check holds; its token stays in the harness. */
+export type RemoteSession = object;
+/** The local harness 8v's checks run through (native-check.mjs): LM0's, and the session's own. */
+export interface SessionContext extends LocalContext {
+  /** A new synthetic member of `kind`. */
+  member(kind: MemberKind): Promise<CheckMember>;
+  /** Signs `member` in through the shell's sign_in, as the page's form does: the status it answered, or the error. */
+  signIn(member: CheckMember): Promise<{ status: number | null; error: string | null }>;
+  /** Opens `path` of the app's origin, a new document: the start's outcome once held for a second, or null after its wait. */
+  open(path: string): Promise<StartOutcome | null>;
+  /** The window's document now (null while it starts, or while it cannot be read). */
+  now(): Promise<StartOutcome | null>;
+  /** Marks the window's document; a new document has no mark. */
+  mark(): Promise<string>;
+  /** What `test` gives first, `ms` at most; null after it. */
+  waitFor<T>(test: () => Promise<T | null>, ms: number): Promise<T | null>;
+  /** The name the app shows for the account, or null. */
+  shownName(): Promise<string | null>;
+  /** The page's clock moved past the 10 minutes after which the window's focus refreshes the session, then the focus. */
+  comeBack(): Promise<void>;
+  /** The shell's session status: its state, whether it names `member`, and its snapshot's mustChangePassword. */
+  status(member: CheckMember): Promise<{ state: string | null; member: boolean; mustChangePassword: boolean | null }>;
+  /** The page's own server_request: refused (with the error's kind), or the status it answered. */
+  pageRequest(method: string, path: string): Promise<{ refused: boolean; kind: string | null; status: number | null }>;
+  /** Clears the field `selector`, then types `text` into it. */
+  type(selector: string, text: string): Promise<void>;
+  click(selector: string): Promise<void>;
+  /** The text of the element `selector`, or null. */
+  text(selector: string): Promise<string | null>;
+  /** Whether the document holds a marker of `member` (its username, its display name). */
+  holdsMarker(member: CheckMember): Promise<boolean>;
+  /** The shell's sign_out. */
+  signOut(): Promise<{ ok: boolean; error: string | null }>;
+  /** A second desktop session of `member`, signed in with Node's fetch (no Origin) straight to the server. */
+  remoteSignIn(member: CheckMember): Promise<{ status: number; handle: RemoteSession | null }>;
+  /** An action through the action call with that session's token: the status, and whether the action said ok. */
+  remoteAction(handle: RemoteSession, action: string, args: unknown[]): Promise<{ status: number; ok: boolean }>;
+  /** The session check with that session's token: its status. */
+  remoteCheck(handle: RemoteSession): Promise<number>;
+  /** The member's display name changed by SQL: the new one (never printed). */
+  rename(member: CheckMember): Promise<string>;
+  /** The member's desktop sessions' created_at moved back `hours` by SQL: how many rows. */
+  ageSessions(member: CheckMember, hours: number): Promise<number>;
+  /** The server stopped: nothing listens at the app's server address. */
+  halt(): Promise<void>;
+  /** The server back, on the same address and database. */
+  resume(): Promise<void>;
+}
+export declare const APP_PAGE: "/settings";
+export declare const SHOWN_WITHIN: number;
+export declare const BACK_WITHIN: number;
+export declare const SESSION_PATHS: readonly string[];
+export declare const CONNECTION_MESSAGE: string;
+export declare const SETUP_BUTTONS: readonly string[];
+export declare function appOpened(outcome: StartOutcome | null, path?: string): boolean;
+export declare function describeOutcome(outcome: StartOutcome | null): string;
+export declare function lm6(context: SessionContext): LocalVerdict;
+export declare function lm7(context: SessionContext): LocalVerdict;
+export declare function lm8(context: SessionContext): LocalVerdict;
+export declare function lm10(context: SessionContext): LocalVerdict;
+export declare function lm11(context: SessionContext): LocalVerdict;
+export declare function lm18(context: SessionContext): LocalVerdict;

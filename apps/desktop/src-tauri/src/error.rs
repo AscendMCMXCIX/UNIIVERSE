@@ -50,6 +50,19 @@ pub enum Error {
     /// The app is restarting for an identity change (K2), and sends nothing until it has.
     #[error("the app is restarting")]
     Restarting,
+    /// The start's protection checks did not pass (encryption-gate.md §3.2, §3.4, §3.11):
+    /// WebView2's policies, its crash-report folder, or in Memory the InPrivate check. A sign-in
+    /// is refused, and nothing was sent.
+    #[error("the app could not set up its web view to keep the team's data off the drive")]
+    Protection,
+    /// A copy-only route's answer, in a Disk process after a reading refused (`changed`,
+    /// encryption-gate.md §2.5): nothing of it may reach the copy on the disk.
+    #[error("the drive's protection changed since the app started")]
+    ProtectionChanged,
+    /// A copy-only route's answer, in a Disk process whose reading before the write failed
+    /// (encryption-gate.md §2.5): held this time; the next write reads again.
+    #[error("the drive's protection could not be read before the write")]
+    ProtectionUnread,
 }
 
 impl Error {
@@ -72,6 +85,9 @@ impl Error {
             Error::SessionChanged => "sessionChanged",
             Error::Storage => "storage",
             Error::Restarting => "restarting",
+            Error::Protection => "protection",
+            Error::ProtectionChanged => "protectionChanged",
+            Error::ProtectionUnread => "protectionUnread",
         }
     }
 }
@@ -111,6 +127,9 @@ mod tests {
             (Error::SessionChanged, "sessionChanged"),
             (Error::Storage, "storage"),
             (Error::Restarting, "restarting"),
+            (Error::Protection, "protection"),
+            (Error::ProtectionChanged, "protectionChanged"),
+            (Error::ProtectionUnread, "protectionUnread"),
         ];
         for (error, kind) in cases {
             let value = serde_json::to_value(&error).unwrap();

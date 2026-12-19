@@ -10,8 +10,8 @@ import { DESKTOP_ACTIONS, NATIVE_ON_DESKTOP, NOT_ON_DESKTOP, desktopAction, mayW
       NOT_ON_DESKTOP or NATIVE_ON_DESKTOP (the desktop's own sign-in, 8t), and each entry names an
       export of its module;
     - the allowlist is exactly what the interface (every module outside src/server) imports, less
-      the three actions that start a browser session; nothing NOT_ON_DESKTOP lists is imported but
-      those three;
+      the three actions that start a browser session and WEBSITE_ONLY's, each imported by its one
+      listed module alone; nothing else NOT_ON_DESKTOP lists is imported;
     - every listed action takes and returns only values the wire carries (src/lib/action-wire.ts),
       read from its TypeScript types: no maps, sets, big integers, symbols, functions, class
       instances, binary data or nested promises. An `unknown` is checked when it is sent instead.
@@ -20,6 +20,20 @@ import { DESKTOP_ACTIONS, NATIVE_ON_DESKTOP, NOT_ON_DESKTOP, desktopAction, mayW
 const SRC = path.resolve(__dirname, "..");
 const ACTIONS_DIR = path.join(SRC, "server/actions");
 const SESSION_STARTERS = ["loginAction", "setupOwnerAction", "recoveryAction"];
+
+/**
+ * Actions in NOT_ON_DESKTOP that the interface imports all the same, each with the one module that
+ * may import it and why. The certification account's panel (ADR 0021's D2) draws its switches on the
+ * website alone (PLATFORM; certification-account.test.ts holds it), and in the desktop's build the
+ * stub of a NOT_ON_DESKTOP action refuses without a request (apps/desktop/build/server-actions.ts),
+ * so the window's password, which switching on answers with, never crosses the action call.
+ */
+const WEBSITE_ONLY: Readonly<Record<string, string>> = {
+  createCertificationAccountAction: "components/admin/certification-account.tsx",
+  openCertificationWindowAction: "components/admin/certification-account.tsx",
+  extendCertificationWindowAction: "components/admin/certification-account.tsx",
+  closeCertificationWindowAction: "components/admin/certification-account.tsx",
+};
 
 function sourceFiles(dir: string): string[] {
   return fs.readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
@@ -155,11 +169,16 @@ describe("the desktop's action allowlist", () => {
     const unreadable = [...imports].filter(([key]) => key.endsWith("/*") || key.endsWith("/default")).map(([key, files]) => `${key}: ${[...files].join(", ")}`);
     expect(unreadable, "action modules imported whole or by default (import the actions by name)").toEqual([]);
     const imported = new Set([...imports.keys()].map((key) => key.split("/").pop()!));
-    const missing = [...imported].filter((name) => !Object.hasOwn(DESKTOP_ACTIONS, name) && !SESSION_STARTERS.includes(name)).map((name) => `${name}: ${[...imports].filter(([k]) => k.endsWith(`/${name}`)).flatMap(([, f]) => [...f]).join(", ")}`);
+    const missing = [...imported].filter((name) => !Object.hasOwn(DESKTOP_ACTIONS, name) && !SESSION_STARTERS.includes(name) && !Object.hasOwn(WEBSITE_ONLY, name)).map((name) => `${name}: ${[...imports].filter(([k]) => k.endsWith(`/${name}`)).flatMap(([, f]) => [...f]).join(", ")}`);
     expect(missing, "the interface calls these, so the desktop needs them: add each to DESKTOP_ACTIONS (and take it out of NOT_ON_DESKTOP)").toEqual([]);
     const unused = Object.keys(DESKTOP_ACTIONS).filter((name) => !imported.has(name));
     expect(unused, "listed, but no component calls them: move each to NOT_ON_DESKTOP").toEqual([]);
     for (const name of SESSION_STARTERS) expect(imported.has(name), `${name} is imported by its sign-in page`).toBe(true);
+    // The website's alone: in NOT_ON_DESKTOP, and imported by the one module listed, which draws them on the website alone.
+    for (const [name, file] of Object.entries(WEBSITE_ONLY)) {
+      expect(Object.hasOwn(NOT_ON_DESKTOP, name), `${name} is in NOT_ON_DESKTOP`).toBe(true);
+      expect([...imports].filter(([key]) => key.endsWith(`/${name}`)).flatMap(([, files]) => [...files]), `${name}'s importers`).toEqual([file]);
+    }
   });
 
   it("never answers for a property every object has", () => {

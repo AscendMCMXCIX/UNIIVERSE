@@ -90,18 +90,21 @@ const opfsRoot = {
 /**
  * The page at an address, every way a module could read it there: location, window.location,
  * self.location, globalThis.location, history and document's address properties. Its navigator
- * holds the private file system above.
+ * holds the private file system above. The window and the document take listeners, as a page's do:
+ * the start watches the session once the app is mounted (session-watch.ts, 8v).
  */
 function openAt(address: string): void {
   const url = new URL(address, "https://tauri.localhost");
-  const document = { location: url, URL: url.href, documentURI: url.href, baseURI: url.href, referrer: "", getElementById: (id: string) => (id === "app" ? { id } : null), body: { textContent: "" } };
+  const events = new EventTarget();
+  const listeners = { addEventListener: events.addEventListener.bind(events), removeEventListener: events.removeEventListener.bind(events) };
+  const document = { location: url, URL: url.href, documentURI: url.href, baseURI: url.href, referrer: "", visibilityState: "visible", ...listeners, getElementById: (id: string) => (id === "app" ? { id } : null), body: { textContent: "" } };
   const internals = {
     invoke: async (command: string, args: { refresh?: boolean }) => {
       if (command !== "session_status") throw `Command ${command} not allowed by ACL`;
       return status(args.refresh === true);
     },
   };
-  const page = { location: url, history: { length: 1, state: null }, document, __TAURI_INTERNALS__: internals };
+  const page = { location: url, history: { length: 1, state: null }, document, __TAURI_INTERNALS__: internals, ...listeners };
   vi.stubGlobal("location", url);
   vi.stubGlobal("history", page.history);
   vi.stubGlobal("document", document);

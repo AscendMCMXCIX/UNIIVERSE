@@ -25,6 +25,8 @@
 //!   - tells "nothing was sent" (no connection) apart from "sent, but no answer came back" (the
 //!     server may have acted), so the web view never takes an unanswered change for an unsent one.
 
+use std::future::Future;
+use std::pin::Pin;
 use std::time::Duration;
 
 use reqwest::{redirect::Policy, Method};
@@ -409,12 +411,27 @@ impl ServerClient {
 /// session record each time (so an ended session serves no private picture), and the public
 /// pictures. It never gives the scheme the token. `sessions` is None when this process may not
 /// read the record (it holds no instance lock, or the store could not be opened): then members'
-/// pictures are refused.
+/// pictures are refused. `gate`, the drive's protection (`PictureGate`), says where a member's
+/// picture may be kept; without one (the image tests' own), on the disk.
 #[derive(Clone, Copy)]
 pub struct Upstream<'a> {
     server: &'a ServerClient,
     sessions: Option<&'a Sessions>,
     now: &'a (dyn Fn() -> i64 + Send + Sync),
+    gate: Option<&'a dyn PictureGate>,
+}
+
+/// Where the drive's protection lets a member's picture be kept (encryption-gate.md §3.6; the
+/// shell's, src/commands.rs). Art is never asked about: it stays on the disk.
+pub trait PictureGate: Send + Sync {
+    /// Members' pictures stay off the disk entirely, neither read from it nor written to it: a
+    /// Memory process, or a start whose protection checks blocked it.
+    fn memory_only(&self) -> bool;
+    /// Before a member's picture is written to the disk: whether it may be now, in a Disk process
+    /// before `changed`, under a full confirming reading no older than 60 s, renewed first when
+    /// staler (up to 5 s). False sends it to the memory partition. `held`: this process holds the
+    /// instance lock.
+    fn disk_write(&self, held: bool) -> Pin<Box<dyn Future<Output = bool> + Send + '_>>;
 }
 
 impl<'a> Upstream<'a> {
@@ -427,7 +444,26 @@ impl<'a> Upstream<'a> {
             server,
             sessions,
             now,
+            gate: None,
         }
+    }
+
+    /// The same, with the drive's protection to ask where members' pictures go.
+    pub fn with_gate(self, gate: &'a dyn PictureGate) -> Self {
+        Upstream {
+            gate: Some(gate),
+            ..self
+        }
+    }
+
+    /// The drive's protection, if this upstream has one.
+    pub fn gate(&self) -> Option<&'a dyn PictureGate> {
+        self.gate
+    }
+
+    /// Whether this process may read the record: it holds the instance lock.
+    pub fn held(&self) -> bool {
+        self.sessions.is_some()
     }
 
     pub fn origin(&self) -> &'a Url {

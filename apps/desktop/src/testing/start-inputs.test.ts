@@ -37,3 +37,32 @@ describe("the test flavor's boot record (__desktopBoot)", () => {
     expect(page.__desktopBoot).toStrictEqual({ ...marks, store: "memory", created: true, applied: [], checkMs: 2, repaired: null, copyId: null });
   });
 });
+
+/*
+  The stand-in session status (8s): its copy mode as native's would be. The memory-only prototype's
+  page (?prototype=) runs its copy in memory, so the stand-in answers memory for it as for
+  ?store=memory, and writes no notice into the folder (Memory keeps nothing there); the disk
+  otherwise, with the notice taken as shown.
+*/
+describe("the test flavor's stand-in session status", () => {
+  const statusAt = async (search: string) => {
+    page.location = { search };
+    const stored = new Map<string, string>();
+    vi.stubGlobal("localStorage", { setItem: (key: string, value: string) => void stored.set(key, value) });
+    const status = (await startInputs.sessionStatus({ refresh: false })) as { state: string; copy: string };
+    return { state: status.state, copy: status.copy, notices: stored.size };
+  };
+
+  it("the memory-only prototype (?prototype=image or initdb): live, its copy in memory, no notice written", async () => {
+    expect(await statusAt("?prototype=image")).toStrictEqual({ state: "live", copy: "memory", notices: 0 });
+    expect(await statusAt("?prototype=initdb&settings=lean")).toStrictEqual({ state: "live", copy: "memory", notices: 0 });
+  });
+
+  it("?store=memory: in memory, no notice written; otherwise on the disk with the notice taken as shown, unless ?notice=show", async () => {
+    expect(await statusAt("?store=memory")).toStrictEqual({ state: "live", copy: "memory", notices: 0 });
+    expect(await statusAt("")).toStrictEqual({ state: "live", copy: "disk", notices: 1 });
+    expect(await statusAt("?notice=show")).toStrictEqual({ state: "live", copy: "disk", notices: 0 });
+    // A prototype the hook does not know (prototype-hook.ts) is no prototype: the disk.
+    expect(await statusAt("?prototype=opfs")).toStrictEqual({ state: "live", copy: "disk", notices: 1 });
+  });
+});

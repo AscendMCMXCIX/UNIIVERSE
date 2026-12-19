@@ -74,4 +74,14 @@ describe("what the status says besides", () => {
     expect(readStatus({ ...LIVE, copy: "disk", changed: false, reason: "off" }, { checking: false }).changed).toBeNull();
     expect(readStatus({ ...LIVE, changed: true, reason: "off" }, { checking: false }).changed).toBeNull();
   });
+
+  it("gives a live record's end, in ms by this PC's clock, for the watch while the app is open (8v); none for anything else", () => {
+    expect(readStatus({ ...LIVE, expiresAt: 1_766_150_000_000 }, { checking: false }).expiresAt).toBe(1_766_150_000_000);
+    expect(readStatus({ ...LIVE, expiresAt: 1_766_150_000_000, refreshed: true }, { checking: true }).expiresAt).toBe(1_766_150_000_000);
+    for (const expiresAt of [undefined, null, "1766150000000", Number.NaN, Number.POSITIVE_INFINITY, -1, 0]) {
+      expect(readStatus({ ...LIVE, expiresAt }, { checking: false }).expiresAt, String(expiresAt)).toBeNull();
+    }
+    expect(readStatus({ ...COMMON, state: "ended", userId: ACCOUNT, endedAt: 5, expiresAt: 9 }, { checking: false }).expiresAt).toBeNull();
+    expect(readStatus("not a status", { checking: false }).expiresAt).toBeNull();
+  });
 });

@@ -18,6 +18,12 @@ import ts from "typescript";
   prelude: runAsDesktopRequest is called nowhere else under src, so no browser request's render or
   action can run one (PLAN.md §8: React's cache() keys getAuthState by its database alone).
 
+  And the certification account's session (PLAN-phase8 8z) is refused 403 by the prelude before any
+  route's work, unless the route lets it through with runDesktopSessionCall's last argument,
+  { certification: "allow" }: each that does is named below with why (CERTIFICATION_ALLOWED). Every
+  other caller keeps the default. What each route then answers that session is tested in
+  tests/db/desktop-certification-routes.test.ts.
+
   Phase 8's session endpoints (src/server/desktop/session-endpoints.ts) are protectors too, each held
   to it here: the refresh runs in the prelude; the sign-in, which no session can precede, and the
   sign-out, which ends a session whether or not it is live, each refuse a browser before anything else
@@ -38,6 +44,16 @@ const DESKTOP_REQUEST_STARTERS: Record<string, string> = {
   "server/desktop/session-call.ts": "the prelude every desktop endpoint shares: it checks the browser, the bearer token and the setup first",
   "server/desktop/session-endpoints.ts":
     "the sign-in checks the password in a desktop request with no token, so nothing it runs can start or end a browser session; the sign-out ends its session in one with the device's token; each refuses a browser and checks the setup first",
+};
+/**
+ * The prelude's callers that let the certification account's session through to their work
+ * (runDesktopSessionCall's fifth argument, exactly { certification: "allow" }), by module and
+ * function, with why. Every other caller keeps the default: 403 before the work.
+ */
+const CERTIFICATION_ALLOWED: Record<string, string> = {
+  "server/desktop/action-call.ts: runDesktopActionCall":
+    "the action call refuses that session itself, for every action, once the allowlist has named the action and before its arguments are decoded or its module loads (403 certification); phase 10 adds per-action marks",
+  "server/desktop/session-endpoints.ts: desktopSessionSnapshot": "the refresh only reads the session the token names, the account's own fixed one, and the server's facts",
 };
 const HTTP_METHODS = new Set(["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]);
 /** Route segment settings a route module may export beside its handlers. */
@@ -169,6 +185,48 @@ describe("every desktop route", () => {
         !first.elseStatement;
       expect(refusesFirst, name).toBe(true);
     }
+  });
+});
+
+describe("the certification account's session (PLAN-phase8 8z)", () => {
+  it("is refused by every caller of the prelude but those named: a fifth argument is exactly { certification: \"allow\" }, and only theirs", () => {
+    const sources = filesUnder(SRC, (file) => /\.(ts|tsx)$/.test(file) && !/\.test\.(ts|tsx)$/.test(file) && !file.endsWith(".d.ts"));
+    const allowed: Record<string, string> = {};
+    let callers = 0;
+    const problems: string[] = [];
+    for (const file of sources) {
+      const text = readFileSync(file, "utf8");
+      if (!text.includes("runDesktopSessionCall")) continue;
+      const visit = (n: ts.Node, enclosing: string) => {
+        const inside = ts.isFunctionDeclaration(n) && n.name ? n.name.text : enclosing;
+        if (ts.isCallExpression(n) && calleeName(n) === "runDesktopSessionCall") {
+          callers++;
+          const where = `${relative(file)}: ${inside}`;
+          if (n.arguments.length > 5) problems.push(`${where}: more than five arguments`);
+          else if (n.arguments.length === 5) allowed[where] = n.arguments[4]!.getText().replace(/\s+/g, " ");
+          else if (n.arguments.length !== 4) problems.push(`${where}: ${n.arguments.length} arguments`);
+        }
+        ts.forEachChild(n, (child) => visit(child, inside));
+      };
+      visit(parse(file), "(module)");
+    }
+    expect(problems).toEqual([]);
+    // The action call, the refresh and the two pictures, at least.
+    expect(callers).toBeGreaterThanOrEqual(4);
+    expect(Object.keys(allowed).sort()).toEqual(Object.keys(CERTIFICATION_ALLOWED).sort());
+    for (const [where, argument] of Object.entries(allowed)) expect(argument, where).toBe('{ certification: "allow" }');
+  });
+
+  it("keeps the default in the prelude itself: the option is its last parameter, optional, and the refusal comes before the work", () => {
+    const prelude = parse(path.join(SRC, "server/desktop/session-call.ts")).statements.find((s): s is ts.FunctionDeclaration => ts.isFunctionDeclaration(s) && s.name?.text === "runDesktopSessionCall");
+    const last = prelude?.parameters.at(-1);
+    expect(prelude?.parameters.length).toBe(5);
+    expect(!!last?.questionToken || !!last?.initializer).toBe(true);
+    const body = prelude?.body?.getText() ?? "";
+    // The 403 for that session is written before the work runs.
+    const refused = body.indexOf('refusal(403, "certification")');
+    expect(refused).toBeGreaterThan(-1);
+    expect(refused).toBeLessThan(body.indexOf("await work(db, session)"));
   });
 });
 

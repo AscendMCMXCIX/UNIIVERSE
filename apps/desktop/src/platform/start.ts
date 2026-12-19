@@ -15,7 +15,12 @@
     6. the session and the server's facts are set (session-state.ts, server-facts.ts);
     7. then the stop screen, the refusing database (refusing-db.ts: signed out, or a temporary
        password), or the copy, opened by its lifecycle for the record's account (copy-lifecycle.ts,
-       openCopy, which refuses a copy sealed for another account or none, and never deletes it).
+       openCopy, which refuses a copy sealed for another account or none, and never deletes it);
+    8. once the app is mounted for a live session (the copy's, or the password step's), the session
+       is watched while the app is open (session-watch.ts, 8v): checked on the window's focus and
+       visibility, every minute and at its end, refreshed after 10 minutes, and checked at once when
+       native reports it ended. A session that is no longer live loads the sign-in; one the server
+       changed loads the page again.
   The first page is prepared through the router's gate (router/app.tsx, prepareInitial) only after
   that: nothing is mounted before the check's 200. Until something is rendered, index.html's frame
   stays, with its outline and, after 2 s, "Connecting to the server…" (ADR 0022 decision 1). A start
@@ -32,19 +37,20 @@ import { createRoot } from "react-dom/client";
 import type { Session } from "@/server/auth/permissions";
 import { DesktopApp, prepareInitial } from "../router/app";
 import { reportCaught } from "../router/boundaries";
-import { loadDocument } from "../router/document";
+import { loadDocument, toSignIn } from "../router/document";
 import type { CopyState } from "./copy-files";
 import { CopyStop, openCopy } from "./copy-lifecycle";
 import { chooseStore, type CopyMode } from "./copy-store";
 import { copyText, readCopyFinding, reloadWindow, stopDetails, windowCopyDeps, windowLog } from "./copy-window";
 import { setDbHandle } from "./db-client";
 import { openDesktopDb } from "./db-create";
-import { NativeError } from "./native";
+import { NativeError, onSignedOut } from "./native";
 import { refusingDb } from "./refusing-db";
 import DesktopRootLayout, { rootMetadata } from "./root-layout";
 import { setServerFacts, type ServerFacts } from "./server-facts";
 import { RETRY_FLOOR_MS, retryDelay, type ConnectionReason, type SessionScreenKind } from "./session-screens";
 import { setDesktopSession } from "./session-state";
+import { watchSession } from "./session-watch";
 import { decideStart, type CopyFinding, type StartDecision } from "./start-decision";
 import { startInputs } from "./start-inputs";
 import { ChangedLine, CopyNotices, StartScreen, startScreen, type SessionActions } from "./start-screen";
@@ -60,7 +66,7 @@ export const CHECK_LIMIT_MS = 15_000;
 type Checked = { read: StatusRead } | { failed: ConnectionReason };
 
 /** A failed status read: row 1, fail closed. */
-const UNREAD: StatusRead = { status: { state: "storeError" }, mode: "memory", facts: null, outdated: false, changed: null };
+const UNREAD: StatusRead = { status: { state: "storeError" }, mode: "memory", facts: null, outdated: false, changed: null, expiresAt: null };
 
 /** Why a check that threw failed, by native's error kind (native.ts); null when it is no connection failure at all. */
 function reasonOf(error: unknown): ConnectionReason | null {
@@ -176,6 +182,20 @@ export async function start(): Promise<void> {
   // 3. The notice's marker: Disk only.
   const shown = mode === "disk" ? noticeShown() : true;
 
+  /**
+   * The session the app was mounted for, watched while it is open (session-watch.ts): its own status
+   * through the start's inputs, and native's report that it ended (an action call's 401 for its token).
+   */
+  const watch = (read: StatusRead) => {
+    const { status } = read;
+    if (status.state !== "live" || status.snapshot === null || status.snapshot === "unreadable") return;
+    const watching = watchSession(
+      { userId: status.userId, expiresAt: read.expiresAt, snapshot: status.snapshot },
+      { status: (options) => startInputs.sessionStatus(options), toSignIn: () => void toSignIn(), reload: reloadWindow },
+    );
+    onSignedOut(watching.check);
+  };
+
   /** Signed out, or a temporary password: the refusing database, and the first page through the gate. */
   const withoutCopy = async (session: Session | null, facts: ServerFacts | null, at?: string) => {
     setDesktopSession(session);
@@ -256,6 +276,7 @@ export async function start(): Promise<void> {
         ...(copy.store === "opfs" ? { copyId: copy.seal.copyId, ...(copy.repaired ? { repaired: copy.repaired } : {}), ...(copy.rebuildMs ? { rebuildMs: copy.rebuildMs } : {}) } : {}),
       },
     });
+    watch(read);
   };
 
   /** What a decision shows or opens. `read` is the status it was made from. */
@@ -282,9 +303,12 @@ export async function start(): Promise<void> {
       case "awaitCheck":
         return awaitCheck();
       case "passwordOnly":
-        return withoutCopy(sessionOf(read), read.facts);
+        await withoutCopy(sessionOf(read), read.facts);
+        watch(read);
+        return;
       case "setupOnWebsite":
-        drawSession("setupOnWebsite");
+        // The first setup is the website's (/welcome); Continue starts again, as a new document, once it is done.
+        drawSession("setupOnWebsite", { openWebsite: () => openWebsite("/welcome"), continue: () => void loadDocument("/") });
         return;
       case "notice":
         drawSession("encryptionNotice", {

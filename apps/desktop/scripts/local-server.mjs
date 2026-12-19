@@ -30,13 +30,14 @@
     when the server does not answer, the client's connection is closed, as a stopped server's is.
 
   It gives back { origin, serverOrigin, database, version, sql, ledger, output(), requests(),
-  restart(), halt(), resume(), stop() }. `origin` is where requests go: the proxy's with record, else
-  the server's. `sql` is a connection to the run's database, for the checks' own rows. output() is
-  everything the server printed, kept for the leak search and never printed whole (printableOutput
-  is what may be printed). restart() ends the server and starts it again on the same database and
-  port; halt() ends it alone, the recording proxy kept (which then answers nothing, as a stopped
-  server's address does), and resume() starts it again there (LM14, PLAN-phase8 8p). stop()
-  ends it, drops its database and closes every connection; a second stop() does nothing more.
+  restart(), halt(), resume(), stop() }. `origin` is where requests go: the proxy's with record, else the server's.
+  `sql` is a connection to the run's database, for the checks' own rows. output() is everything the
+  server printed, kept for the leak search and never printed whole (printableOutput is what may be
+  printed). restart() ends the server and starts it again on the same database and port. halt()
+  stops the server as a member's PC meets a stopped one (LM14, 8p; LM18, 8v): the proxy closed, so
+  nothing listens at `origin`, and next start ended; the database stays. resume() starts both
+  again, on the same ports and database, and the recording goes on where it stopped. stop() ends
+  it, drops its database and closes every connection; a second stop() does nothing more.
 
   The server's processes end as the native check ends the app's (scripts/native-check-win32.mjs).
   On Windows, by id and creation time through the check's Win32 tool, which the harness builds once
@@ -463,12 +464,12 @@ const originOf = (host, port) => `http://${host.includes(":") ? `[${host}]` : ho
  * it came, its raw headers and body as they are, with no header added; each answer comes back as
  * the server gave it. It records only the method, the path without its query, the request's and
  * the answer's header names and the status (null when the server gave no answer: the client's
- * connection is then closed, and nothing is answered in the server's place).
- * @param {{ host?: string, port?: number, upstream: { host: string, port: number } }} options
+ * connection is then closed, and nothing is answered in the server's place). `records`, when given,
+ * is where it records: a proxy started again on the same port with them goes on where the one
+ * before it stopped (the harness's halt and resume, LM18).
+ * @param {{ host?: string, port?: number, upstream: { host: string, port: number }, records?: Array<{ method: string, path: string, requestHeaders: string[], responseHeaders: string[], status: number | null }> }} options
  */
-export async function startRecordingProxy({ host = "127.0.0.1", port = RECORD_PORT, upstream }) {
-  /** @type {Array<{ method: string, path: string, requestHeaders: string[], responseHeaders: string[], status: number | null }>} */
-  const records = [];
+export async function startRecordingProxy({ host = "127.0.0.1", port = RECORD_PORT, upstream, records = [] }) {
   const server = createServer((request, response) => {
     const entry = { method: request.method ?? "", path: pathOf(request.url ?? ""), requestHeaders: namesOf(request.rawHeaders), responseHeaders: /** @type {string[]} */ ([]), status: /** @type {number | null} */ (null) };
     records.push(entry);
@@ -557,6 +558,9 @@ export async function startLocalServer({ databaseUrl, port, host = "127.0.0.1", 
   let launched = null;
   /** @type {Awaited<ReturnType<typeof startRecordingProxy>> | null} */
   let proxy = null;
+  /** The recording, kept across the proxy's stops (halt and resume). */
+  /** @type {Array<{ method: string, path: string, requestHeaders: string[], responseHeaders: string[], status: number | null }>} */
+  const recorded = [];
   let created = false;
   /** @type {string[]} */
   const chunks = [];
@@ -586,31 +590,40 @@ export async function startLocalServer({ databaseUrl, port, host = "127.0.0.1", 
     };
     await start();
     const ledger = ledgerAgainst(/** @type {Array<{ tag: string, hash: string }>} */ (await own`SELECT tag, hash FROM uniiverse_migrations`));
-    if (recordPort !== null) proxy = await startRecordingProxy({ host, port: recordPort, upstream: { host, port } });
+    const record = async () => {
+      if (recordPort !== null) proxy = await startRecordingProxy({ host, port: recordPort, upstream: { host, port }, records: recorded });
+    };
+    await record();
+    const origin = proxy ? proxy.origin : serverOrigin;
     /** @type {Promise<void> | null} */
     let stopped = null;
     return {
-      origin: proxy ? proxy.origin : serverOrigin,
+      origin,
       serverOrigin,
       database: name,
       version,
       sql: own,
       ledger,
       output,
-      requests: () => proxy?.requests() ?? [],
+      requests: () => recorded.map((entry) => ({ ...entry, requestHeaders: [...entry.requestHeaders], responseHeaders: [...entry.responseHeaders] })),
       restart: async () => {
         if (launched) await endLaunched(launched, { note });
         chunks.push("\n[the harness restarted the server]\n");
         await start();
       },
+      // A stopped server, as a member's PC meets one (LM14, LM18): nothing listens at `origin` (the proxy closed too) or at the server's own port; the database stays.
       halt: async () => {
+        if (proxy) await proxy.close();
+        proxy = null;
         if (launched) await endLaunched(launched, { note });
         launched = null;
         chunks.push("\n[the harness stopped the server]\n");
       },
+      // Back after halt: the server on the same port and database, then the proxy on its port, recording on.
       resume: async () => {
         chunks.push("\n[the harness started the server again]\n");
-        await start();
+        if (!launched) await start();
+        if (!proxy) await record();
       },
       stop: () => (stopped ??= close()),
     };

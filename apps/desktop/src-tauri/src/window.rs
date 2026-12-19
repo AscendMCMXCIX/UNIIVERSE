@@ -10,10 +10,11 @@
 //!
 //! Before any of that, the app keeps to one instance (src/instance.rs): a second launch hands over
 //! to the first and exits, having built nothing. Then the start chooses the web view's data folder
-//! and carries out its plan (src/web_folder.rs), and once the window is built the folder check
-//! reads which folder WebView2 uses. Once built, and still hidden, the window is placed where it
-//! was last left (src/window_state.rs), and its size and position are recorded from its first show
-//! on.
+//! and carries out its plan (src/web_folder.rs), the shell makes WebView2's environment on it
+//! (src/webview_env.rs), and once the window is built the folder check reads which folder WebView2
+//! uses, and Save As and Print are turned off (in Memory, the InPrivate check and the crash
+//! reports' deletion too). Once built, and still hidden, the window is placed where it was last
+//! left (src/window_state.rs), and its size and position are recorded from its first show on.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -27,8 +28,10 @@ use crate::commands::Shell;
 use crate::instance::{self, Launch, SystemClock, Wait};
 use crate::links::{AppOrigins, Policy};
 use crate::opener;
-use crate::web_folder;
+#[cfg(windows)]
+use crate::web_folder::Mode;
 use crate::window_state::{self, Recorder, Sizes};
+use crate::{web_folder, webview_env};
 
 /// The one window's label, as in tauri.conf.json and capabilities/main.json.
 pub const MAIN: &str = "main";
@@ -69,6 +72,17 @@ pub fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
         .as_ref()
         .zip(folder.as_deref())
         .map(|(id, app_folder)| web_folder::folder_path(app_folder, id));
+    // The mode the start set for the process: Memory unless the drive's protection confirmed (K17).
+    #[cfg(windows)]
+    let mode = app.state::<Shell>().protection.mode();
+    // The folder WebView2 runs on: the start's, or, where it chose none, Tauri's default, the app's
+    // local data folder (tauri's manager/webview.rs sets it where none is given).
+    #[cfg(windows)]
+    let web_view_folder = data_dir.clone().or_else(|| folder.clone());
+    // The web view's guards (src/webview_env.rs): the attempts stopped and, in Memory, the crash
+    // reports' deletion, whose last run is at exit (src/lib.rs).
+    let guards = Arc::new(webview_env::Guards::default());
+    app.manage(Arc::clone(&guards));
     let window_config = config
         .app
         .windows
@@ -91,6 +105,24 @@ pub fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
         // tauri's webview_window.rs:1089: the web context's key and WebView2's user data folder.
         builder = builder.data_directory(dir);
     }
+    // WebView2's environment, made by the shell on the same folder (src/webview_env.rs;
+    // encryption-gate.md §3.2): WebView2's policies read first, the window's arguments, custom crash
+    // reporting, and the crash-report folder judged before the window (§3.4). wry then makes no
+    // environment of its own, and `data_directory` stays as the web context's key. In Memory the
+    // web view runs InPrivate.
+    #[cfg(windows)]
+    let reports = {
+        let prepared = webview_env::win::prepare(
+            mode,
+            web_view_folder.as_deref(),
+            window_config,
+            &app.state::<Shell>().protection.check,
+        )?;
+        builder = builder
+            .with_environment(prepared.environment)
+            .incognito(mode == Mode::Memory);
+        prepared.reports
+    };
     let window = builder
         // The class a second launch finds the window by (src/instance.rs): the running build's
         // identifier, so that a build with another identifier (the test shell) and this one never
@@ -124,6 +156,13 @@ pub fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     // has run anything: its first document is still loading, and runs only once setup returns.
     #[cfg(windows)]
     crate::links::webview2::answer_document_requests(&window, document_origins)?;
+    // Save As and Print off on every PC; in Memory, the InPrivate check and the crash reports'
+    // deletion (src/webview_env.rs; §3.2, §3.4, §3.10). Until the check has its result, a sign-in
+    // and the status wait for it (src/commands.rs). Elsewhere than Windows nothing more is checked.
+    #[cfg(windows)]
+    webview_env::win::attach_guards(&window, mode, &guards, reports)?;
+    #[cfg(not(windows))]
+    app.state::<Shell>().protection.check.set(Ok(()));
     // Placed while hidden, with its frame measured on the built window: where it was last left, or
     // centred. From its first show on, its changes are saved once quiet, at close and before an
     // update (the app's window events, in src/lib.rs, and update_install).
