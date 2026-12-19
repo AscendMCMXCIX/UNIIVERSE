@@ -37,6 +37,8 @@ const { log, nodes, inputs, element, held, reportCaught, windowLog, opening, she
     checked: null as unknown,
     checkFails: null as unknown,
     checkHangs: false,
+    /** How long the check takes to answer (ms of the clock), when it answers. */
+    checkTakes: 0,
     signOut: { restarting: false } as unknown,
   };
   const inputs = {
@@ -45,6 +47,7 @@ const { log, nodes, inputs, element, held, reportCaught, windowLog, opening, she
       log.push(["sessionStatus", refresh]);
       if (!refresh) return shell.status;
       if (shell.checkHangs) return new Promise(() => {});
+      if (shell.checkTakes) await new Promise((resolve) => setTimeout(resolve, shell.checkTakes));
       if (shell.checkFails) throw shell.checkFails;
       return shell.checked;
     },
@@ -159,7 +162,7 @@ beforeEach(() => {
   held.page = null;
   opening.run = async () => OPENED;
   Object.assign(inputs, original);
-  Object.assign(shell, { status: live(), checked: live({ refreshed: true }), checkFails: null, checkHangs: false, signOut: { restarting: false } });
+  Object.assign(shell, { status: live(), checked: live({ refreshed: true }), checkFails: null, checkHangs: false, checkTakes: 0, signOut: { restarting: false } });
   Object.assign(folder, { noticeShown: true, finding: { state: "sealed", account: ACCOUNT } });
   windowSide.listeners.length = 0;
   windowSide.online = true;
@@ -233,6 +236,24 @@ describe("the start", () => {
     // The start screen's timers ended with the start.
     await vi.advanceTimersByTimeAsync(60_000);
     expect(renders()).toHaveLength(1);
+  });
+
+  it("counts the stage line's 1.5 s from the start's beginning: after a check that took 1 s, the line shows half a second into the copy's opening (8s)", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date", "performance"] });
+    shell.checkTakes = 1000;
+    opening.run = (deps) => {
+      deps.onStage!("opening");
+      return new Promise(() => {});
+    };
+    void start();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(steps().at(-1)).toBe("openCopy");
+    await vi.advanceTimersByTimeAsync(499);
+    expect(renders()).toEqual([]);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(renders()).toEqual([["StartScreen", { kind: "stage", stage: "opening", slow: false }]]);
+    await vi.advanceTimersByTimeAsync(13_500);
+    expect(renders().at(-1)).toEqual(["StartScreen", { kind: "stage", stage: "opening", slow: true }]);
   });
 
   it("shows the stage line once the copy has taken 1.5 s, each stage the copy reaches, then the app", async () => {

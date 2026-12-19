@@ -105,9 +105,12 @@ export function windowCopyDeps(inputs: CopyInputs, store: CopyStore, log: Recove
 /**
  * What the start finds of the copy on disk, from its seal alone (8s; start-decision.ts, CopyFinding):
  * asked only in a Disk start with a live record. A root or a seal that cannot be read is
- * "unreadable" (row 7).
+ * "unreadable" (row 7). A web view with no private file system at all (WebKitGTK) holds no copy:
+ * "none", so the copy's opening stops as unsupported (copy-lifecycle.ts), as it did before 8s,
+ * rather than as storage that cannot be read.
  */
 export async function readCopyFinding(release: boolean): Promise<CopyFinding> {
+  if (typeof navigator === "undefined" || typeof navigator.storage?.getDirectory !== "function") return { state: "none" };
   try {
     const state = await currentCopy((await navigator.storage.getDirectory()) as unknown as CopyRoot, { release });
     return state.state === "sealed" ? { state: "sealed", account: state.seal.account } : { state: state.state };

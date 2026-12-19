@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { defaultPaths } from "../build/release-scan.mjs";
 import { COPY_NAME, SEAL_NAME } from "../src/platform/copy-files";
-import { buildMode, CHECK, CHECKS, checksOf, copyNames, diskStoreWithoutOpfs, MODES, mergePatch, ownCopy, refusalLayer, requestKind, runsIn, shellOf, undecided, userAgentOf, userAgentProblems } from "./native-check-modes.mjs";
+import { buildMode, CHECK, CHECKS, checksOf, copyFound, copyNames, diskStoreWithoutOpfs, MODES, mergePatch, NO_OPFS, ownCopy, refusalLayer, requestKind, runsIn, shellOf, showsSignIn, signedOutStart, undecided, userAgentOf, userAgentProblems } from "./native-check-modes.mjs";
 
 /*
   The native check's two modes (native-check-modes.mjs): which shell each checks, which checks each
@@ -196,7 +196,7 @@ describe("the checks each mode runs", () => {
   });
 });
 
-describe("the local copy the start's checks find (release: copy; test: diskStore)", () => {
+describe("the local copy the start's checks find (test: diskStore; and the release build's, which the local mode's disk pass reads, LM3)", () => {
   const names = { copy: COPY_NAME, seal: SEAL_NAME };
   const both = [COPY_NAME, SEAL_NAME];
 
@@ -229,9 +229,9 @@ describe("the local copy the start's checks find (release: copy; test: diskStore
     expect(ownCopy("test", names, ["uniiverse-prototype-ahp", ...both], "image")).toBe(true);
   });
 
-  it("native-check.mjs judges each mode's copy by it, with the seal it reads", () => {
+  it("native-check.mjs judges the test build's copy by it, with the seal it reads; the release build keeps none in the stub run, signed out (8s)", () => {
     expect(nativeCheck).toMatch(/^import \{[^}]*\bcopyNames\b[^}]*\bownCopy\b[^}]*\} from "\.\/native-check-modes\.mjs";$/m);
-    expect(nativeCheck.match(/\bownCopy\("(release|test)", /g)).toEqual(['ownCopy("release", ', 'ownCopy("test", ']);
+    expect(nativeCheck.match(/\bownCopy\("(release|test)", /g)).toEqual(['ownCopy("test", ']);
     expect(nativeCheck).not.toMatch(/\bTEST_COPY\b|testCopy/);
   });
 });
@@ -246,7 +246,7 @@ describe("the test build's disk store where the web view has no origin-private f
     ["no outcome within 60 s", null, "no outcome within 60 s"],
   ];
 
-  it("is skipped on WebKitGTK when the start at launch showed the unsupported stop screen, as the release build's must, and held on Windows", () => {
+  it("is skipped on WebKitGTK when the start at launch showed the unsupported stop screen, and held on Windows", () => {
     expect(diskStoreWithoutOpfs({ windows: false, launched: unsupported, launchedWith: `the start screen's unsupported stop screen, "${unsupported.title}"` })).toEqual({
       outcome: "skip",
       detail: `WebKitGTK has no origin-private file system, so the start at launch shows the start screen's unsupported stop screen ("${unsupported.title}"); the disk store is held on Windows`,
@@ -276,6 +276,69 @@ describe("the test build's disk store where the web view has no origin-private f
     ]);
     // No other skip of the disk store: with OPFS it is recorded, pass or fail.
     expect(nativeCheck.match(/\bskip\(CHECK\.diskStore\b/g)).toHaveLength(1);
+  });
+});
+
+describe("the release build's start with nobody signed in (release: start, phase 8's N1; copy)", () => {
+  /** The sign-in form, as startState reads a document of the release build: /login, its heading, and nothing else. */
+  const signIn = { path: "/login", heading: "Sign in", alert: null, stop: null, failed: false };
+  const onWindows = { windows: true, outcome: signIn, reach: "NotAllowedError", appScripts: 12, workers: 0, root: { names: [], why: null } };
+  const onLinux = { windows: false, outcome: signIn, reach: "TypeError", appScripts: 0, workers: 0, root: { names: null, why: NO_OPFS } };
+
+  it("shows the sign-in form at /login, with no alert, stop screen or start failure", () => {
+    expect(showsSignIn(signIn)).toBe(true);
+    expect(showsSignIn(null)).toBe(false);
+    // Phase 7's outcome: "/" went to /public, whose router alert showed until the first sync.
+    expect(showsSignIn({ ...signIn, path: "/public", heading: null, alert: "Something went wrong while opening this page." })).toBe(false);
+    expect(showsSignIn({ ...signIn, path: "/" })).toBe(false);
+    expect(showsSignIn({ ...signIn, heading: "Team Hub" })).toBe(false);
+    expect(showsSignIn({ ...signIn, alert: "Something went wrong while opening this page." })).toBe(false);
+    expect(showsSignIn({ ...signIn, stop: "unsupported" })).toBe(false);
+    expect(showsSignIn({ ...signIn, failed: true })).toBe(false);
+  });
+
+  it("finds a copy kept from the root read outside the app: nothing in it is none, anything in it is kept, and a root not read is unsupported only where the web view offers none", () => {
+    expect(copyFound({ names: [], why: null })).toBe("none");
+    expect(copyFound({ names: [COPY_NAME, SEAL_NAME], why: null })).toBe("kept");
+    expect(copyFound({ names: ["uniiverse-copy-control"], why: null })).toBe("kept");
+    expect(copyFound({ names: ["anything else"], why: null })).toBe("kept");
+    expect(copyFound({ names: null, why: NO_OPFS })).toBe("unsupported");
+    expect(copyFound({ names: null, why: "the stylesheet did not open as a document (timed out)" })).toBe("unread");
+  });
+
+  it("passes on Windows only with the guard's refusal, the app's own scripts and no worker in the resource timings, and an empty root", () => {
+    expect(signedOutStart(onWindows)).toBe(true);
+    expect(signedOutStart({ ...onWindows, outcome: null })).toBe(false);
+    expect(signedOutStart({ ...onWindows, outcome: { ...signIn, path: "/public", heading: null, alert: "Something went wrong while opening this page." } })).toBe(false);
+    expect(signedOutStart({ ...onWindows, reach: "reachable" })).toBe(false);
+    expect(signedOutStart({ ...onWindows, reach: "TypeError" })).toBe(false);
+    expect(signedOutStart({ ...onWindows, reach: null })).toBe(false);
+    expect(signedOutStart({ ...onWindows, workers: 1 })).toBe(false);
+    expect(signedOutStart({ ...onWindows, appScripts: 0 })).toBe(false);
+    expect(signedOutStart({ ...onWindows, root: { names: [COPY_NAME, SEAL_NAME], why: null } })).toBe(false);
+    expect(signedOutStart({ ...onWindows, root: { names: null, why: NO_OPFS } })).toBe(false);
+    expect(signedOutStart({ ...onWindows, root: { names: null, why: "the page names no stylesheet of the build" } })).toBe(false);
+  });
+
+  it("passes on WebKitGTK, whose timings list none of the app's loads and which has no private file system, with any refusal; a copy, a page that reaches the file system, or a root not read for another reason fails", () => {
+    expect(signedOutStart(onLinux)).toBe(true);
+    expect(signedOutStart({ ...onLinux, reach: "NotAllowedError" })).toBe(true);
+    expect(signedOutStart({ ...onLinux, root: { names: [], why: null } })).toBe(true);
+    expect(signedOutStart({ ...onLinux, reach: "reachable" })).toBe(false);
+    expect(signedOutStart({ ...onLinux, reach: null })).toBe(false);
+    expect(signedOutStart({ ...onLinux, workers: 1 })).toBe(false);
+    expect(signedOutStart({ ...onLinux, root: { names: [COPY_NAME], why: null } })).toBe(false);
+    expect(signedOutStart({ ...onLinux, root: { names: null, why: "the stylesheet did not open as a document (timed out)" } })).toBe(false);
+    expect(signedOutStart({ ...onLinux, outcome: { ...signIn, stop: "unsupported" } })).toBe(false);
+  });
+
+  it("native-check.mjs records N1 by it, on what the start at / showed, and no longer expects the router's alert at /public", () => {
+    expect(nativeCheck).toMatch(/^import \{[^}]*\bcopyFound\b[^}]*\bshowsSignIn\b[^}]*\bsignedOutStart\b[^}]*\} from "\.\/native-check-modes\.mjs";$/m);
+    expect(nativeCheck.match(/record\(\s*CHECK\.start,\s*signedOutStart\(\{ windows, outcome: launched, /g)).toHaveLength(1);
+    expect(nativeCheck.match(/\bCHECK\.start\b/g)).toHaveLength(1);
+    expect(nativeCheck).not.toContain("Something went wrong while opening this page.");
+    expect(CHECKS.start?.name).toMatch(/\/login/);
+    expect(CHECKS.start?.name).toContain("N1");
   });
 });
 

@@ -15,7 +15,7 @@ const opened = { client: { close: vi.fn(async () => {}) }, report: { type: "unii
 vi.mock(import("./local-db"), async (importOriginal) => ({ ...(await importOriginal()), openLocalDatabase: vi.fn(async () => opened as never) }));
 
 const { openLocalDatabase } = await import("./local-db");
-const { copyText, reloadWindow, stopDetails, windowCopyDeps, windowLog } = await import("./copy-window");
+const { copyText, readCopyFinding, reloadWindow, stopDetails, windowCopyDeps, windowLog } = await import("./copy-window");
 
 const startWorker = () => ({}) as Worker;
 const handlers = { onStage: vi.fn(), onRuntime: vi.fn(), account: "6a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d" };
@@ -135,6 +135,50 @@ describe("openCopy's dependencies in the window", () => {
     });
     expect(windowLog().read()).toEqual({ rebuilds: [] });
     expect(() => windowLog().recordRebuild()).not.toThrow();
+  });
+});
+
+/** A root holding the copy's directory and the seal `text`, or nothing at all. */
+const rootWith = (text: string | null) => ({
+  getDirectoryHandle: async () => {
+    if (text === null) throw new DOMException("none", "NotFoundError");
+    return {};
+  },
+  getFileHandle: async () => {
+    if (text === null) throw new DOMException("none", "NotFoundError");
+    return { getFile: async () => ({ text: async () => text }) };
+  },
+  removeEntry: async () => {},
+});
+
+describe("what a Disk start finds of the copy (readCopyFinding, 8s)", () => {
+  it("finds no copy where the web view has no private file system at all, so the copy's opening stops as unsupported, as before 8s (WebKitGTK)", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      vi.stubGlobal("navigator", { storage: {} });
+      expect(await readCopyFinding(true)).toEqual({ state: "none" });
+      vi.stubGlobal("navigator", {});
+      expect(await readCopyFinding(false)).toEqual({ state: "none" });
+      expect(error).not.toHaveBeenCalled();
+    } finally {
+      error.mockRestore();
+    }
+  });
+
+  it("reads the account a sealed copy holds, none where there is no copy, and a root that cannot be given as unreadable, naming only the error's kind", async () => {
+    const seal = { format: 1, copyId: "copy-1", createdAt: "2026-12-19T00:00:00.000Z", createdBy: "empty", pgMajor: 19, app: version, account: handlers.account };
+    vi.stubGlobal("navigator", { storage: { getDirectory: async () => rootWith(JSON.stringify(seal)) } });
+    expect(await readCopyFinding(true)).toEqual({ state: "sealed", account: handlers.account });
+    vi.stubGlobal("navigator", { storage: { getDirectory: async () => rootWith(null) } });
+    expect(await readCopyFinding(true)).toEqual({ state: "none" });
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      vi.stubGlobal("navigator", { storage: { getDirectory: async () => Promise.reject(new DOMException("a private path", "SecurityError")) } });
+      expect(await readCopyFinding(true)).toEqual({ state: "unreadable" });
+      expect(error.mock.calls).toEqual([["[desktop] the local copy's seal could not be read:", "SecurityError"]]);
+    } finally {
+      error.mockRestore();
+    }
   });
 });
 

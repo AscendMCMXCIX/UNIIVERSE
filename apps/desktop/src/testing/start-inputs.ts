@@ -116,9 +116,11 @@ export const startInputs: StartInputs = {
   },
 
   async sessionStatus({ refresh }) {
+    const memory = param("store") === "memory";
     // The encryption notice (row 13) was shown in this web folder, as on a PC the member uses
     // already: the browser tests start from fresh profiles. ?notice=show leaves it to be shown.
-    if (param("notice") !== "show") localStorage.setItem(NOTICE_KEY, "shown");
+    // Memory shows no notice and keeps nothing in the folder, so nothing is written for it.
+    if (!memory && param("notice") !== "show") localStorage.setItem(NOTICE_KEY, "shown");
     const facts = demoFacts();
     const now = Date.now();
     return {
@@ -130,7 +132,7 @@ export const startInputs: StartInputs = {
       expiresAt: now + 30 * 24 * 60 * 60 * 1000,
       snapshot: DEMO_SNAPSHOT,
       ...(facts ? { facts } : {}),
-      copy: param("store") === "memory" ? "memory" : "disk",
+      copy: memory ? "memory" : "disk",
       ...(refresh ? { refreshed: true } : {}),
     };
   },

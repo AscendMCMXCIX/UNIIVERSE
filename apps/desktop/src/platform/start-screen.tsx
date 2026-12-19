@@ -210,11 +210,15 @@ export interface StartScreenControl {
   done(): void;
 }
 
-/** The start screen's timing: the line at 1.5 s, the notice at 15 s (start-screen-model.ts). */
+/**
+ * The start screen's timing: the line at 1.5 s, the notice at 15 s (start-screen-model.ts), both from
+ * the start's beginning. A screen made later (8s: the session's status and its check come first)
+ * is told how long the start has run (elapsedMs), and draws at once what is already due.
+ */
 export function startScreen(
   root: ScreenRoot,
   actions: StartActions,
-  { delayMs = START_SCREEN_DELAY_MS, slowMs = SLOW_NOTICE_MS, memory = false }: { delayMs?: number; slowMs?: number; memory?: boolean } = {},
+  { delayMs = START_SCREEN_DELAY_MS, slowMs = SLOW_NOTICE_MS, memory = false, elapsedMs = 0 }: { delayMs?: number; slowMs?: number; memory?: boolean; elapsedMs?: number } = {},
 ): StartScreenControl {
   let stage: StartStage = "opening";
   let reached = false;
@@ -227,16 +231,19 @@ export function startScreen(
     root.render(<StartScreen view={view} actions={{ tryAgain: actions.tryAgain, copy: actions.copy, ...(repair ? { repair } : {}) }} />);
   };
   const drawStage = () => draw({ kind: "stage", stage, slow, ...(memory ? { memory: true as const } : {}) });
-  const timers = [
-    setTimeout(() => {
-      visible = true;
-      drawStage();
-    }, delayMs),
-    setTimeout(() => {
-      slow = true;
-      if (visible) drawStage();
-    }, slowMs),
-  ];
+  const showLine = () => {
+    visible = true;
+    drawStage();
+  };
+  const markSlow = () => {
+    slow = true;
+    if (visible) drawStage();
+  };
+  const timers: Array<ReturnType<typeof setTimeout>> = [];
+  if (elapsedMs >= slowMs) slow = true;
+  else timers.push(setTimeout(markSlow, slowMs - elapsedMs));
+  if (elapsedMs >= delayMs) showLine();
+  else timers.push(setTimeout(showLine, delayMs - elapsedMs));
   const end = () => {
     ended = true;
     for (const timer of timers) clearTimeout(timer);

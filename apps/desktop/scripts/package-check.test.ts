@@ -271,7 +271,16 @@ describe("the package checks' files, as text", () => {
     const native = text(join(here, "native-check.mjs"));
     for (const name of ["__desktopDb", "__desktopRouter", "__desktopNavTimings", "__desktopBoot"]) expect(native).toContain(`"${name}"`);
     expect(mjs).toContain('const HOOK_NAMES = ["__desktopDb", "__desktopRouter", "__desktopNavTimings", "__desktopBoot"];');
-    expect(native).toContain('launched.alert === "Something went wrong while opening this page."');
+    // Signed out, the release start shows the sign-in form (8s, phase 8's N1): both judge the first
+    // start by native-check-modes.mjs's showsSignIn, on the heading both read, and the native check
+    // no longer expects phase 7's router alert at /public. D2.11's restart still does, until 8ab's
+    // copy mode lets a signed-in start open a copy on disk (PLAN.md §8).
+    for (const check of [native, mjs]) {
+      expect(check).toMatch(/^import \{[^}]*\bshowsSignIn\b[^}]*\} from "\.\/native-check-modes\.mjs";$/m);
+      expect(check).toContain('heading: document.querySelector("h1")?.textContent.trim() || null');
+    }
+    expect(mjs).toContain("record(D2.opened, showsSignIn(first), describeOutcome(first));");
+    expect(native).not.toContain("Something went wrong while opening this page.");
     expect(mjs).toContain('const RELEASE_ALERT = "Something went wrong while opening this page.";');
     expect(native).toContain('text.startsWith("UNIIVERSE could not start")');
     expect(mjs).toContain('text.startsWith("UNIIVERSE could not start")');

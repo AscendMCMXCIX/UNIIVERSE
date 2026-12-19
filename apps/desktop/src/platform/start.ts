@@ -189,7 +189,8 @@ export async function start(): Promise<void> {
   const withCopy = async (account: string, session: Session, read: StatusRead) => {
     let found: CopyState | null = null;
     const store = chooseStore(mode, inputs.store);
-    const screen = startScreen(root, actions, { memory: store === "memory" });
+    // Its 1.5 s and 15 s count from the start's beginning: the status and its check came first.
+    const screen = startScreen(root, actions, { memory: store === "memory", elapsedMs: performance.now() - begun });
     const deps = windowCopyDeps(inputs, store, log, {
       onStage: screen.stage,
       onRuntime: runtime.receive,

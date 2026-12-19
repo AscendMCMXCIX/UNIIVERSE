@@ -140,6 +140,32 @@ describe("when the start screen draws", () => {
     screen.done();
   });
 
+  it("measures its 1.5 s and 15 s from the start's beginning, not from when it is made (8s: the status and its check come first)", () => {
+    // Made 1 s into the start: the line half a second later, the notice 14 s later.
+    const late = recordingRoot();
+    const one = startScreen(late, { ...actions, repair: () => {} }, { elapsedMs: 1000 });
+    vi.advanceTimersByTime(499);
+    expect(late.views).toEqual([]);
+    vi.advanceTimersByTime(1);
+    expect(late.views).toEqual([{ kind: "stage", stage: "opening", slow: false }]);
+    vi.advanceTimersByTime(14_000 - 500);
+    expect(late.views.slice(1)).toEqual([{ kind: "stage", stage: "opening", slow: true }]);
+    one.done();
+    // Made 2 s in: the line at once, as it is made; made 16 s in, with the notice.
+    const due = recordingRoot();
+    const two = startScreen(due, { ...actions, repair: () => {} }, { elapsedMs: 2000 });
+    expect(due.views).toEqual([{ kind: "stage", stage: "opening", slow: false }]);
+    two.done();
+    const slow = recordingRoot();
+    const three = startScreen(slow, { ...actions, repair: () => {} }, { elapsedMs: 16_000, memory: true });
+    expect(slow.views).toEqual([{ kind: "stage", stage: "opening", slow: true, memory: true }]);
+    three.stage("creating");
+    expect(slow.views.slice(1)).toEqual([{ kind: "stage", stage: "creating", slow: true, memory: true }]);
+    three.done();
+    vi.advanceTimersByTime(60_000);
+    expect([late.views.length, due.views.length, slow.views.length]).toEqual([2, 1, 2]);
+  });
+
   it("says it is setting up a copy when there is none yet, or only an unfinished one, until the worker says more", () => {
     for (const state of [{ state: "none" }, { state: "incomplete" }] as const) {
       const root = recordingRoot();
