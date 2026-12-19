@@ -89,7 +89,7 @@ export const LOCAL_CHECKS = Object.freeze({
     step: "B",
   }),
   lm19: Object.freeze({
-    name: "LM19 (F1): a launch with WEBVIEW2_USER_DATA_FOLDER runs its web view elsewhere, so sign_in answers dataFolder and no sign-in reaches the server; an attached launch runs on the folder web-folder.json names (its EBWebView there), and the same sign-in answers 200, with one request",
+    name: "LM19 (F1): a launch with WEBVIEW2_USER_DATA_FOLDER runs its web view elsewhere, so sign_in answers dataFolder and no sign-in reaches the server; an attached launch runs on the folder web-folder.json names (its EBWebView there), and the same sign-in goes to the server, one request",
     step: "A",
   }),
 });
@@ -554,7 +554,9 @@ const describeAnswer = (answer) => (answer.status !== null ? `answered ${answer.
  *   sign-in reaches the server (the recording holds none);
  * - a reset, then an attached launch on the app's own folder (K8): its web view runs on the folder
  *   web-folder.json names (its EBWebView there), the folder check finds it the app's own, and the same
- *   sign-in answers 200, with one request to the sign-in route;
+ *   sign-in goes to the server, one request to the sign-in route, and an HTTP answer comes back
+ *   (sign_in sends nothing unless the check gave `own`). What the server answered is said, not
+ *   judged: that is LM0's and 8g's (the phase branch has no sign-in route before 8g, so 404);
  * - a reset at the end, so the next check starts on a clean machine.
  * The folder check's own line is a debug build's only (web_folder.rs, note), so the release shell's
  * WebDriver build shows its result by what sign_in does. Its verdict and detail: kinds, counts and
@@ -585,7 +587,7 @@ export async function lm19(context) {
   const answer = await context.signIn();
   const sent = signInsSince(context.requests(), mark);
   const said = `the attached launch: its web view on the folder web-folder.json names ${own ? "yes" : "NO"}; its sign-in ${describeAnswer(answer)}, with ${sent} sign-in request(s) recorded`;
-  (own && answer.status === 200 && sent === 1 ? notes : problems).push(said);
+  (own && answer.kind === null && answer.status !== null && sent === 1 ? notes : problems).push(said);
   await context.end();
   const last = await context.reset();
   if (!last.ok) problems.push(`the last reset: ${describeReset(last)}`);

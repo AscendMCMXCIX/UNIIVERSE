@@ -634,6 +634,36 @@ describe("LM19 (F1, 8o): the web view runs only on the folder the app chose", ()
     }
   });
 
+  it("reads the attached launch's own folder from its sign-in reaching the server, whatever the server answers (the phase branch has no sign-in route before 8g: 404); a sign-in with no answer fails", async () => {
+    const attachedAnswering = (answer: { status: number | null; kind: string | null }) => {
+      const recorded: unknown[] = [];
+      let own = false;
+      return harness({
+        start: async () => {
+          own = true;
+        },
+        ownFolder: () => own,
+        signIn: async () => {
+          if (!own) return { status: null, kind: "dataFolder" };
+          recorded.push(SIGN_IN);
+          return answer;
+        },
+        requests: () => recorded as never,
+      });
+    };
+    for (const status of [404, 401, 200]) {
+      const verdict = await lm19(attachedAnswering({ status, kind: null }));
+      expect(verdict.status, `${status}: ${verdict.detail}`).toBe("pass");
+      expect(verdict.detail).toContain(`its sign-in answered ${status}, with 1 sign-in request(s) recorded`);
+    }
+    for (const answer of [
+      { status: null, kind: null },
+      { status: null, kind: "network" },
+    ]) {
+      expect((await lm19(attachedAnswering(answer))).status, JSON.stringify(answer)).toBe("fail");
+    }
+  });
+
   it("runs in step A, after LM0 and the disk pass's first check, and native-check.mjs decides it on Windows and skips it elsewhere with its reason", () => {
     const nativeCheck = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "native-check.mjs"), "utf8");
     expect(LOCAL_CHECKS.lm19!.step).toBe("A");
