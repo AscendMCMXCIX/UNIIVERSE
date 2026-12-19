@@ -10,7 +10,9 @@
 //! Defender's real-time protection off): W1 to W9 and phase 7's two, among them W7's exact target
 //! names (`desktop-session:<identifier>@<host>:<port>.UNIIVERSE` and its `desktop-session-end:`
 //! twin, both Local) and the Windows halves of W1 (Local) and W2 (2,560 bytes stored, 2,561
-//! refused). src/session.rs's 32 units, the clock rules among them, passed in the same run.
+//! refused). src/session.rs's 32 units, the clock rules among them, passed in the same run. W5 took
+//! its present form after that run (RV-N2-1: each 401 now races the sign-in that replaces its token,
+//! where it used to come after it), and has passed on Linux's keyring.
 
 #![cfg(any(windows, target_os = "linux"))]
 
@@ -280,11 +282,29 @@ async fn w4_two_builds_and_two_ports_on_one_host_keep_four_credentials() {
     }
 }
 
+/// One round of P3's race: a 401 for `held`, the token the task stored, sent at the same moment as
+/// the sign-in that replaces it with `next`. The 401's job is queued first (the biased join polls it
+/// first, and each call queues its job when first polled), so unless another sign-in came between,
+/// it finds `held` stored and ends that session; the sign-in's job then stores `next`. Whether the
+/// 401 ended a session.
+async fn race(sessions: &Sessions, held: &Token, next: &Token) -> bool {
+    let (forgot, replaced) = tokio::join!(
+        biased;
+        sessions.forget_if(held, T0, Keep::Token),
+        sessions.replace(live(next.clone()), T0),
+    );
+    replaced.unwrap();
+    forgot.unwrap()
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[cfg_attr(not(windows), ignore = "needs a session keyring (keyctl session -)")]
-async fn w5_stale_401s_never_end_a_newer_session() {
-    // 32 tasks, each 200 times signs in anew, then gets a 401 for the token it replaced. Every such
-    // 401 is stale by then, so none may end the stored session, and the last sign-in survives.
+async fn w5_401s_racing_replacements_never_end_a_newer_session() {
+    // P3 on the real store. 32 tasks, each 200 times gets a 401 for its stored token at the same
+    // moment as the sign-in that replaces it: after each round that token is held no more, and the
+    // last sign-in survives. Then one task alone, where every 401 finds its token stored: the newer
+    // session is live after each round. A forget_if whose read and write were two jobs would write
+    // the ended session over the newer one (RV-N2-1).
     let authority = unique_host("w5");
     let _cleanup = Cleanup(vec![(RELEASE_SHELL, authority.clone())]);
     let shared = Arc::new(sessions(RELEASE_SHELL, &authority));
@@ -292,34 +312,45 @@ async fn w5_stale_401s_never_end_a_newer_session() {
         .map(|task| {
             let sessions = shared.clone();
             tokio::spawn(async move {
-                let mut ended = 0;
+                sessions
+                    .replace(live(token(task * 1000)), T0)
+                    .await
+                    .unwrap();
                 for round in 0..200 {
-                    sessions
-                        .replace(live(token(task * 1000 + round)), T0)
-                        .await
-                        .unwrap();
-                    if round > 0
-                        && sessions
-                            .forget_if(&token(task * 1000 + round - 1), T0, Keep::Token)
-                            .await
-                            .unwrap()
-                    {
-                        ended += 1;
-                    }
+                    let held = token(task * 1000 + round);
+                    race(&sessions, &held, &token(task * 1000 + round + 1)).await;
+                    assert!(
+                        !sessions.holds(&held).await.unwrap(),
+                        "task {task}, round {round}"
+                    );
                 }
-                ended
             })
         })
         .collect();
     for task in tasks {
-        assert_eq!(task.await.unwrap(), 0);
+        task.await.unwrap();
     }
     let (last, _) = shared
         .live_token(T0)
         .await
         .unwrap()
         .expect("a live session");
-    assert!((0..32).any(|task| last == token(task * 1000 + 199)));
+    assert!((0..32).any(|task| last == token(task * 1000 + 200)));
+
+    // One task alone.
+    shared.replace(live(token(40_000)), T0).await.unwrap();
+    for round in 0..200 {
+        let next = token(40_000 + round + 1);
+        assert!(
+            race(&shared, &token(40_000 + round), &next).await,
+            "round {round}"
+        );
+        assert_eq!(
+            shared.live_token(T0).await.unwrap(),
+            Some((next, USER.to_owned())),
+            "round {round}"
+        );
+    }
 }
 
 #[tokio::test]

@@ -1101,6 +1101,7 @@ mod tests {
     use std::collections::HashMap;
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::Arc;
+    use std::time::Duration;
 
     use keyring_core::api::{CredentialApi, CredentialStoreApi};
     use keyring_core::{CredentialStore, Entry};
@@ -2445,49 +2446,143 @@ mod tests {
         assert!(credentials.pending.get().unwrap().unwrap().len() <= MAX_RECORD_BYTES);
     }
 
+    /// One round of P3's race (W5): a 401 for `held`, the token the task stored, sent at the same
+    /// moment as the sign-in that replaces it with `next`. The 401's job is queued first (the biased
+    /// join polls it first, and each call queues its job when first polled), so unless another
+    /// sign-in came between, it finds `held` stored and ends that session; the sign-in's job then
+    /// stores `next`. Whether the 401 ended a session.
+    async fn race(sessions: &Sessions, held: &Token, next: &Token) -> bool {
+        let (forgot, replaced) = tokio::join!(
+            biased;
+            sessions.forget_if(held, T0, Keep::Token),
+            sessions.replace(live(next.clone(), T0), T0),
+        );
+        replaced.unwrap();
+        forgot.unwrap()
+    }
+
     #[tokio::test]
-    async fn replacements_against_stale_401s_leave_the_last_replacement() {
+    async fn replacements_racing_401s_leave_the_last_replacement() {
         // W5's race, on the mock store (tests/windows_store.rs runs it on the platform's): 32 tasks,
-        // each 200 times signs in anew, then gets a 401 for the token it replaced. Every such 401 is
-        // stale by then, so none may end the stored session.
+        // each 200 times gets a 401 for its stored token at the same moment as the sign-in that
+        // replaces it. After each round that token is held no more, and the last sign-in survives.
         let (sessions, _) = sessions();
         let sessions = Arc::new(sessions);
         let tasks: Vec<_> = (0..32)
             .map(|task| {
                 let sessions = sessions.clone();
                 tokio::spawn(async move {
-                    let mut ended = 0;
+                    sessions
+                        .replace(live(token(task * 1000), T0), T0)
+                        .await
+                        .unwrap();
                     for round in 0..200 {
-                        sessions
-                            .replace(live(token(task * 1000 + round), T0), T0)
-                            .await
-                            .unwrap();
-                        if round > 0
-                            && sessions
-                                .forget_if(&token(task * 1000 + round - 1), T0, Keep::Token)
-                                .await
-                                .unwrap()
-                        {
-                            ended += 1;
-                        }
+                        let held = token(task * 1000 + round);
+                        race(&sessions, &held, &token(task * 1000 + round + 1)).await;
+                        assert!(
+                            !sessions.holds(&held).await.unwrap(),
+                            "task {task}, round {round}"
+                        );
                     }
-                    ended
                 })
             })
             .collect();
         for task in tasks {
-            assert_eq!(task.await.unwrap(), 0);
+            task.await.unwrap();
         }
         let (last, _) = sessions
             .live_token(T0)
             .await
             .unwrap()
             .expect("a live session");
-        assert!((0..32).any(|task| last == token(task * 1000 + 199)));
+        assert!((0..32).any(|task| last == token(task * 1000 + 200)));
     }
 
     #[tokio::test]
-    async fn jobs_run_one_at_a_time_on_the_credentials_thread_which_outlives_a_failed_job() {
+    async fn forget_if_racing_a_replace_never_ends_the_newer_session() {
+        // P3, one task alone. Each round holds the credential thread until the 401's job and the
+        // sign-in's are both queued, in that order: the 401 finds its token stored and ends that
+        // session, and the sign-in then leaves the newer one live. A forget_if whose read and write
+        // were two jobs would write the ended session over the newer one (RV-N2-1).
+        let (sessions, _) = sessions();
+        sessions.replace(live(token(70_000), T0), T0).await.unwrap();
+        for round in 0..200 {
+            let held = token(70_000 + round);
+            let next = token(70_000 + round + 1);
+            let (release, released) = std::sync::mpsc::channel::<()>();
+            let (waited, forgot, replaced, ()) = tokio::join!(
+                biased;
+                sessions.run(move |_| {
+                    let _ = released.recv();
+                    Ok(())
+                }),
+                sessions.forget_if(&held, T0, Keep::Token),
+                sessions.replace(live(next.clone(), T0), T0),
+                async { release.send(()).unwrap() },
+            );
+            waited.unwrap();
+            assert!(forgot.unwrap(), "round {round}: the 401 found its token");
+            replaced.unwrap();
+            assert_eq!(
+                sessions.live_token(T0).await.unwrap(),
+                Some((next, USER.to_owned())),
+                "round {round}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn a_job_waits_for_the_one_before_it() {
+        // One job at a time: a job queued while another runs starts only once that one has
+        // finished, so no two jobs' reads and writes interleave (RV-N2-1).
+        let (sessions, _) = sessions();
+        let sessions = Arc::new(sessions);
+        let (entered, has_entered) = std::sync::mpsc::channel::<()>();
+        let (release, released) = std::sync::mpsc::channel::<()>();
+        let first = tokio::spawn({
+            let sessions = sessions.clone();
+            async move {
+                sessions
+                    .run(move |_| {
+                        entered.send(()).unwrap();
+                        // Holds the thread until the test lets it go, or gives up.
+                        let _ = released.recv();
+                        Ok(())
+                    })
+                    .await
+            }
+        });
+        let mut waited = 0;
+        while has_entered.try_recv().is_err() {
+            assert!(waited < 500, "the first job never started");
+            waited += 1;
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        let started = Arc::new(AtomicBool::new(false));
+        let second = tokio::spawn({
+            let (sessions, started) = (sessions.clone(), started.clone());
+            async move {
+                sessions
+                    .run(move |_| {
+                        started.store(true, Ordering::SeqCst);
+                        Ok(())
+                    })
+                    .await
+            }
+        });
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert!(
+            !started.load(Ordering::SeqCst),
+            "the second job ran while the first held the thread"
+        );
+        release.send(()).unwrap();
+        first.await.unwrap().unwrap();
+        second.await.unwrap().unwrap();
+        assert!(started.load(Ordering::SeqCst));
+    }
+
+    #[tokio::test]
+    async fn jobs_run_on_the_credentials_thread_which_outlives_a_failed_job() {
         let (sessions, _) = sessions();
         let name = sessions
             .run(|_| Ok(std::thread::current().name().map(str::to_owned)))
