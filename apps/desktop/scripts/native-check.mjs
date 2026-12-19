@@ -320,6 +320,7 @@ import {
   lm21,
   lm21b,
   lm21c,
+  lm22,
   lm6,
   lm7,
   lm8,
@@ -329,6 +330,7 @@ import {
   namesIdentifier,
   openLogin,
   processesNaming,
+  READ_ONLY_MESSAGE,
   reset as resetMachine,
   serverMode,
   signedInOf,
@@ -2655,7 +2657,7 @@ async function runCalibration(harness, { decide, inDiskPass, requests, dataDirec
 async function runLocalMode() {
   /** @type {Awaited<ReturnType<typeof import("./local-server.mjs").startLocalServer>> | null} */
   let local = null;
-  /** The four synthetic members, by kind (their usernames and passwords never printed). */
+  /** The synthetic accounts, by kind (local-server.mjs's six) and by a check's own key (their usernames and passwords never printed). */
   const members = {};
   let firstResetPassed = false;
   let diskPass = null;
@@ -2914,7 +2916,10 @@ async function runLocalMode() {
     adminToken = answer.status === 200 && typeof body?.token === "string" ? body.token : null;
     return adminToken;
   };
-  /** LM13-LM17 and LM21-LM21c's harness (native-check-local.mjs, IdentityContext): Windows only, attached sessions (K8). */
+  /**
+   * LM13-LM17 and LM21-LM21c's harness (native-check-local.mjs, IdentityContext), and LM22's
+   * (CertificationContext: save, accountRow and closeWindow, at its end): Windows only, attached sessions (K8).
+   */
   const changes = {
     reset: context.reset,
     launch: async ({ keep = false, restarts = false } = {}) => {
@@ -3228,6 +3233,29 @@ async function runLocalMode() {
       attachTo = null;
       await endAppsOnWindows(await appProcessesOnWindows().catch(() => []), "the app, at a check's end");
     },
+    // LM22 (8w): the certification account's save on Settings, its row, and the window's close by SQL.
+    save: async () => {
+      // Its Settings page shows the password panel ("Set a password": the account has none), in the address's section.
+      const origin = (await inPage("return location.origin;")).value;
+      await wd("POST", `/session/${session}/url`, { url: `${origin}/settings?section=password` });
+      await until("the password panel", async () => (await inPage("return document.querySelector('#change-password') !== null && document.querySelector('#change-confirm') !== null;")).value === true, 60_000);
+      // A new password, random per run and never printed: the server refuses the save before it reads it.
+      const password = randomBytes(18).toString("base64url");
+      await typeInto("#change-password", password);
+      await typeInto("#change-confirm", password);
+      // Its button is enabled once both fields hold the same password of 12 characters or more.
+      const button = 'form:has(#change-password) button[type="submit"]';
+      await until("the panel's button", async () => (await inPage("return document.querySelector(arguments[0])?.disabled === false;", [button])).value === true, 15_000);
+      await click(button);
+      const shown = await until("the read-only message", async () => (await inPage("return document.body.innerText.includes(arguments[0]);", [READ_ONLY_MESSAGE])).value === true, 30_000).catch(() => false);
+      return { shown: shown === true };
+    },
+    // The row as a fingerprint, compared before and after and never printed.
+    accountRow: async (key) => (await local.sql`SELECT md5(to_jsonb(u)::text) AS row FROM users u WHERE u.id = ${members[key].id}`)[0]?.row ?? null,
+    closeWindow: async () => {
+      const { closeSyntheticWindow } = await import("./local-server.mjs");
+      return closeSyntheticWindow(local.sql);
+    },
   };
   /** Loaded with the server (local-server.mjs): makes a synthetic member on the run's database. */
   let makeMember = null;
@@ -3461,7 +3489,7 @@ async function runLocalMode() {
       }
       // 8p's identity changes (K2, K3; local-protection.md §3.4-3.5): each restarts the app, which
       // only an attached session (K8) can follow into its new process.
-      const IDENTITY_CHECKS = ["lm13", "lm14", "lm15", "lm16", "lm17", "lm21", "lm21b", "lm21c"];
+      const IDENTITY_CHECKS = ["lm13", "lm14", "lm15", "lm16", "lm17", "lm21", "lm21b", "lm21c", "lm22"];
       if (!windows) for (const name of IDENTITY_CHECKS) skip(LOCAL_CHECKS[name].name, "an identity change restarts the app (K2), and only an attached session (K8, WebView2's DevTools port) can follow it into its new process: tauri-driver starts the app here and cannot attach to the one a restart starts; WebKitGTK has no origin-private file system either, so a signed-in start shows its unsupported screen");
       else {
         // LM16's B, LM21-LM21c's accounts (one each, so that each starts from an active account) and their administrator (is_admin, as the server check's).
@@ -3496,6 +3524,8 @@ async function runLocalMode() {
         await run("lm21", async () => decide(LOCAL_CHECKS.lm21.name, await lm21(changes)));
         await run("lm21b", async () => decide(LOCAL_CHECKS.lm21b.name, await lm21b(changes)));
         await run("lm21c", async () => decide(LOCAL_CHECKS.lm21c.name, await lm21c(changes)));
+        // LM22 (8w): the certification account, the harness's certification kind (switched on at the run's start).
+        await run("lm22", async () => decide(LOCAL_CHECKS.lm22.name, await lm22(changes)));
       }
     }
     // 8ab's rows (LM28, LM23, LM27, LM25, LM26, LM24), each from a reset of its own; the calibration's build ran its own checks.

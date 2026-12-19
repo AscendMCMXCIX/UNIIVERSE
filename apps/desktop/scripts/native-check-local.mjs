@@ -91,31 +91,6 @@ export const LOCAL_CHECKS = Object.freeze({
     name: 'the disk pass (K18): once the mounted folder\'s access path is removed, the app\'s folder a plain folder on C:, the status reads copy "memory" with reason "off"; with the access path back on an empty folder of the same name, "disk" again',
     step: "B",
   }),
-  // 8ab's: the disk pass's protection rows, in the order they run (encryption-gate.md §7.4).
-  lm28: Object.freeze({
-    name: 'LM28: the gate\'s paths in the disk pass, each case Memory at its launch: the image cache a junction to C:\\gate-j (reason "off", drive C); TEMP and TMP on C:\\gate-t (reason "off", drive C); the second VHDX, unencrypted and with no drive letter, mounted at the launches\' TEMP (reason "off", as the GUID form reads; no drive)',
-    step: "B",
-  }),
-  lm23: Object.freeze({
-    name: 'LM23: a Memory session (the access path removed; WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS set): copy "memory" for "off" on drive C, InPrivate held; markers in local storage, session storage, IndexedDB, Cache Storage and the member\'s name, the page\'s OPFS write refused, a picture shown, Ctrl+S, Ctrl+P, Ctrl+Shift+S and the context menu; during the session and after exit no marker on disk, no picture file, no snapshot, no log, no dialog, no new file and no Save As or Print item',
-    step: "B",
-  }),
-  lm27: Object.freeze({
-    name: 'LM27: Memory to Disk: the plain folder removed and the access path added back; the next launch reads copy "disk", the encryption notice shows before the first copy, and its Continue makes the copy in the web folder on the VHDX',
-    step: "B",
-  }),
-  lm25: Object.freeze({
-    name: 'LM25: Disk to Memory at a start: a Disk session\'s copy holds a marker; Suspend-BitLocker; the next launch reads copy "memory" for "suspended" with removed, the old folder gone within 60 s, no snapshot, no kept picture, and the marker on none of the VHDX\'s files (the panel\'s text is 8u\'s)',
-    step: "B",
-  }),
-  lm26: Object.freeze({
-    name: 'LM26: a change mid-session: in a Disk session whose reading is stale, Suspend-BitLocker, then a picture not yet kept: changed within 10 s for "suspended", no new picture file then or later, no snapshot; after Resume-BitLocker and a relaunch, copy "disk" with the folder kept (the mid-session line is 8u\'s)',
-    step: "B",
-  }),
-  lm24: Object.freeze({
-    name: "LM24: crash reports: on the disk pass's volume a renderer crash's report stays inside the web folder; in Memory one appears and is gone within 2 minutes, none after exit and no marker; the shell's own crash recorded as booleans, never failing the row",
-    step: "B",
-  }),
   lm19: Object.freeze({
     name: "LM19 (F1): a launch with WEBVIEW2_USER_DATA_FOLDER runs its web view elsewhere, so sign_in answers dataFolder and no sign-in reaches the server; an attached launch runs on the folder web-folder.json names (its EBWebView there), and the same sign-in goes to the server, one request",
     step: "A",
@@ -150,6 +125,36 @@ export const LOCAL_CHECKS = Object.freeze({
   }),
   lm21c: Object.freeze({
     name: "LM21c (K3): deactivated and reactivated before the launch, the end check gets 401 (signed-out) and nothing is deleted: no restart, the same folder and owner, no accountEnded, the credential present, the marker still in that folder",
+    step: "B",
+  }),
+  lm22: Object.freeze({
+    name: "LM22 (8z, 8v): the certification account signs in through the form: the session live in a claimed folder, its one row a desktop row; a save on Settings shows the read-only message and leaves the account's row unchanged; the harness closes the window; at the relaunch the refresh gets 401, a new process within 15 s shows accountEnded; no owner, a new folder id, the old folder gone within 60 s; the main credential and the pending entry absent",
+    step: "B",
+  }),
+  // 8ab's: the disk pass's protection rows, in the order they run (encryption-gate.md §7.4), after
+  // the identity rows above (native-check.mjs's runProtectionRows, each from a reset of its own).
+  lm28: Object.freeze({
+    name: 'LM28: the gate\'s paths in the disk pass, each case Memory at its launch: the image cache a junction to C:\\gate-j (reason "off", drive C); TEMP and TMP on C:\\gate-t (reason "off", drive C); the second VHDX, unencrypted and with no drive letter, mounted at the launches\' TEMP (reason "off", as the GUID form reads; no drive)',
+    step: "B",
+  }),
+  lm23: Object.freeze({
+    name: 'LM23: a Memory session (the access path removed; WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS set): copy "memory" for "off" on drive C, InPrivate held; markers in local storage, session storage, IndexedDB, Cache Storage and the member\'s name, the page\'s OPFS write refused, a picture shown, Ctrl+S, Ctrl+P, Ctrl+Shift+S and the context menu; during the session and after exit no marker on disk, no picture file, no snapshot, no log, no dialog, no new file and no Save As or Print item',
+    step: "B",
+  }),
+  lm27: Object.freeze({
+    name: 'LM27: Memory to Disk: the plain folder removed and the access path added back; the next launch reads copy "disk", the encryption notice shows before the first copy, and its Continue makes the copy in the web folder on the VHDX',
+    step: "B",
+  }),
+  lm25: Object.freeze({
+    name: 'LM25: Disk to Memory at a start: a Disk session\'s copy holds a marker; Suspend-BitLocker; the next launch reads copy "memory" for "suspended" with removed, the old folder gone within 60 s, no snapshot, no kept picture, and the marker on none of the VHDX\'s files (the panel\'s text is 8u\'s)',
+    step: "B",
+  }),
+  lm26: Object.freeze({
+    name: 'LM26: a change mid-session: in a Disk session whose reading is stale, Suspend-BitLocker, then a picture not yet kept: changed within 10 s for "suspended", no new picture file then or later, no snapshot; after Resume-BitLocker and a relaunch, copy "disk" with the folder kept (the mid-session line is 8u\'s)',
+    step: "B",
+  }),
+  lm24: Object.freeze({
+    name: "LM24: crash reports: on the disk pass's volume a renderer crash's report stays inside the web folder; in Memory one appears and is gone within 2 minutes, none after exit and no marker; the shell's own crash recorded as booleans, never failing the row",
     step: "B",
   }),
   // 8v's: the session while the app is open, against the website's own server. The status's copy
@@ -2158,6 +2163,67 @@ export function lm21c(context) {
     await context.close();
     const kept = await context.markersIn(who, folder);
     t.check(kept.found > 0, `once the app closed, the marker still in that folder: ${yesNo(kept.found > 0)} (${kept.said})`);
+  });
+}
+
+// ---- 8w: the certification account (LM22) --------------------------------------------------------
+/*
+  LM22 (8w; the account is 8z's, its message 8v's, the restart and the folder's removal 8p's, the form
+  8s's). The harness's certification kind (local-server.mjs) is the account switched on by SQL, as 8z's
+  module switches it on, with a window's password random per run: the check signs it in through the
+  page's own form, as a tester does. The save is the one its Settings page offers it, the password
+  panel (it has no name or links there, and no password of its own: "Set a password"); the server
+  refuses it (403 certification, 8z) and the page shows 8v's message for a refused write, as a toast,
+  its fields as typed. The window's close is the harness's, by SQL, as the Owner's "Switch off now" does
+  (closeSyntheticWindow): the account inactive and its session noted, so the relaunch's refresh is
+  told account-ended. The recording keeps statuses alone: the 401's kind is seen in what follows it,
+  the restart, the accountEnded screen and web-folder.json's notice. Passed on Windows as a Disk start,
+  in the disk pass, in Desktop run 50546160029 (19 Dec 2026, at a34be94), in 24 s: through the notice,
+  the message shown, the row unchanged, one session ended and noted, a new process after 509 ms.
+*/
+/** What the page shows for a refused write of the certification account (8v: apps/desktop/src/platform/server-actions.ts; 8z's CERTIFICATION_VIEW_ONLY). */
+export const READ_ONLY_MESSAGE = "This account can only view. Nothing was changed.";
+
+/**
+ * LM22 (8z, 8v): the certification account. Signed in through the form: the session live in a claimed
+ * folder, and its one row a desktop row. A save on Settings shows the read-only message, and the account's
+ * row is unchanged (compared as a boolean). The app closes; the harness closes the window. At the relaunch
+ * the refresh gets 401 (account-ended): a new process within 15 s shows accountEnded; web-folder.json has
+ * no owner, the notice accountEnded and a new folder; the old folder is gone within 60 s; the main
+ * credential and the pending entry are absent.
+ * @param {import("./native-check-local.d.mts").CertificationContext} context
+ */
+export function lm22(context) {
+  return fromReset(context, async (t) => {
+    const who = "certification";
+    const launched = await context.launch();
+    needed(launched.attached, `the launch: no session attached (${launched.why ?? "no reason given"})`);
+    const signedIn = await formSignIn(context, who, t);
+    needed(signedIn.ok && signedIn.state !== null, "the sign-in did not give a live session in a claimed folder");
+    const folder = /** @type {import("./native-check-local.d.mts").WebState} */ (signedIn.state).folder;
+    const rows = await context.rows(who);
+    t.check(rows === 1, `the account's desktop session rows (client desktop): ${rows}`);
+    const before = await context.accountRow(who);
+    const saved = await context.save();
+    const after = await context.accountRow(who);
+    t.check(saved.shown, `a save on Settings: the read-only message ${saved.shown ? "shown" : "NOT SHOWN"}`);
+    const unchanged = before !== null && before === after;
+    t.check(unchanged, `the account's row unchanged by the save: ${yesNo(unchanged)}`);
+    await context.close();
+    const close = await context.closeWindow();
+    if (!t.check(close.closed && close.ended === 1, `the harness closed the window: ${close.closed ? `its ${close.ended} session${close.ended === 1 ? "" : "s"} ended and noted` : "NO"}`)) return;
+    const mark = context.mark();
+    const relaunched = await context.launch({ keep: true, restarts: true });
+    const refresh = context.refreshes(mark);
+    t.check(refresh.includes(401), `the relaunch's refresh: ${refresh.length ? refresh.join(", ") : "none recorded"}`);
+    t.check(restartedWell(relaunched.restart ?? null), `the restart: ${describeRestartSeen(relaunched.restart ?? null)}`);
+    const attached = await context.attach();
+    needed(attached.attached, `the restarted app: no session attached (${attached.why ?? "no reason given"})`);
+    const shown = await context.page();
+    t.check(shown.screen === "accountEnded", `the new process shows ${shown.screen ?? "no start screen"}`);
+    await leftFolder(context, folder, { notice: "accountEnded" }, t);
+    const credentials = await context.credentials();
+    t.check(!credentials.pending, `the pending entry ${credentials.pending ? "PRESENT" : "absent"}`);
   });
 }
 

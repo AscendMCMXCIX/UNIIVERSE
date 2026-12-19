@@ -20,6 +20,7 @@ import {
   LOCAL_CHECKS,
   LOCAL_STEPS,
   MOUNT_KEEPS,
+  READ_ONLY_MESSAGE,
   NOTICE_CONTINUE,
   NOTICE_SCREEN,
   SERVER_MODES,
@@ -55,6 +56,7 @@ import {
   lm21,
   lm21b,
   lm21c,
+  lm22,
   lm6,
   lm7,
   lm8,
@@ -73,6 +75,7 @@ import {
   signedInOf,
   throughNotice,
   webState,
+  type CertificationContext,
   type CheckMember,
   type CopyEntries,
   type CopyEntriesRoot,
@@ -1150,8 +1153,11 @@ describe("8p's identity checks (LM13-LM17, LM21-LM21c), against a model of the s
 
   it("runs in step B, after the disk pass's second check, in the plan's order, and native-check.mjs skips them off Windows with their reason", () => {
     const nativeCheck = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "native-check.mjs"), "utf8");
-    const names = ["lm13", "lm14", "lm15", "lm16", "lm17", "lm21", "lm21b", "lm21c"];
-    expect(localChecksOf("B")).toEqual([LOCAL_CHECKS.diskOff!.name, ...names.map((name) => LOCAL_CHECKS[name]!.name)]);
+    const names = ["lm13", "lm14", "lm15", "lm16", "lm17", "lm21", "lm21b", "lm21c", "lm22"];
+    // 8ab's protection rows run after them, each from a reset of its own (runProtectionRows): step B's
+    // list is the order the step runs, which the tally's "no outcome" pass and a calibration's skips follow.
+    const protection = ["lm28", "lm23", "lm27", "lm25", "lm26", "lm24"];
+    expect(localChecksOf("B")).toEqual([LOCAL_CHECKS.diskOff!.name, ...[...names, ...protection].map((name) => LOCAL_CHECKS[name]!.name)]);
     let at = nativeCheck.indexOf("record(LOCAL_CHECKS.diskOff.name, ");
     expect(at).toBeGreaterThan(0);
     for (const name of names) {
@@ -1159,6 +1165,7 @@ describe("8p's identity checks (LM13-LM17, LM21-LM21c), against a model of the s
       expect(decided, name).toBeGreaterThan(at);
       at = decided;
     }
+    expect(nativeCheck.indexOf('if (step === "B" && !CALIBRATION_BUILD) await runProtectionRows(harness, decide, diskPass !== null);')).toBeGreaterThan(at);
     expect(nativeCheck).toMatch(/if \(!windows\) for \(const name of IDENTITY_CHECKS\) skip\(LOCAL_CHECKS\[name\]\.name, /);
   });
 
@@ -1167,6 +1174,107 @@ describe("8p's identity checks (LM13-LM17, LM21-LM21c), against a model of the s
     const harness = nativeCheck.slice(nativeCheck.indexOf("markersIn: async ("), nativeCheck.indexOf("webData: async ("));
     expect(harness).toMatch(/^markersIn: async \(key, folder, \{ username = false \} = \{\}\) => \{/);
     expect(harness).toContain('...(folder === null && username ? [{ name: "username", text: members[key].username }] : [])');
+  });
+});
+
+/*
+  LM22 (8w; 8z and 8v, with 8p and 8s) against the same model of the shell, with what the
+  certification account adds: the save on Settings, which the server refuses for an account that can
+  only view and the page shows with 8v's message; the account's row, compared before and after; and
+  the harness's close of the window, after which the account has ended as a deactivation ends one
+  (the account inactive, its desktop session noted: sessions.ts, accountEnded).
+*/
+interface CertificationFaults extends Faults {
+  /** The refused save shows nothing. */
+  noMessage?: boolean;
+  /** The save changes the account's row. */
+  rowChanged?: boolean;
+  /** The harness's close changes nothing. */
+  notClosed?: boolean;
+}
+
+function certificationWorld(faults: CertificationFaults = {}) {
+  const { context, w } = identityWorld(faults);
+  let row = "the account's row";
+  const certification: CertificationContext = {
+    ...context,
+    save: async () => {
+      if (faults.rowChanged) row = "the account's row, changed";
+      return { shown: !faults.noMessage };
+    },
+    accountRow: async () => row,
+    closeWindow: async () => {
+      if (faults.notClosed) return { closed: false, ended: 0 };
+      const ended = w.rows.get("certification") ?? 0;
+      w.deactivated.add("certification");
+      w.rows.set("certification", 0);
+      return { closed: true, ended };
+    },
+  };
+  return { context: certification, w };
+}
+
+describe("LM22 (8w): the certification account, signed in through the form, refused a save, then ended by the window's close", () => {
+  it("passes when the app, the server and the harness do what 8z, 8v and 8p build", async () => {
+    const { context, w } = certificationWorld();
+    const verdict = await lm22(context);
+    expect(verdict.status, verdict.detail).toBe("pass");
+    // The relaunch's refresh, answered 401, then the new process's start on a new folder.
+    expect(w.requests.filter((r) => r.method === "GET" && r.path === "/api/desktop/session").map((r) => r.status)).toEqual([401]);
+    expect(verdict.detail).toMatch(/the read-only message shown/);
+    expect(verdict.detail).toMatch(/the harness closed the window: its 1 session ended/);
+  });
+
+  it("fails when the save's refusal shows nothing, or the save changed the account's row", async () => {
+    const silent = await lm22(certificationWorld({ noMessage: true }).context);
+    expect(silent.status).toBe("fail");
+    expect(silent.detail).toMatch(/^a save on Settings: the read-only message NOT SHOWN/);
+    const changed = await lm22(certificationWorld({ rowChanged: true }).context);
+    expect(changed.status).toBe("fail");
+    expect(changed.detail).toMatch(/^the account's row unchanged by the save: NO/);
+  });
+
+  it("fails when the window is not closed: the relaunch neither ends the account nor restarts", async () => {
+    const verdict = await lm22(certificationWorld({ notClosed: true }).context);
+    expect(verdict.status).toBe("fail");
+    expect(verdict.detail).toMatch(/^the harness closed the window: NO/);
+  });
+
+  it("fails when the app does not come back, keeps the old folder, or keeps the credential", async () => {
+    for (const fault of [{ noRestart: true }, { noSweep: true }, { keepCredential: true }] as CertificationFaults[]) {
+      expect((await lm22(certificationWorld(fault).context)).status, JSON.stringify(fault)).toBe("fail");
+    }
+  });
+
+  it("fails when the sign-in leaves no desktop row, or more than one", async () => {
+    const { context } = certificationWorld();
+    for (const rows of [0, 2]) expect((await lm22({ ...context, rows: async () => rows })).status, String(rows)).toBe("fail");
+  });
+
+  it("fails before it touches anything when the reset refuses", async () => {
+    const { context } = certificationWorld();
+    const refused = { ...context, reset: async () => ({ ok: false, refused: "the app's data folder was there before the check ran", processes: null, folder: null, credentials: null, authFailures: null }) };
+    expect(await lm22(refused)).toEqual({ status: "fail", detail: "the reset refused: the app's data folder was there before the check ran" });
+  });
+
+  it("expects 8v's message for a refused write, the one 8z's server names (CERTIFICATION_VIEW_ONLY)", async () => {
+    const { CERTIFICATION_VIEW_ONLY } = await import("@/server/auth/certification-account");
+    expect(READ_ONLY_MESSAGE).toBe(CERTIFICATION_VIEW_ONLY);
+    // 8v's action call gives a write's certification refusal this message (src/platform/server-actions.ts; its own test proves it).
+    const serverActions = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "..", "src", "platform", "server-actions.ts"), "utf8");
+    expect(serverActions).toContain(`case "certification":\n      return read ? "This isn't available to this account." : ${JSON.stringify(READ_ONLY_MESSAGE)};`);
+  });
+
+  it("is step B's, after LM21c, its harness native-check.mjs's identity harness with the save, the account's row and the close", () => {
+    expect(LOCAL_CHECKS.lm22!.step).toBe("B");
+    expect(LOCAL_CHECKS.lm22!.name).toMatch(/^LM22 \(8z, 8v\): /);
+    // Directly after LM21c, the last of 8p's identity rows; 8ab's protection rows follow it.
+    expect(localChecksOf("B").indexOf(LOCAL_CHECKS.lm22!.name)).toBe(localChecksOf("B").indexOf(LOCAL_CHECKS.lm21c!.name) + 1);
+    const nativeCheck = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "native-check.mjs"), "utf8");
+    expect(nativeCheck).toContain('const IDENTITY_CHECKS = ["lm13", "lm14", "lm15", "lm16", "lm17", "lm21", "lm21b", "lm21c", "lm22"];');
+    expect(nativeCheck).toContain('await run("lm22", async () => decide(LOCAL_CHECKS.lm22.name, await lm22(changes)));');
+    const harness = nativeCheck.slice(nativeCheck.indexOf("const changes = {"), nativeCheck.indexOf("let makeMember = null;"));
+    for (const method of ["save: async () => {", "accountRow: async (key) =>", "closeWindow: async () => {"]) expect(harness, method).toContain(method);
   });
 });
 

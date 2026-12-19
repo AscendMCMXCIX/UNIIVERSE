@@ -10,23 +10,38 @@
   installed desktops rely on, and the current app is let through.
 
   The harness's own checks come first: the server migrated its database as this checkout's
-  migrations (compared by idx and hash); the four synthetic members are stored as their kinds, and
-  the inactive one is the website's deactivated account. Then SC1, phase 7's checks, through the
+  migrations (compared by idx and hash); the six synthetic accounts are stored as their kinds (the
+  five members, and the certification account switched on: 8w), and the inactive one is the
+  website's deactivated account. Then SC1, phase 7's checks, through the
   harness's recording proxy, as the native check's local mode is to go (8c). Then the harness again:
   the proxy passed every request through and recorded its status and nothing of its values; next
   start answers again after a restart; and its stop ends its processes and drops the run's database.
 
-  The order: the harness's checks, SC1–SC12, SC15–SC17, then SC13 and SC14, the throttle and the
-  password-change limit, last (P8-ATK-6; SC15–SC17 come with 8z), and SC12 on everything the server
-  printed. SC2 is 8d's (migration 0077 applied), SC3–SC5 8e's (the two kinds of token, browsers
-  refused, "Sign out of other devices"), SC6–SC9, SC12 and SC13 8g's (the desktop's sign-in, its
-  refusals, the refresh, the sign-out; the server's output holds no token, password or username; the
-  throttle), SC10, SC11 and SC14 8h's (a password change through the action call; a deactivation
-  between two calls, through SQL and by an administrator; the password-change limit), and SC4 covers
-  the session's paths since 8g. A member's desktop sessions are opened through the sign-in (POST
-  /api/desktop/session), as the shell opens them; a website session for its cookie, and the rows a
-  check makes by hand (SC3's, and the inactive member's, which cannot sign in), are written with SQL,
-  as are SC11's deactivation through SQL and its administrator (a normal member made one: is_admin).
+  The order: the harness's checks, SC1–SC11, SC15–SC17, the harness's recording and restart, then
+  SC13 and SC14, the throttle and the password-change limit, last (P8-ATK-6), and SC12 on
+  everything the server printed, after them all. SC2 is 8d's (migration 0077 applied), SC3–SC5
+  8e's (the two kinds of token, browsers refused, "Sign out of other devices"), SC6–SC9, SC12 and
+  SC13 8g's (the desktop's sign-in, its refusals, the refresh, the sign-out; the server's output
+  holds no token, password or username; the throttle), SC10, SC11 and SC14 8h's (a password change
+  through the action call; a deactivation between two calls, through SQL and by an administrator;
+  the password-change limit), and SC4 covers the session's paths since 8g. A member's desktop
+  sessions are opened through the sign-in (POST /api/desktop/session), as the shell opens them; a
+  website session for its cookie, and the rows a check makes by hand (SC3's, and the inactive
+  member's, which cannot sign in), are written with SQL, as are SC11's deactivation through SQL and
+  its administrator (a normal member made one: is_admin).
+
+  SC15–SC17 are the certification account's (ADR 0021's D2; 8z), written in 8w, on the harness's
+  certification kind: the account as 8z's module makes it, switched on by SQL in its format, with a
+  window's password random per run. SC15, its sign-in in the open window answers 200 with
+  certification (and so does its refresh); SC16, a write, a storing read and a plain read each answer
+  403 certification, a member's picture and card banner an empty 403, and the account's row and every
+  table's row count are unchanged; SC17, once the harness has closed the window by SQL as the Owner's
+  "Switch off now" does, the refresh answers account-ended and the window's old password gets the
+  generic refusal, a wrong password's answer exactly. Their verdicts are
+  scripts/server-check-verdicts.mjs's, which its unit test holds to each way the server could
+  answer otherwise. The whole check with them passed on Windows, 60 of 60 against next start on the
+  image's PostgreSQL 17.12, in Desktop runs 50537823650 and 50546160029 (19 Dec 2026, at 87d9156
+  and a34be94), and in the development container on PostgreSQL 16.15.
 
   Each check's requests carry an x-forwarded-for of their own from 198.51.100.0/24 (TEST-NET-2,
   RFC 5737): next start keeps the one a client sends, and the website's throttles key on it, so no
@@ -39,7 +54,9 @@
   else is touched. It prints counts and booleans, and never a database URL, a username, a password,
   a token, a migration's tag or statement (ADR 0026), or the server's output as it was: the members
   are synthetic, their usernames and passwords random per run, and whatever it prints passes through
-  hide(), which replaces each of them.
+  hide(), which replaces each of them. The certification account's username is the module's own,
+  "certification", which the server's answers name as an error code: its password is hidden, and its
+  username, which is no secret, is not.
 
   Run from the repository root:
     node --no-warnings apps/desktop/scripts/server-check.mjs
@@ -51,7 +68,9 @@ import { appendFileSync, readFileSync } from "node:fs";
 import postgres from "postgres";
 import sharp from "sharp";
 import { decodeWire, encodeWire } from "../../../src/lib/action-wire.ts";
-import { MEMBER_KINDS, createSyntheticMember, printableOutput, startLocalServer } from "./local-server.mjs";
+import { CERTIFICATION_RIGHTS } from "../../../src/server/auth/permissions.ts";
+import { CERTIFICATION_ACCOUNT, MEMBER_KINDS, closeSyntheticWindow, createSyntheticMember, printableOutput, startLocalServer } from "./local-server.mjs";
+import { kindsVerdict, sc15Verdict, sc16Calls, sc16Verdict, sc17Verdict } from "./server-check-verdicts.mjs";
 
 const BASE = process.env.CHECK_DATABASE_URL ?? "postgres://uniiverse:uniiverse@127.0.0.1:5432/uniiverse";
 const PORT = Number(process.env.CHECK_PORT ?? 3299);
@@ -78,6 +97,9 @@ const ADDRESS = {
   SC11: "198.51.100.11",
   SC13: "198.51.100.13",
   SC14: "198.51.100.14",
+  SC15: "198.51.100.15",
+  SC16: "198.51.100.16",
+  SC17: "198.51.100.17",
 };
 /** A desktop token anywhere in a text (src/server/auth/token-shape.ts). */
 const DESKTOP_TOKEN_TEXT = /d1\.[A-Za-z0-9_-]{43}/;
@@ -186,10 +208,14 @@ function clientOf(origin, address) {
   return { call, picture, send, postSignIn, signIn, refresh, signOut };
 }
 
-/** A synthetic member of `kind`, its username and password hidden before anything can print them. */
+/**
+ * A synthetic account of `kind`, its password hidden before anything can print it, and its username
+ * too, unless it is the certification account's: the module's own name, which the server's answers
+ * name as an error code (403 certification), and no secret.
+ */
 async function syntheticMember(sql, kind) {
   const member = await createSyntheticMember(sql, { kind });
-  hidden.add(member.username);
+  if (member.kind !== "certification") hidden.add(member.username);
   hidden.add(member.password);
   return member;
 }
@@ -798,16 +824,116 @@ async function sc14({ sql, client, member }) {
   return [...wrongSignIns, ...wrongChanges, ninthChange, ninthSignIn];
 }
 
-/** The four synthetic members as the database stores them: each kind's flags, a player with a profile, its password as the website's hash. */
+/**
+ * The synthetic accounts as the database stores them (server-check-verdicts.d.mts, KindRow): each kind's
+ * flags, the profile, the password hash (the website's format, or none), and the certification window:
+ * how many, its hash's format, open by the database's clock, and its length the module's.
+ */
 async function storedKinds(sql, members) {
-  const rows = await sql`
+  return sql`
     SELECT u.id, u.is_active AS active, u.must_change_password AS must_change, coalesce(u.temporary_password_expires_at > now(), false) AS expires_ahead,
-      u.setup_completed_at IS NOT NULL AS set_up, u.role = 'player' AS player, p.id IS NOT NULL AS profile, u.password_hash LIKE 'scrypt$16384$%' AS hashed
+      u.setup_completed_at IS NOT NULL AS set_up, u.role = 'player' AS player, p.id IS NOT NULL AS profile, u.password_hash LIKE 'scrypt$16384$%' AS hashed,
+      u.password_hash IS NULL AS no_hash, u.is_admin AS admin, coalesce(u.certification, false) AS certification,
+      (SELECT count(*)::int FROM certification_windows w WHERE w.user_id = u.id) AS windows,
+      (SELECT w.password_hash LIKE 'scrypt$16384$%' FROM certification_windows w WHERE w.user_id = u.id) AS window_hashed,
+      coalesce((SELECT w.ends_at > now() FROM certification_windows w WHERE w.user_id = u.id), false) AS open,
+      coalesce((SELECT w.ends_at = w.opened_at + ${CERTIFICATION_ACCOUNT.windowDays}::double precision * interval '1 day' FROM certification_windows w WHERE w.user_id = u.id), false) AS week
     FROM users u LEFT JOIN players p ON p.id = u.player_id WHERE u.id = ANY(${members.map((m) => m.id)}::uuid[])`;
-  return members.map((member) => {
-    const row = rows.find((r) => r.id === member.id);
-    return { kind: member.kind, found: !!row, active: row?.active, temporary: !!row?.must_change && !!row?.expires_ahead, consistent: row?.must_change === row?.expires_ahead, setUp: row?.set_up, player: row?.player, profile: row?.profile, hashed: row?.hashed };
-  });
+}
+
+/** Every table's row count in the run's database (its public schema), by the table's name: what SC16 compares before and after. */
+async function rowCounts(sql) {
+  const rows = await sql`
+    SELECT table_name AS name, (xpath('/row/n/text()', query_to_xml(format('SELECT count(*) AS n FROM %I.%I', table_schema, table_name), false, true, '')))[1]::text::int AS n
+    FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE'`;
+  return Object.fromEntries(rows.map((row) => [row.name, row.n]));
+}
+
+/** The session paths' answer as the verdicts read it: its status, its body, and whether its headers are the plain ones. */
+const sessionAnswer = (answer) => ({ status: answer.status, body: answer.body, plain: plainHeaders(answer) });
+
+/**
+ * SC15 (8z): the certification account's sign-in in an open window answers 200 with certification:
+ * the documented keys, a token of the desktop's shape (hidden as it is read), the account's fixed
+ * session (the four views, no administrator, no profile, no password), the plain headers, and a
+ * desktop row; and its refresh answers it too, so that SC17's account-ended is the close's doing.
+ * Gives the session, for SC16 and SC17.
+ */
+async function sc15({ sql, client, account }) {
+  const signIn = await client.signIn(account);
+  const token = typeof signIn.body?.token === "string" ? signIn.body.token : "";
+  const [row] = token ? await sql`SELECT client FROM sessions WHERE token_hash = ${hashOf(token)}` : [];
+  const bearer = { authorization: `Bearer ${token}` };
+  const refresh = await client.refresh(bearer);
+  const verdict = sc15Verdict({ signIn: sessionAnswer(signIn), refresh: sessionAnswer(refresh), accountId: account.id, rowClient: row?.client ?? null, rights: CERTIFICATION_RIGHTS });
+  check(
+    "SC15 the certification account's sign-in in an open window answers 200 with certification: the documented keys, a desktop token, the account's fixed session (the four views, no administrator, no profile, no password), plain headers and a desktop row; its refresh answers it too",
+    verdict.ok,
+    JSON.stringify(verdict.detail),
+  );
+  return { tokenHash: token ? hashOf(token) : null, bearer, answers: [signIn, refresh] };
+}
+
+/**
+ * SC16 (8z): with SC15's session, a write, a storing read and a plain read (sc16Calls) each answer 403
+ * {ok:false,error:"certification"}; `member`'s picture (SC1 stored one) and card banner each answer an
+ * empty 403; the account's row (a fingerprint, compared and never printed) and every table's row count
+ * are unchanged; and no answer sets a cookie.
+ */
+async function sc16({ sql, client, account, member, session }) {
+  const rowOf = async () => (await sql`SELECT md5(to_jsonb(u)::text) AS row FROM users u WHERE u.id = ${account.id}`)[0]?.row ?? null;
+  const before = { row: await rowOf(), counts: await rowCounts(sql) };
+  const answers = [];
+  const calls = [];
+  for (const call of sc16Calls(member.playerId)) {
+    const answer = await client.call(call.action, call.args, session.bearer);
+    answers.push(answer);
+    calls.push({ what: call.what, status: answer.status, body: answer.body, cookie: answer.setCookie !== null });
+  }
+  const pictures = [];
+  for (const [what, path] of [
+    ["a member's picture", `/api/desktop/images/avatars/${member.id}?v=1`],
+    ["a member's card banner", `/api/desktop/images/card-banners/${member.playerId}?v=1`],
+  ]) {
+    const answer = await client.picture(path, session.bearer);
+    answers.push(answer);
+    pictures.push({ what, status: answer.status, length: answer.bytes.length, cookie: answer.setCookie !== null });
+  }
+  const after = { row: await rowOf(), counts: await rowCounts(sql) };
+  const verdict = sc16Verdict({ calls, pictures, row: { before: before.row, after: after.row }, counts: { before: before.counts, after: after.counts } });
+  check(
+    "SC16 the certification account's write, storing read and plain read each answer 403 certification, a member's picture and card banner an empty 403; the account's row and every table's row count are unchanged, and no answer sets a cookie",
+    verdict.ok,
+    JSON.stringify(verdict.detail),
+  );
+  return answers;
+}
+
+/**
+ * SC17 (8z): the harness closes the window by SQL as the Owner's "Switch off now" does
+ * (closeSyntheticWindow): SC15's session ends, noted with the account's id, the account is inactive
+ * and its window gone. Then the refresh with SC15's token answers 401 account-ended, and the window's
+ * old password gets a wrong password's answer exactly: the same status, body and header names.
+ */
+async function sc17({ sql, client, account, signedIn }) {
+  const close = await closeSyntheticWindow(sql);
+  const [after] = await sql`
+    SELECT u.is_active AS active,
+      (SELECT count(*)::int FROM certification_windows w WHERE w.user_id = u.id) AS windows,
+      (SELECT count(*)::int FROM sessions s WHERE s.user_id = u.id) AS sessions,
+      (SELECT count(*)::int FROM ended_desktop_sessions e WHERE e.token_hash = ${signedIn.tokenHash ?? ""} AND e.user_id = u.id) AS noted
+    FROM users u WHERE u.id = ${account.id}`;
+  const refresh = await client.refresh(signedIn.bearer);
+  const old = await client.signIn(account);
+  const wrong = await client.signIn({ username: account.username, password: WRONG });
+  const signInSeen = (answer) => ({ status: answer.status, body: answer.body, text: answer.text, names: headerNames(answer) });
+  const verdict = sc17Verdict({ close, after: after ?? { active: null, windows: null, sessions: null, noted: null }, refresh: { status: refresh.status, body: refresh.body }, old: signInSeen(old), wrong: signInSeen(wrong) });
+  check(
+    "SC17 once the harness closed the window (SC15's session ended and noted, the account off, its window gone), the refresh answers 401 account-ended and the old password gets the generic refusal, a wrong password's answer exactly",
+    verdict.ok,
+    JSON.stringify(verdict.detail),
+  );
+  return [refresh, old, wrong];
 }
 
 const notes = [];
@@ -830,11 +956,11 @@ try {
 
   const members = [];
   for (const kind of Object.keys(MEMBER_KINDS)) members.push(await syntheticMember(sql, kind));
-  const kinds = await storedKinds(sql, members);
+  const kinds = kindsVerdict(members, await storedKinds(sql, members), MEMBER_KINDS);
   check(
-    `harness: the four synthetic members are stored as their kinds (${Object.keys(MEMBER_KINDS).join(", ")}), each a player with a profile and the website's password hash`,
-    kinds.every((k) => k.found && k.consistent && k.player && k.profile && k.hashed && JSON.stringify({ active: k.active, temporary: k.temporary, setUp: k.setUp }) === JSON.stringify(MEMBER_KINDS[k.kind])),
-    JSON.stringify(kinds),
+    `harness: the six synthetic accounts are stored as their kinds (${Object.keys(MEMBER_KINDS).join(", ")}): each member a player with a profile and the website's password hash, the administrator with is_admin; the certification account with neither, switched on, its window open for 7 days and hashed as the website hashes`,
+    kinds.ok,
+    JSON.stringify(kinds.detail),
   );
 
   const byKind = Object.fromEntries(members.map((member) => [member.kind, member]));
@@ -844,9 +970,9 @@ try {
   const deactivated = await harness.call("ownSocialLinksAction", [], inactiveSession.bearer);
   check("harness: the inactive member is the website's deactivated account: its session is signed out at the action call", deactivated.status === 401 && deactivated.body.error === "signed-out", JSON.stringify(deactivated));
 
-  // SC1, for the normal member; SC2–SC5 (8d, 8e); SC6–SC9 (8g); SC10 and SC11 (8h). (SC15–SC17 come
-  // with 8z; SC13 and SC14, the throttle and the password-change limit, last; then SC12, the search of
-  // the server's output.)
+  // SC1, for the normal member; SC2–SC5 (8d, 8e); SC6–SC9 (8g); SC10 and SC11 (8h); SC15–SC17 (8z,
+  // the certification account's). (SC13 and SC14, the throttle and the password-change limit, last;
+  // then SC12, the search of the server's output.)
   const normal = byKind.normal;
   const sc1Client = clientOf(server.origin, ADDRESS.SC1);
   await sc1({ sql, client: sc1Client, member: normal, session: await sessionFor(sql, sc1Client, normal) });
@@ -877,6 +1003,13 @@ try {
     administrator: await syntheticMember(sql, "normal"),
   });
 
+  // SC15–SC17 (8z), on the certification account the harness switched on: its sign-in, what it cannot
+  // do (against the normal member's picture, which SC1 stored), and the window's close.
+  const certification = byKind.certification;
+  const sc15Session = await sc15({ sql, client: clientOf(server.origin, ADDRESS.SC15), account: certification });
+  const sc16Answers = await sc16({ sql, client: clientOf(server.origin, ADDRESS.SC16), account: certification, member: normal, session: sc15Session });
+  const sc17Answers = await sc17({ sql, client: clientOf(server.origin, ADDRESS.SC17), account: certification, signedIn: sc15Session });
+
   // What the recording proxy kept of every request so far: its status, and names, never a value.
   const records = server.requests();
   const sentStatuses = [...sent];
@@ -905,8 +1038,8 @@ try {
   // SC13 and SC14, the throttle and the password-change limit, last, each on a member and an address of its own.
   await sc13({ sql, client: clientOf(server.origin, ADDRESS.SC13), member: await syntheticMember(sql, "normal") });
   const sc14Answers = await sc14({ sql, client: clientOf(server.origin, ADDRESS.SC14), member: await syntheticMember(sql, "normal") });
-  const revocationAnswers = [...sc10Answers, ...sc11Answers, ...sc14Answers];
-  check("SC10, SC11 and SC14: no answer sets a cookie", revocationAnswers.every((a) => a.setCookie === null), JSON.stringify(revocationAnswers.map((a) => a.setCookie !== null)));
+  const revocationAnswers = [...sc10Answers, ...sc11Answers, ...sc14Answers, ...sc15Session.answers, ...sc16Answers, ...sc17Answers];
+  check("SC10, SC11, SC14 and SC15 to SC17: no answer sets a cookie", revocationAnswers.every((a) => a.setCookie === null), JSON.stringify(revocationAnswers.map((a) => a.setCookie !== null)));
 
   // SC12 on everything the server printed, from its start to here.
   const output = server.output();
