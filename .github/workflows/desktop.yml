@@ -80,6 +80,14 @@
 # only with those left out. The database URL in the server check's step is the image's documented
 # account on loopback (runner-images' Windows Server 2025 readme), not a secret.
 #
+# The memory-only prototype (PLAN-phase8 8ac; ADR 0022's decision 6) runs the same way, only with its
+# own input memory_prototype ticked, in one step after the package checks and before the failure
+# upload: synthetic data at production's volume (pnpm memory-data: the demo database scaled, never
+# production's), then the test shell's WebDriver build started from the empty-schema image and by
+# initdb, then an hour of use with a pull every 3 minutes (scripts/memory-prototype.mjs). It prints
+# figures, counts and booleans only, each labelled "local: synthetic data, no network". Its hour does
+# not fit the job's 100 minutes, so a run with it ticked, and only such a run, has 180.
+#
 # The Windows 11 Arm job runs that probe alone, in a job of its own on GitHub's standard Windows 11
 # Arm runner (windows-11-arm, free in a public repository), only when the workflow is started by hand
 # with its own input windows_11_arm ticked; never on a pull request. The owner approved it on 12 Dec
@@ -138,7 +146,8 @@ on:
   # A7's package checks to the Windows job (gh workflow run desktop.yml --ref <branch> -f
   # package_checks=true), bitlocker_probe D4's BitLocker probe (-f bitlocker_probe=true), local_server
   # the local server's checks (-f local_server=true; through the REST API, -f 'inputs[local_server]=true'),
-  # and windows_11_arm the Windows 11 Arm job, that probe alone on Windows 11 (-f windows_11_arm=true).
+  # memory_prototype 8ac's memory-only prototype (-f memory_prototype=true), and windows_11_arm the
+  # Windows 11 Arm job, that probe alone on Windows 11 (-f windows_11_arm=true).
   workflow_dispatch:
     inputs:
       package_checks:
@@ -151,6 +160,10 @@ on:
         default: false
       local_server:
         description: "Also build the website, run the server check against next start on the Windows runner's PostgreSQL 17, and the native check's local modes on a BitLocker volume (about 5 more minutes)"
+        type: boolean
+        default: false
+      memory_prototype:
+        description: "Also run 8ac's memory-only prototype in the test shell: starts both ways and an hour of use (about 75 more minutes; the job's limit is then 180)"
         type: boolean
         default: false
       windows_11_arm:
@@ -275,15 +288,21 @@ jobs:
     # specs 42), and 1.5 in run 50474132442 (the disk pass 65 s, A 15 s, B 5 s, the clean-up 4 s; the
     # job 44 minutes, its specs 28.5): with them, a run with all three inputs and the probe at its
     # limit comes to about 98, so the probe and the local server are best run apart.
-    timeout-minutes: 100
+    # The memory-only prototype's step (8ac, memory_prototype) adds about 75 minutes, its hour of use
+    # among them, with a limit of 90 of its own: a run by hand with it ticked, and only such a run,
+    # has 180 (100, the package checks, the probe, the local server's checks and the prototype's 90
+    # come to 230 at most, but the steps take about 68, 3, 6, 3 and 75). This line, the gates below
+    # and the Windows 11 Arm job's condition are the only readers of inputs.
+    timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && inputs.memory_prototype && 180 || 100 }}
     env:
-      # The package checks (D2 and A7), the BitLocker probe (D4) and the local server's checks (8b):
-      # each only on a run started by hand with its input ticked; false on a pull request's run, which
-      # has no inputs. Each of their steps names its variable first in its if, and nothing else reads
-      # the inputs.
+      # The package checks (D2 and A7), the BitLocker probe (D4), the local server's checks (8b and 8c)
+      # and the memory-only prototype (8ac): each only on a run started by hand with its input ticked;
+      # false on a pull request's run, which has no inputs. Each of their steps names its variable
+      # first in its if.
       PACKAGE_CHECKS: ${{ github.event_name == 'workflow_dispatch' && inputs.package_checks }}
       BITLOCKER_PROBE: ${{ github.event_name == 'workflow_dispatch' && inputs.bitlocker_probe }}
       LOCAL_SERVER: ${{ github.event_name == 'workflow_dispatch' && inputs.local_server }}
+      MEMORY_PROTOTYPE: ${{ github.event_name == 'workflow_dispatch' && inputs.memory_prototype }}
     steps:
       # The image as it is, before anything changes it: its version, Windows, the WebView2 runtime
       # (installed silently from Microsoft's Evergreen bootstrapper, its signature checked, if the image
@@ -632,6 +651,23 @@ jobs:
         timeout-minutes: 5
         shell: pwsh
         run: powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File apps\desktop\scripts\package-check.ps1 -Action Cleanup -Out "$env:RUNNER_TEMP\package-check"
+      # 8ac (only when MEMORY_PROTOTYPE is true): the memory-only prototype in the test shell's
+      # WebDriver build (PLAN-phase8 8ac): the data made from the demo image (synthetic, at production's
+      # volume), then 7 starts from the empty-schema image and 7 by initdb, each in a shell and a
+      # WebView2 profile of its own, then an hour of use with a pull every 3 minutes. Its figures go
+      # to the log and the summary. A start or a pull that fails fails the step; a figure that misses
+      # its target does not. After the package checks, so it never delays their evidence, and before
+      # the failure upload (it uploads nothing itself).
+      - id: memory-prototype
+        name: "Memory-only prototype (8ac, by hand only)"
+        if: ${{ !cancelled() && env.MEMORY_PROTOTYPE == 'true' && steps.demo.outcome == 'success' && steps.webdriver-build.outcome == 'success' }}
+        timeout-minutes: 90
+        working-directory: apps/desktop
+        shell: pwsh
+        run: |
+          pnpm memory-data
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node scripts/memory-prototype.mjs --target shell --starts 7 --minutes 60
       - uses: actions/upload-artifact@v7
         if: failure()
         with:
