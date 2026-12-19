@@ -271,7 +271,8 @@ describe("the desktop's action call", () => {
   it("refuses a browser with 403, whatever it carries, before anything else", async () => {
     const { token } = await desktopSession(ids.pat!);
     const asked = JSON.stringify({ action: "changeDisplayNameAction", args: encodeWire(["Never from a browser"]) });
-    for (const headers of [{ origin: "https://evil.example" }, { origin: "null" }, { "sec-fetch-site": "cross-site" }, { "sec-fetch-site": "same-origin" }]) {
+    const browsers: Record<string, string>[] = [{ origin: "https://evil.example" }, { origin: "null" }, { "sec-fetch-site": "cross-site" }, { "sec-fetch-site": "same-origin" }];
+    for (const headers of browsers) {
       for (const bearer of [token, null]) {
         const res = await POST(request(bearer, asked, headers));
         expect(res.headers.get("cache-control"), JSON.stringify(headers)).toBe("no-store");

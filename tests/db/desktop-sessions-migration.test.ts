@@ -1,13 +1,15 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import path from "node:path";
+import { format } from "node:util";
 import { sql, type SQL } from "drizzle-orm";
 import { createDb } from "@/server/db/create";
 import type { Db } from "@/server/db/types";
 import { runMigrations } from "@/server/db/migrator";
 import { EMBEDDED_MIGRATIONS } from "@/server/db/migrations.generated";
 import { findSession } from "@/server/auth/sessions";
+import { logDesktopStop } from "@/server/desktop/session-call";
 import { deleteAccountAsV1, findSessionAsV1, insertSessionAsV1, insertUserAsV1, jsonb, revokeSessionAsV1, selectUserAsV1, touchSessionAsV1, updateUserAsV1, V1_SESSION_COLUMNS, V1_USER_COLUMNS } from "./v1-statements";
 
 /*
@@ -377,6 +379,38 @@ describe("migration 0077: desktop sessions and the certification account", () =>
     }
   }, 180_000);
 
+  /**
+   * A real driver failure, as a desktop request that stopped logs it (session-call.ts's
+   * logDesktopStop, ADR 0025; phase 8's SP16): one line of the stage, the digest and the code, 55P03,
+   * and nothing of the statement that failed, which the error's own message carries with its
+   * parameters. Booleans only, so a failure here prints no statement (ADR 0026).
+   */
+  function expectLoggedByCodeAlone(error: unknown) {
+    const told = error instanceof Error ? error.message : "";
+    expect(told.includes("Failed query") && told.includes("params"), "the error names its statement and parameters").toBe(true);
+    const stage = "[desktop action] the call stopped before its action";
+    const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      const digest = logDesktopStop(stage, error);
+      expect(logged.mock.calls.length, "lines logged").toBe(1);
+      expect(logged.mock.calls[0]!.length, "arguments logged").toBe(1);
+      const line = format(...logged.mock.calls[0]!);
+      expect(line === `${stage} (digest ${digest}): 55P03`, "the line is the stage, the digest and 55P03").toBe(true);
+      expect(/^\d+$/.test(digest), "the digest is a number").toBe(true);
+      const statements = EMBEDDED_MIGRATIONS.find((m) => m.tag === TAG)!.statements;
+      for (const [said, found] of Object.entries({
+        "Failed query": line.includes("Failed query"),
+        params: line.includes("params"),
+        "a statement of the migration": statements.some((statement) => line.includes(statement.trim().slice(0, 20))),
+        "the error's message": told.length > 0 && line.includes(told.slice(0, 40)),
+      })) {
+        expect(found, `the line holds ${said}`).toBe(false);
+      }
+    } finally {
+      logged.mockRestore();
+    }
+  }
+
   // One connection is all PGlite has, so another session's lock exists on Postgres only. users is
   // changed first and sessions last, so a wait for users holds nothing on sessions.
   for (const table of ["sessions", "users"] as const) {
@@ -407,6 +441,7 @@ describe("migration 0077: desktop sessions and the certification account", () =>
           const error = await run;
           const took = Date.now() - started;
           expect(sqlState(error)).toBe("55P03");
+          expectLoggedByCodeAlone(error);
           expect(took).toBeGreaterThanOrEqual(1_900);
           expect(took).toBeLessThan(4_000);
           expect(await ledgerRows(o.db)).toBe(0);
