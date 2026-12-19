@@ -18,7 +18,7 @@
 */
 import { randomBytes } from "node:crypto";
 import { closeSync, lstatSync, openSync, readdirSync, readSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { join, relative, resolve } from "node:path";
 
 /** The encodings every marker is searched in, as the plan names them. */
 export const ENCODINGS = Object.freeze(["utf8", "utf16le", "percent", "base64url"]);
@@ -125,14 +125,18 @@ function needlesIn(path, needles, fs) {
 }
 
 /**
- * @typedef {{ path: string, place: string, newerThan?: number }} Place
+ * @typedef {{ path: string, place: string, newerThan?: number, except?: readonly string[] }} Place
  *   a folder to scan, the words that name it in the output (never its path), and, for a place such
- *   as %TEMP%, the time (ms) before which a file's last write leaves it out
+ *   as %TEMP%, the time (ms) before which a file's last write leaves it out; the folders under it
+ *   the scan never enters (`except`, by their full paths)
  * @typedef {{ name: string, text: string }} Marker
  *   a marker's name, which the output may print, and its text, which it never prints
  * @typedef {{ marker: string, encoding: string, place: string, files: number }} Found
+ * @typedef {{ place: string, path: string }} Holder
+ *   a file that held a marker: its place's words, and its path under the place
  * @typedef {{ files: number, older: number, unreadable: number, codes: Record<string, number>,
- *   holding: number, found: Found[], byMarker: Record<string, number>, markers: number }} MarkerScan
+ *   holding: number, found: Found[], byMarker: Record<string, number>, markers: number,
+ *   unfinished: boolean, holders?: Record<string, Holder[]> }} MarkerScan
  */
 
 /**
@@ -141,13 +145,16 @@ function needlesIn(path, needles, fs) {
  * that reaches a file names it). A place that is not there holds nothing. A file or folder that
  * cannot be read is counted in `unreadable`, by its error's code; one that went while the scan ran
  * is not counted. A file of a place with `newerThan` last written before it is counted in `older`
- * and not read.
+ * and not read; a folder a place's `except` names (in any case with `caseless`, as Windows names
+ * them) is never entered. With `holders`, each file that held a marker is named by its place and
+ * its path under the place (the calibration's record alone asks for it: never a check's verdict).
+ * With `deadline` (a time, ms), the scan stops there, and says it did not finish.
  * @param {readonly Place[]} places
  * @param {readonly Marker[]} markers
- * @param {{ fs?: typeof FILE_SYSTEM }} [options]
+ * @param {{ fs?: typeof FILE_SYSTEM, holders?: boolean, caseless?: boolean, deadline?: number }} [options]
  * @returns {MarkerScan}
  */
-export function scanForMarkers(places, markers, { fs = FILE_SYSTEM } = {}) {
+export function scanForMarkers(places, markers, { fs = FILE_SYSTEM, holders = false, caseless = false, deadline = Number.POSITIVE_INFINITY } = {}) {
   if (markers.length === 0) throw new Error("a scan needs at least one marker");
   const needles = markers.flatMap((marker, m) => encodedForms(marker.text).map((form) => ({ marker: m, encoding: form.encoding, bytes: form.bytes })));
   const bytes = needles.map((needle) => needle.bytes);
@@ -162,6 +169,11 @@ export function scanForMarkers(places, markers, { fs = FILE_SYSTEM } = {}) {
   let older = 0;
   let unreadable = 0;
   let holding = 0;
+  let unfinished = false;
+  /** @type {Record<string, Holder[]>} */
+  const held = Object.fromEntries(markers.map((marker) => [marker.name, []]));
+  /** @param {string} path */
+  const keyOf = (path) => (caseless ? resolve(path).toLowerCase() : resolve(path));
   /** @param {unknown} error */
   const notRead = (error) => {
     const code = codeOf(error);
@@ -175,9 +187,13 @@ export function scanForMarkers(places, markers, { fs = FILE_SYSTEM } = {}) {
    * @param {"folder" | "file" | null} known
    */
   const visit = (place, path, known) => {
-    const key = resolve(path);
+    const key = keyOf(path);
     if (visited.has(key)) return;
     visited.add(key);
+    if (Date.now() > deadline) {
+      unfinished = true;
+      return;
+    }
     let kind = known;
     if (kind === null) {
       try {
@@ -190,6 +206,7 @@ export function scanForMarkers(places, markers, { fs = FILE_SYSTEM } = {}) {
       if (kind === null) return;
     }
     if (kind === "folder") {
+      if (place.except?.some((folder) => keyOf(folder) === key)) return;
       let entries;
       try {
         entries = fs.readdirSync(path, { withFileTypes: true });
@@ -215,18 +232,22 @@ export function scanForMarkers(places, markers, { fs = FILE_SYSTEM } = {}) {
       /** @type {Set<string>} */
       const pairs = new Set();
       /** @type {Set<number>} */
-      const held = new Set();
+      const holds = new Set();
       for (const i of found) {
         const needle = needles[i];
         if (!needle) continue;
-        held.add(needle.marker);
+        holds.add(needle.marker);
         pairs.add(`${needle.marker}\u0000${needle.encoding}`);
       }
       for (const pair of pairs) {
         const countKey = `${pair}\u0000${place.place}`;
         counts.set(countKey, (counts.get(countKey) ?? 0) + 1);
       }
-      for (const m of held) perMarker[m] = (perMarker[m] ?? 0) + 1;
+      for (const m of holds) {
+        perMarker[m] = (perMarker[m] ?? 0) + 1;
+        const name = markers[m]?.name;
+        if (holders && name !== undefined) held[name]?.push({ place: place.place, path: relative(place.path, path) });
+      }
     } catch (error) {
       notRead(error);
     }
@@ -238,7 +259,7 @@ export function scanForMarkers(places, markers, { fs = FILE_SYSTEM } = {}) {
     return { marker: markers[Number(m)]?.name ?? "?", encoding: encoding ?? "?", place: place ?? "?", files: count };
   });
   const byMarker = Object.fromEntries(markers.map((marker, m) => [marker.name, perMarker[m] ?? 0]));
-  return { files, older, unreadable, codes, holding, found, byMarker, markers: markers.length };
+  return { files, older, unreadable, codes, holding, found, byMarker, markers: markers.length, unfinished, ...(holders ? { holders: held } : {}) };
 }
 
 /**
@@ -249,7 +270,7 @@ export function scanForMarkers(places, markers, { fs = FILE_SYSTEM } = {}) {
 export function describeScan(scan) {
   const named = Object.entries(scan.byMarker).filter(([, count]) => count > 0);
   const read = `${scan.files} file(s) read${scan.older ? `, ${scan.older} older than the run left out` : ""}`;
-  const unread = scan.unreadable ? `; ${scan.unreadable} could not be read (${Object.entries(scan.codes).map(([code, count]) => `${code} ${count}`).join(", ")})` : "";
+  const unread = `${scan.unreadable ? `; ${scan.unreadable} could not be read (${Object.entries(scan.codes).map(([code, count]) => `${code} ${count}`).join(", ")})` : ""}${scan.unfinished ? "; the scan stopped at its deadline, unfinished" : ""}`;
   if (named.length === 0) return `none of ${scan.markers} marker(s) found in ${read}${unread}`;
   const where = named.map(([name, count]) => {
     const at = scan.found.filter((found) => found.marker === name).map((found) => `${found.place} as ${found.encoding} ${found.files}`);

@@ -329,6 +329,8 @@ export interface WideScanSeen {
   files: number;
   older: number;
   unreadable: number;
+  /** Whether the scan stopped at its deadline. */
+  unfinished: boolean;
   holders: Holders;
 }
 export declare function wideScanVerdict(seen: WideScanSeen): RowVerdict;

@@ -329,6 +329,10 @@ describe("LM23: a Memory session leaves no member data on disk", () => {
     expect(lm23Verdict({ ...good(), keys: { foreground: true, sent: 2, dialogs: 0 } }).status).toBe("fail");
     expect(lm23Verdict({ ...good(), keys: { foreground: true, sent: 3, dialogs: 1 } }).status).toBe("fail");
     expect(lm23Verdict({ ...good(), keys: null }).status).toBe("fail");
+    // A tool that reports no dialog count (an older build of it) fails closed.
+    const uncounted = lm23Verdict({ ...good(), keys: { foreground: true, sent: 3 } as unknown as Lm23Seen["keys"] });
+    expect(uncounted.status, uncounted.detail).toBe("fail");
+    expect(uncounted.detail).toContain("the dialogs could not be counted");
     expect(lm23Verdict({ ...good(), menu: { foreground: true, opened: true, items: ["Copy", "Print"] } }).status).toBe("fail");
     expect(lm23Verdict({ ...good(), menu: { foreground: false, opened: false, items: [] } }).status).toBe("fail");
     expect(lm23Verdict({ ...good(), menu: null }).status).toBe("fail");
@@ -756,11 +760,15 @@ describe("the calibration of LM23 and LM24 (a throwaway build: InPrivate off, th
   });
 
   it("records the wide scan's holders by marker and place, and fails only when it read nothing", () => {
-    const verdict = wideScanVerdict({ files: 5000, older: 900000, unreadable: 12, holders: { local: [{ place: "C:", path: "Users\\%USERNAME%\\x.log" }], name: [] } });
+    const verdict = wideScanVerdict({ files: 5000, older: 900000, unreadable: 12, unfinished: false, holders: { local: [{ place: "C:", path: "Users\\%USERNAME%\\x.log" }], name: [] } });
     expect(verdict.status, verdict.detail).toBe("pass");
     expect(verdict.detail).toContain("local: 1 file(s): C:\\Users\\%USERNAME%\\x.log");
     expect(verdict.detail).toContain("name: none");
-    expect(wideScanVerdict({ files: 0, older: 0, unreadable: 0, holders: {} }).status).toBe("fail");
+    expect(wideScanVerdict({ files: 0, older: 0, unreadable: 0, unfinished: false, holders: {} }).status).toBe("fail");
+    // A scan stopped at its deadline did not read every file: not the record the plan asks for.
+    const cut = wideScanVerdict({ files: 5000, older: 10, unreadable: 0, unfinished: true, holders: { local: [] } });
+    expect(cut.status).toBe("fail");
+    expect(cut.detail).toContain("stopped at its deadline");
   });
 });
 

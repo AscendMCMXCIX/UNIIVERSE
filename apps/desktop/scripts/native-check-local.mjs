@@ -1401,14 +1401,16 @@ export function calibrationEnforcedVerdict(seen) {
 }
 
 /**
- * The wide scan's verdict: what it read, and its markers' holders by place. Fails only when it read
- * nothing.
+ * The wide scan's verdict: what it read, and its markers' holders by place. Fails when it read
+ * nothing, or stopped at its deadline (then not every file was read).
  * @param {import("./native-check-local.d.mts").WideScanSeen} seen
  * @returns {ProtectionVerdict}
  */
 export function wideScanVerdict(seen) {
-  const read = `${seen.files} file(s) written since the run started read (${seen.older} older left out, ${seen.unreadable} could not be read)`;
-  return seen.files > 0 ? { status: "pass", detail: `${read}; the holders: ${describeHolders(seen.holders, "none")}` } : { status: "fail", detail: `${read}: nothing was read` };
+  const read = `${seen.files} file(s) written since the run started read (${seen.older} older left out, ${seen.unreadable} could not be read)${seen.unfinished ? "; it stopped at its deadline, unfinished" : ""}`;
+  const holders = `the holders: ${describeHolders(seen.holders, "none")}`;
+  if (seen.files === 0) return { status: "fail", detail: `${read}: nothing was read` };
+  return { status: seen.unfinished ? "fail" : "pass", detail: `${read}; ${holders}` };
 }
 
 // ---- LM0 -----------------------------------------------------------------------------------------
