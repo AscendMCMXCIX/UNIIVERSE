@@ -621,3 +621,22 @@ describe("which layer refused an image address (imageRefused, R5A-5)", () => {
     expect(refusalLayer(address, [{ directive: "img-src", blocked: "" }])).toBe("past the page's policy");
   });
 });
+
+describe("the native title check after the start's outcome (release: title; 8s renders the router once native's status answered)", () => {
+  const titleCheck = nativeCheck.slice(nativeCheck.indexOf('if (runs("title")) {'), nativeCheck.indexOf("// ---- The page's policy"));
+  const helper = nativeCheck.slice(nativeCheck.indexOf("const startSettled = "), nativeCheck.indexOf('if (runs("title")) {'));
+
+  it("sets no title before the start came to an outcome, since the router sets the page's title when it renders", () => {
+    expect(titleCheck).toContain("document.title = ");
+    const settled = titleCheck.indexOf("await startSettled()");
+    expect(settled).toBeGreaterThan(-1);
+    expect(settled).toBeLessThan(titleCheck.indexOf("document.title = "));
+  });
+
+  it("holds the outcome with the page's title for a second: the router applies its metadata after it renders", () => {
+    expect(nativeCheck.indexOf("const startSettled = ")).toBeGreaterThan(-1);
+    expect(nativeCheck.indexOf("const startSettled = ")).toBeLessThan(nativeCheck.indexOf('if (runs("title")) {'));
+    expect(helper).toContain("title: document.title");
+    expect(helper).toContain("Date.now() - since >= 1000");
+  });
+});

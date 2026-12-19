@@ -2281,6 +2281,41 @@ try {
     const window = appWindow(sessionApp);
     return window ? { shown: window.viewable, title: window.title } : null;
   };
+  /**
+   * The start's outcome in the window's document, held for a second with the page's title: a page
+   * with its heading, a stop screen, the router's alert or the start's failure; null if none came
+   * within 30 s. Since 8s the start renders the router only once native's status answered
+   * (src/platform/start.ts), and the router then sets the page's title (src/router/metadata.ts), so
+   * a check that sets the title comes after it. `first`: the outcome was there at the first look.
+   */
+  const startSettled = async () => {
+    let last = null;
+    let since = 0;
+    let first = null;
+    const outcome = await until(
+      "the start's outcome",
+      async () => {
+        const now =
+          (
+            await inPage(`const stop = document.querySelector('[data-testid="start-stop"]')?.getAttribute("data-reason") ?? null;
+              const heading = document.querySelector("h1")?.textContent.trim() || null;
+              const alert = document.querySelector('[role="alert"]')?.textContent.trim() ?? null;
+              const failed = document.body.innerText.trim().startsWith("UNIIVERSE could not start");
+              return failed || stop !== null || heading !== null || alert !== null ? { path: location.pathname, failed, stop, heading, alert, title: document.title } : null;`)
+          ).value ?? null;
+        if (first === null) first = now !== null;
+        const key = JSON.stringify(now);
+        if (key !== last) {
+          last = key;
+          since = Date.now();
+          return null;
+        }
+        return now !== null && Date.now() - since >= 1000 ? now : null;
+      },
+      30_000,
+    ).catch(() => null);
+    return { outcome, first: first === true };
+  };
   const titleName = CHECK.title;
   if (runs("title")) {
     if (windows && !win32.tool) record(titleName, false, noWin32);
@@ -2290,6 +2325,9 @@ try {
       try {
         // The window is read once it is shown (by the fallback at the latest), so this checks the title alone.
         await until("the app's window", async () => (await sessionWindow())?.shown, 10000);
+        // The page sets its own title when its router renders, at the end of its start (8s): the
+        // check's titles come after that, or the router's would replace the first of them.
+        const start = await startSettled();
         const titles = ["Native check: one page title", "Native check: another page title"];
         const seenTitles = [];
         for (const title of titles) {
@@ -2300,7 +2338,8 @@ try {
         record(
           titleName,
           seenTitles.every((seen, i) => seen.page === titles[i] && seen.native === "UNIIVERSE"),
-          seenTitles.map((seen) => `page "${seen.page}", window "${seen.native}"`).join("; "),
+          `the start's outcome ${start.outcome ? `at ${start.outcome.path}, ${start.first ? "there at the check's first look" : "after the check began"}` : "not within 30 s"}; ` +
+            seenTitles.map((seen) => `page "${seen.page}", window "${seen.native}"`).join("; "),
         );
       } catch (error) {
         if (!windows) throw error;
