@@ -356,6 +356,57 @@ describe("the recording proxy", () => {
     }
   });
 
+  it("lets an answer go whose client left before it came (an app that restarts, K2): nothing is piped to the closed connection, the proxy goes on, and the request is recorded with the server's status", async () => {
+    // Node 24 (the Windows job's) throws from pipeline() at a destination already closed, out of the
+    // answer's event: uncaught, it ended the whole check (phase run 50534180875, local mode B's LM15).
+    const uncaught: unknown[] = [];
+    const onUncaught = (error: unknown) => uncaught.push(error);
+    process.on("uncaughtException", onUncaught);
+    let answerHeld: (() => void) | null = null;
+    let arrived!: () => void;
+    const held = new Promise<void>((resolve) => (arrived = resolve));
+    const slow = createServer((req, res) => {
+      req.resume();
+      req.on("end", () => {
+        if (req.url !== "/api/held") {
+          res.writeHead(200, { "Content-Type": "text/plain" });
+          res.end("next");
+          return;
+        }
+        answerHeld = () => {
+          res.writeHead(200, { "Content-Type": "text/plain" });
+          res.end("late");
+        };
+        arrived();
+      });
+    });
+    await new Promise<void>((resolve) => slow.listen(0, "127.0.0.1", resolve));
+    const proxy = await startRecordingProxy({ host: "127.0.0.1", port: 0, upstream: { host: "127.0.0.1", port: (slow.address() as AddressInfo).port } });
+    try {
+      // The whole request reaches the server, which holds its answer; then the client leaves.
+      const leaving = httpRequest({ host: "127.0.0.1", port: proxy.port, method: "POST", path: "/api/held", headers: { "Content-Length": "0" }, agent: false });
+      leaving.on("error", () => {});
+      leaving.end();
+      await held;
+      leaving.destroy();
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      answerHeld!();
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      expect(uncaught).toEqual([]);
+      // The proxy goes on: the next request is answered as the server answers it.
+      const next = await send(proxy.port, "GET", "/api/next", ["Host", "127.0.0.1"]);
+      expect([next.status, next.body]).toEqual([200, "next"]);
+      expect(proxy.requests().map((record) => [record.method, record.path, record.status])).toEqual([
+        ["POST", "/api/held", 200],
+        ["GET", "/api/next", 200],
+      ]);
+    } finally {
+      process.off("uncaughtException", onUncaught);
+      await proxy.close();
+      await new Promise<void>((resolve) => slow.close(() => resolve()));
+    }
+  });
+
   it("answers nothing itself: when the server does not answer, the client's connection is closed, and the request is recorded with no status", async () => {
     const closed = createServer();
     await new Promise<void>((resolve) => closed.listen(0, "127.0.0.1", resolve));
