@@ -43,7 +43,11 @@ export interface ReplicatedTable {
   /** The primary key, or the unique key used as one (the three tables without a primary key). */
   key: readonly string[];
   audience: Audience;
-  /** Columns never sent to anyone: secrets and the server's own working state. The copy holds NULL. */
+  /**
+   * Columns never sent to anyone: secrets, the server's own working state, what the website shows
+   * no other member, and retired columns. The copy's column keeps its schema default on new rows;
+   * apply.ts never writes it.
+   */
   omit?: readonly string[];
   /** Columns sent only with the owner's statistics (canViewPlayerStats): the rank. NULL for other viewers. */
   statsOnly?: readonly string[];
@@ -86,8 +90,10 @@ export const REPLICATED: readonly ReplicatedTable[] = [
     table: "players",
     key: ["id"],
     audience: { kind: "player", owner: { kind: "player", column: "id" }, need: "profile" },
-    // public_profile and public_name are retired (nothing shows them; schema/team.ts).
-    omit: ["public_profile", "public_name"],
+    // public_profile and public_name are retired (nothing shows them; schema/team.ts). notes: the
+    // website shows a profile's notes to no other member (src/app/(app)/players/page.tsx), so no
+    // device receives them, the member's own and administrators' included (ADR 0019's D4 #3).
+    omit: ["public_profile", "public_name", "notes"],
     ownerOnly: [{ column: "social_links", others: PUBLIC_SOCIAL_LINKS }],
   },
   {
