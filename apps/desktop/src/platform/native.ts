@@ -14,6 +14,7 @@
   stand-in) every command fails with the kind "unavailable", and nothing is sent anywhere.
 */
 import { invoke } from "@tauri-apps/api/core";
+import type { CopyMode } from "./copy-store";
 
 export type NativeErrorKind =
   /** This build has no usable server address, or the credential store could not be opened. */
@@ -34,17 +35,17 @@ export type NativeErrorKind =
   | "badResponse"
   | "tooLarge"
   | "update"
+  /** The web view does not use the data folder the shell chose, or that could not be told (8o): a sign-in sent nothing. */
+  | "dataFolder"
   /** The shell refused the command itself (not granted). */
   | "refused"
   /** Not running in the shell. */
   | "unavailable"
   /*
-    The kinds of the identity changes (local-protection §3.3-3.4), which the shell sends from 8o and
-    8p. The page's sign-in has a message for each already (platform/sign-in.ts, 8t), so they are
-    known here, rather than read as "refused", from the first build that sends them.
+    The kinds of the identity changes (local-protection §3.3-3.4), which the shell sends from 8p.
+    The page's sign-in has a message for each already (platform/sign-in.ts, 8t), so they are known
+    here, rather than read as "refused", from the first build that sends them.
   */
-  /** The web view keeps its data in another folder than the app's own, so sign_in sends nothing (8o). */
-  | "dataFolder"
   /** A sign-out or another sign-in on this PC came while the sign-in was on its way, so its session was not kept (8p). */
   | "sessionChanged"
   /** The app's state on this PC could not be written, so the sign-in's session was not kept (8p). */
@@ -179,22 +180,36 @@ export interface ServerReply {
   ended: boolean;
 }
 
+/** Why the drive's protection is not confirmed (encryption-gate.md §3.11). */
+export type ProtectionReason = "off" | "clearKey" | "converting" | "decrypting" | "suspended" | "locked" | "unknown";
+
 interface StatusOf {
   /** The server this build talks to, as an origin. */
   server: string;
   /** Whether this build checks for updates. */
   updates: boolean;
+  /** Where the copy may be kept (K17), as the shell's start decided it; it never changes within a process. A missing or unknown value reads as "memory". */
+  copy: CopyMode;
+  /** The drive letter the protection's reason concerns, such as "D"; null when none. */
+  drive: string | null;
+}
+
+/** The latest reading of the drive's protection: why it did not confirm it, or null when it did. */
+interface ProtectionOf {
+  reason: ProtectionReason | null;
 }
 
 /** session_status: the session the shell holds, never its token (src-tauri/src/commands.rs, SessionState). */
 export type SessionStatus =
   /** No session. `notice` says why, when the shell knows (from 8p). */
-  | (StatusOf & { state: "none"; notice?: "accountEnded" })
-  /** A newer app's session, kept as it is. */
-  | (StatusOf & { state: "newer" })
+  | (StatusOf & ProtectionOf & { state: "none"; notice?: "accountEnded" })
+  /** A newer app's session, or a newer app's web folder, kept as it is. */
+  | (StatusOf & ProtectionOf & { state: "newer" })
+  /** A live or ended session this process does not use: the web view's folder is not the one the shell chose, or that could not be told (8o). Nothing of the session is given; `reason` names the block. */
+  | (StatusOf & { state: "blocked"; reason: "dataFolder" })
   /** A session that ended: hidden, with no snapshot. */
-  | (StatusOf & { state: "ended"; userId: string; endedAt: number })
-  | (StatusOf & {
+  | (StatusOf & ProtectionOf & { state: "ended"; userId: string; endedAt: number })
+  | (StatusOf & ProtectionOf & {
       state: "live";
       userId: string;
       /** The device's times, in milliseconds since the epoch. */
@@ -231,9 +246,15 @@ export interface UpdateInfo {
   date: string | null;
 }
 
-/** The session as the shell holds it; with `refresh`, a live session is first asked of the server. */
-export function sessionStatus(options: { refresh?: boolean } = {}): Promise<SessionStatus> {
-  return command<SessionStatus>("session_status", { refresh: options.refresh === true });
+/**
+ * The session as the shell holds it; with `refresh`, a live session is first asked of the server
+ * (or the shell's early check is joined). The copy's mode is "disk" only when the shell says so.
+ */
+export async function sessionStatus(options: { refresh?: boolean } = {}): Promise<SessionStatus> {
+  const status = await command<SessionStatus>("session_status", { refresh: options.refresh === true });
+  if (typeof status !== "object" || status === null) return status;
+  const copy: CopyMode = (status as { copy?: unknown }).copy === "disk" ? "disk" : "memory";
+  return { ...status, copy };
 }
 
 /**

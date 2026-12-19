@@ -1,6 +1,7 @@
 import { decodeWire, encodeWire, type Wire } from "@/lib/action-wire";
 import { DESKTOP_ACTIONS, desktopAction, mayWrite, type DesktopAction } from "@/lib/desktop-actions";
 import { desktopRequest } from "@/server/auth/desktop-request";
+import type { Session } from "@/server/auth/session";
 import { cursorAfterWrites } from "@/server/sync/pull";
 import { TOO_LARGE, answer, errorDigest, logDesktopStop, readBody, runDesktopSessionCall, type DesktopRefusal, type DesktopRefusalReason } from "./session-call";
 
@@ -19,7 +20,10 @@ import { TOO_LARGE, answer, errorDigest, logDesktopStop, readBody, runDesktopSes
       device keeps it.
     - what: only an action in the allowlist (src/lib/desktop-actions.ts), named by its exported
       name; anything else is 404 before its arguments are read. At most Next's own number of
-      arguments (ACTION_ARGS_LIMIT): 400 beyond it, before they are decoded.
+      arguments (ACTION_ARGS_LIMIT): 400 beyond it, before they are decoded. The certification
+      account's session (auth/certification-account.ts; PLAN-phase8 8z), which the prelude lets
+      through to here, is refused 403 "certification" for every action, once the allowlist has named
+      it and before its arguments are decoded or its module loads; phase 10 adds per-action marks.
     - how: the action itself, with the arguments decoded from the wire (src/lib/action-wire.ts).
       Its own guard decides who may, its own checks what is accepted, its revalidatePath refreshes
       the web's cached pages, and its after() work runs after the answer, as on the web. Nothing
@@ -29,8 +33,8 @@ import { TOO_LARGE, answer, errorDigest, logDesktopStop, readBody, runDesktopSes
     200 { ok: true, result, refresh, cursor? }   the action returned
     200 { ok: true, redirect: { url, type }, refresh, cursor? }   the action called redirect()
     200 { ok: true, notFound: true, refresh, cursor? }   the action called notFound()
-    400 bad-request · 401 signed-out · 401 account-ended · 403 browser · 404 unknown-action ·
-    413 too-large · 503 unavailable
+    400 bad-request · 401 signed-out · 401 account-ended · 403 browser · 403 certification ·
+    404 unknown-action · 413 too-large · 503 unavailable
         all before the action runs
     500 { ok: false, error: "failed", digest, refresh, cursor? }   the action threw: the device shows
         what the web shows in production, a generic message with the digest, and the server logs one
@@ -124,14 +128,19 @@ interface Prepared {
   args: unknown[];
 }
 
-/** Everything before the action runs, once the prelude has the session: the body, the allowlist and the arguments. An answer when the call stops here. */
-async function prepare(request: Request): Promise<Prepared | Response> {
+/**
+ * Everything before the action runs, once the prelude has the session: the body, the allowlist, the
+ * certification account's refusal and the arguments. An answer when the call stops here.
+ */
+async function prepare(request: Request, session: Session): Promise<Prepared | Response> {
   const text = await readBody(request, ACTION_BODY_LIMIT);
   if (text === TOO_LARGE) return answer(413, { ok: false, error: "too-large" });
   const call = text === null ? null : readCall(text);
   if (!call || call.args.length > ACTION_ARGS_LIMIT) return answer(400, { ok: false, error: "bad-request" });
   const entry = desktopAction(call.action);
   if (!entry) return answer(404, { ok: false, error: "unknown-action" });
+  // Every action, until phase 10 marks those it may call: nothing of the call is decoded or loaded.
+  if (session.certification === true) return answer(403, { ok: false, error: "certification" });
   let args: unknown[];
   try {
     args = decodeWire(call.args) as unknown[];
@@ -148,16 +157,17 @@ const STOPPED = "[desktop action] the call stopped before its action";
 
 /** The prelude's refusals, as the call words them. */
 function refusal(status: DesktopRefusal, reason?: DesktopRefusalReason): Response {
-  if (status === 403) return answer(403, { ok: false, error: "browser" });
+  if (status === 403) return answer(403, { ok: false, error: reason === "certification" ? "certification" : "browser" });
   if (status === 401) return answer(401, { ok: false, error: reason === "account-ended" ? "account-ended" : "signed-out" });
   return answer(503, { ok: false, error: "unavailable" });
 }
 
 export async function runDesktopActionCall(request: Request): Promise<Response> {
-  return runDesktopSessionCall(request, async (db) => {
+  // The certification account's session is let through, and refused in prepare, for every action.
+  return runDesktopSessionCall(request, async (db, session) => {
     let prepared: Prepared | Response;
     try {
-      prepared = await prepare(request);
+      prepared = await prepare(request, session);
     } catch (error) {
       // The body or the action's module failed: nothing ran, and the device keeps its token.
       logDesktopStop(STOPPED, error);
@@ -197,5 +207,5 @@ export async function runDesktopActionCall(request: Request): Promise<Response> 
       }
     }
     return answer(200, { ok: true, ...outcome, ...after });
-  }, refusal, STOPPED);
+  }, refusal, STOPPED, { certification: "allow" });
 }

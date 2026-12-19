@@ -14,9 +14,26 @@ import type { DbHandle } from "@/server/db/create";
   sets its first one as before. Synthetic accounts and addresses; nothing printed names anyone.
 */
 
-const state = vi.hoisted(() => ({ db: null as unknown, cookies: new Map<string, string>(), ip: "198.51.100.40", redirects: [] as string[] }));
+const state = vi.hoisted(() => ({
+  db: null as unknown,
+  cookies: new Map<string, string>(),
+  ip: "198.51.100.40",
+  redirects: [] as string[],
+  /** Every password checked: verifyPassword's calls, each running the real check. */
+  passwordChecks: 0,
+}));
 
 vi.mock("@/server/bootstrap", () => ({ getAppDb: async () => state.db }));
+vi.mock("@/server/auth/password", async (orig) => {
+  const real = await orig<typeof import("@/server/auth/password")>();
+  return {
+    ...real,
+    verifyPassword: async (...args: Parameters<typeof real.verifyPassword>) => {
+      state.passwordChecks += 1;
+      return real.verifyPassword(...args);
+    },
+  };
+});
 vi.mock("next/headers", () => ({
   cookies: async () => ({
     get: (name: string) => (state.cookies.has(name) ? { name, value: state.cookies.get(name)! } : undefined),
@@ -130,15 +147,23 @@ beforeEach(async () => {
 describe("SP15: the password change shares the sign-in's attempt budget", () => {
   it("on the website and the desktop alike: after eight wrong current passwords, the right one is refused unchecked, and so is the sign-in", async () => {
     const me = await member();
+    const checks = state.passwordChecks;
     for (let i = 0; i < 4; i++) expect(await me.onWeb(change(WRONG))).toEqual(INCORRECT);
     for (let i = 0; i < 4; i++) expect(await me.onDesktop(change(WRONG))).toEqual(INCORRECT);
-    // Eight failures, each on both keys.
+    // Eight failures, each on both keys, each one password checked.
     expect(await failureRows()).toBe(16);
-    for (const refused of [await me.onWeb(change(PASSWORD)), await me.onDesktop(change(PASSWORD))]) {
-      expect(refused.ok).toBe(false);
-      expect(!refused.ok && refused.error).toMatch(THROTTLED);
+    expect(state.passwordChecks - checks, "passwords checked by the eight wrong ones").toBe(8);
+    for (const [where, attempt] of [["website", me.onWeb], ["desktop", me.onDesktop]] as const) {
+      const before = state.passwordChecks;
+      const refused = await attempt(change(PASSWORD));
+      expect(refused.ok, where).toBe(false);
+      expect(!refused.ok && refused.error, where).toMatch(THROTTLED);
+      // Unchecked: the right current password was not checked.
+      expect(state.passwordChecks - before, `${where}: passwords checked`).toBe(0);
     }
+    const beforeLogin = state.passwordChecks;
     expect(await login(me.username, PASSWORD)).toMatch(THROTTLED);
+    expect(state.passwordChecks - beforeLogin, "the sign-in's passwords checked").toBe(0);
     // A refused attempt leaves nothing behind, and the password was not changed.
     expect(await failureRows()).toBe(16);
     expect(await holdsPassword(me.id, PASSWORD)).toBe(true);
@@ -151,9 +176,11 @@ describe("SP15: the password change shares the sign-in's attempt budget", () => 
   it("the sign-in's failures count against the password change, the address's alone included", async () => {
     const me = await member();
     for (let i = 0; i < 8; i++) expect(await login("limit-nobody", WRONG)).toMatch(/^Username or password not recognised/);
-    // Eight failures of another username from this address: the address's own key refuses the change.
+    // Eight failures of another username from this address: the address's own key refuses the change, unchecked.
+    const before = state.passwordChecks;
     const refused = await me.onWeb(change(PASSWORD));
     expect(!refused.ok && refused.error).toMatch(THROTTLED);
+    expect(state.passwordChecks - before, "passwords checked").toBe(0);
     expect(await holdsPassword(me.id, PASSWORD)).toBe(true);
   });
 

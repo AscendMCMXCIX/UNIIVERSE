@@ -8,7 +8,8 @@ import { PLATFORM } from "./platform";
   swaps this module for apps/desktop/src/platform/platform.ts. Shared code branches on it only where
   the device must behave differently, and each module that does is listed below with its reason, so
   a new difference is never made without being recorded. Each branch is also tested with the flag at
-  "desktop": tests/db/desktop-read-paths.test.ts and apps/desktop/e2e/platform.spec.ts.
+  "desktop": tests/db/desktop-read-paths.test.ts, apps/desktop/e2e/platform.spec.ts and
+  src/components/admin/certification-account.test.ts.
 */
 
 const SRC = join(__dirname, "..");
@@ -20,6 +21,7 @@ const BRANCHES: Record<string, string> = {
   "server/accounts/match-summary.ts": "games arrive on the device as the server summarised them",
   "server/leaderboards/multikill-rates-store.ts": "the champion rates are read as the server stored them, never worked out on the device",
   "lib/fallback-name.ts": "where Branding cannot be read (a signed-out desktop reads none), the desktop shows its installation's name, never the website's neutral one (Q2, Q4)",
+  "components/admin/certification-account.tsx": "the certification account's switches are the website's alone: switching on answers with the window's password, which never crosses the desktop's action call (ADR 0021's D2; NOT_ON_DESKTOP)",
 };
 
 const IMPORTS_THE_FLAG = /\bfrom\s+["'](?:@\/lib\/platform|\.{1,2}\/(?:[\w-]+\/)*platform)["']/;

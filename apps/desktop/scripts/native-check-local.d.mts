@@ -108,6 +108,23 @@ export interface LoginPage {
 }
 export declare function openLogin(page: LoginPage, options?: { within?: number; every?: number }): Promise<{ path: string; heading: string | null } | { skip: string } | null>;
 export declare function lm0(context: LocalContext): Promise<{ status: "pass" | "fail" | "skip"; detail: string }>;
+/** LM19's harness (native-check.mjs, local mode, on Windows). */
+export interface Lm19Context {
+  reset(): Promise<ResetResult>;
+  /** A launch with WEBVIEW2_USER_DATA_FOLDER at a folder of the check's own, its session attached at the DevTools port under that folder: whether it attached, and why not. */
+  startElsewhere(): Promise<{ attached: boolean; why: string | null }>;
+  /** Starts the app attached on its own folder (K8), its page ready. */
+  start(): Promise<void>;
+  /** Whether the attached launch's web view runs on the folder web-folder.json names: its EBWebView there. */
+  ownFolder(): boolean;
+  /** A sign-in with the normal member's password: the status the page got, or the kind of the error it was refused with. */
+  signIn(): Promise<{ status: number | null; kind: string | null }>;
+  /** Every request the recording proxy has recorded so far. */
+  requests(): RecordedRequest[];
+  /** Ends the app's session as a member ends it, and removes a launch's own web view folder. */
+  end(): Promise<void>;
+}
+export declare function lm19(context: Lm19Context): Promise<{ status: "pass" | "fail"; detail: string }>;
 
 // ---- 8v: the session while the app is open (LM6, LM7, LM8, LM10, LM11, LM18) ----
 /** A synthetic member as a check holds it: its username and password are not enumerable, and never printed. */

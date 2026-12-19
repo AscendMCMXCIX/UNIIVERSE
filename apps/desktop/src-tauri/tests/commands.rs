@@ -17,16 +17,20 @@ use serde_json::{json, Value};
 use tokio::sync::Semaphore;
 use uniiverse_desktop::commands::{
     after_window, end_check, page_request, send_pending_ends, sign_in_attempt, sign_out_now,
-    status, CacheDir, Clock, EndCheck, Host, PageReply, SessionState, Shell, SignInReply, Task,
-    Trigger,
+    start_early_check, start_end_record, start_holder, status, Block, CacheDir, Clock, EndCheck,
+    Host, PageReply, SessionState, SessionStatus, Shell, SignInReply, Task, Trigger,
+    FOLDER_CHECK_LIMIT,
 };
 use uniiverse_desktop::error::Error;
 use uniiverse_desktop::images::Images;
+use uniiverse_desktop::protection::{Decision, Reading, Reason};
 use uniiverse_desktop::secure::SessionStore;
 use uniiverse_desktop::server::{image_session, parse_origin, ServerClient, Timeouts};
 use uniiverse_desktop::session::{
-    decode, Decoded, Facts, Live, Record, Sessions, Token, MAX_LIFETIME_MS,
+    decode, reduce_facts, Decoded, Facts, Live, Record, Sessions, Token, DEFAULT_RETENTION_DAYS,
+    MAX_LIFETIME_MS,
 };
+use uniiverse_desktop::web_folder::{owner_tag, FolderState, Holder, Mode};
 
 const VERSION: &str = "9.8.7-test.1";
 const IDENTIFIER: &str = "app.uniiverse.desktop.test";
@@ -205,14 +209,57 @@ fn quick() -> Timeouts {
     }
 }
 
+/// RC12's limits: each its own, 600 ms from any other, so that a request given another request's
+/// limit gives up outside its own window (`gave_up_at`).
+fn spaced() -> Timeouts {
+    let ms = Duration::from_millis;
+    Timeouts {
+        sign_in: ms(300),
+        end: ms(900),
+        refresh: ms(1_500),
+        action: ms(2_100),
+        image: ms(2_700),
+        branding: ms(3_300),
+        connect: ms(3_900),
+    }
+}
+
+/// Asserts that `what`, sent after `started`, gave up at `limit`: no sooner (less 50 ms for the
+/// timer's grain), and less than 400 ms after it, short of every other limit of `spaced`.
+fn gave_up_at(what: &str, started: Instant, limit: Duration) {
+    let took = started.elapsed();
+    let window =
+        limit.saturating_sub(Duration::from_millis(50))..limit + Duration::from_millis(400);
+    assert!(
+        window.contains(&took),
+        "{what} gave up after {took:?}, its limit {limit:?}"
+    );
+}
+
+/// The harness, with the folder check answered `Own`, as on a start that chose its folder and
+/// found WebView2 on it (8o).
 async fn harness() -> Harness {
+    harness_with(quick()).await
+}
+
+/// The harness with `timeouts`, the folder check answered `Own`.
+async fn harness_with(timeouts: Timeouts) -> Harness {
+    harness_of(timeouts, Some(FolderState::Own)).await
+}
+
+/// The harness, with the folder check answered `folder`, or not answered (8o).
+async fn harness_folder(folder: Option<FolderState>) -> Harness {
+    harness_of(quick(), folder).await
+}
+
+async fn harness_of(timeouts: Timeouts, folder: Option<FolderState>) -> Harness {
     let script = Arc::new(Script::default());
     let route = script.clone();
     let server = serve_fn(Arc::new(move |request: &Recorded| route.answer(request))).await;
     let store = keyring_core::mock::Store::new().unwrap();
     let authority = server.origin.trim_start_matches("http://").to_owned();
     let sessions = Sessions::start(SessionStore::new(store.clone(), IDENTIFIER, &authority));
-    let client = ServerClient::new(parse_origin(&server.origin).unwrap(), VERSION, quick());
+    let client = ServerClient::new(parse_origin(&server.origin).unwrap(), VERSION, timeouts);
     let wall = Arc::new(AtomicI64::new(T0));
     let steady = Arc::new(AtomicU64::new(0));
     let clock = {
@@ -229,6 +276,9 @@ async fn harness() -> Harness {
         held: AtomicBool::new(true),
         tasks: Mutex::default(),
     }));
+    if let Some(folder) = folder {
+        assert!(app.0.shell.data_folder.set(folder));
+    }
     Harness {
         app,
         server,
@@ -386,6 +436,22 @@ impl Harness {
         let folder = self.private_dir().join(key(token));
         fs::create_dir_all(&folder).unwrap();
         fs::write(folder.join(format!("{}.img", "a".repeat(40))), b"picture").unwrap();
+    }
+
+    /// A live record of USER holding `token(n)`, as a sign-in leaves it, put in place without one.
+    async fn plant_live(&self, n: usize) {
+        let now = self.now();
+        let live = Live::new(
+            Token::parse(&token(n)).unwrap(),
+            USER,
+            now,
+            now + 24 * HOUR,
+            DEFAULT_RETENTION_DAYS,
+            Some(snapshot(USER, "Demo")),
+            reduce_facts(Some(&facts())),
+        )
+        .unwrap();
+        self.sessions().replace(live, now).await.unwrap();
     }
 
     /// An ended record holding `token(1)`: signed in, then a `signed-out` 401 on an action call.
@@ -601,6 +667,77 @@ async fn rc4_the_pending_end_keeps_an_item_until_a_200_or_a_401() {
     assert_eq!(h.pending().await, vec![token(4)]);
 }
 
+/// Four ends in the pending end (`MAX_PENDING`), each answered only after 5 s, past every limit.
+async fn four_stalled_ends(h: &Harness) {
+    for n in 4..=7 {
+        let token = Token::parse(&token(n)).unwrap();
+        assert!(h
+            .sessions()
+            .push_pending(token, T0 + HOUR, T0)
+            .await
+            .unwrap());
+        let stalled = Answer::untyped(200, Vec::new()).delayed(Duration::from_secs(5));
+        Script::queue(&h.script.end, stalled);
+    }
+}
+
+/// How many ends the server saw before the first sign-in.
+fn ends_before_the_sign_in(h: &Harness) -> usize {
+    let sent = h.server.recorded();
+    let sign_in = sent
+        .iter()
+        .position(|r| r.method == "POST" && r.path == "/api/desktop/session")
+        .expect("a sign-in");
+    sent[..sign_in]
+        .iter()
+        .filter(|r| r.path == "/api/desktop/session/end")
+        .count()
+}
+
+#[tokio::test]
+async fn rc4_a_sign_in_waits_for_the_pending_end_no_longer_than_its_limit() {
+    // RV-N1-2. The pending end goes before a sign-in for at most the end's own limit (PLAN-phase8.md
+    // 8k: "10 s at most"; 900 ms in `spaced`), not for every end in it: four ends the server never
+    // answers would take 3.6 s. The ends not answered stay for later.
+    let limits = spaced();
+    let h = harness_with(limits).await;
+    four_stalled_ends(&h).await;
+    let started = Instant::now();
+    let reply = h.sign_in(1).await.unwrap();
+    gave_up_at("the pending end before the sign-in", started, limits.end);
+    assert_eq!(reply.status, 200);
+    // The first end, and a second only when its own limit ran out with the bound.
+    let before = ends_before_the_sign_in(&h);
+    assert!(
+        (1..=2).contains(&before),
+        "{before} ends before the sign-in"
+    );
+    assert_eq!(h.live().await, Some(token(1)));
+    assert_eq!(h.pending().await.len(), 4);
+}
+
+#[tokio::test]
+async fn rc4_a_sign_in_waits_for_a_running_pending_end_no_longer_than_its_limit() {
+    // RV-N1-2. The start's sender (`after_window`) holds the pending end while the server stalls: a
+    // sign-in waits for it no longer than the end's limit either, not for its four ends and then a
+    // pass of its own.
+    let limits = spaced();
+    let h = harness_with(limits).await;
+    four_stalled_ends(&h).await;
+    after_window(&h.app);
+    wait_until(|| !h.ends().is_empty()).await;
+    let started = Instant::now();
+    let reply = h.sign_in(1).await.unwrap();
+    gave_up_at("the pending end before the sign-in", started, limits.end);
+    assert_eq!(reply.status, 200);
+    let before = ends_before_the_sign_in(&h);
+    assert!(before < 4, "{before} ends before the sign-in");
+    // The start's sender goes on: it sends each end once, and keeps every one never answered.
+    h.app.settle().await;
+    assert_eq!(h.ends().len(), 4);
+    assert_eq!(h.pending().await.len(), 4);
+}
+
 #[tokio::test]
 async fn a_session_the_device_clock_ended_is_still_ended_at_the_server() {
     // RV-N2-4. A clock moved back more than the tolerance ends the session on the PC, while the
@@ -619,6 +756,43 @@ async fn a_session_the_device_clock_ended_is_still_ended_at_the_server() {
     h.sign_in(1).await.unwrap();
     back(&h);
     assert!(matches!(h.status().await, SessionState::Ended { .. }));
+    h.sign_in(2).await.unwrap();
+    h.app.settle().await;
+    assert_eq!(h.ends(), vec![bearer(1)]);
+    assert_eq!(h.live().await, Some(token(2)));
+    assert!(h.pending().await.is_empty());
+}
+
+/// A session signed in, then the device's clock stepped forward two days (RV-N2-R1): a slow clock
+/// that Windows' time sync corrected, or one changed by hand. Its expiry ends the record, which
+/// keeps the token, while the server may hold the session for most of a day more; the device cannot
+/// tell the step from two days that really passed.
+async fn stepped_forward_two_days() -> Harness {
+    let h = harness().await;
+    h.sign_in(1).await.unwrap();
+    h.advance(48 * HOUR);
+    assert!(matches!(h.status().await, SessionState::Ended { .. }));
+    assert_eq!(h.ended_token().await, Some(token(1)));
+    h
+}
+
+#[tokio::test]
+async fn a_sign_out_ends_at_the_server_a_kept_token_whatever_its_age() {
+    // RV-N2-R1. Past its sign-in plus `MAX_LIFETIME_MS` on the device's clock, the token an ended
+    // record kept still goes to the server's end: the server answers 200, or 401 if it has ended
+    // the session itself, and the item goes either way.
+    let h = stepped_forward_two_days().await;
+    sign_out_now(&h.app).await.unwrap();
+    h.app.settle().await;
+    assert_eq!(h.ends(), vec![bearer(1)]);
+    assert!(h.record().is_none());
+    assert!(h.pending().await.is_empty());
+}
+
+#[tokio::test]
+async fn a_sign_in_ends_at_the_server_a_kept_token_whatever_its_age() {
+    // RV-N2-R1, with a sign-in in place of the sign-out.
+    let h = stepped_forward_two_days().await;
     h.sign_in(2).await.unwrap();
     h.app.settle().await;
     assert_eq!(h.ends(), vec![bearer(1)]);
@@ -916,7 +1090,8 @@ async fn rc8_page_script_reaches_the_action_call_alone() {
 async fn rc9_without_a_live_session_nothing_is_sent() {
     let h = harness().await;
     assert_eq!(h.action().await.unwrap_err().kind(), "signedOut");
-    // An expired session: ended by the clock, its token kept for the end check alone.
+    // An expired session: ended by the clock, its token kept for the end check and, once a sign-out
+    // or a sign-in lets the record go, the server's end; no other request carries it.
     h.sign_in(1).await.unwrap();
     h.advance(24 * HOUR);
     assert_eq!(h.action().await.unwrap_err().kind(), "signedOut");
@@ -1024,20 +1199,22 @@ async fn rc11_every_request_names_the_version_and_a_sign_in_carries_no_credentia
 
 #[tokio::test]
 async fn rc12_every_request_gives_up_at_its_own_limit() {
-    let h = harness().await;
-    let slow = || Answer::untyped(200, Vec::new()).delayed(Duration::from_secs(3));
-    let within = |started: Instant| started.elapsed() < Duration::from_millis(1_500);
+    // RV-N1-1: every limit is its own (`spaced`), so a request given another request's limit gives
+    // up outside its window. Each answer comes after 5 s, past every limit.
+    let limits = spaced();
+    let h = harness_with(limits).await;
+    let slow = || Answer::untyped(200, Vec::new()).delayed(Duration::from_secs(5));
     // The sign-in.
     Script::queue(&h.script.sign_in, slow());
     let started = Instant::now();
     assert_eq!(h.sign_in(1).await.unwrap_err().kind(), "noAnswer");
-    assert!(within(started));
+    gave_up_at("the sign-in", started, limits.sign_in);
     // The action call.
     h.sign_in(2).await.unwrap();
     Script::queue(&h.script.action, slow());
     let started = Instant::now();
     assert_eq!(h.action().await.unwrap_err().kind(), "noAnswer");
-    assert!(within(started));
+    gave_up_at("the action call", started, limits.action);
     // A lost answer ends no session.
     assert_eq!(h.live().await, Some(token(1)));
     // The refresh: no answer is no change.
@@ -1050,14 +1227,27 @@ async fn rc12_every_request_gives_up_at_its_own_limit() {
             ..
         }
     ));
-    assert!(within(started));
-    // The end: kept for later.
+    gave_up_at("the refresh", started, limits.refresh);
+    // The end check, the session check with an ended record's token: no answer changes nothing.
+    Script::queue(&h.script.action, json_answer(401, refused("signed-out")));
+    assert!(h.action().await.unwrap().ended);
+    h.app.settle().await;
+    let stored = h.record();
+    Script::queue(&h.script.session, slow());
+    let started = Instant::now();
+    assert_eq!(
+        end_check(&h.app, Trigger::Start).await,
+        EndCheck::Unanswered
+    );
+    gave_up_at("the end check", started, limits.refresh);
+    assert_eq!(h.record(), stored);
+    // The end, of the token the ended record kept: kept for later.
     Script::queue(&h.script.end, slow());
     sign_out_now(&h.app).await.unwrap();
     let started = Instant::now();
     h.app.settle().await;
-    assert!(within(started));
-    assert_eq!(h.pending().await.len(), 1);
+    gave_up_at("the end", started, limits.end);
+    assert_eq!(h.pending().await, vec![token(1)]);
 }
 
 // ---- RC13: no token in any reply or error --------------------------------------------------------------
@@ -1461,4 +1651,322 @@ async fn the_image_scheme_s_session_follows_the_live_record() {
     );
     h.advance(24 * HOUR);
     assert_eq!(upstream.member_session().await.unwrap(), None);
+}
+
+// ---- 8o: the folder check, the copy's mode and the drive's protection, the early check --------------
+
+/// A reading of the drive's protection as the start's reader gives it.
+fn reading(confirmed: bool, reason: Option<Reason>, drive: Option<char>) -> Reading {
+    Reading {
+        full: true,
+        decision: Decision {
+            confirmed,
+            reason,
+            drive,
+            refused: !confirmed && reason.is_some_and(|reason| reason != Reason::Unknown),
+            volumes: 1,
+            confirmed_volumes: usize::from(confirmed),
+        },
+        profile_confirmed: Some(confirmed),
+        residual: Vec::new(),
+        volumes: Vec::new(),
+        module_checked: true,
+        fve_ms: Some(1),
+        shell_ms: Some(1),
+        waited_ms: 1,
+    }
+}
+
+fn shown(status: &SessionStatus) -> Value {
+    serde_json::to_value(status).unwrap()
+}
+
+#[tokio::test]
+async fn o8_a_record_is_blocked_unless_the_folder_is_the_app_s_own() {
+    for folder in [FolderState::Elsewhere, FolderState::Unknown] {
+        let h = harness_folder(Some(folder)).await;
+        // No record: none, so the sign-in page shows, and the form's sign-in is refused with
+        // nothing sent.
+        assert_eq!(h.status().await, SessionState::None, "{folder:?}");
+        let refusal = h.sign_in(1).await.unwrap_err();
+        assert_eq!(refusal.kind(), "dataFolder", "{folder:?}");
+        assert_eq!(h.sign_ins(), 0, "{folder:?}");
+        assert!(h.record().is_none(), "{folder:?}");
+        // A live record: blocked, with or without the check, and nothing sent.
+        h.plant_live(1).await;
+        let blocked = SessionState::Blocked {
+            reason: Block::DataFolder,
+        };
+        assert_eq!(h.status().await, blocked, "{folder:?}");
+        assert_eq!(h.refresh().await, blocked, "{folder:?}");
+        assert!(h.checks().is_empty(), "{folder:?}");
+        let text = serde_json::to_string(&status(&h.app, false).await.unwrap()).unwrap();
+        assert_eq!(text.matches("\"reason\"").count(), 1, "{text}");
+        let value: Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(value["state"], "blocked");
+        assert_eq!(value["reason"], "dataFolder");
+        for member in ["userId", "snapshot", "facts", "expiresAt"] {
+            assert!(value.get(member).is_none(), "{member}: {text}");
+        }
+        // An ended record: blocked too.
+        Script::queue(&h.script.action, json_answer(401, refused("signed-out")));
+        assert!(h.action().await.unwrap().ended);
+        assert_eq!(h.status().await, blocked, "{folder:?}");
+        // Sign-out still works.
+        sign_out_now(&h.app).await.unwrap();
+        assert!(h.record().is_none());
+        assert_eq!(h.status().await, SessionState::None, "{folder:?}");
+    }
+}
+
+#[tokio::test]
+async fn o8_sign_in_and_status_wait_for_the_folder_check() {
+    assert_eq!(FOLDER_CHECK_LIMIT, Duration::from_secs(5));
+    // No record: the status does not wait.
+    let h = harness_folder(None).await;
+    let started = Instant::now();
+    assert_eq!(h.status().await, SessionState::None);
+    assert!(started.elapsed() < Duration::from_secs(2));
+    // A live record and a sign-in: both wait, then go on once the check answers `Own`.
+    h.plant_live(1).await;
+    let app = h.app.clone();
+    let status_later = tokio::spawn(async move { status(&app, false).await.unwrap().session });
+    let app = h.app.clone();
+    let sign_in_later = tokio::spawn(async move {
+        sign_in_attempt(&app, &attempt(2), "demo", "a synthetic password").await
+    });
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(
+        !status_later.is_finished(),
+        "the status waits for the check"
+    );
+    assert!(
+        !sign_in_later.is_finished(),
+        "the sign-in waits for the check"
+    );
+    assert_eq!(h.sign_ins(), 0);
+    assert!(h.app.0.shell.data_folder.set(FolderState::Own));
+    assert!(matches!(
+        status_later.await.unwrap(),
+        SessionState::Live { .. }
+    ));
+    assert_eq!(sign_in_later.await.unwrap().unwrap().status, 200);
+    assert_eq!(h.sign_ins(), 1);
+}
+
+#[tokio::test]
+async fn o8_the_status_names_the_copy_s_mode_and_the_drive_s_protection() {
+    // Nothing read yet (as on Linux, which has no reader): Memory, not confirmed.
+    let h = harness().await;
+    let value = shown(&status(&h.app, false).await.unwrap());
+    assert_eq!(value["copy"], "memory");
+    assert_eq!(value["reason"], "unknown");
+    assert_eq!(value["drive"], Value::Null);
+    // A Disk start, its reading confirmed: no reason, no drive.
+    let shell = &h.app.0.shell;
+    assert!(shell.protection.set_mode(Mode::Disk));
+    shell.record_reading(reading(true, None, None));
+    let value = shown(&status(&h.app, false).await.unwrap());
+    assert_eq!(value["copy"], "disk");
+    assert_eq!(value["reason"], Value::Null);
+    assert_eq!(value["drive"], Value::Null);
+    // The mode never changes within a process; the reason and the drive follow the latest reading.
+    assert!(!shell.protection.set_mode(Mode::Memory));
+    shell.record_reading(reading(false, Some(Reason::Suspended), Some('D')));
+    let value = shown(&status(&h.app, false).await.unwrap());
+    assert_eq!(value["copy"], "disk");
+    assert_eq!(value["reason"], "suspended");
+    assert_eq!(value["drive"], "D");
+    // A Memory start, the drive off; a reading with no reason reads unknown.
+    let h = harness().await;
+    let shell = &h.app.0.shell;
+    assert!(shell.protection.set_mode(Mode::Memory));
+    shell.record_reading(reading(false, Some(Reason::Off), Some('C')));
+    let value = shown(&status(&h.app, false).await.unwrap());
+    assert_eq!(
+        (&value["copy"], &value["reason"], &value["drive"]),
+        (&json!("memory"), &json!("off"), &json!("C"))
+    );
+    shell.record_reading(reading(false, None, None));
+    assert_eq!(
+        shown(&status(&h.app, false).await.unwrap())["reason"],
+        "unknown"
+    );
+    // A live record's status carries them too.
+    h.plant_live(1).await;
+    let value = shown(&status(&h.app, false).await.unwrap());
+    assert_eq!(value["state"], "live");
+    assert_eq!(value["copy"], "memory");
+    assert_eq!(value["reason"], "unknown");
+}
+
+#[tokio::test]
+async fn o8_a_newer_state_file_answers_newer() {
+    let h = harness().await;
+    h.plant_live(1).await;
+    h.app.0.shell.mark_newer_state();
+    assert_eq!(h.status().await, SessionState::Newer);
+    assert_eq!(h.refresh().await, SessionState::Newer);
+    assert!(
+        h.checks().is_empty(),
+        "no check for a session the page will not open"
+    );
+}
+
+#[tokio::test]
+async fn o8_the_first_refresh_joins_the_early_check() {
+    let h = harness().await;
+    h.plant_live(1).await;
+    let held = gate();
+    let answer = json_answer(200, session_answer(USER, "Fresh")).gated(held.clone());
+    Script::queue(&h.script.session, answer);
+    start_early_check(&h.app);
+    wait_until(|| h.checks().len() == 1).await;
+    // A status without the check neither waits for it nor takes it.
+    assert!(matches!(
+        h.status().await,
+        SessionState::Live {
+            refreshed: None,
+            ..
+        }
+    ));
+    let app = h.app.clone();
+    let joined = tokio::spawn(async move { status(&app, true).await.unwrap().session });
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(
+        h.checks(),
+        vec![bearer(1)],
+        "the page's check sends nothing of its own"
+    );
+    held.add_permits(1);
+    match joined.await.unwrap() {
+        SessionState::Live {
+            refreshed,
+            snapshot,
+            ..
+        } => {
+            assert_eq!(refreshed, Some(true));
+            assert_eq!(snapshot.unwrap()["label"], "Fresh");
+        }
+        other => panic!("not live: {other:?}"),
+    }
+    assert_eq!(h.checks().len(), 1);
+    // A later check sends anew.
+    assert!(matches!(
+        h.refresh().await,
+        SessionState::Live {
+            refreshed: Some(true),
+            ..
+        }
+    ));
+    assert_eq!(h.checks().len(), 2);
+}
+
+#[tokio::test]
+async fn o8_an_early_check_answered_before_the_page_asks_is_taken_once() {
+    let h = harness().await;
+    h.plant_live(1).await;
+    start_early_check(&h.app);
+    h.app.settle().await;
+    assert_eq!(h.checks().len(), 1);
+    assert!(matches!(
+        h.refresh().await,
+        SessionState::Live {
+            refreshed: Some(true),
+            ..
+        }
+    ));
+    assert_eq!(h.checks().len(), 1, "taken, not sent again");
+    h.refresh().await;
+    assert_eq!(h.checks().len(), 2);
+}
+
+#[tokio::test]
+async fn o8_without_an_answer_the_joined_check_says_not_refreshed() {
+    let h = harness().await;
+    h.plant_live(1).await;
+    Script::queue(&h.script.session, Answer::untyped(503, Vec::new()));
+    start_early_check(&h.app);
+    h.app.settle().await;
+    assert!(matches!(
+        h.refresh().await,
+        SessionState::Live {
+            refreshed: Some(false),
+            ..
+        }
+    ));
+    assert_eq!(h.checks().len(), 1);
+}
+
+#[tokio::test]
+async fn o8_an_early_check_that_ends_the_session_is_seen_by_the_page() {
+    let h = harness().await;
+    h.plant_live(1).await;
+    Script::queue(&h.script.session, json_answer(401, refused("signed-out")));
+    start_early_check(&h.app);
+    h.app.settle().await;
+    assert!(matches!(h.refresh().await, SessionState::Ended { .. }));
+    assert_eq!(h.checks().len(), 1);
+}
+
+#[tokio::test]
+async fn o8_a_change_of_session_drops_the_early_check() {
+    let h = harness().await;
+    h.plant_live(1).await;
+    let held = gate();
+    let answer = json_answer(200, session_answer(USER, "Old")).gated(held.clone());
+    Script::queue(&h.script.session, answer);
+    start_early_check(&h.app);
+    wait_until(|| h.checks().len() == 1).await;
+    sign_out_now(&h.app).await.unwrap();
+    held.add_permits(1);
+    h.app.settle().await;
+    // The planted record's token was not the server's: the new sign-in's is named explicitly.
+    Script::queue(
+        &h.script.sign_in,
+        json_answer(200, granted(&token(2), USER)),
+    );
+    h.sign_in(2).await.unwrap();
+    match h.refresh().await {
+        SessionState::Live {
+            refreshed,
+            snapshot,
+            ..
+        } => {
+            assert_eq!(refreshed, Some(true));
+            assert_eq!(snapshot.unwrap()["label"], "Demo");
+        }
+        other => panic!("not live: {other:?}"),
+    }
+    assert_eq!(h.checks(), vec![bearer(1), bearer(2)]);
+}
+
+#[tokio::test]
+async fn o8_the_start_reads_and_ends_the_record() {
+    let h = harness().await;
+    assert_eq!(start_holder(&h.app).await, Holder::None);
+    h.plant_live(1).await;
+    let tag = owner_tag(USER);
+    assert_eq!(
+        start_holder(&h.app).await,
+        Holder::Member {
+            tag: tag.clone(),
+            live: true
+        }
+    );
+    // Ended: still the member's, hidden.
+    Script::queue(&h.script.action, json_answer(401, refused("signed-out")));
+    assert!(h.action().await.unwrap().ended);
+    assert_eq!(
+        start_holder(&h.app).await,
+        Holder::Member { tag, live: false }
+    );
+    // Ending it moves its token to the pending end; the end check stays on.
+    assert!(start_end_record(&h.app).await);
+    assert!(h.record().is_none());
+    assert_eq!(h.pending().await, vec![token(1)]);
+    assert_eq!(start_holder(&h.app).await, Holder::None);
+    // Without the instance lock, the record is not read: unreadable here.
+    h.app.0.held.store(false, Ordering::SeqCst);
+    assert_eq!(start_holder(&h.app).await, Holder::StoreError);
 }

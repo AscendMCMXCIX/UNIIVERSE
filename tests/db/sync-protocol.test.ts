@@ -444,7 +444,7 @@ describe("the desktop sync prototype", () => {
     // transactions (settled) the change is below the pull's horizon, as the administrator's pull from
     // the same cursor shows: the personal pull is empty because of its scope, not its horizon.
     const before = await logSize();
-    await db.execute(sql`UPDATE players SET notes = 'changed' WHERE id = ${top}`);
+    await db.execute(sql`UPDATE players SET display_name = 'Demo Top (changed)' WHERE id = ${top}`);
     expect(await logSize()).toBe(before + 1);
     await settled(db);
     const cursor = personalCopy.store.state!.cursor;
@@ -763,12 +763,12 @@ describe("the desktop sync prototype", () => {
 
   it("starts a copy again from a snapshot when the log was pruned past its cursor, or the cursor is another database's", async () => {
     const stale = structuredClone(memberCopy.store.state!);
-    await db.execute(sql`UPDATE players SET notes = 'after the stale cursor' WHERE id = ${top}`);
+    await db.execute(sql`UPDATE players SET display_name = 'Demo Top (after the stale cursor)' WHERE id = ${top}`);
     await memberCopy.sync();
     expect(await pruneLog(db, new Date(Date.now() + 60_000))).toBeGreaterThan(0);
     expect(await logSize()).toBe(0);
     // A copy at the newest cursor carries on: the pruned entries were all behind it.
-    await db.execute(sql`UPDATE players SET notes = 'after the prune' WHERE id = ${top}`);
+    await db.execute(sql`UPDATE players SET display_name = 'Demo Top (after the prune)' WHERE id = ${top}`);
     expect((await memberCopy.sync()).snapshot).toBe(false);
     await expectCopy(memberCopy.db, db, member);
     // A copy whose cursor is behind the pruned entries starts again.
@@ -789,14 +789,14 @@ describe("the desktop sync prototype", () => {
     const copy = await newCopy(member);
     expect(await copy.sync()).toMatchObject({ snapshot: true, complete: true });
     // Three changes at one entry a pull: a sync allowed two pulls stops short, and says so.
-    for (const note of ["one", "two", "three"]) await db.execute(sql`UPDATE players SET notes = ${`caught up? ${note}`} WHERE id = ${top}`);
+    for (const step of ["one", "two", "three"]) await db.execute(sql`UPDATE players SET display_name = ${`Demo Top (caught up? ${step})`} WHERE id = ${top}`);
     let report = await copy.sync({ pullLimit: 1 }, 2);
     expect(report).toMatchObject({ pulls: 2, complete: false, cursor: copy.store.state!.cursor });
     report = await copy.sync({ pullLimit: 1 });
     expect(report).toMatchObject({ snapshot: false, complete: true, cursor: copy.store.state!.cursor });
     await expectCopy(copy.db, db, member);
     // The log pruned past the copy's cursor: its one allowed pull meets the resync, and the snapshot still gets its pull.
-    await db.execute(sql`UPDATE players SET notes = 'pruned past the copy' WHERE id = ${top}`);
+    await db.execute(sql`UPDATE players SET display_name = 'Demo Top (pruned past the copy)' WHERE id = ${top}`);
     expect(await pruneLog(db, new Date(Date.now() + 60_000))).toBeGreaterThan(0);
     report = await copy.sync({}, 1);
     expect(report).toMatchObject({ snapshot: true, pulls: 2, complete: true, cursor: copy.store.state!.cursor });

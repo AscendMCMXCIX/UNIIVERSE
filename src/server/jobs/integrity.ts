@@ -3,6 +3,7 @@ import { defineJob } from "./registry";
 import { dataRefreshStatus } from "@/server/db/schema";
 import { INTERRUPTED_RUN_ERROR, closeInterruptedRuns, pruneJobRuns } from "@/server/ops/refresh-status";
 import { deleteEndedSessions, deleteOldEndedNotes } from "@/server/auth/sessions";
+import { closeExpiredCertificationWindows } from "@/server/auth/certification-account";
 import { pruneAuthFailures } from "@/server/auth/throttle";
 import { reconcileErasures } from "@/server/privacy/reconcile";
 import { clearCachesAfterErasure } from "@/server/privacy/after-erasure";
@@ -19,7 +20,7 @@ export const FOLD_MISSING_PRESENCES = false;
 defineJob({
   key: "integrity",
   kind: "refresh",
-  description: "Housekeeping: unstick job states left running by an interrupted process (each counts as a failed run) and close the runs left open; delete run records older than 60 days, sign-in sessions that ended over a week ago (noting the desktop ones), the notes of desktop sessions that ended over 30 days ago, failed sign-ins past the throttling window and Champions' global build counts of patches older than the two before the current one (whether or not that collection runs) and pg_cron's own run log of runs that ended over a week ago (skipped where there is no pg_cron); fold into each account's history the stored records that name it but that its own collection never stored (no Riot request); keep personal-data erasures in force on what was stored lately; work out the multikill score's champion rates again for the current season (anonymous counts of the other players in the members' games); record the database's size, which /api/health lists as db-size from 80% of the plan.",
+  description: "Housekeeping: unstick job states left running by an interrupted process (each counts as a failed run) and close the runs left open; delete run records older than 60 days, sign-in sessions that ended over a week ago (noting the desktop ones), the notes of desktop sessions that ended over 30 days ago; switch off the certification account once its window has ended; failed sign-ins past the throttling window and Champions' global build counts of patches older than the two before the current one (whether or not that collection runs) and pg_cron's own run log of runs that ended over a week ago (skipped where there is no pg_cron); fold into each account's history the stored records that name it but that its own collection never stored (no Riot request); keep personal-data erasures in force on what was stored lately; work out the multikill score's champion rates again for the current season (anonymous counts of the other players in the members' games); record the database's size, which /api/health lists as db-size from 80% of the plan.",
   defaultIntervalMinutes: 24 * 60,
   run: async (ctx) => {
     // A job still "running" after half an hour died with its process. It counts as one more
@@ -39,6 +40,10 @@ defineJob({
     // hidden bound (30 days) go.
     const endedSessionsDeleted = await deleteEndedSessions(ctx.db);
     const endedSessionNotesDeleted = await deleteOldEndedNotes(ctx.db, { now });
+    // The certification account's window, once its end has passed (ADR 0021's D2): closed as the Owner's
+    // "Switch off now" closes it, with the reason expired, its desktop sessions noted. Until then the
+    // server already refuses it on every request (auth/certification-account.ts). No Riot request.
+    const certificationWindowsClosed = await closeExpiredCertificationWindows(ctx.db);
     const oldFailedSignInsDeleted = await pruneAuthFailures(ctx.db);
     const oldJobRunsDeleted = await pruneJobRuns(ctx.db, { now });
     // The global builds keep the current patch and the two before it (docs/GLOBAL_BUILDS.md), deleted here
@@ -96,7 +101,7 @@ defineJob({
       ok: true,
       degraded: !!unusable,
       error: unusable,
-      summary: { unstuck: unstuck.map((u) => u.key), interruptedRunsClosed, endedSessionsDeleted, endedSessionNotesDeleted, oldFailedSignInsDeleted, oldJobRunsDeleted, oldGlobalBuildRowsDeleted, cronRunLogs, multikillRates, databaseMb, missingPresences, erasures: { records: erasures.records, unusable: erasures.unusable, people: erasures.people, traces: erasures.traces } },
+      summary: { unstuck: unstuck.map((u) => u.key), interruptedRunsClosed, endedSessionsDeleted, endedSessionNotesDeleted, certificationWindowsClosed, oldFailedSignInsDeleted, oldJobRunsDeleted, oldGlobalBuildRowsDeleted, cronRunLogs, multikillRates, databaseMb, missingPresences, erasures: { records: erasures.records, unusable: erasures.unusable, people: erasures.people, traces: erasures.traces } },
     };
   },
 });

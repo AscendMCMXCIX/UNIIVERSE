@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { canWatchFreshness, ACCESS_GROUPS, sanitiseAccessGroups, withAccessGroups, CAPABILITY_KEYS, canEditPlayer, canManageRiotAccounts, canOpenProfile, canUseAdminArea, canViewPlayerStats, capabilitiesOf, describeAccess, hasPermission, isAdmin, sanitiseCapabilities, STANDARD_PLAYER, type Capability, type Session } from "./permissions";
+import { canWatchFreshness, ACCESS_GROUPS, sanitiseAccessGroups, withAccessGroups, CAPABILITY_KEYS, CERTIFICATION_RIGHTS, canEditPlayer, canManageRiotAccounts, canOpenProfile, canUseAdminArea, canViewPlayerStats, capabilitiesOf, describeAccess, hasPermission, isAdmin, isOwner, sanitiseCapabilities, STANDARD_PLAYER, type Capability, type Session } from "./permissions";
 import { NAV_LINKS, canOpen } from "@/lib/nav";
 
 const base = { userId: "u-self", label: "U", playerId: "p-self", username: "u", hasPassword: true, mustChangePassword: false, setupComplete: true };
@@ -236,5 +236,42 @@ describe("a teammate's rank and statistics, and who may open a profile at all", 
     // A revoked administrator is a player again; an account without a profile is never "the player".
     expect(canOpenProfile({ ...administrator, admin: false }, personalTarget)).toBe(false);
     expect(canOpenProfile({ ...member, playerId: null }, { id: "", teamMember: false })).toBe(false);
+  });
+});
+
+describe("the certification account's session (ADR 0021's D2; docs/2.0/PLAN.md, phase 8, 8z)", () => {
+  // The fixed session sessionFromUser builds for it (session-record.ts), and the same with every
+  // administrator mark forged on it: the certification mark is read first, so none of them counts.
+  const certification: Session = { userId: "u-cert", role: "player", label: "Certification", playerId: null, username: "certification", hasPassword: false, mustChangePassword: false, setupComplete: true, capabilities: [...CERTIFICATION_RIGHTS], avatarVersion: null, teamMember: true, admin: false, certification: true };
+  const forged: Session[] = [
+    { ...certification, admin: true },
+    { ...certification, role: "owner" },
+    { ...certification, role: "owner", admin: true, capabilities: CAPABILITY_KEYS },
+    { ...certification, capabilities: undefined },
+  ];
+
+  it("holds the four views and nothing else, whatever else the session says", () => {
+    expect([...CERTIFICATION_RIGHTS].sort()).toEqual(["view-matches", "view-players", "view-team", "view-teammate-stats"]);
+    for (const session of [certification, ...forged]) {
+      for (const c of CAPABILITY_KEYS) expect(hasPermission(session, c), c).toBe(CERTIFICATION_RIGHTS.includes(c));
+      for (const c of OWNER_ONLY) expect(hasPermission(session, c), c).toBe(false);
+      expect([...capabilitiesOf(session)].sort()).toEqual([...CERTIFICATION_RIGHTS].sort());
+    }
+  });
+
+  it("is never an administrator or the Owner, with admin true or role owner forged", () => {
+    for (const session of [certification, ...forged]) {
+      expect(isAdmin(session)).toBe(false);
+      expect(isOwner(session)).toBe(false);
+      expect(canUseAdminArea(session)).toBe(false);
+      expect(canEditPlayer(session, "p-any")).toBe(false);
+      expect(canManageRiotAccounts(session, "p-any")).toBe(false);
+      // A personal-use profile is never opened for it: it is not that player, and not an administrator.
+      expect(canOpenProfile(session, { id: "p-any", teamMember: false })).toBe(false);
+      expect(canWatchFreshness(session, { kind: "jobs" })).toBe(false);
+    }
+    // Without the mark, the same forged sessions are what they say.
+    expect(isOwner({ ...certification, role: "owner", certification: undefined })).toBe(true);
+    expect(isAdmin({ ...certification, admin: true, certification: undefined })).toBe(true);
   });
 });

@@ -853,7 +853,8 @@ function ConvertTo-SecureString { [CmdletBinding()] param($String, [switch] $AsP
 function Act([scriptblock] $Block) { $null }
 function Invoke-Bde([string[]] $Arguments) { $null }
 function Wait-Conversion([string] $Letter, [string] $Until, [int] $Seconds) { 'waited' }
-function Add-Snapshot($Steps, [string] $Name, [string] $Letter, [object[]] $Actions) {
+function Write-VhdData([string] $File, [int] $SizeMb) { [ordered]@{ mb = 0; seconds = 0 } }
+function Add-Snapshot($Steps, [string] $Name, [string] $Letter, [object[]] $Actions, [switch] $Hold) {
   [void]$Steps.Add([ordered]@{ step = $Name })
   $script:left = 1000
   if ($Steps.Count -ge $script:stopAfter) { $script:left = 89 }
@@ -934,16 +935,207 @@ ConvertTo-Json -Compress -Depth 5 -InputObject $result`;
           error: k + 1 < states.length ? `stopped before "${states[k + 1]}": the probe's time budget (20 minutes) is spent` : "",
         })),
       );
-      // Each state, in that order, with the class every reader's own fveapi state must be in for the
-      // state to count as reached (Get-VhdStates, RV-G1-1).
-      const classes = ["off", "converting", "converting", "on", "locked", "on", "decrypting", "decrypting", "off", "on", "suspended", "clearKey", "on"];
-      expect(answer.vhdStates).toEqual(states.map((state, k) => [state, classes[k]]));
+      // Each state, in that order, with the state (Get-FveState's) that every reader's own fveapi, and
+      // gate_probe's, must read for the row to count as reached (Get-VhdStates; RV-G1-1, RV-G1-R1):
+      // the state itself, not its class, which the paused and the active conversion share.
+      const fveStates = [
+        "off",
+        "encryption paused",
+        "encrypting",
+        "on",
+        "locked",
+        "on",
+        "decryption paused",
+        "decrypting",
+        "off",
+        "on",
+        "suspended",
+        "clear key, no protector",
+        "on",
+      ];
+      expect(answer.vhdStates).toEqual(states.map((state, k) => [state, fveStates[k]]));
       // The VHDX's size (Get-VhdSize): as large as the drive allows for the encrypting and
       // decrypting rows (which 14 GB still did not outlast in run 50453379580), at most 16 GB,
       // leaving the work folder's drive 10 GB, and at least 2 GB.
       expect(answer.diskpart).toMatch(/^create vdisk file=".*probe\.vhdx" maximum=16384 type=expandable$/);
       expect(answer.sized).toEqual({ freeGb: 74, sizeMb: 16384 });
       expect(answer.sizes).toEqual([2048, 2048, 2048, 2560, 10240, 16384, 16384]);
+    },
+    120_000,
+  );
+
+  it(
+    "holds each converting row while its readers read: data on the new volume before BitLocker, each reading of \"encrypting\" and \"decrypting\" resumed just before it and paused just after it, the conversion resumed before each wait, the data removed before used space only (Invoke-Vhd, Add-Snapshot, Invoke-Held, Write-Report)",
+    () => {
+      // Run 50453379580 (RV-G1-R1): resumed for the whole row, a new volume's conversion ended within
+      // the row (encrypting: 0.4%, 14.7%, 71.9%, then on, within about 4 s), so the conversion is held
+      // paused between readings and has data to work through. BitLocker, the readers and the waits
+      // are stand-ins that record their calls; the second resume fails.
+      const script = `${DEFINE_ALL}
+${PROBE_STATE}
+$script:calls = New-Object 'System.Collections.Generic.List[string]'
+function Get-SecondsLeft { 1000 }
+function Get-FreeLetter { 'Q' }
+function Get-FreeGb { 74 }
+function Set-Content { [CmdletBinding()] param($LiteralPath, $Encoding, $Value) }
+function Invoke-Native([string] $File, [string[]] $Arguments) { [pscustomobject]@{ Code = 0; Lines = @() } }
+function Test-Path { [CmdletBinding()] param($LiteralPath) $true }
+function New-Password { 'x' }
+function ConvertTo-SecureString { [CmdletBinding()] param($String, [switch] $AsPlainText, [switch] $Force) New-Object System.Security.SecureString }
+function Act([scriptblock] $Block) { $script:calls.Add('act ' + ($Block.ToString().Trim() -split '\\s+')[0]); $null }
+$script:resumes = 0
+function Invoke-Bde([string[]] $Arguments) {
+  $script:calls.Add('bde ' + ($Arguments -join ' '))
+  if ($Arguments[0] -eq '-resume') { $script:resumes++; if ($script:resumes -eq 2) { return 'manage-bde -resume: exit 0x80310030 ERROR: stand-in' } }
+  return $null
+}
+function Wait-Conversion([string] $Letter, [string] $Until, [int] $Seconds) { $script:calls.Add(('wait {0} {1}' -f $Until, $Seconds)); return ('{0} after 1 s' -f $Until) }
+function Write-VhdData([string] $File, [int] $SizeMb) { $script:calls.Add(('data {0} {1}' -f $File, $SizeMb)); return [ordered]@{ mb = 4096; seconds = 25 } }
+$script:percent = 0
+function Read-Fve([string] $Letter) { $script:calls.Add('fve ' + $Letter); $script:percent++; return [ordered]@{ flags = '0x002001A1'; percent = $script:percent; state = 'encryption paused' } }
+function Read-Drive([string] $Letter, [switch] $Full) { $script:calls.Add('read ' + $Letter); return [ordered]@{ fve = [ordered]@{ flags = '0x00202121'; percent = 1; state = 'encrypting' } } }
+function Invoke-Reader([string] $How, [string[]] $Letters, [switch] $Full) { $script:calls.Add('reader ' + $How); return [ordered]@{ error = 'stand-in' } }
+$v = Invoke-Vhd
+$out = [ordered]@{ calls = @($script:calls); error = [string]$v.error; data = $v.data }
+$out.steps = @($v.steps | ForEach-Object {
+    [ordered]@{ step = $_.step; actions = $_.actions; holds = @(@($_.holds) | Where-Object { $_ } | ForEach-Object { '{0}: resume {1}; pause {2}; after {3}' -f $_.reading, [string]$_.resume, [string]$_.pause, $_.after.state }) }
+  })
+$out.log = Get-Printed
+Write-Report ([ordered]@{ vhd = $v })
+$out.report = Get-Printed
+# A reading that fails is still paused after, and the error goes on; an unheld row's reading is
+# only read.
+$script:calls.Clear()
+$step = [ordered]@{ holds = (New-Object System.Collections.ArrayList) }
+$out.threw = $(try { Invoke-Held $step 'standard user, logon' 'Q' { throw 'a reading that fails' }; 'no' } catch { [string]$_ })
+$out.threwCalls = @($script:calls)
+$out.threwHolds = $step.holds.Count
+$script:calls.Clear()
+$out.unheld = Invoke-Held ([ordered]@{}) 'administrator' 'Q' { 'read' }
+$out.unheldCalls = @($script:calls)
+ConvertTo-Json -Compress -Depth 6 -InputObject $out`;
+      const run = runPowerShell(script, { SCRIPT_FILE: join(here, "bitlocker-probe.ps1") });
+      expect(run.status, run.output).toBe(0);
+      const answer = JSON.parse(run.stdout.split("\n").at(-1)!) as {
+        calls: string[];
+        error: string;
+        data: { mb: number; seconds: number };
+        steps: { step: string; actions: string; holds: string[] }[];
+        log: string;
+        report: string;
+        threw: string;
+        threwCalls: string[];
+        threwHolds: number;
+        unheld: string;
+        unheldCalls: string[];
+      };
+      const five = ["read Q", "reader admin", "reader filtered", "reader logon", "reader task"];
+      // A row's readings: fveapi before, the five readers (each held where the row is), fveapi after.
+      const row = (held: boolean) => ["fve Q", ...five.flatMap((reading) => (held ? ["bde -resume Q:", reading, "bde -pause Q:", "fve Q"] : [reading])), "fve Q"];
+      expect(answer.calls).toEqual([
+        ...row(false), // off (a new NTFS volume)
+        "data Q:\\blprobe-data.bin 16384",
+        "act Enable-BitLocker",
+        "bde -pause Q:",
+        ...row(false), // encryption paused
+        ...row(true), // encrypting: no resume before the row; each reading held
+        "bde -resume Q:",
+        "wait FullyEncrypted 300",
+        ...row(false), // on
+        "act Lock-BitLocker",
+        ...row(false), // locked
+        "act Unlock-BitLocker",
+        ...row(false), // on (unlocked)
+        "act Disable-BitLocker",
+        "bde -pause Q:",
+        ...row(false), // decryption paused
+        ...row(true), // decrypting: held
+        "bde -resume Q:",
+        "wait FullyDecrypted 300",
+        ...row(false), // off (decrypted)
+        "act Remove-Item",
+        "act Enable-BitLocker",
+        "wait FullyEncrypted 120",
+        ...row(false), // on (used space only)
+        "act Suspend-BitLocker",
+        ...row(false), // suspended
+        "bde -protectors -delete Q:",
+        ...row(false), // clear key, no key protector
+        "act Add-BitLockerKeyProtector",
+        "act Resume-BitLocker",
+        ...row(false), // on (password protector added, resumed)
+      ]);
+      expect(answer.error).toBe("");
+      expect(answer.data).toEqual({ mb: 4096, seconds: 25 });
+      const readings = ["administrator", "administrator, new process", "administrator account, unelevated", "standard user, logon", "standard user, task"];
+      const held = "held: manage-bde -resume just before each reading, -pause just after it";
+      const byStep = Object.fromEntries(answer.steps.map((step) => [step.step, step]));
+      expect(answer.steps.map((step) => step.step)).toHaveLength(13);
+      expect(byStep.encrypting).toEqual({
+        step: "encrypting",
+        actions: held,
+        holds: readings.map((reading, k) => `${reading}: resume ${k === 1 ? "manage-bde -resume: exit 0x80310030 ERROR: stand-in" : ""}; pause ; after encryption paused`),
+      });
+      expect(byStep.decrypting).toEqual({ step: "decrypting", actions: held, holds: readings.map((reading) => `${reading}: resume ; pause ; after encryption paused`) });
+      // Only those two rows are held.
+      expect(answer.steps.filter((step) => step.holds.length > 0).map((step) => step.step)).toEqual(["encrypting", "decrypting"]);
+      expect(byStep.on!.actions).toBe("FullyEncrypted after 1 s");
+      expect(byStep["off (decrypted)"]!.actions).toBe("FullyDecrypted after 1 s");
+      expect(byStep["on (used space only)"]!.actions).toBe("the data removed; Enable-BitLocker -UsedSpaceOnly -PasswordProtector; FullyEncrypted after 1 s");
+      // The log's line for each held row, and the report: what was held, fveapi after each pause, what failed.
+      const heldLine = (text: string, step: string) => text.split("\n").find((line) => line.startsWith(`- Held, "${step}": `)) ?? "";
+      expect(answer.log).toMatch(/VHDX step "encrypting": .*; held: each of the 5 readings resumed just before it and paused just after it, [\d.]+ s in all; fveapi after each pause: (encryption paused \(0x002001A1, \d+%\), ){4}encryption paused \(0x002001A1, \d+%\); failed: resume before administrator, new process: manage-bde -resume: exit 0x80310030 ERROR: stand-in$/m);
+      expect(answer.log).toMatch(/VHDX step "decrypting": .*; held: each of the 5 readings .*; failed: none$/m);
+      expect(answer.log).not.toMatch(/VHDX step "on": .*held/);
+      expect(heldLine(answer.report, "encrypting")).toMatch(
+        /^- Held, "encrypting": each of the 5 readings resumed just before it and paused just after it, [\d.]+ s in all; fveapi after each pause: .*; failed: resume before administrator, new process: manage-bde -resume: exit 0x80310030 ERROR: stand-in$/,
+      );
+      expect(heldLine(answer.report, "decrypting")).toMatch(/^- Held, "decrypting": each of the 5 readings .*; failed: none$/);
+      expect(answer.report).toContain("- Data on it before BitLocker (Write-VhdData), for its conversion to work through: 4096 MB, written in 25 s");
+      // Invoke-Held: a reading that fails is paused after all, its error going on; an unheld one is only read.
+      expect(answer.threw).toBe("a reading that fails");
+      expect(answer.threwCalls).toEqual(["bde -resume Q:", "bde -pause Q:", "fve Q"]);
+      expect(answer.threwHolds).toBe(1);
+      expect(answer.unheld).toBe("read");
+      expect(answer.unheldCalls).toEqual([]);
+    },
+    120_000,
+  );
+
+  it(
+    "writes the VHDX's data through to the disk as non-zero bytes, leaving the volume 1 GB, never past the budget and never over a file (Write-VhdData)",
+    () => {
+      const script = `${DEFINE_ALL}
+${PROBE_STATE}
+$dir = Join-Path ([IO.Path]::GetTempPath()) ('blprobe-data-' + [guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Path $dir -Force | Out-Null
+try {
+  $out = [ordered]@{}
+  function Get-SecondsLeft { 1000 }
+  # A volume of 1,034 MB leaves room for 10 MB: two writes of 4 MB; a third would pass it.
+  $file = Join-Path $dir 'data.bin'
+  $r = Write-VhdData $file 1034 5
+  $out.small = [ordered]@{ mb = $r.mb; error = [string]$r.error; size = (Get-Item -LiteralPath $file).Length; timed = ($r.seconds -ge 0 -and $r.seconds -lt 5) }
+  $bytes = [IO.File]::ReadAllBytes($file)
+  $out.nonZero = @($bytes[0..4095] | Where-Object { $_ -ne 0 }).Count -gt 4000
+  # A file already there is never written over (CreateNew): the error, and the file as it was.
+  $r = Write-VhdData $file 1034 5
+  $out.again = [ordered]@{ mb = $r.mb; error = [string]$r.error; size = (Get-Item -LiteralPath $file).Length }
+  # Under two minutes of the budget left: nothing written, no file made.
+  function Get-SecondsLeft { 100 }
+  $late = Join-Path $dir 'late.bin'
+  $r = Write-VhdData $late 102400 25
+  $out.late = [ordered]@{ mb = $r.mb; error = [string]$r.error; made = (Test-Path -LiteralPath $late) }
+  ConvertTo-Json -Compress -Depth 4 -InputObject $out
+} finally { Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue }`;
+      const run = runPowerShell(script, { SCRIPT_FILE: join(here, "bitlocker-probe.ps1") });
+      expect(run.status, run.output).toBe(0);
+      const answer = JSON.parse(run.stdout.split("\n").at(-1)!) as Record<string, Record<string, unknown> | boolean>;
+      expect(answer.small).toEqual({ mb: 8, error: "", size: 8 * 1024 * 1024, timed: true });
+      expect(answer.nonZero).toBe(true);
+      expect(answer.again).toMatchObject({ mb: 0, size: 8 * 1024 * 1024 });
+      expect((answer.again as { error: string }).error).toMatch(/^IOException 0x[0-9A-F]{8}: The file .*data\.bin' already exists\.?$/);
+      expect(answer.late).toEqual({ mb: 0, error: "not written: the probe's time budget is spent", made: false });
     },
     120_000,
   );
@@ -1335,6 +1527,41 @@ Write-Report $report
 $out.lockFailed = Get-Printed
 $steps[4].admin = $kept.admin
 foreach ($who in @('adminProcess', 'adminFiltered', 'userLogon')) { $steps[4].$who.drives.Q = $kept[$who] }
+# A failed resume (RV-G1-R1): every reader in the "encrypting" row read the paused pattern, which is
+# in the same class (converting), and so did gate_probe. No reader read the active conversion.
+function Set-Row([int] $At, $State, $Flags, $Percent, $Class) {
+  $was = @{ admin = $steps[$At].admin; adminProcess = $steps[$At].adminProcess.drives.Q; adminFiltered = $steps[$At].adminFiltered.drives.Q; userLogon = $steps[$At].userLogon.drives.Q }
+  $steps[$At].admin = New-Drive $State $Flags $Percent $Class 3 3
+  $steps[$At].adminProcess.drives.Q = New-Drive $State $Flags $Percent $Class 3 3
+  $steps[$At].adminFiltered.drives.Q = New-Drive $State $Flags $Percent $Class $null $null
+  $steps[$At].userLogon.drives.Q = New-Drive $State $Flags $Percent $Class $null $null
+  return $was
+}
+function Reset-Row([int] $At, $Was) {
+  $steps[$At].admin = $Was.admin
+  foreach ($who in @('adminProcess', 'adminFiltered', 'userLogon')) { $steps[$At].$who.drives.Q = $Was[$who] }
+}
+$was = Set-Row 2 'encryption paused' '0x002001A1' 0.4 'converting'
+Write-Report $report
+$out.resumeFailed = Get-Printed
+Reset-Row 2 $was
+# A failed pause: the "encryption paused" row read as the active conversion, by every reader.
+$was = Set-Row 1 'encrypting' '0x00202121' 0.4 'converting'
+Write-Report $report
+$out.pauseFailed = Get-Printed
+Reset-Row 1 $was
+# The decryption pair: a failed resume leaves "decrypting" read as "decryption paused".
+$was = Set-Row 7 'decryption paused' '0x00200191' 99.5 'decrypting'
+Write-Report $report
+$out.decryptionResumeFailed = Get-Printed
+Reset-Row 7 $was
+# Each reader's own fveapi read the active conversion, but gate_probe, just after it, read the paused
+# pattern (the same class): the shipping reader itself never read the row's state.
+$gateFve = @($steps[2].admin.gate.fve, $steps[2].adminFiltered.drives.Q.gate.fve, $steps[2].userLogon.drives.Q.gate.fve)
+foreach ($f in $gateFve) { $f.flags = '0x002001A1' }
+Write-Report $report
+$out.gatePaused = Get-Printed
+foreach ($f in $gateFve) { $f.flags = '0x00042121' }
 # The elevated shell still reads 6 (locked) once the volume is unlocked: a veto, the gate refuses.
 $gate = $steps[5].admin.gate
 $gate.class = 'unknown'; $gate.note = 'shellVeto'; $gate.shell.value = 6
@@ -1370,7 +1597,7 @@ ConvertTo-Json -Compress -InputObject $out`;
       const answer = JSON.parse(run.stdout.split("\n").at(-1)!) as Record<string, string>;
       const task = "error: no answer within 120 s: the task had not started (0x00041303)";
       const pass =
-        "- The VHDX's states as the three readers (the administrator, the administrator account unelevated, the standard user's logon), each reader in the state's own class and its verdict against its own fveapi state: ";
+        "- The VHDX's states as the three readers (the administrator, the administrator account unelevated, the standard user's logon), each reader's own fveapi and its gate_probe in the state itself and its verdict against its own fveapi state: ";
       // The VHDX's size, as Get-VhdSize chose it from the work folder's drive's free space.
       const lines = answer.passed!.split("\n");
       expect(lines).toContain("#### A 16 GB VHDX (Q:), NTFS, password protector, through BitLocker's states");
@@ -1394,7 +1621,7 @@ ConvertTo-Json -Compress -InputObject $out`;
       // the "encrypting" and "decrypting" rows were reached as the administrator alone: not passed.
       expect(passLine(answer.run48912658378)).toMatch(/: NOT passed, 11 of the 13 states reached as all three readers, 35 of 39 equal; /);
       expect(passLine(answer.run48912658378)).toContain(
-        "; state not reached: encrypting, administrator account, unelevated: its fveapi on for converting; encrypting, standard user, logon: its fveapi on for converting; decrypting, administrator account, unelevated: its fveapi off for decrypting; decrypting, standard user, logon: its fveapi off for decrypting",
+        "; state not reached: encrypting, administrator account, unelevated: its fveapi on for encrypting; encrypting, standard user, logon: its fveapi on for encrypting; decrypting, administrator account, unelevated: its fveapi off for decrypting; decrypting, standard user, logon: its fveapi off for decrypting",
       );
       // The run's one MISMATCH, the administrator in a new process, as the run printed it.
       expect(answer.run48912658378).toContain("| encrypting | converting, 0x00042121, shell 3 | on, 0x00201109, shell 1 MISMATCH (its fveapi: converting) | on, 0x00201109, shell empty | on, 0x00201109, shell empty |");
@@ -1404,6 +1631,26 @@ ConvertTo-Json -Compress -InputObject $out`;
       expect(passLine(answer.lockFailed)).toMatch(/: NOT passed, 12 of the 13 states reached as all three readers, 36 of 39 equal; /);
       expect(passLine(answer.lockFailed)).toContain(
         "; state not reached: locked, administrator: its fveapi on for locked; locked, administrator account, unelevated: its fveapi on for locked; locked, standard user, logon: its fveapi on for locked",
+      );
+      // A failed resume or pause (RV-G1-R1): each reading's verdict equals its reader's own state, and
+      // the paused and the active conversion are in the same class, but no reader read the row's own
+      // state, so the row is not reached: not passed.
+      expect(passLine(answer.resumeFailed)).toMatch(/: NOT passed, 12 of the 13 states reached as all three readers, 36 of 39 equal; /);
+      expect(passLine(answer.resumeFailed)).toContain(
+        "; state not reached: encrypting, administrator: its fveapi encryption paused for encrypting; encrypting, administrator account, unelevated: its fveapi encryption paused for encrypting; encrypting, standard user, logon: its fveapi encryption paused for encrypting",
+      );
+      expect(passLine(answer.pauseFailed)).toMatch(/: NOT passed, 12 of the 13 states reached as all three readers, 36 of 39 equal; /);
+      expect(passLine(answer.pauseFailed)).toContain(
+        "; state not reached: encryption paused, administrator: its fveapi encrypting for encryption paused; encryption paused, administrator account, unelevated: its fveapi encrypting for encryption paused; encryption paused, standard user, logon: its fveapi encrypting for encryption paused",
+      );
+      expect(passLine(answer.decryptionResumeFailed)).toMatch(/: NOT passed, 12 of the 13 states reached as all three readers, 36 of 39 equal; /);
+      expect(passLine(answer.decryptionResumeFailed)).toContain(
+        "; state not reached: decrypting, administrator: its fveapi decryption paused for decrypting; decrypting, administrator account, unelevated: its fveapi decryption paused for decrypting; decrypting, standard user, logon: its fveapi decryption paused for decrypting",
+      );
+      // gate_probe read the paused pattern though its reader's own fveapi read the active one.
+      expect(passLine(answer.gatePaused)).toMatch(/: NOT passed, 12 of the 13 states reached as all three readers, 36 of 39 equal; /);
+      expect(passLine(answer.gatePaused)).toContain(
+        "; state not reached: encrypting, administrator: its gate_probe read encryption paused for encrypting; encrypting, administrator account, unelevated: its gate_probe read encryption paused for encrypting; encrypting, standard user, logon: its gate_probe read encryption paused for encrypting",
       );
       // A verdict that differs from its reader's own fveapi state: marked, and the pass fails.
       expect(answer.mismatch).toContain("| on (unlocked) | unknown (shellVeto), 0x00041109, shell 6 MISMATCH (its fveapi: on) | on, 0x00041109, shell 1 |");

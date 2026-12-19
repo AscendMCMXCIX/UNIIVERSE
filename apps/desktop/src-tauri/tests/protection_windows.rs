@@ -331,11 +331,12 @@ fn fve_dll_loaded_elsewhere_refused() {
     let _ = std::fs::remove_dir_all(&folder);
     let stdout = String::from_utf8_lossy(&output.stdout);
     let stderr = String::from_utf8_lossy(&output.stderr);
-    // The process's findings, for the log too (its `show` put them in the summary).
-    for line in stdout
-        .lines()
-        .filter(|line| line.starts_with("fve_dll_loaded_elsewhere_refused:"))
-    {
+    // The process's findings, for the log too (its `show` put them in the summary), each from its
+    // prefix on: with --nocapture, libtest's "test ... " line runs into the first of them.
+    for line in stdout.lines().filter_map(|line| {
+        line.find("fve_dll_loaded_elsewhere_refused:")
+            .map(|at| &line[at..])
+    }) {
         let _ = writeln!(std::io::stdout(), "{line}");
     }
     assert!(

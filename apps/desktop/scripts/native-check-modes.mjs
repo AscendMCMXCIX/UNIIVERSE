@@ -337,6 +337,23 @@ export function sessionRefreshProblems({ changed, other }) {
 }
 
 /**
+ * Phase 8's N14 (CHECK.connectionNeeded; 8o, ADR 0022 decision 1): signed in, the app ended without
+ * a sign-out and its web folder claimed for the member, the next start, with the server absent,
+ * keeps the record (the start's row 8) and sends its early check, which meets no server; the page
+ * shows connectionNeeded, its document holding nothing of the member; and native's record is still
+ * live.
+ * @param {{ signedIn: number | null, claimed: boolean, closed: number, screen: string | null, memberTexts: number | null, state: string | null }} seen
+ *   the sign-in's status; whether the check claimed the folder (web-folder.json read as a fresh
+ *   folder's state); how many connections the absent server closed; the session screen the page
+ *   showed (data-kind); how many of the member's texts the document held (null when not read);
+ *   native's state for the record then
+ * @returns {boolean}
+ */
+export function connectionNeededStart({ signedIn, claimed, closed, screen, memberTexts, state }) {
+  return signedIn === 200 && claimed && closed > 0 && screen === "connectionNeeded" && memberTexts === 0 && state === "live";
+}
+
+/**
  * @typedef {{ name: string, mode: "release" | "test" | "both", hooks: boolean }} Check
  */
 
@@ -364,6 +381,11 @@ export const CHECKS = Object.freeze({
   // Navigation and new windows: release mode.
   external: { name: "an https address the page goes to opens in the system browser instead, and the page stays", mode: "release", hooks: false },
   refused: { name: "the page cannot go to another scheme, Tauri's own addresses, an http address, an IP address or a local name", mode: "release", hooks: false },
+  apiNavigation: {
+    name: "the page cannot go to the website's server routes on the app's own origin (location.href = \"/api/auth/logout\", /api and below): it stays, and nothing is sent (phase 8's N8, its script half)",
+    mode: "release",
+    hooks: false,
+  },
   newWindow: { name: "a link that asks for a new window opens its https address in the system browser, and no window opens", mode: "release", hooks: false },
   // Native commands and server calls: both modes.
   granted: { name: "a granted command answers (session_status)", mode: "both", hooks: false },
@@ -438,6 +460,11 @@ export const CHECKS = Object.freeze({
   },
   sessionRefreshed: {
     name: "the window's focus refreshes a session whose last refresh is over 10 minutes old: a changed label shows after the window reloads, and a refresh that answers for another account ends the session and shows /login (phase 8's N6)",
+    mode: "release",
+    hooks: false,
+  },
+  connectionNeeded: {
+    name: "with the server absent, the start of a live record the start keeps (its folder claimed for the member) shows connectionNeeded, with nothing of the member in the document, and the record stays live (phase 8's N14)",
     mode: "release",
     hooks: false,
   },

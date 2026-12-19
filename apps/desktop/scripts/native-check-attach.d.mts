@@ -16,6 +16,8 @@ export declare function attachCapabilities(port: number): { capabilities: { alwa
 export declare function attachEnvironment(env: Record<string, string | undefined>, proxy: string): Record<string, string | undefined>;
 export declare function readText(path: string): string | null;
 export declare function webFolderState(text: string): { folder: string; newer: boolean } | { folder: null; why: string };
+export declare function ownerTag(userId: string): string;
+export declare function claimedState(text: string, tag: string): string | null;
 export declare function folderInUse(appFolder: string, read?: (path: string) => string | null): FolderInUse;
 export declare function describeFolder(found: { from: "top-level" | "web-folder.json" }): string;
 export declare function sameWindowsFolder(a: string, b: string): boolean;

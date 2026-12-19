@@ -8,9 +8,11 @@
   (docs/2.0/FEATURE_PARITY.md, "Writes") less the three that start a browser session, 79. Of those
   three, the sign-in is done on the device (NATIVE_ON_DESKTOP: the desktop build runs the desktop's
   own function in its place, PLAN-phase8 8t); every other export of a "use server" module is in
-  NOT_ON_DESKTOP, each with the reason. src/lib/desktop-actions.test.ts fails when an action is in
-  none of the three lists or in two, when the interface calls an action the list lacks, or when a
-  listed action takes or returns a value the wire cannot carry (src/lib/action-wire.ts).
+  NOT_ON_DESKTOP, each with the reason, the four of the certification account's panel among them,
+  which the interface calls on the website alone (its component draws them there alone; the test
+  lists them, WEBSITE_ONLY). src/lib/desktop-actions.test.ts fails when an action is in none of the
+  three lists or in two, when the interface calls an action the list lacks, or when a listed action
+  takes or returns a value the wire cannot carry (src/lib/action-wire.ts).
 
   Each entry says whether the action is a read or a write (docs/2.0/FEATURE_PARITY.md, "Writes").
   The desktop requires the connection and queues nothing: a write runs on the server when it is
@@ -163,6 +165,7 @@ export function desktopAction(name: string): DesktopAction | null {
 }
 
 const NO_COMPONENT = "No component calls it (docs/2.0/FEATURE_PARITY.md, \"Writes\").";
+const CERTIFICATION_PANEL = "Owner only; it shows the certification password, which never crosses the action call.";
 const ACCESS_DIALOG = "No component calls it: administrators save access through saveAccessAction.";
 
 /**
@@ -190,4 +193,11 @@ export const NOT_ON_DESKTOP: Readonly<Record<string, string>> = {
   setUserPermissionsAction: ACCESS_DIALOG,
   setAccessLevelAction: ACCESS_DIALOG,
   setAccessGroupsAction: ACCESS_DIALOG,
+  // The certification account's panel (Admin → People; ADR 0021's D2): the website's alone. Its
+  // component draws the controls on the web only (PLATFORM), so the desktop never calls them, and
+  // the desktop build's stub of each refuses without a request (src/lib/desktop-actions.test.ts, WEBSITE_ONLY).
+  createCertificationAccountAction: CERTIFICATION_PANEL,
+  openCertificationWindowAction: CERTIFICATION_PANEL,
+  extendCertificationWindowAction: CERTIFICATION_PANEL,
+  closeCertificationWindowAction: CERTIFICATION_PANEL,
 };

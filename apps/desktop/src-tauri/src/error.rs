@@ -35,6 +35,10 @@ pub enum Error {
     /// nothing was sent.
     #[error("the {0} is longer than {1} bytes")]
     TooLong(&'static str, usize),
+    /// The web view does not use the data folder the start chose, or that could not be told (the
+    /// folder check, src/web_folder.rs): a sign-in is refused, and nothing was sent.
+    #[error("the app's web data folder is not the one it chose")]
+    DataFolder,
 }
 
 impl Error {
@@ -53,6 +57,7 @@ impl Error {
             Error::Update(_) => "update",
             Error::Invalid(_) => "invalid",
             Error::TooLong(..) => "tooLarge",
+            Error::DataFolder => "dataFolder",
         }
     }
 }
@@ -88,6 +93,7 @@ mod tests {
             (Error::Update("no key".into()), "update"),
             (Error::Invalid("the attempt".into()), "invalid"),
             (Error::TooLong("password", 1_024), "tooLarge"),
+            (Error::DataFolder, "dataFolder"),
         ];
         for (error, kind) in cases {
             let value = serde_json::to_value(&error).unwrap();

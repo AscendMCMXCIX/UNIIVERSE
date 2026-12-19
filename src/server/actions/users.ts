@@ -6,6 +6,7 @@ import { after } from "next/server";
 import { getAppDb } from "@/server/bootstrap";
 import { currentSessionToken, requireOwner, requirePermission, requireSession } from "@/server/auth/session";
 import { isVerificationAccount } from "@/server/auth/verification-account";
+import { CERTIFICATION_VIEW_ONLY, isCertificationAccount } from "@/server/auth/certification-account";
 import { validatePasswordStrength, verifyPassword } from "@/server/auth/password";
 import { claimAttempt, clearFailures, throttleKey } from "@/server/auth/throttle";
 import { clientIp, tooManyAttempts } from "@/server/auth/sign-in";
@@ -275,6 +276,8 @@ export async function changeOwnPasswordAction(input: { current: string; next: st
     const session = await requireSession();
     if (!session.userId) return { ok: false, error: "No account session." };
     if (isVerificationAccount(session)) return { ok: false, error: "This account's password is kept by the verify-account job; it cannot be changed here." };
+    // The certification account has no password of its own: its window's (auth/certification-account.ts).
+    if (isCertificationAccount(session)) return { ok: false, error: CERTIFICATION_VIEW_ONLY };
     if (input.next !== input.confirm) return { ok: false, error: "The two new passwords do not match." };
     const weak = validatePasswordStrength(input.next);
     if (weak) return { ok: false, error: weak };

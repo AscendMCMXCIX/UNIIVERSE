@@ -13,7 +13,12 @@ import { getCardBanner } from "@/server/repositories/card-banners";
   src/server/desktop/session-call.ts). Who may see a picture, and how it is sent, is written once
   for both clients. Members only: the public pages serve their players' pictures from
   /api/public/, by player id, under their own rule (src/server/public/image-response.ts).
+  The certification account (auth/certification-account.ts; PLAN-phase8 8z) sees no member's picture
+  or banner, its own included: an empty 404 here, behind the desktop prelude's own empty 403.
 */
+
+/** The certification account's answer, for every picture and banner: an empty 404. */
+const NOT_FOR_CERTIFICATION = () => new Response(null, { status: 404 });
 
 /**
  * A member's profile picture, for a signed-in viewer. The picture of a personal-use player's
@@ -24,6 +29,7 @@ import { getCardBanner } from "@/server/repositories/card-banners";
  * picture read.
  */
 export async function avatarImageResponse(db: Db, session: Session, userId: string, request: Request): Promise<Response> {
+  if (session.certification === true) return NOT_FOR_CERTIFICATION();
   if (session.userId !== userId) {
     const [owner] = await db.select({ playerId: users.playerId }).from(users).where(eq(users.id, userId));
     if (owner?.playerId && !(await mayOpenProfile(db, session, owner.playerId))) return new Response("Not found", { status: 404 });
@@ -49,6 +55,7 @@ export async function avatarImageResponse(db: Db, session: Session, userId: stri
  * changes the URL. Served as an image with a policy that forbids everything else.
  */
 export async function cardBannerImageResponse(db: Db, session: Session, playerId: string, request: Request): Promise<Response> {
+  if (session.certification === true) return NOT_FOR_CERTIFICATION();
   if (!(await mayOpenProfile(db, session, playerId))) return new Response("Not found", { status: 404 });
   const banner = await getCardBanner(db, playerId);
   if (!banner) return new Response("Not found", { status: 404 });
