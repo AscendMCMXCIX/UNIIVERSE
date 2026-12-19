@@ -21,12 +21,15 @@
        again. A client OS (Windows 11) has no Install-WindowsFeature, and nothing is installed there:
        BitLocker is built in where the edition has it (manage-bde or its PowerShell module), and an
        edition with neither is reported as such, its step 3 not run;
-    3. a VHDX of up to 16 GB (Get-VhdSize: as large as the drive allows, so that the encrypting
-       and decrypting states last as long as they can while they are read; in run 50453379580
-       14 GB still ended within both rows) with a password protector, taken through BitLocker's
-       states: off, encryption paused, encrypting, on, locked, on (unlocked), decryption paused,
-       decrypting, off (decrypted), on (used space only), suspended, clear key without protectors,
-       on (password protector added, resumed); read every way at each;
+    3. a VHDX of up to 16 GB (Get-VhdSize: as large as the drive allows) with a password protector
+       and data written to it first (Write-VhdData: up to 25 s of it, through to the disk), taken
+       through BitLocker's states: off, encryption paused, encrypting, on, locked, on (unlocked),
+       decryption paused, decrypting, off (decrypted), on (used space only), suspended, clear key
+       without protectors, on (password protector added, resumed); read every way at each. A new
+       volume's free space converts within seconds (in run 50453379580 14 GB still ended within
+       both converting rows), so the data gives the conversion its work, and the two states of an
+       active conversion, encrypting and decrypting, are held (Invoke-Held): paused between
+       readings, the conversion is resumed just before each reading and paused just after it;
     4. cleanup: the VHDX, the scheduled task, both accounts and their profiles, the work folder.
 
   Both accounts are new local accounts with random names and passwords. The administrator
@@ -1017,14 +1020,38 @@ function Wait-Conversion([string] $Letter, [string] $Until, [int] $Seconds) {
   return 'not {0} within {1} s' -f $Until, $Seconds
 }
 
-function Add-Snapshot($Steps, [string] $Name, [string] $Letter, [object[]] $Actions) {
+# One reading of a VHDX state. In a held row (Add-Snapshot -Hold, where the row's state is an active
+# conversion) the conversion, paused between readings, is resumed just before the reading and paused
+# again just after it, even when the reading fails: so each reader meets the active conversion, and
+# the conversion moves on only while a reading is taken. Resumed for a whole row instead, a new
+# volume's conversion ended within it in run 50453379580 ("encrypting" read at 0.4%, 14.7% and
+# 71.9%, then on, within about 4 s; "decrypting" off from its second reader on). What the resume and
+# the pause gave, the reading's seconds and fveapi's state just after the pause go into the row's
+# holds; a reader that did not meet the row's state is not counted as reaching it (Add-GateReport).
+function Invoke-Held($Step, [string] $Reading, [string] $Letter, [scriptblock] $Read) {
+  if ($null -eq $Step.holds) { return (& $Read) }
+  $h = [ordered]@{ reading = $Reading }
+  $watch = [Diagnostics.Stopwatch]::StartNew()
+  $h.resume = $(try { Invoke-Bde @('-resume', "${Letter}:") } catch { Fail $_ })
+  try { $result = & $Read }
+  finally {
+    $h.pause = $(try { Invoke-Bde @('-pause', "${Letter}:") } catch { Fail $_ })
+    $h.seconds = [math]::Round($watch.Elapsed.TotalSeconds, 1)
+    $h.after = Read-Fve $Letter
+    [void]$Step.holds.Add($h)
+  }
+  return $result
+}
+
+function Add-Snapshot($Steps, [string] $Name, [string] $Letter, [object[]] $Actions, [switch] $Hold) {
   $s = [ordered]@{ step = $Name; actions = (@($Actions | Where-Object { $_ }) -join '; ') }
+  if ($Hold) { $s.holds = New-Object System.Collections.ArrayList }
   $s.fveBefore = Read-Fve $Letter
-  $s.admin = Read-Drive $Letter -Full
-  $s.adminProcess = Invoke-Reader 'admin' @($Letter)
-  $s.adminFiltered = Invoke-Reader 'filtered' @($Letter)
-  $s.userLogon = Invoke-Reader 'logon' @($Letter)
-  $s.userTask = Invoke-Reader 'task' @($Letter)
+  $s.admin = Invoke-Held $s 'administrator' $Letter { Read-Drive $Letter -Full }
+  $s.adminProcess = Invoke-Held $s 'administrator, new process' $Letter { Invoke-Reader 'admin' @($Letter) }
+  $s.adminFiltered = Invoke-Held $s 'administrator account, unelevated' $Letter { Invoke-Reader 'filtered' @($Letter) }
+  $s.userLogon = Invoke-Held $s 'standard user, logon' $Letter { Invoke-Reader 'logon' @($Letter) }
+  $s.userTask = Invoke-Held $s 'standard user, task' $Letter { Invoke-Reader 'task' @($Letter) }
   $s.fveAfter = Read-Fve $Letter
   [void]$Steps.Add($s)
   Write-Reading ('VHDX step "{0}"' -f $Name) $Letter $s.admin $s $s.fveBefore $s.fveAfter
@@ -1065,17 +1092,51 @@ function Get-FreeGb {
   catch { return $null }
 }
 
-# The VHDX's size in MB, from the free space Get-FreeGb gives: as large as the drive allows, so that
-# its full-volume encryption, and its decryption, are converting for as long as they can while the
-# "encrypting" and "decrypting" rows are read. Size alone does not hold them there: in run
-# 48912658378 the 2 GB VHDX converted in about 2 s once resumed, and in run 50453379580 the 14 GB
-# one still finished within both rows ("encrypting" reached as two of the three readers,
-# "decrypting" as the administrator alone), so the gate pass said NOT passed. At most 16 GB,
-# leaving the drive 10 GB, and never under the 2 GB of the earlier runs (nor without a reading of
-# the free space).
+# The VHDX's size in MB, from the free space Get-FreeGb gives: as large as the drive allows, the
+# room for the data its conversion works through (Write-VhdData). Size alone did not hold the
+# "encrypting" and "decrypting" rows: in run 48912658378 the 2 GB VHDX converted in about 2 s once
+# resumed, and in run 50453379580 the 14 GB one still finished within both rows ("encrypting"
+# reached as two of the three readers, "decrypting" as the administrator alone), so the gate pass
+# said NOT passed; those rows are now held (Invoke-Held) and have data to work through. At most
+# 16 GB, leaving the drive 10 GB, and never under the 2 GB of the earlier runs (nor without a
+# reading of the free space).
 function Get-VhdSize($FreeGb) {
   if ($null -eq $FreeGb) { return 2048 }
   return [int][math]::Max(2048, [math]::Min(16384, [math]::Floor(([double]$FreeGb - 10) * 1024)))
+}
+
+# Data on the VHDX's new volume before BitLocker, for its conversion to work through. A new volume
+# converted within seconds whatever its size (2 GB in run 48912658378; 14 GB in run 50453379580,
+# where one reader's fveapi read 71.9% and its gate_probe, run just after it, 83.7%), its free space
+# taking no real work, so a conversion's time comes from the data on the volume. Non-zero
+# bytes, written through to the disk for up to $Seconds (never past the budget, less two minutes for
+# the states after it), leaving the volume 1 GB free, into a new file (never over one). Its size
+# and time, and the error if any.
+function Write-VhdData([string] $File, [int] $SizeMb, [int] $Seconds = 25) {
+  $r = [ordered]@{ mb = 0; seconds = 0 }
+  $Seconds = [math]::Min($Seconds, (Get-SecondsLeft) - 120)
+  if ($Seconds -le 0) {
+    $r.error = 'not written: the probe''s time budget is spent'
+    return $r
+  }
+  $limit = [int64][math]::Max(0, $SizeMb - 1024) * 1MB
+  $buffer = New-Object byte[] (4MB)
+  (New-Object System.Random 1).NextBytes($buffer)
+  $written = [int64]0
+  $stream = $null
+  $watch = [Diagnostics.Stopwatch]::StartNew()
+  try {
+    $stream = New-Object IO.FileStream -ArgumentList $File, ([IO.FileMode]::CreateNew), ([IO.FileAccess]::Write), ([IO.FileShare]::None), 4096, ([IO.FileOptions]::WriteThrough)
+    while ($written + $buffer.Length -le $limit -and $watch.Elapsed.TotalSeconds -lt $Seconds) {
+      $stream.Write($buffer, 0, $buffer.Length)
+      $written += $buffer.Length
+    }
+    $stream.Flush($true)
+  } catch { $r.error = Fail $_ }
+  finally { if ($null -ne $stream) { $stream.Dispose() } }
+  $r.mb = [int64][math]::Floor($written / 1MB)
+  $r.seconds = [math]::Round($watch.Elapsed.TotalSeconds, 1)
+  return $r
 }
 
 function Invoke-Vhd {
@@ -1102,9 +1163,13 @@ function Invoke-Vhd {
   }
   $secure = ConvertTo-SecureString -String (New-Password) -AsPlainText -Force
   $mount = "${letter}:"
+  $dataFile = '{0}:\blprobe-data.bin' -f $letter
+  # The two rows of an active conversion: each reading resumed just before it, paused just after it.
+  $held = 'held: manage-bde -resume just before each reading, -pause just after it'
 
   Add-Snapshot $steps 'off (a new NTFS volume)' $letter @()
   if (-not (Test-Budget $r 'encryption paused')) { return $r }
+  $r.data = Write-VhdData $dataFile $r.sizeMb
   $enable = Act { Enable-BitLocker -MountPoint $mount -EncryptionMethod XtsAes128 -PasswordProtector -Password $secure -ErrorAction Stop }
   if ($enable) {
     $r.error = 'Enable-BitLocker: ' + $enable
@@ -1112,9 +1177,9 @@ function Invoke-Vhd {
   }
   Add-Snapshot $steps 'encryption paused' $letter @('Enable-BitLocker -PasswordProtector (full volume)', (Invoke-Bde @('-pause', $mount)))
   if (-not (Test-Budget $r 'encrypting')) { return $r }
-  Add-Snapshot $steps 'encrypting' $letter @((Invoke-Bde @('-resume', $mount)))
+  Add-Snapshot $steps 'encrypting' $letter @($held) -Hold
   if (-not (Test-Budget $r 'on')) { return $r }
-  Add-Snapshot $steps 'on' $letter @((Wait-Conversion $letter 'FullyEncrypted' 300))
+  Add-Snapshot $steps 'on' $letter @((Invoke-Bde @('-resume', $mount)), (Wait-Conversion $letter 'FullyEncrypted' 300))
 
   # The states run 48715209807 did not reach come first: locked and unlocked, then decryption.
   if (-not (Test-Budget $r 'locked')) { return $r }
@@ -1126,16 +1191,20 @@ function Invoke-Vhd {
   $disable = Act { Disable-BitLocker -MountPoint $mount -ErrorAction Stop }
   Add-Snapshot $steps 'decryption paused' $letter @('Disable-BitLocker', $disable, (Invoke-Bde @('-pause', $mount)))
   if (-not (Test-Budget $r 'decrypting')) { return $r }
-  Add-Snapshot $steps 'decrypting' $letter @((Invoke-Bde @('-resume', $mount)))
+  Add-Snapshot $steps 'decrypting' $letter @($held) -Hold
   if (-not (Test-Budget $r 'off (decrypted)')) { return $r }
-  Add-Snapshot $steps 'off (decrypted)' $letter @((Wait-Conversion $letter 'FullyDecrypted' 300))
+  Add-Snapshot $steps 'off (decrypted)' $letter @((Invoke-Bde @('-resume', $mount)), (Wait-Conversion $letter 'FullyDecrypted' 300))
 
-  # Used-space-only encryption: on a nearly empty volume it ends within seconds.
+  # Used-space-only encryption: on a nearly empty volume it ends within seconds, so the data goes
+  # first (it would be used space).
   if (-not (Test-Budget $r 'on (used space only)')) { return $r }
+  $removed = Act { Remove-Item -LiteralPath $dataFile -Force -ErrorAction Stop }
+  $data = 'the data removed'
+  if ($removed) { $data = 'the data not removed: ' + $removed }
   $usedOnly = Act { Enable-BitLocker -MountPoint $mount -EncryptionMethod XtsAes128 -UsedSpaceOnly -PasswordProtector -Password $secure -ErrorAction Stop }
   $wait = $null
   if (-not $usedOnly) { $wait = Wait-Conversion $letter 'FullyEncrypted' 120 }
-  Add-Snapshot $steps 'on (used space only)' $letter @('Enable-BitLocker -UsedSpaceOnly -PasswordProtector', $usedOnly, $wait)
+  Add-Snapshot $steps 'on (used space only)' $letter @($data, 'Enable-BitLocker -UsedSpaceOnly -PasswordProtector', $usedOnly, $wait)
 
   # Last, as run 48715209807 read them already (there on the full volume, here on used space only).
   if (-not (Test-Budget $r 'suspended')) { return $r }
@@ -1369,6 +1438,25 @@ function Test-Changed($Before, $After) {
   return [string]$Before.state -ne [string]$After.state
 }
 
+# A held row's holds (Invoke-Held) as one line: how many readings were held and their seconds in all,
+# fveapi's state after each pause (paused again, short of its end, where the hold held), and every
+# resume or pause that failed.
+function Show-Holds($Holds) {
+  $holds = @(@($Holds) | Where-Object { $_ })
+  $seconds = 0
+  $after = @()
+  $failed = @()
+  foreach ($h in $holds) {
+    if ($null -ne $h.seconds) { $seconds += [double]$h.seconds }
+    $after += Show-Fve $h.after
+    if ($h.resume) { $failed += ('resume before {0}: {1}' -f $h.reading, $h.resume) }
+    if ($h.pause) { $failed += ('pause after {0}: {1}' -f $h.reading, $h.pause) }
+  }
+  $list = 'none'
+  if ($failed.Count -gt 0) { $list = $failed -join '; ' }
+  return ('each of the {0} readings resumed just before it and paused just after it, {1} s in all; fveapi after each pause: {2}; failed: {3}' -f $holds.Count, [math]::Round($seconds, 1), ($after -join ', '), $list)
+}
+
 # A reader's drive, or why there is none.
 function Get-ReaderDrive($R, [string] $Letter) {
   if ($null -eq $R) { return $null }
@@ -1390,6 +1478,7 @@ function Write-Reading([string] $What, [string] $Letter, $Admin, $Readers, $Befo
     ('gate_probe: administrator {0}, new process {1}, administrator account unelevated {2}, standard user (logon) {3}, (task) {4}' -f (Cell (Show-Gate $Admin)), (Cell (Show-Gate (Get-ReaderDrive $Readers.adminProcess $Letter))), (Cell (Show-Gate (Get-ReaderDrive $Readers.adminFiltered $Letter))), (Cell (Show-Gate (Get-ReaderDrive $Readers.userLogon $Letter))), (Cell (Show-Gate (Get-ReaderDrive $Readers.userTask $Letter))))
   )
   if (Test-Changed $Before $After) { $parts += ('changed during the readings (fveapi {0} before, {1} after)' -f $Before.state, $After.state) }
+  if ($null -ne $Readers.holds) { $parts += ('held: ' + (Show-Holds $Readers.holds)) }
   Write-Host (Hide ('{0}: {1}' -f $What, ($parts -join '; ')))
 }
 
@@ -1673,6 +1762,11 @@ function Write-Report($Report) {
       if ($null -ne $v.freeGb) { $free = '{0} GB' -f $v.freeGb }
       [void]$lines.Add(('- Its size (Get-VhdSize): {0} MB, with {1} free on the work folder''s drive' -f $v.sizeMb, $free))
     }
+    if ($null -ne $v.data) {
+      $t = '{0} MB, written in {1} s' -f $v.data.mb, $v.data.seconds
+      if ($v.data.error) { $t += ': ' + $v.data.error }
+      [void]$lines.Add(('- Data on it before BitLocker (Write-VhdData), for its conversion to work through: {0}' -f (Hide $t)))
+    }
     if ($v.error) { [void]$lines.Add('- Stopped: ' + (Cell $v.error)) }
   }
   if ($null -ne $Report.vhd -and @($Report.vhd.steps | Where-Object { $_ }).Count -gt 0) {
@@ -1699,6 +1793,9 @@ function Write-Report($Report) {
     if ($unsafe.Count -gt 0) { $list = $unsafe -join '; ' }
     [void]$lines.Add('')
     [void]$lines.Add('- UNSAFE, a 1 beside a state that is not fully on: ' + $list)
+    foreach ($s in @($v.steps | Where-Object { $_ -and $null -ne $_.holds })) {
+      [void]$lines.Add(('- Held, "{0}": {1}' -f $s.step, (Show-Holds $s.holds)))
+    }
   }
   Add-GateReport $lines $Report
   if ($Report.error) { [void]$lines.Add(''); [void]$lines.Add('- Probe error: ' + (Cell $Report.error)) }
