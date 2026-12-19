@@ -728,6 +728,43 @@ async fn a_session_the_device_clock_ended_is_still_ended_at_the_server() {
     assert!(h.pending().await.is_empty());
 }
 
+/// A session signed in, then the device's clock stepped forward two days (RV-N2-R1): a slow clock
+/// that Windows' time sync corrected, or one changed by hand. Its expiry ends the record, which
+/// keeps the token, while the server may hold the session for most of a day more; the device cannot
+/// tell the step from two days that really passed.
+async fn stepped_forward_two_days() -> Harness {
+    let h = harness().await;
+    h.sign_in(1).await.unwrap();
+    h.advance(48 * HOUR);
+    assert!(matches!(h.status().await, SessionState::Ended { .. }));
+    assert_eq!(h.ended_token().await, Some(token(1)));
+    h
+}
+
+#[tokio::test]
+async fn a_sign_out_ends_at_the_server_a_kept_token_whatever_its_age() {
+    // RV-N2-R1. Past its sign-in plus `MAX_LIFETIME_MS` on the device's clock, the token an ended
+    // record kept still goes to the server's end: the server answers 200, or 401 if it has ended
+    // the session itself, and the item goes either way.
+    let h = stepped_forward_two_days().await;
+    sign_out_now(&h.app).await.unwrap();
+    h.app.settle().await;
+    assert_eq!(h.ends(), vec![bearer(1)]);
+    assert!(h.record().is_none());
+    assert!(h.pending().await.is_empty());
+}
+
+#[tokio::test]
+async fn a_sign_in_ends_at_the_server_a_kept_token_whatever_its_age() {
+    // RV-N2-R1, with a sign-in in place of the sign-out.
+    let h = stepped_forward_two_days().await;
+    h.sign_in(2).await.unwrap();
+    h.app.settle().await;
+    assert_eq!(h.ends(), vec![bearer(1)]);
+    assert_eq!(h.live().await, Some(token(2)));
+    assert!(h.pending().await.is_empty());
+}
+
 // ---- RC5–RC7: what the server answers -------------------------------------------------------------
 
 #[tokio::test]
@@ -1018,7 +1055,8 @@ async fn rc8_page_script_reaches_the_action_call_alone() {
 async fn rc9_without_a_live_session_nothing_is_sent() {
     let h = harness().await;
     assert_eq!(h.action().await.unwrap_err().kind(), "signedOut");
-    // An expired session: ended by the clock, its token kept for the end check alone.
+    // An expired session: ended by the clock, its token kept for the end check and, once a sign-out
+    // or a sign-in lets the record go, the server's end; no other request carries it.
     h.sign_in(1).await.unwrap();
     h.advance(24 * HOUR);
     assert_eq!(h.action().await.unwrap_err().kind(), "signedOut");

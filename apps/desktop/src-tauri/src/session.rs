@@ -621,10 +621,12 @@ pub enum Keep {
 }
 
 /// What became of the token of a record the store let go of: a live record's, or the one an ended
-/// record kept (`held_until`).
+/// record kept, whatever its age (`held_until`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Moved {
-    /// There was no token whose session the server may still hold.
+    /// There was no token to move: nothing was stored; the record was an ended one that kept none,
+    /// or one the hidden bound (D4 #4) deletes, its token with it; it was a newer app's or garbage
+    /// (or, at a sign-in, could not be read); or the sign-in stored the same token again.
     Nothing,
     /// It is in the pending end, for the server to end.
     Pending,
@@ -684,19 +686,23 @@ fn load(store: &SessionStore, now: i64) -> Result<Loaded> {
 }
 
 /// The token `record` holds while the server may still hold its session, and until when. A live
-/// record's, to its expiry. The one an ended record kept, to its sign-in plus `MAX_LIFETIME_MS`:
-/// an expiry or a clock rule on the device's clock alone may have ended it, and the record no
-/// longer says when the server ends it. A 401's ended record is not told apart from those; the
-/// server answers its end with a 401, and the item goes. None once that time has passed.
+/// record's, to its expiry. The one an ended record kept, whatever its age (RV-N2-R1): an expiry or
+/// a clock rule on the device's clock alone may have ended it, after a clock stepped forward too,
+/// which the device cannot tell from time that really passed. The record no longer says when the
+/// server ends it, so it is kept as a sign-in's token of unknown expiry is (commands.rs): until
+/// `MAX_LIFETIME_MS` after the later of its sign-in and `now`. A 401's ended record is not told
+/// apart from those; the server answers its end with a 200 or a 401, and the item goes. None for a
+/// record that holds no token.
 fn held_until(record: &Record, now: i64) -> Option<(Token, i64)> {
-    let (token, until) = match record {
-        Record::Live(live) => (live.token.clone(), live.expires_at),
-        Record::Ended(ended) => (
-            ended.token.clone()?,
-            ended.signed_in_at.saturating_add(MAX_LIFETIME_MS),
-        ),
-    };
-    (until > now).then_some((token, until))
+    match record {
+        Record::Live(live) => {
+            (live.expires_at > now).then(|| (live.token.clone(), live.expires_at))
+        }
+        Record::Ended(ended) => {
+            let until = ended.signed_in_at.max(now).saturating_add(MAX_LIFETIME_MS);
+            ended.token.clone().map(|token| (token, until))
+        }
+    }
 }
 
 fn replace(store: &SessionStore, live: Live, now: i64) -> Result<Moved> {
@@ -1015,7 +1021,8 @@ impl Sessions {
         .await
     }
 
-    /// The ended record's token at `now`, for the end check alone.
+    /// The ended record's token at `now`, for the end check, the one request it goes to while the
+    /// record lasts; a sign-out or a sign-in moves it to the pending end (`held_until`).
     pub async fn ended_token(&self, now: i64) -> Result<Option<Token>> {
         self.run(move |store| {
             Ok(match settled(store, now)? {
@@ -1042,7 +1049,8 @@ impl Sessions {
 
     /// A sign-in: stores `live` (without its snapshot if it does not fit), in place of whatever was
     /// stored. The previous record's token, if another, goes to the pending end while the server
-    /// may still hold its session: a live record's, or the one an ended record kept.
+    /// may still hold its session: a live record's, or the one an ended record kept, whatever its
+    /// age (`held_until`).
     pub async fn replace(&self, live: Live, now: i64) -> Result<Moved> {
         self.run(move |store| replace(store, live, now)).await
     }
@@ -1085,8 +1093,9 @@ impl Sessions {
     }
 
     /// A sign-out: the record's token goes to the pending end while the server may still hold its
-    /// session, a live record's or the one an ended record kept; then the record is deleted,
-    /// whatever it holds. A store that cannot be read is an error, and nothing is moved or deleted.
+    /// session, a live record's or the one an ended record kept, whatever its age (`held_until`);
+    /// then the record is deleted, whatever it holds. A store that cannot be read is an error, and
+    /// nothing is moved or deleted.
     pub async fn take_to_pending(&self, now: i64) -> Result<Taken> {
         self.run(move |store| take_to_pending(store, now)).await
     }
@@ -2282,8 +2291,8 @@ mod tests {
         assert_eq!(credentials.record.get().unwrap(), None);
         assert_eq!(sessions.pending(T0 + HOUR).await.unwrap(), vec![token(50)]);
 
-        // The token an ended record kept is moved too (RV-N2-4), until its sign-in plus the longest
-        // lifetime. The server answers a 401-ended one's end with a 401, and it goes.
+        // The token an ended record kept is moved too (RV-N2-4), whatever its age (RV-N2-R1). The
+        // server answers a 401-ended one's end with a 401, and it goes.
         sessions.replace(live(token(51), T0), T0).await.unwrap();
         sessions
             .forget_if(&token(51), T0 + HOUR, Keep::Token)
@@ -2292,14 +2301,15 @@ mod tests {
         let taken = sessions.take_to_pending(T0 + HOUR).await.unwrap();
         assert!(matches!(taken.found, Found::Ended(_)));
         assert_eq!(taken.moved, Moved::Pending);
-        // Past that, nothing is moved: the server has ended the session by its own clock.
+        // 25 hours after its sign-in too: a clock stepped forward reads the same, and the server may
+        // still hold the session. Token 50's item has passed its expiry by then, and goes.
         sessions.replace(live(token(52), T0), T0).await.unwrap();
         let taken = sessions.take_to_pending(T0 + 25 * HOUR).await.unwrap();
         assert!(matches!(taken.found, Found::Ended(_)));
-        assert_eq!(taken.moved, Moved::Nothing);
+        assert_eq!(taken.moved, Moved::Pending);
         assert_eq!(
-            sessions.pending(T0 + HOUR).await.unwrap(),
-            vec![token(50), token(51)]
+            sessions.pending(T0 + 25 * HOUR).await.unwrap(),
+            vec![token(51), token(52)]
         );
 
         // A newer record and garbage go too; with nothing stored, nothing happens.
@@ -2349,7 +2359,7 @@ mod tests {
         );
         assert_eq!(
             sessions.pending(T0).await.unwrap(),
-            vec![token(50), token(51), token(54)]
+            vec![token(51), token(52), token(54)]
         );
 
         // A record that cannot be read is not deleted (I4), and neither is anything moved.
@@ -2362,20 +2372,21 @@ mod tests {
         assert!(sessions.holds(&token(55)).await.unwrap());
         assert_eq!(
             sessions.pending(T0).await.unwrap(),
-            vec![token(50), token(51), token(54)]
+            vec![token(51), token(52), token(54)]
         );
     }
 
     #[tokio::test]
     async fn a_sign_out_or_a_sign_in_ends_at_the_server_a_session_the_clock_ended() {
         // RV-N2-4. The device's clock alone can end a session the server still holds: a clock moved
-        // back more than the tolerance, or one that has run past the device's expiry. A sign-out,
-        // or a sign-in in its place, has the server end it all the same: the token the ended record
-        // kept goes to the pending end, kept until its sign-in plus the longest lifetime.
+        // back more than the tolerance, or one that has run past the device's expiry, a clock
+        // stepped forward included (RV-N2-R1). A sign-out, or a sign-in in its place, has the server
+        // end it all the same: the token the ended record kept goes to the pending end, kept until
+        // the longest lifetime after the later of its sign-in and the move.
         let back = T0 - 10 * 60_000;
         let bound = T0 + MAX_LIFETIME_MS;
         {
-            // A sign-out after the clock moved back.
+            // A sign-out after the clock moved back: the sign-in is the later, and bounds the item.
             let (sessions, _) = sessions();
             sessions.replace(live(token(60), T0), T0).await.unwrap();
             let taken = sessions.take_to_pending(back).await.unwrap();
@@ -2397,8 +2408,10 @@ mod tests {
             assert!(sessions.holds(&token(62)).await.unwrap());
         }
         {
-            // A sign-out after the device's expiry, within the longest lifetime; and past that,
-            // when the server has ended it by its own clock, nothing is moved.
+            // A sign-out after the device's expiry; and at its sign-in plus the longest lifetime, a
+            // sign-out or a sign-in in its place the same (RV-N2-R1): a clock stepped forward that
+            // far reads as time that really passed. Each item is kept for the longest lifetime from
+            // its move.
             let (sessions, _) = sessions();
             sessions.replace(live(token(63), T0), T0).await.unwrap();
             let expired = T0 + 24 * HOUR + 60_000;
@@ -2408,7 +2421,7 @@ mod tests {
             sessions.replace(live(token(64), T0), T0).await.unwrap();
             assert_eq!(
                 sessions.take_to_pending(bound).await.unwrap().moved,
-                Moved::Nothing
+                Moved::Pending
             );
             sessions.replace(live(token(65), T0), T0).await.unwrap();
             assert_eq!(
@@ -2416,9 +2429,17 @@ mod tests {
                     .replace(live(token(66), bound), bound)
                     .await
                     .unwrap(),
-                Moved::Nothing
+                Moved::Pending
             );
-            assert_eq!(sessions.pending(expired).await.unwrap(), vec![token(63)]);
+            let all = vec![token(63), token(64), token(65)];
+            assert_eq!(sessions.pending(bound).await.unwrap(), all);
+            let first = expired + MAX_LIFETIME_MS;
+            assert_eq!(sessions.pending(first - 1).await.unwrap(), all);
+            let rest = vec![token(64), token(65)];
+            assert_eq!(sessions.pending(first).await.unwrap(), rest);
+            let last = bound + MAX_LIFETIME_MS;
+            assert_eq!(sessions.pending(last - 1).await.unwrap(), rest);
+            assert_eq!(sessions.pending(last).await.unwrap(), Vec::<Token>::new());
         }
         {
             // A refresh's 200 for another account kept no token: there is nothing to move.
@@ -2436,6 +2457,37 @@ mod tests {
                 Vec::<Token>::new()
             );
         }
+    }
+
+    #[tokio::test]
+    async fn a_kept_token_goes_to_the_pending_end_whatever_its_age() {
+        // RV-N2-R1. Two days after its sign-in by the device's clock, a record has ended by its
+        // expiry and kept its token. The clock may have stepped forward (a slow clock that time
+        // sync corrected), and the device cannot tell that from two days that really passed: the
+        // server may still hold the session. A sign-out, or a sign-in in its place, moves the
+        // token to the pending end all the same, kept for the longest lifetime from the move.
+        let later = T0 + 48 * HOUR;
+        let (sessions, _) = sessions();
+        sessions.replace(live(token(64), T0), T0).await.unwrap();
+        let taken = sessions.take_to_pending(later).await.unwrap();
+        assert!(matches!(taken.found, Found::Ended(_)));
+        assert_eq!(taken.moved, Moved::Pending);
+        assert_eq!(sessions.pending(later).await.unwrap(), vec![token(64)]);
+        sessions.replace(live(token(65), T0), T0).await.unwrap();
+        assert_eq!(
+            sessions
+                .replace(live(token(66), later), later)
+                .await
+                .unwrap(),
+            Moved::Pending
+        );
+        assert!(sessions.holds(&token(66)).await.unwrap());
+        let until = later + MAX_LIFETIME_MS;
+        assert_eq!(
+            sessions.pending(until - 1).await.unwrap(),
+            vec![token(64), token(65)]
+        );
+        assert_eq!(sessions.pending(until).await.unwrap(), Vec::<Token>::new());
     }
 
     #[tokio::test]
