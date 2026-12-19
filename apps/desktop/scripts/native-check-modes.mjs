@@ -193,6 +193,81 @@ export function signedOutStart({ windows, outcome, reach, appScripts, workers, r
   );
 }
 
+/** sign_in's answer for a sign-in the shell keeps (src-tauri/src/commands.rs, sign_in_once): `{ok: true}` and nothing else, never the token. */
+export const SIGNED_IN_REPLY = Object.freeze({ status: 200, body: Object.freeze({ ok: true }), restarting: false });
+
+/**
+ * Whether `reply` is SIGNED_IN_REPLY: those fields, those values, and nothing more.
+ * @param {unknown} reply
+ */
+function signedInReply(reply) {
+  if (typeof reply !== "object" || reply === null) return false;
+  const fields = /** @type {Record<string, unknown>} */ (reply);
+  const body = fields.body;
+  return (
+    Object.keys(fields).sort().join() === "body,restarting,status" &&
+    fields.status === 200 &&
+    fields.restarting === false &&
+    typeof body === "object" &&
+    body !== null &&
+    Object.keys(body).join() === "ok" &&
+    /** @type {{ ok?: unknown }} */ (body).ok === true
+  );
+}
+
+/**
+ * @typedef {{ method: string, path: string, userAgent: string | null, authorization: string | null, fetchedAs: string[], typed: boolean }} SeenRequest
+ *   a request the synthetic server saw, by what it carried: whether its body held the username and
+ *   the password typed at that submit (`typed`), never the values themselves
+ */
+
+/**
+ * Phase 8's N2 (CHECK.formSignIn, 8t): sign-ins typed into the release build's own form, in the
+ * release shell, through WebDriver. First a wrong password: one sign-in request, the form's alert
+ * shows the server's own text (refusedText), the page keeps its document at /login, and nothing is
+ * stored (the status is none). Then the right one: one sign-in request, sent by the native client
+ * (the shell's User-Agent, no Authorization, none of a browser's Fetch Metadata) with what was typed;
+ * the page loads `next` as a new document; the shell gives the attempt's outcome again with no
+ * request (K11), and it is SIGNED_IN_REPLY; the status is the member's live session; and no token
+ * the server gave is in a command's answer or anywhere the page can read (tokenIn names where one was
+ * found). What failed, each in words, with counts, codes and the page's own texts: never a username,
+ * a password or a token. None when N2 passes.
+ * @param {{
+ *   version: string,
+ *   refusedText: string,
+ *   wrong: { requests: SeenRequest[], alert: string | null, stayed: boolean, path: string | null, state: string | null },
+ *   right: { requests: SeenRequest[], landed: string | null, next: string, reply: unknown, quiet: boolean, state: string | null, member: boolean, tokenIn: string[] },
+ * }} seen
+ * @returns {string[]}
+ */
+export function formSignInProblems({ version, refusedText, wrong, right }) {
+  const problems = [];
+  /** @param {SeenRequest[]} requests */
+  const signIns = (requests) => requests.filter((request) => requestKind(request) === "sign_in");
+  const wrongSent = signIns(wrong.requests);
+  if (wrongSent.length !== 1) problems.push(`the wrong password made ${wrongSent.length} sign-in requests, not 1`);
+  if (wrong.alert !== refusedText) problems.push(wrong.alert === null ? "the wrong password showed no alert" : `the wrong password showed "${wrong.alert.slice(0, 120)}", not the server's text`);
+  if (!wrong.stayed || wrong.path !== "/login") problems.push(`after the wrong password the page ${wrong.stayed ? "kept its document" : "left its document"}, at ${wrong.path ?? "no path read"}`);
+  if (wrong.state !== "none") problems.push(`after the wrong password the session's state was ${wrong.state ?? "not read"}, not none`);
+  const sent = signIns(right.requests);
+  if (sent.length !== 1) problems.push(`the sign-in made ${sent.length} sign-in requests, not 1`);
+  for (const request of sent) {
+    const marks = [
+      ...(request.userAgent === userAgentOf(version) ? [] : [request.userAgent === null ? "no User-Agent" : "another User-Agent"]),
+      ...(request.authorization === null ? [] : ["an Authorization header"]),
+      ...(request.fetchedAs.length ? [`a browser's marks (${request.fetchedAs.join(", ")})`] : []),
+      ...(request.typed ? [] : ["a body without what was typed"]),
+    ];
+    if (marks.length) problems.push(`the sign-in request carried ${marks.join(", ")}`);
+  }
+  if (right.landed !== right.next) problems.push(`after the sign-in the page ${right.landed === null ? "loaded no new document" : `loaded ${right.landed}`}, not ${right.next}`);
+  if (!signedInReply(right.reply)) problems.push("the shell's outcome for the page's attempt was not the sign-in's 200 with {ok: true}, and nothing else");
+  if (!right.quiet) problems.push("asking the shell for the attempt's outcome again sent a request (K11)");
+  if (right.state !== "live" || !right.member) problems.push(`after the sign-in the session's state was ${right.state ?? "not read"}${right.state === "live" && !right.member ? ", not the member's" : ""}`);
+  if (right.tokenIn.length) problems.push(`a token the server gave was in ${right.tokenIn.join(", ")}`);
+  return problems;
+}
+
 /**
  * @typedef {{ name: string, mode: "release" | "test" | "both", hooks: boolean }} Check
  */
@@ -283,6 +358,11 @@ export const CHECKS = Object.freeze({
   addressParameters: { name: "the address parameters change nothing: /team?as=member&store=memory&riot=on ends where /team does", mode: "release", hooks: false },
   noDemoImage: { name: "the release build holds no demo image and asks for none, nor for a source map", mode: "release", hooks: false },
   copy: { name: "signed out, the release build keeps no copy: /team and its address-parameter twin ask for a sign-in, and after their starts the origin's private file system still holds nothing", mode: "release", hooks: false },
+  formSignIn: {
+    name: "typed into the release build's own sign-in form, a wrong password shows the server's text and stores nothing, and the right one makes one POST /api/desktop/session with the shell's User-Agent and no bearer, then loads the page it was asked for; the token is in no command's answer, nor in the page's storage, cookies, address or document (phase 8's N2)",
+    mode: "release",
+    hooks: false,
+  },
   // The test build in the shell: test mode, with the hooks.
   hooks: { name: "the test build has the test flavor's four hooks, well formed once its first page renders", mode: "test", hooks: true },
   diskStore: { name: "the test build starts on its disk store at launch, in a copy of its own, made from the demo image as its seal says", mode: "test", hooks: true },

@@ -37,9 +37,40 @@ export type NativeErrorKind =
   /** The shell refused the command itself (not granted). */
   | "refused"
   /** Not running in the shell. */
-  | "unavailable";
+  | "unavailable"
+  /*
+    The kinds of the identity changes (local-protection §3.3-3.4), which the shell sends from 8o and
+    8p. The page's sign-in has a message for each already (platform/sign-in.ts, 8t), so they are
+    known here, rather than read as "refused", from the first build that sends them.
+  */
+  /** The web view keeps its data in another folder than the app's own, so sign_in sends nothing (8o). */
+  | "dataFolder"
+  /** A sign-out or another sign-in on this PC came while the sign-in was on its way, so its session was not kept (8p). */
+  | "sessionChanged"
+  /** The app's state on this PC could not be written, so the sign-in's session was not kept (8p). */
+  | "storage"
+  /** The app is restarting for an identity change, and sends nothing until it has (8p). */
+  | "restarting";
 
-const KINDS: ReadonlySet<string> = new Set<NativeErrorKind>(["origin", "path", "method", "invalid", "signedOut", "credentialStore", "unreachable", "noAnswer", "badResponse", "tooLarge", "update", "refused", "unavailable"]);
+const KINDS: ReadonlySet<string> = new Set<NativeErrorKind>([
+  "origin",
+  "path",
+  "method",
+  "invalid",
+  "signedOut",
+  "credentialStore",
+  "unreachable",
+  "noAnswer",
+  "badResponse",
+  "tooLarge",
+  "update",
+  "refused",
+  "unavailable",
+  "dataFolder",
+  "sessionChanged",
+  "storage",
+  "restarting",
+]);
 
 export class NativeError extends Error {
   constructor(

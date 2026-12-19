@@ -22,6 +22,10 @@
   What the web has no counterpart for fails with a DesktopActionError. Its kind says what the caller
   can rely on: only "no-answer" leaves open whether the action ran; every other kind means it did not.
 
+  An export the desktop does on the device (NATIVE_ON_DESKTOP: the sign-in, 8t) never reaches this
+  call: the build's stub runs the desktop's own function for it (onDevice, below), and this call
+  refuses it, as it refuses every name the catalogue does not list.
+
   The cursor in the answer (after any action but a read) is the sync cursor that holds the write.
   The sync client (phase 9) is to wait for a pull to reach it before rendering the page again, so the
   device shows the change from its own copy; until then the page is rendered again at once.
@@ -32,6 +36,7 @@ import { appPath } from "@/lib/return-path";
 import { currentRouter } from "../router/context";
 import { NotFoundSignal, RedirectSignal } from "../router/signals";
 import { NativeError, serverRequest } from "./native";
+import { desktopLoginAction } from "./sign-in";
 
 export const ACTION_ENDPOINT = "/api/desktop/actions/run";
 
@@ -122,6 +127,21 @@ function readAnswer(body: unknown): Answer | null {
 /** What an export of a "use server" module the desktop does not use does when called (NOT_ON_DESKTOP gives each reason). */
 export function notOnDesktop(name: string): never {
   throw new DesktopActionError("refused", name, `${name} is not used by the desktop app.`);
+}
+
+/**
+ * The desktop's own function for each export it does on the device, by the export's name: a fixed
+ * map, whose names are NATIVE_ON_DESKTOP's (server-actions.test.ts holds them equal).
+ */
+export const ON_DEVICE: Readonly<Record<string, (...args: never[]) => Promise<unknown>>> = Object.freeze({
+  loginAction: desktopLoginAction,
+});
+
+/** What an export the desktop does on the device does when called: the desktop's own function, with every argument. */
+export async function onDevice(name: string, args: unknown[]): Promise<unknown> {
+  const run = Object.hasOwn(ON_DEVICE, name) ? ON_DEVICE[name] : undefined;
+  if (!run) throw new DesktopActionError("refused", name, `${name} is not done on the device by the desktop app.`);
+  return run(...(args as never[]));
 }
 
 /** Calls the server's action `name` with `args`, as the web's client calls a server action. */

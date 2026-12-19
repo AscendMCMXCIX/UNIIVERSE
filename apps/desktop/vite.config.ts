@@ -180,7 +180,7 @@ export default defineConfig(async ({ command, mode, isPreview }): Promise<UserCo
       react(),
       tailwindcss(),
       clientBoundaries({ roots: [webSrc, shims], marker: `${platform}/client-marker.ts` }),
-      serverActions({ lists: { callable: web.DESKTOP_ACTIONS, notOnDesktop: web.NOT_ON_DESKTOP }, client: `${platform}/server-actions.ts`, actionsDir }),
+      serverActions({ lists: { callable: web.DESKTOP_ACTIONS, notOnDesktop: web.NOT_ON_DESKTOP, onDevice: web.NATIVE_ON_DESKTOP }, client: `${platform}/server-actions.ts`, actionsDir }),
       earlyScripts(web),
       report.page,
       previewPolicy({ tauriConfig: at("src-tauri/tauri.conf.json") }),
