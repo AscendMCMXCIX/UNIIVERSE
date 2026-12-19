@@ -144,12 +144,19 @@ export async function revokeSessionsBegunBefore(db: Db, userId: string, before: 
 
 /**
  * Where an account ends (deactivated, deleted or erased), inside the transaction that ends it (PLAN-phase8
- * K3): locks the account's row FOR UPDATE, then deletes all its sessions, noting every desktop row still
- * there, live or ended. The lock comes first, the order the desktop's locked sign-in takes, so a sign-in
- * racing the end either commits first and is noted here, or waits and is refused.
+ * K3): locks the account's row FOR NO KEY UPDATE, then deletes all its sessions, noting every desktop row
+ * still there, live or ended. The lock comes first, the order the desktop's locked sign-in takes (its FOR
+ * SHARE conflicts with this lock), so a sign-in racing the end either commits first and is noted here, or
+ * waits and is refused; two ends of one account wait for each other the same way.
+ * Not FOR UPDATE (RV-S3-C2): a revocation that locks nothing first (revokeAllSessions, revokeOtherSessions
+ * and revokeSessionsBegunBefore above, the housekeeping's deleteEndedSessions) deletes its rows, then the
+ * foreign key check of its notes takes FOR KEY SHARE on this row. FOR UPDATE would keep that check waiting
+ * for the end while the end's DELETE waits for the rows the revocation deleted, a deadlock; FOR NO KEY
+ * UPDATE lets the check through, the revocation commits, and the end's DELETE finds those rows gone. A
+ * deletion's own DELETE of the account's row still waits for such a check to commit.
  */
 export async function endAccountSessions(tx: Db, userId: string): Promise<number> {
-  await tx.select({ id: users.id }).from(users).where(eq(users.id, userId)).for("update");
+  await tx.select({ id: users.id }).from(users).where(eq(users.id, userId)).for("no key update");
   return deleteNoting(tx, eq(sessions.userId, userId));
 }
 
