@@ -548,6 +548,8 @@ once. It stores what iOS reports; every later launch draws the settled layout fi
   touches the shell, safe areas, viewport units or fixed positioning.
 - A physical iPhone remains the final word (docs/OWNER_CHECKLIST.md, item 8): the Simulator runs iOS's
   WebKit, but not the device's own launch timing.
+- Verified on the owner's physical iPhone on 19 Dec 2026, after deleting and re-adding the app: the
+  cold launch draws the right layout, and the offline page no longer appears on a working connection.
 
 **Rules that keep it fixed:** read safe areas through `var(--safe-*)` and the `*-safe*` utilities,
 never `env()`; give the shell `min-h-app`, not `min-h-dvh`/`min-h-screen`; fix things to the screen's
