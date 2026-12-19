@@ -30,10 +30,12 @@
     when the server does not answer, the client's connection is closed, as a stopped server's is.
 
   It gives back { origin, serverOrigin, database, version, sql, ledger, output(), requests(),
-  restart(), stop() }. `origin` is where requests go: the proxy's with record, else the server's.
-  `sql` is a connection to the run's database, for the checks' own rows. output() is everything the
-  server printed, kept for the leak search and never printed whole (printableOutput is what may be
-  printed). restart() ends the server and starts it again on the same database and port. stop()
+  restart(), halt(), resume(), stop() }. `origin` is where requests go: the proxy's with record, else
+  the server's. `sql` is a connection to the run's database, for the checks' own rows. output() is
+  everything the server printed, kept for the leak search and never printed whole (printableOutput
+  is what may be printed). restart() ends the server and starts it again on the same database and
+  port; halt() ends it alone, the recording proxy kept (which then answers nothing, as a stopped
+  server's address does), and resume() starts it again there (LM14, PLAN-phase8 8p). stop()
   ends it, drops its database and closes every connection; a second stop() does nothing more.
 
   The server's processes end as the native check ends the app's (scripts/native-check-win32.mjs).
@@ -599,6 +601,15 @@ export async function startLocalServer({ databaseUrl, port, host = "127.0.0.1", 
       restart: async () => {
         if (launched) await endLaunched(launched, { note });
         chunks.push("\n[the harness restarted the server]\n");
+        await start();
+      },
+      halt: async () => {
+        if (launched) await endLaunched(launched, { note });
+        launched = null;
+        chunks.push("\n[the harness stopped the server]\n");
+      },
+      resume: async () => {
+        chunks.push("\n[the harness started the server again]\n");
         await start();
       },
       stop: () => (stopped ??= close()),

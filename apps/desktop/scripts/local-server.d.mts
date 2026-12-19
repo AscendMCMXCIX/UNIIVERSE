@@ -101,6 +101,10 @@ export interface LocalServer {
   output(): string;
   requests(): RecordedRequest[];
   restart(): Promise<void>;
+  /** Ends the server, the recording proxy kept (it then answers nothing): LM14's server stopped at a sign-out. */
+  halt(): Promise<void>;
+  /** Starts the server again after halt(), on the same database and port. */
+  resume(): Promise<void>;
   stop(): Promise<void>;
 }
 export declare function startLocalServer(options: {

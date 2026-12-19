@@ -234,7 +234,7 @@
 */
 import { spawn, spawnSync } from "node:child_process";
 import { randomBytes, randomInt, randomUUID } from "node:crypto";
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { homedir, tmpdir } from "node:os";
 import { basename, delimiter, dirname, join } from "node:path";
@@ -289,7 +289,15 @@ import {
   gateReading,
   LAUNCH_TEMP,
   lm0,
+  lm13,
+  lm14,
+  lm15,
+  lm16,
+  lm17,
   lm19,
+  lm21,
+  lm21b,
+  lm21c,
   LOCAL_CHECKS,
   localChecksOf,
   localStep,
@@ -298,7 +306,9 @@ import {
   processesNaming,
   reset as resetMachine,
   serverMode,
+  webState,
 } from "./native-check-local.mjs";
+import { describeScan, newMarker, scanForMarkers } from "./native-check-scan.mjs";
 import { buildMode, CHECK, CHECKS, connectionNeededStart, copyFound, copyNames, diskStoreWithoutOpfs, formSignInProblems, NO_OPFS, ownCopy, refusalLayer, requestKind, runsIn, shellOf, showsSignIn, signedOutStart, undecided, userAgentOf, userAgentProblems } from "./native-check-modes.mjs";
 import { buildWin32Tool, centreOn, defaultPlacement, describeEnd, endProcessTree, fitOn, identity, normalOnScreen, outerRect, placedFromWin32, primaryMonitor, processTree, runWin32Tool, webViewDataFolders } from "./native-check-win32.mjs";
 import { describeHandOff, judgeFirstAppearance, noteLook, notSeenYet, onInterrupt, pageStayed, putBack, setAside } from "./native-check-window.mjs";
@@ -2034,6 +2044,412 @@ async function runLocalMode() {
       }
     },
   };
+  // ---- 8p's identity checks (LM13-LM17, LM21-LM21c; native-check-local.mjs, IdentityContext), on Windows ----
+  /** When the run began: LM17's %TEMP% scan reads only files written since. */
+  const runStarted = Date.now();
+  /** The record's and the pending end's credentials (src-tauri/src/secure.rs), for the local server's host. */
+  const targetsOf = () => {
+    const host = new URL(/** @type {NonNullable<typeof local>} */ (local).origin).host;
+    return { main: `desktop-session:${IDENTIFIER}@${host}.UNIIVERSE`, pending: `desktop-session-end:${IDENTIFIER}@${host}.UNIIVERSE` };
+  };
+  /** The key of the member whose account id `userId` is (members' keys), or null. */
+  const memberKey = (userId) => Object.entries(members).find(([, member]) => member.id === userId)?.[0] ?? null;
+  /** The page's document is loaded and Tauri's IPC is there. */
+  const ready = () => until("the page", async () => (await inPage("return document.readyState === 'complete' && typeof window.__TAURI_INTERNALS__ === 'object';")).value, 60_000);
+  /** The app to attach to next (after a restart, or a launch that was not attached): an entry of appProcesses. */
+  let attachTo = null;
+  /** Each member's markers (newMarker): written through the page by writeMarkers, never printed. */
+  const markersOf = new Map();
+  /** The administrator's desktop session token (Node fetch), never printed. */
+  let adminToken = null;
+  /** The start's state as the page shows it: its path, its session screen (or stop screen), and whether it is still at work. */
+  const readStart = async () => {
+    const seen = await inPage(`const session = document.querySelector('[data-testid="start-session"]'); const stop = document.querySelector('[data-testid="start-stop"]');
+      return { path: location.pathname, screen: session?.getAttribute("data-kind") ?? (stop ? "stop:" + (stop.getAttribute("data-reason") ?? "") : null),
+        busy: document.readyState !== "complete" || !!document.querySelector('[data-testid="start-stage"]') };`).catch(() => null);
+    return seen?.ok && seen.value ? seen.value : null;
+  };
+  /** The start's outcome once settled: the same reading twice, 750 ms apart, and no stage shown (60 s at most); null if it never settled. */
+  const settledStart = async () => {
+    let last = null;
+    const settled = await until(
+      "the start's outcome",
+      async () => {
+        const seen = await readStart();
+        const same = seen !== null && !seen.busy && last !== null && last.path === seen.path && last.screen === seen.screen;
+        last = seen;
+        if (same) return seen;
+        await sleep(750);
+        return null;
+      },
+      60_000,
+    ).catch(() => null);
+    return settled ? { path: settled.path, screen: settled.screen } : null;
+  };
+  /** Clicks the element `selector` selects, as a person clicks it. */
+  const click = async (selector) => {
+    const element = await wd("POST", `/session/${session}/element`, { using: "css selector", value: selector });
+    await wd("POST", `/session/${session}/element/${element[ELEMENT]}/click`, {});
+  };
+  /** Clears the field and types `text` into it, key by key (never printed). */
+  const typeInto = async (selector, text) => {
+    const field = await wd("POST", `/session/${session}/element`, { using: "css selector", value: selector });
+    await wd("POST", `/session/${session}/element/${field[ELEMENT]}/clear`, {});
+    await wd("POST", `/session/${session}/element/${field[ELEMENT]}/value`, { text });
+  };
+  /** Lets the current session go (its app has exited or restarted): the next one attaches to `next`. */
+  const letGo = async (next = null) => {
+    if (session) await wd("DELETE", `/session/${session}`, undefined, 30_000).catch(() => {});
+    session = null;
+    attachedLaunch = null;
+    attachTo = next;
+  };
+  /** A restart as the checks compare it (awaitRestart's, without the process). */
+  const restartSeen = (restart) => (restart ? { process: restart.process !== null, exited: restart.exited, ms: restart.ms } : null);
+  /** Where a marker may be after a session (LM17's places): the app's folder, %APPDATA%\<identifier>, and %TEMP%'s files written since the run began (the launches' TEMP is inside the app's folder in the disk pass). */
+  const everywhere = () => [
+    { place: "the app's folder", path: localDataFolder },
+    { place: "%APPDATA%\\<identifier>", path: join(process.env.APPDATA ?? join(homedir(), "AppData", "Roaming"), IDENTIFIER) },
+    { place: "%TEMP%", path: tmpdir(), newerThan: runStarted },
+    ...(launchTemp && !launchTemp.toLowerCase().startsWith(localDataFolder.toLowerCase()) ? [{ place: "the launches' TEMP", path: launchTemp, newerThan: runStarted }] : []),
+  ];
+  /** The status's fields the checks compare. */
+  const readStatus = async () => {
+    const answer = await invoke("session_status").catch(() => null);
+    const value = answer?.ok && answer.value ? answer.value : null;
+    return { state: typeof value?.state === "string" ? value.state : null, member: memberKey(value?.userId), notice: typeof value?.notice === "string" ? value.notice : null };
+  };
+  /** Whether the credential `target` is there (the Win32 tool's CredReadW): a boolean, never its value. */
+  const credentialThere = async (target) => (await win(["cred-read", target])).present === true;
+  /** The administrator's desktop session (Node fetch to next start itself, no Origin, the app's User-Agent): its token, made once. */
+  const adminSession = async () => {
+    if (adminToken) return adminToken;
+    const answer = await fetch(`${local.serverOrigin}/api/desktop/session`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "user-agent": `UNIIVERSE-Desktop/${version}` },
+      body: JSON.stringify({ username: members.admin.username, password: members.admin.password }),
+      redirect: "manual",
+      signal: AbortSignal.timeout(60_000),
+    });
+    const body = await answer.json().catch(() => null);
+    adminToken = answer.status === 200 && typeof body?.token === "string" ? body.token : null;
+    return adminToken;
+  };
+  /** LM13-LM17 and LM21-LM21c's harness (native-check-local.mjs, IdentityContext): Windows only, attached sessions (K8). */
+  const changes = {
+    reset: context.reset,
+    launch: async ({ keep = false, restarts = false } = {}) => {
+      if (!restarts) {
+        try {
+          session = (await startSession({ keepProfile: keep })).sessionId;
+          await wd("POST", `/session/${session}/timeouts`, { script: 30000 });
+          await ready();
+          return { attached: true, why: null };
+        } catch (error) {
+          return { attached: false, why: attachError(error) };
+        }
+      }
+      // A launch whose start restarts the app at once (an ended account): its process is watched, not attached.
+      if (!keep) removeProfile("before a launch");
+      const launch = await startAttached();
+      if (!launch.root) return { attached: false, why: "the app did not start", restart: null };
+      const first = { name: identity(launch.root), pid: launch.root.pid, process: launch.root };
+      const restart = await awaitRestart([first]);
+      attachedLaunch = restart.process ? null : launch;
+      attachTo = restart.process ?? (restart.exited ? null : first);
+      return { attached: false, why: null, restart: restartSeen(restart) };
+    },
+    attach: async () => {
+      const target = attachTo;
+      if (!target) return { attached: false, why: "no app runs to attach to" };
+      try {
+        const found = await waitForPort({ where: () => folderInUse(localDataFolder), previous: null, gone: async () => !(await appProcesses()).some((p) => p.name === target.name) });
+        if (!found.ok) return { attached: false, why: attachError(found.why) };
+        session = (await wd("POST", "/session", attachCapabilities(found.port), ATTACH_WITHIN)).sessionId;
+        attachedLaunch = { child: null, root: target.process };
+        attachTo = null;
+        await wd("POST", `/session/${session}/timeouts`, { script: 30000 });
+        await ready();
+        return { attached: true, why: null };
+      } catch (error) {
+        return { attached: false, why: attachError(error) };
+      }
+    },
+    signIn: async (key, { form = true } = {}) => {
+      const member = members[key];
+      if (!form) {
+        const answer = await inPage(
+          `try { const reply = await window.__TAURI_INTERNALS__.invoke("sign_in", arguments[0]); return { status: typeof reply?.status === "number" ? reply.status : null, kind: null, restarting: reply?.restarting === true }; }
+          catch (error) { return { status: null, kind: error && typeof error === "object" && typeof error.kind === "string" ? error.kind : "unknown", restarting: false }; }`,
+          [{ attempt: randomUUID(), username: member.username, password: member.password }],
+        );
+        return { ...(answer.ok && answer.value ? answer.value : { status: null, kind: null, restarting: false }), restart: null };
+      }
+      // The page's own form (8t): /login opened at its address, typed into as a person types, then its button.
+      const origin = (await inPage("return location.origin;")).value;
+      await wd("POST", `/session/${session}/url`, { url: `${origin}/login` });
+      await until("the sign-in form", async () => (await inPage(`return document.querySelector('[data-testid="login-form"] #username') !== null;`)).value === true, 60_000);
+      await inPage("window.__nativeCheckForm = true; return true;");
+      await typeInto("#username", member.username);
+      await typeInto("#password", member.password);
+      const before = await appProcesses();
+      await click('[data-testid="login-form"] button[type="submit"]');
+      // Then the app restarts (another member's folder, 8p), a new document loads (signed in), or the form's alert shows.
+      const by = Date.now() + 60_000;
+      while (Date.now() < by) {
+        const now = await appProcesses();
+        if (now.some((p) => !before.some((b) => b.name === p.name))) {
+          const restart = await awaitRestart(before);
+          await letGo(restart.process);
+          return { status: 200, kind: null, restarting: true, restart: restartSeen(restart) };
+        }
+        // A window the restart is closing may leave the script unanswered: 5 s at most, then the processes are looked at again.
+        const seen = await within(inPage(`return window.__nativeCheckForm === true ? (document.querySelector('[data-testid="login-error"]') ? "alert" : "form") : "loaded";`).catch(() => null), 5000, null);
+        if (seen?.ok && seen.value === "alert") return { status: null, kind: "alert", restarting: false, restart: null };
+        if (seen?.ok && seen.value === "loaded") {
+          await ready();
+          const status = await readStatus();
+          return { status: status.state === "live" ? 200 : null, kind: status.state === "live" ? null : `state ${status.state ?? "not read"}`, restarting: false, restart: null };
+        }
+        await sleep(250);
+      }
+      return { status: null, kind: "no outcome within 60 s", restarting: false, restart: null };
+    },
+    notice: async () => {
+      const outcome = await settledStart();
+      if (outcome?.screen !== "encryptionNotice") return { shown: false, screen: outcome?.screen ?? null };
+      await click('[data-testid="start-continue"]');
+      await until("the notice to go", async () => {
+        const seen = await readStart();
+        return seen !== null && seen.screen !== "encryptionNotice";
+      }, 30_000).catch(() => null);
+      return { shown: true, screen: null };
+    },
+    status: readStatus,
+    until: async (state, within) => {
+      const by = Date.now() + within;
+      for (;;) {
+        if ((await readStatus()).state === state) return true;
+        if (Date.now() >= by) return false;
+        await sleep(500);
+      }
+    },
+    signOut: async () => {
+      const before = await appProcesses();
+      const answer = await inPage(
+        `try { const reply = await window.__TAURI_INTERNALS__.invoke("sign_out"); return { restarting: reply?.restarting === true }; }
+        catch (error) { return { problem: error && typeof error === "object" && typeof error.kind === "string" ? error.kind : "unknown" }; }`,
+      ).catch(() => null);
+      const value = answer?.ok && answer.value ? answer.value : null;
+      const restart = value?.restarting ? await awaitRestart(before) : null;
+      await letGo(restart?.process ?? null);
+      return { restarting: value && typeof value.restarting === "boolean" ? value.restarting : null, problem: value?.problem ?? (value ? null : "no answer"), restart: restartSeen(restart) };
+    },
+    interruptSignOut: async (how, after) => {
+      const root = attachedLaunch?.root ?? null;
+      const captured = root ? processTree(await win(["snapshot", app]).catch(() => []), [root]) : [];
+      // The page's own invoke, its answer not awaited (it may never come), then the interruption.
+      await inPage(`void window.__TAURI_INTERNALS__.invoke("sign_out").catch(() => {}); return true;`).catch(() => null);
+      await sleep(after);
+      if (root) {
+        if (how === "close") await win(["close", root.pid, IDENTIFIER, 5000], { timeout: 20_000 }).catch(() => null);
+        else await win(["end", app, ENDED_WITHIN, identity(root)], { timeout: ENDED_WITHIN + 15_000 }).catch(() => null);
+      }
+      await letGo();
+      // Whatever it left running (the app, a process its restart started, their web views) ends, and its web view's processes are awaited.
+      if (captured.length) await win(["wait-exit", ENDED_WITHIN, ...captured.map(identity)], { timeout: ENDED_WITHIN + 15_000 }).catch(() => null);
+      for (let round = 0; round < 2; round += 1) {
+        await endAppsOnWindows(await appProcessesOnWindows().catch(() => []), "the app, after an interrupted sign-out");
+        await sleep(500);
+      }
+    },
+    page: async () => (await settledStart()) ?? { path: null, screen: null },
+    press: async (action) => {
+      await click(`[data-testid="start-${action}"]`);
+      await until("the next page", async () => {
+        const seen = await readStart();
+        return seen !== null && seen.screen === null;
+      }, 30_000).catch(() => null);
+      return (await settledStart()) ?? { path: null, screen: null };
+    },
+    web: () => {
+      try {
+        return webState(readText(join(localDataFolder, WEB_FOLDER_STATE)));
+      } catch {
+        return null;
+      }
+    },
+    tag: (key) => ownerTag(members[key].id),
+    folderGone: async (folder, within) => {
+      const from = Date.now();
+      for (;;) {
+        if (!existsSync(join(localDataFolder, WEB_ROOT, folder))) return { gone: true, ms: Date.now() - from };
+        if (Date.now() - from >= within) return { gone: false, ms: Date.now() - from };
+        await sleep(250);
+      }
+    },
+    credentials: async () => {
+      const targets = targetsOf();
+      return { main: await credentialThere(targets.main), pending: await credentialThere(targets.pending) };
+    },
+    pendingGone: async (within) => {
+      const by = Date.now() + within;
+      for (;;) {
+        if (!(await credentialThere(targetsOf().pending))) return true;
+        if (Date.now() >= by) return false;
+        await sleep(500);
+      }
+    },
+    pictures: async (within) => {
+      const entries = (path) => {
+        try {
+          return readdirSync(path).length;
+        } catch {
+          return 0;
+        }
+      };
+      const read = () => ({ private: entries(join(localDataFolder, IMAGE_CACHE, IMAGE_LAYOUT, "private")), trash: entries(join(localDataFolder, IMAGE_CACHE, "trash")) });
+      const by = Date.now() + within;
+      for (;;) {
+        const seen = read();
+        if ((seen.private === 0 && seen.trash === 0) || Date.now() >= by) return seen;
+        await sleep(500);
+      }
+    },
+    rows: async (key) => Number((await local.sql`SELECT count(*)::int AS n FROM sessions WHERE user_id = ${members[key].id} AND client = 'desktop'`)[0].n),
+    deleteRows: async (key) => (await local.sql`DELETE FROM sessions WHERE user_id = ${members[key].id} AND client = 'desktop'`).count,
+    call: async () => {
+      const answer = await invoke("server_request", { method: "POST", path: "/api/desktop/actions/run", body: { action: "ownSocialLinksAction", args: null } });
+      return { status: answer.ok && typeof answer.value?.status === "number" ? answer.value.status : null };
+    },
+    mark: () => local.requests().length,
+    told: async (mark, within) => {
+      const by = Date.now() + within;
+      for (;;) {
+        if (local.requests().slice(mark).some((r) => r.method === "POST" && r.path === "/api/desktop/session/end" && r.requestHeaders.includes("authorization") && r.status !== null)) return true;
+        if (Date.now() >= by) return false;
+        await sleep(500);
+      }
+    },
+    refreshes: (mark) =>
+      local
+        .requests()
+        .slice(mark)
+        .filter((r) => r.method === "GET" && r.path === "/api/desktop/session" && r.requestHeaders.includes("authorization"))
+        .map((r) => r.status ?? 0),
+    writeMarkers: async (key) => {
+      const markers = ["local", "indexed", "cache", "opfs"].map((name) => ({ name, text: newMarker(name) }));
+      markersOf.set(key, markers);
+      const answer = await inPage(
+        `const [local, indexed, cache, opfs] = arguments[0]; let written = 0;
+        try { localStorage.setItem("native-check", local); written += 1; } catch {}
+        try {
+          await new Promise((resolve, reject) => {
+            const open = indexedDB.open("native-check", 1);
+            open.onupgradeneeded = () => open.result.createObjectStore("marks");
+            open.onerror = () => reject(open.error);
+            open.onsuccess = () => {
+              const done = open.result.transaction("marks", "readwrite");
+              done.objectStore("marks").put(indexed, "mark");
+              done.oncomplete = () => { open.result.close(); resolve(null); };
+              done.onerror = () => reject(done.error);
+            };
+          });
+          written += 1;
+        } catch {}
+        try { await (await caches.open("native-check")).put("/native-check-mark", new Response(cache)); written += 1; } catch {}
+        try {
+          const file = await (await navigator.storage.getDirectory()).getFileHandle("native-check-mark", { create: true });
+          const writable = await file.createWritable(); await writable.write(opfs); await writable.close(); written += 1;
+        } catch {}
+        return written;`,
+        [markers.map((marker) => marker.text)],
+      );
+      return { written: answer.ok && typeof answer.value === "number" ? answer.value : 0, of: markers.length };
+    },
+    markersIn: async (key, folder, { username = false } = {}) => {
+      // The username only where a check asks (LM17's typed username): the synthetic members' display name is their username, which another member's copy of the team's data holds.
+      const written = markersOf.get(key) ?? [];
+      if (written.length === 0) return { found: 0, said: "no marker was written" };
+      const markers = [...written, ...(folder === null && username ? [{ name: "username", text: members[key].username }] : [])];
+      const places = folder === null ? everywhere() : [{ place: "the member's folder", path: join(localDataFolder, WEB_ROOT, folder) }];
+      // The control reads again for what the web view writes late (local storage's commit), 15 s at most.
+      const by = Date.now() + (folder === null ? 0 : 15_000);
+      for (;;) {
+        const scan = scanForMarkers(places, markers);
+        const found = Object.values(scan.byMarker).filter((count) => count > 0).length;
+        if (folder === null || found >= markers.length || Date.now() >= by) return { found, said: describeScan(scan) };
+        await sleep(1000);
+      }
+    },
+    webData: async (key, folder) => {
+      const { DatabaseSync } = await import("node:sqlite");
+      const username = members[key].username;
+      const webRoot = join(localDataFolder, WEB_ROOT);
+      const roots = folder !== null ? [join(webRoot, folder)] : [localDataFolder, ...(existsSync(webRoot) ? readdirSync(webRoot).map((name) => join(webRoot, name)) : [])];
+      const copies = mkdtempSync(join(scratch, "web-data-"));
+      let read = 0;
+      let autofill = 0;
+      let logins = 0;
+      try {
+        for (const root of roots) {
+          for (const [name, query] of [
+            ["Web Data", "SELECT count(*) AS n FROM autofill WHERE instr(value, ?) > 0 OR instr(name, ?) > 0"],
+            ["Login Data", "SELECT count(*) AS n FROM logins"],
+          ]) {
+            const file = join(root, BROWSER_FOLDER, "Default", name);
+            if (!existsSync(file)) continue;
+            const copy = join(copies, String(read));
+            try {
+              copyFileSync(file, copy);
+              const db = new DatabaseSync(copy, { readOnly: true });
+              try {
+                const count = Number(name === "Web Data" ? db.prepare(query).get(username, username)?.n : db.prepare(query).get()?.n);
+                if (name === "Web Data") autofill += count;
+                else logins += count;
+                read += 1;
+              } finally {
+                db.close();
+              }
+            } catch (error) {
+              info(`a ${name} database could not be read (${fileError(error)})`);
+            }
+          }
+        }
+      } finally {
+        rmSync(copies, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+      }
+      return { read, autofill, logins };
+    },
+    admin: async (action, key) => {
+      const token = await adminSession();
+      if (!token) return false;
+      const { decodeWire, encodeWire } = await import("../../../src/lib/action-wire.ts");
+      const [name, args] = action === "signOutEverywhere" ? ["signOutEverywhereAction", [members[key].id]] : ["setAccountActiveAction", [members[key].id, action === "reactivate"]];
+      const answer = await fetch(`${local.serverOrigin}/api/desktop/actions/run`, {
+        method: "POST",
+        headers: { "content-type": "application/json", "user-agent": `UNIIVERSE-Desktop/${version}`, authorization: `Bearer ${token}` },
+        body: JSON.stringify({ action: name, args: encodeWire(args) }),
+        redirect: "manual",
+        signal: AbortSignal.timeout(60_000),
+      });
+      const body = await answer.json().catch(() => null);
+      return answer.status === 200 && body?.ok === true && decodeWire(body.result)?.ok === true;
+    },
+    server: async (up) => {
+      if (up) await local.resume();
+      else await local.halt();
+    },
+    close: async () => {
+      await endSession({ keepProfile: true });
+      attachTo = null;
+    },
+    end: async () => {
+      await endSession({ keepProfile: true });
+      attachTo = null;
+      await endAppsOnWindows(await appProcessesOnWindows().catch(() => []), "the app, at a check's end");
+    },
+  };
   /** A local check's outcome, as record and skip take it. */
   const decide = (name, verdict) => (verdict.status === "skip" ? skip(name, verdict.detail) : record(name, verdict.status === "pass", verdict.detail));
   try {
@@ -2098,6 +2514,44 @@ async function runLocalMode() {
         const on = added.ok ? readGate(diskPass.temp) : null;
         const verdict = diskOffVerdict({ removed, off, added, on });
         record(LOCAL_CHECKS.diskOff.name, verdict.pass, verdict.detail);
+      }
+      // 8p's identity changes (K2, K3; local-protection.md §3.4-3.5): each restarts the app, which
+      // only an attached session (K8) can follow into its new process.
+      const IDENTITY_CHECKS = ["lm13", "lm14", "lm15", "lm16", "lm17", "lm21", "lm21b", "lm21c"];
+      if (!windows) for (const name of IDENTITY_CHECKS) skip(LOCAL_CHECKS[name].name, "an identity change restarts the app (K2), and only an attached session (K8, WebView2's DevTools port) can follow it into its new process: tauri-driver starts the app here and cannot attach to the one a restart starts; WebKitGTK has no origin-private file system either, so a signed-in start shows its unsupported screen");
+      else {
+        // LM16's B, LM21-LM21c's accounts (one each, so that each starts from an active account) and their administrator (is_admin, as the server check's).
+        for (const key of ["second", "lm21", "lm21b", "lm21c", "admin"]) members[key] = await createSyntheticMember(local.sql, { kind: "normal" });
+        await local.sql`UPDATE users SET is_admin = true WHERE id = ${members.admin.id}`;
+        info("8p's members: four more normal accounts and an administrator (is_admin), their passwords random per run");
+        /**
+         * Step B has 15 minutes (desktop.yml's local-b; 8w sets the limits from the times measured): a check
+         * is not started once 13 have passed since the run began, so that one cut off by the limit cannot
+         * take the server's stop and the run's database with it. Each check's time is said, for 8w.
+         */
+        const STARTS_BY_S = 13 * 60;
+        /** Runs one check, failing it with what stopped it when it throws. */
+        const run = async (name, decideIt) => {
+          const at = process.uptime();
+          if (at > STARTS_BY_S) {
+            record(LOCAL_CHECKS[name].name, false, `not started: ${Math.round(at)} s of the step's 900 had passed (desktop.yml's local-b), past the ${STARTS_BY_S} s by which a check may start`);
+            return;
+          }
+          try {
+            await decideIt();
+          } catch (error) {
+            failUndecided([LOCAL_CHECKS[name].name], error);
+          }
+          info(`${name} took ${Math.round(process.uptime() - at)} s`);
+        };
+        await run("lm13", async () => decide(LOCAL_CHECKS.lm13.name, await lm13(changes)));
+        await run("lm14", async () => decide(LOCAL_CHECKS.lm14.name, await lm14(changes)));
+        await run("lm15", async () => decide(LOCAL_CHECKS.lm15.name, await lm15(changes)));
+        await run("lm16", async () => decide(LOCAL_CHECKS.lm16.name, await lm16(changes)));
+        await run("lm17", async () => decide(LOCAL_CHECKS.lm17.name, await lm17(changes)));
+        await run("lm21", async () => decide(LOCAL_CHECKS.lm21.name, await lm21(changes)));
+        await run("lm21b", async () => decide(LOCAL_CHECKS.lm21b.name, await lm21b(changes)));
+        await run("lm21c", async () => decide(LOCAL_CHECKS.lm21c.name, await lm21c(changes)));
       }
     }
     for (const name of localChecksOf(step)) if (!results.some((r) => r.name === name)) record(name, false, "no outcome: no branch of the check decided it");

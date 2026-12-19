@@ -185,12 +185,11 @@ export function ownerTag(userId) {
 }
 
 /**
- * web-folder.json's text with its folder claimed for the owner `tag`, as 8p's sign-in will write it
+ * web-folder.json's text with its folder claimed for the owner `tag`, as 8p's sign-in writes it
  * (local-protection.md §3.4, the claim: the state with owner = tag): the same format, origin, folder
- * and disk, no notice, in the shell's field order. Until 8p a sign-in claims nothing, so the native
- * check plants the claim where it needs a relaunch to keep a live record (N14). Null unless `text` is
- * a fresh folder's format 1 state (no owner and no notice: F1, a folder is claimed once) and `tag` a
- * tag.
+ * and disk, no notice, in the shell's field order. The native check compares the state a sign-in left
+ * with it (N14). Null unless `text` is a fresh folder's format 1 state (no owner and no notice: F1, a
+ * folder is claimed once) and `tag` a tag.
  * @param {string} text
  * @param {string} tag
  * @returns {string | null}

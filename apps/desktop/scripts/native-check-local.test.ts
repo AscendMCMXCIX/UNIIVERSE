@@ -18,8 +18,17 @@ import {
   emptyFolder,
   folderHolds,
   gateReading,
+  interruptedOutcome,
   lm0,
+  lm13,
+  lm14,
+  lm15,
+  lm16,
+  lm17,
   lm19,
+  lm21,
+  lm21b,
+  lm21c,
   localChecksOf,
   localStep,
   openLogin,
@@ -29,9 +38,13 @@ import {
   reset,
   resetRefusal,
   serverMode,
+  webState,
+  type IdentityContext,
   type Lm19Context,
   type LocalContext,
   type ResetOperations,
+  type RestartSeen,
+  type WebState,
 } from "./native-check-local.mjs";
 
 /*
@@ -732,5 +745,351 @@ describe("LM0's harness in native-check.mjs", () => {
     expect(harness).toMatch(/invoke\("sign_in", \{ attempt: randomUUID\(\), username: members\.normal\.username, password: /);
     expect(harness).toContain('after.value.state === "live"');
     expect(harness).not.toContain("signedIn ?? null");
+  });
+});
+
+/*
+  8p's identity checks (LM13-LM17, LM21-LM21c) against a stand-in for the shell: a small model of
+  local-protection.md §3.2-3.5 as 8p builds it (the start's rows, the sign-out, the commit's switch,
+  end_account, the restart, the pending end and the sweep), the server's answers (a deactivation's
+  account-ended, a revocation's signed-out) and the places a marker can be. Each check passes against
+  the model and fails when the model breaks the rule the check is there for.
+*/
+interface Faults {
+  /** The app does not come back after an identity change. */
+  noRestart?: boolean;
+  /** The restarted process never removes the old folder. */
+  noSweep?: boolean;
+  /** The pending end is never sent. */
+  noEnd?: boolean;
+  /** The notice never shows. */
+  noNotice?: boolean;
+  /** A form's username is kept as an autofill row (autofill on: the calibration). */
+  autofill?: boolean;
+  /** An interrupted sign-out clears the owner in place, keeping the folder (a mix). */
+  mix?: boolean;
+  /** A marker is left outside the member's folder. */
+  leaveMarker?: boolean;
+  /** The username is left outside the member's folder (a file the sign-out does not remove). */
+  leaveUsername?: boolean;
+  /** An ended account keeps its credential. */
+  keepCredential?: boolean;
+  /** Reactivated, the account's end check still deletes (LM21c's rule broken). */
+  deleteWhenSignedOut?: boolean;
+}
+
+function identityWorld(faults: Faults = {}) {
+  let ids = 0;
+  const fresh = () => (ids += 1).toString(16).padStart(16, "0");
+  const tag = (who: string) => `tag-${who}`;
+  const w = {
+    web: null as WebState | null,
+    folders: new Set<string>(),
+    shown: new Set<string>(),
+    record: null as { who: string; live: boolean } | null,
+    kept: false,
+    pending: [] as string[],
+    rows: new Map<string, number>(),
+    deactivated: new Set<string>(),
+    revoked: new Set<string>(),
+    serverUp: true,
+    requests: [] as Array<{ method: string; path: string; requestHeaders: string[]; responseHeaders: string[]; status: number | null }>,
+    markers: new Map<string, string>(),
+    /** The folders holding a copy of the team's data, made at the notice's Continue: its roster holds every member's display name, which is a synthetic member's username (local-server.mjs). */
+    copies: new Set<string>(),
+    autofill: new Map<string, number>(),
+    running: false,
+    page: { path: null as string | null, screen: null as string | null },
+  };
+  const send = (method: string, path: string, bearer: boolean, status: number | null) =>
+    w.requests.push({ method, path, requestHeaders: bearer ? ["authorization", "user-agent"] : ["user-agent"], responseHeaders: [], status });
+  const newFolder = (notice: string | null = null) => {
+    const id = fresh();
+    w.web = { folder: id, owner: null, notice };
+    w.folders.add(id);
+  };
+  const restarted = (): RestartSeen => (faults.noRestart ? { process: false, exited: true, ms: 15_000 } : { process: true, exited: true, ms: 150 });
+  /** The start; whether it restarts (an account ended at its early or end check). */
+  const boot = (): boolean => {
+    w.running = true;
+    if (w.web === null) newFolder();
+    const web = w.web!;
+    if (web.owner === null && w.record) {
+      w.pending.push(w.record.who);
+      w.record = null;
+      w.kept = false;
+    } else if (web.owner !== null && w.record && web.owner === tag(w.record.who)) {
+      const who = w.record.who;
+      if (w.deactivated.has(who) || (faults.deleteWhenSignedOut && w.revoked.has(who))) {
+        send("GET", "/api/desktop/session", true, 401);
+        newFolder("accountEnded");
+        w.record = null;
+        w.kept = !!faults.keepCredential;
+        return true;
+      }
+      if ((w.rows.get(who) ?? 0) === 0) {
+        send("GET", "/api/desktop/session", true, 401);
+        w.record.live = false;
+      } else send("GET", "/api/desktop/session", true, 200);
+    } else if (web.owner !== null && !w.record) newFolder();
+    if (!faults.noSweep) for (const folder of [...w.folders]) if (folder !== w.web!.folder) w.folders.delete(folder);
+    if (w.pending.length && !faults.noEnd) {
+      if (w.serverUp) for (const who of w.pending.splice(0)) {
+        send("POST", "/api/desktop/session/end", true, 200);
+        w.rows.set(who, 0);
+      }
+      else send("POST", "/api/desktop/session/end", true, null);
+    }
+    w.page = !w.record && w.web!.notice === "accountEnded" ? { path: "/", screen: "accountEnded" } : !w.record ? { path: "/login", screen: null } : { path: "/", screen: null };
+    return false;
+  };
+  /** An identity change's restart: the new process's start (a second restart if it ends an account). */
+  const restart = (): RestartSeen => {
+    w.running = false;
+    if (faults.noRestart) return restarted();
+    while (boot()) w.running = false;
+    return restarted();
+  };
+  const status = () => ({ state: w.record ? (w.record.live ? "live" : "ended") : "none", member: w.record?.who ?? null, notice: !w.record && w.web?.notice ? w.web.notice : null });
+  const ok = { ok: true, refused: null, processes: { before: 0, after: 0 }, folder: { before: false, after: false }, credentials: { before: 0, deleted: 0, after: 0 }, authFailures: { cleared: 0, left: 0 } };
+  const context: IdentityContext = {
+    reset: async () => {
+      Object.assign(w, { web: null, record: null, kept: false, pending: [], running: false });
+      w.folders.clear();
+      return ok;
+    },
+    launch: async ({ keep = false, restarts = false } = {}) => {
+      if (!keep) {
+        w.web = null;
+        w.folders.clear();
+      }
+      const again = boot();
+      if (restarts) return { attached: false, why: null, restart: again ? restart() : { process: false, exited: false, ms: 15_000 } };
+      return { attached: true, why: null };
+    },
+    attach: async () => ({ attached: w.running, why: w.running ? null : "the app does not run" }),
+    signIn: async (who, { form = true } = {}) => {
+      if (!w.serverUp) return { status: null, kind: "unreachable", restarting: false, restart: null };
+      send("POST", "/api/desktop/session", false, 200);
+      w.rows.set(who, (w.rows.get(who) ?? 0) + 1);
+      if (form && faults.autofill) w.autofill.set(w.web!.folder, (w.autofill.get(w.web!.folder) ?? 0) + 1);
+      if (w.web!.owner === null || w.web!.owner === tag(who)) {
+        w.web = { ...w.web!, owner: tag(who), notice: null };
+        w.record = { who, live: true };
+        w.kept = true;
+        return { status: 200, kind: null, restarting: false, restart: null };
+      }
+      w.web = { folder: fresh(), owner: tag(who), notice: null };
+      w.folders.add(w.web.folder);
+      w.record = { who, live: true };
+      w.kept = true;
+      return { status: 200, kind: null, restarting: true, restart: restart() };
+    },
+    notice: async () => {
+      const folder = w.web!.folder;
+      if (faults.noNotice || w.shown.has(folder) || !w.record) return { shown: false, screen: null };
+      w.shown.add(folder);
+      w.copies.add(folder);
+      return { shown: true, screen: null };
+    },
+    status: async () => status(),
+    until: async (state) => status().state === state,
+    signOut: async () => {
+      newFolder();
+      if (w.record) w.pending.push(w.record.who);
+      w.record = null;
+      w.kept = false;
+      return { restarting: true, problem: null, restart: restart() };
+    },
+    interruptSignOut: async (_how, after) => {
+      if (after >= 50) {
+        if (faults.mix) w.web = { ...w.web!, owner: null };
+        else newFolder();
+        if (w.record) w.pending.push(w.record.who);
+        w.record = null;
+        w.kept = false;
+      }
+      w.running = false;
+    },
+    page: async () => ({ ...w.page }),
+    press: async () => {
+      if (w.page.screen === "accountEnded") w.page = { path: "/login", screen: null };
+      return { ...w.page };
+    },
+    web: () => (w.web ? { ...w.web } : null),
+    tag,
+    folderGone: async (folder) => ({ gone: !w.folders.has(folder), ms: 20 }),
+    credentials: async () => ({ main: w.kept, pending: w.pending.length > 0 }),
+    pendingGone: async () => w.pending.length === 0,
+    pictures: async () => ({ private: 0, trash: 0 }),
+    rows: async (who) => w.rows.get(who) ?? 0,
+    deleteRows: async (who) => {
+      const rows = w.rows.get(who) ?? 0;
+      w.rows.set(who, 0);
+      return rows;
+    },
+    call: async () => {
+      if (w.record?.live && (w.rows.get(w.record.who) ?? 0) === 0) {
+        w.record.live = false;
+        return { status: 401 };
+      }
+      return { status: 200 };
+    },
+    mark: () => w.requests.length,
+    told: async (mark) => w.requests.slice(mark).some((r) => r.method === "POST" && r.path === "/api/desktop/session/end" && r.requestHeaders.includes("authorization") && r.status !== null),
+    refreshes: (mark) => w.requests.slice(mark).filter((r) => r.method === "GET" && r.path === "/api/desktop/session" && r.requestHeaders.includes("authorization")).map((r) => r.status ?? 0),
+    writeMarkers: async (who) => {
+      w.markers.set(who, w.web!.folder);
+      return { written: 4, of: 4 };
+    },
+    markersIn: async (who, folder, { username = false } = {}) => {
+      const at = w.markers.get(who);
+      const held = at !== undefined && w.folders.has(at) && (folder === null || folder === at);
+      let found = held ? 4 : folder === null && faults.leaveMarker ? 1 : 0;
+      if (folder === null && username && ([...w.copies].some((copy) => w.folders.has(copy)) || faults.leaveUsername)) found += 1;
+      return { found, said: `${found} found` };
+    },
+    webData: async (_who, folder) => {
+      const read = folder === null ? [...w.folders] : w.folders.has(folder) ? [folder] : [];
+      return { read: read.length * 2, autofill: read.reduce((sum, each) => sum + (w.autofill.get(each) ?? 0), 0), logins: 0 };
+    },
+    admin: async (action, who) => {
+      if (action === "deactivate") {
+        w.deactivated.add(who);
+        w.rows.set(who, 0);
+      } else if (action === "reactivate") w.deactivated.delete(who);
+      else {
+        w.revoked.add(who);
+        w.rows.set(who, 0);
+      }
+      return true;
+    },
+    server: async (up) => {
+      w.serverUp = up;
+    },
+    close: async () => {
+      w.running = false;
+    },
+    end: async () => {
+      w.running = false;
+    },
+  };
+  return { context, w };
+}
+
+describe("8p's identity checks (LM13-LM17, LM21-LM21c), against a model of the shell", () => {
+  const checks = { lm13, lm14, lm15: (context: IdentityContext) => lm15(context, { random: () => 0.5 }), lm16, lm17, lm21, lm21b, lm21c };
+
+  it("each passes when the shell does what 8p builds", async () => {
+    for (const [name, check] of Object.entries(checks)) {
+      const verdict = await check(identityWorld().context);
+      expect(verdict.status, `${name}: ${verdict.detail}`).toBe("pass");
+    }
+  });
+
+  it("each fails when the app does not come back after the change", async () => {
+    for (const name of ["lm13", "lm14", "lm16", "lm17", "lm21", "lm21b"] as const) {
+      expect((await checks[name](identityWorld({ noRestart: true }).context)).status, name).toBe("fail");
+    }
+  });
+
+  it("each that waits for the old folder fails when the restarted app keeps it", async () => {
+    for (const name of ["lm13", "lm15", "lm16", "lm17", "lm21", "lm21b"] as const) {
+      expect((await checks[name](identityWorld({ noSweep: true }).context)).status, name).toBe("fail");
+    }
+  });
+
+  it("LM13 and LM14 fail when the pending end is never sent: the entry and the row stay", async () => {
+    expect((await lm13(identityWorld({ noEnd: true }).context)).status).toBe("fail");
+    expect((await lm14(identityWorld({ noEnd: true }).context)).status).toBe("fail");
+  });
+
+  it("LM15 fails on a mix: an interruption that leaves the folder without its owner", async () => {
+    const verdict = await lm15(identityWorld({ mix: true }).context, { random: () => 0.9 });
+    expect(verdict.status).toBe("fail");
+    expect(verdict.detail).toMatch(/10 a mix/);
+    // An interruption before the state is written: signed in, in the same folder, every time.
+    const early = await lm15(identityWorld().context, { random: () => 0 });
+    expect(early.status, early.detail).toBe("pass");
+    expect(early.detail).toMatch(/10 signed in, in the same folder/);
+  });
+
+  it("LM16 fails when the notice does not show again for B, and when A's markers are left", async () => {
+    expect((await lm16(identityWorld({ noNotice: true }).context)).status).toBe("fail");
+    expect((await lm16(identityWorld({ leaveMarker: true }).context)).status).toBe("fail");
+  });
+
+  it("LM16 looks for the markers A wrote, not A's username, which B's copy of the team's data holds as A's display name", async () => {
+    const { context, w } = identityWorld();
+    const verdict = await lm16(context);
+    expect(verdict.status, verdict.detail).toBe("pass");
+    // A's copy and B's: B's was still there when A's markers were looked for.
+    expect(w.copies.size).toBe(2);
+    expect((await lm16(identityWorld({ leaveUsername: true }).context)).status).toBe("pass");
+  });
+
+  it("LM17 fails its Web Data part with autofill on (the calibration), and when a marker is left", async () => {
+    const calibration = await lm17(identityWorld({ autofill: true }).context);
+    expect(calibration.status).toBe("fail");
+    expect(calibration.detail).toMatch(/^the member's folder's Web Data and Login Data, copied and read after the exit: 2 database\(s\) read; autofill rows with the username: 1/);
+    expect((await lm17(identityWorld({ leaveMarker: true }).context)).status).toBe("fail");
+  });
+
+  it("LM17 fails when the username is left after the sign-out, the marker the form typed", async () => {
+    const verdict = await lm17(identityWorld({ leaveUsername: true }).context);
+    expect(verdict.status).toBe("fail");
+    expect(verdict.detail).toMatch(/^after the sign-out and the exit of every app process, the markers found in 1 place\(s\)/);
+  });
+
+  it("LM21 and LM21b fail when the ended account keeps its credential; LM21c fails when a signed-out end check deletes", async () => {
+    expect((await lm21(identityWorld({ keepCredential: true }).context)).status).toBe("fail");
+    expect((await lm21b(identityWorld({ keepCredential: true }).context)).status).toBe("fail");
+    expect((await lm21c(identityWorld({ deleteWhenSignedOut: true }).context)).status).toBe("fail");
+  });
+
+  it("a reset that refuses fails the check before it touches anything", async () => {
+    const { context } = identityWorld();
+    const refused = { ...context, reset: async () => ({ ok: false, refused: "the app's data folder was there before the check ran", processes: null, folder: null, credentials: null, authFailures: null }) };
+    for (const check of Object.values(checks)) expect(await check(refused)).toEqual({ status: "fail", detail: "the reset refused: the app's data folder was there before the check ran" });
+  });
+
+  it("reads web-folder.json's folder, owner and notice, and nothing that is not format 1", () => {
+    expect(webState(JSON.stringify({ format: 1, origin: "o", folder: "0123456789abcdef", owner: null, disk: true, notice: "accountEnded" }))).toEqual({ folder: "0123456789abcdef", owner: null, notice: "accountEnded" });
+    expect(webState(JSON.stringify({ format: 1, origin: "o", folder: "0123456789abcdef", owner: "ab", disk: false, notice: null }))).toEqual({ folder: "0123456789abcdef", owner: "ab", notice: null });
+    for (const text of [null, "", "{", "[]", JSON.stringify({ format: 2, folder: "x" }), JSON.stringify({ format: 1 })]) expect(webState(text), String(text)).toBeNull();
+  });
+
+  it("tells LM15's two outcomes from a mix", () => {
+    const base = { state: "live", member: true, web: { folder: "a", owner: "t", notice: null }, tag: "t", folder: "a", credential: true, gone: null };
+    expect(interruptedOutcome(base).kind).toBe("signedIn");
+    expect(interruptedOutcome({ ...base, state: "none", member: false, web: { folder: "b", owner: null, notice: null }, credential: false, gone: true }).kind).toBe("signedOut");
+    for (const mix of [
+      { ...base, credential: false },
+      { ...base, web: { folder: "b", owner: "t", notice: null } },
+      { ...base, state: "none", member: false, web: { folder: "b", owner: null, notice: null }, credential: true, gone: true },
+      { ...base, state: "none", member: false, web: { folder: "b", owner: null, notice: null }, credential: false, gone: false },
+      { ...base, state: "none", member: false, web: { folder: "a", owner: null, notice: null }, credential: false, gone: null },
+    ]) expect(interruptedOutcome(mix).kind, JSON.stringify(mix)).toBe("mix");
+  });
+
+  it("runs in step B, after the disk pass's second check, in the plan's order, and native-check.mjs skips them off Windows with their reason", () => {
+    const nativeCheck = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "native-check.mjs"), "utf8");
+    const names = ["lm13", "lm14", "lm15", "lm16", "lm17", "lm21", "lm21b", "lm21c"];
+    expect(localChecksOf("B")).toEqual([LOCAL_CHECKS.diskOff!.name, ...names.map((name) => LOCAL_CHECKS[name]!.name)]);
+    let at = nativeCheck.indexOf("record(LOCAL_CHECKS.diskOff.name, ");
+    expect(at).toBeGreaterThan(0);
+    for (const name of names) {
+      const decided = nativeCheck.indexOf(`decide(LOCAL_CHECKS.${name}.name, await ${name}(changes))`);
+      expect(decided, name).toBeGreaterThan(at);
+      at = decided;
+    }
+    expect(nativeCheck).toMatch(/if \(!windows\) for \(const name of IDENTITY_CHECKS\) skip\(LOCAL_CHECKS\[name\]\.name, /);
+  });
+
+  it("looks for a member's username in native-check.mjs's harness only when a check asks (LM17): another member's copy holds it as a display name", () => {
+    const nativeCheck = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "native-check.mjs"), "utf8");
+    const harness = nativeCheck.slice(nativeCheck.indexOf("markersIn: async ("), nativeCheck.indexOf("webData: async ("));
+    expect(harness).toMatch(/^markersIn: async \(key, folder, \{ username = false \} = \{\}\) => \{/);
+    expect(harness).toContain('...(folder === null && username ? [{ name: "username", text: members[key].username }] : [])');
   });
 });
