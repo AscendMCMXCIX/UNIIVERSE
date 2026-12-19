@@ -137,44 +137,6 @@ impl SessionStore {
     }
 }
 
-/// The session token, kept bare in the session record's credential: phase 7's store, which the
-/// commands use until they keep the session record (PLAN-phase8.md 8k). The session record reads
-/// what it keeps as garbage, and deletes it.
-pub struct TokenStore {
-    credential: Credential,
-}
-
-impl TokenStore {
-    /// The token of the build with `identifier` for the server at `authority`.
-    pub fn new(store: Arc<CredentialStore>, identifier: &str, authority: &str) -> Self {
-        Self {
-            credential: SessionStore::new(store, identifier, authority).record,
-        }
-    }
-
-    /// How the platform keeps the stored token (on Windows: `Local`), if it says.
-    pub fn persistence(&self) -> Result<Option<String>> {
-        self.credential.persistence()
-    }
-
-    pub fn get(&self) -> Result<Option<String>> {
-        match self.credential.get()? {
-            Some(bytes) => String::from_utf8(bytes)
-                .map(Some)
-                .map_err(|_| Error::CredentialStore("the stored session is not a token".into())),
-            None => Ok(None),
-        }
-    }
-
-    pub fn set(&self, token: &str) -> Result<()> {
-        self.credential.set(token.as_bytes())
-    }
-
-    pub fn delete(&self) -> Result<()> {
-        self.credential.delete()
-    }
-}
-
 /// The platform's credential store, and the options its credentials are written with.
 fn platform_store() -> Result<(Arc<CredentialStore>, Modifiers)> {
     #[cfg(windows)]
@@ -209,14 +171,6 @@ pub fn platform_session_store(identifier: &str, authority: &str) -> Result<Sessi
     ))
 }
 
-/// Phase 7's token store in the platform's store (`TokenStore`), for the build with `identifier`
-/// and the server at `authority`.
-pub fn platform_token_store(identifier: &str, authority: &str) -> Result<TokenStore> {
-    Ok(TokenStore {
-        credential: platform_session_store(identifier, authority)?.record,
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -235,30 +189,30 @@ mod tests {
         // Desktop workflow's Windows job: two entries, so neither starts signed in with the other's
         // session nor signs the other out (K24).
         let store = keyring_core::mock::Store::new().unwrap();
-        let release = TokenStore::new(store.clone(), RELEASE_SHELL, "127.0.0.1");
-        let test_shell = TokenStore::new(store.clone(), TEST_SHELL, "127.0.0.1");
-        release.set("synthetic-release-shell-token").unwrap();
-        assert_eq!(test_shell.get().unwrap(), None);
-        test_shell.set("synthetic-test-shell-token").unwrap();
-        test_shell.delete().unwrap();
-        assert_eq!(test_shell.get().unwrap(), None);
+        let release = SessionStore::new(store.clone(), RELEASE_SHELL, "127.0.0.1");
+        let test_shell = SessionStore::new(store.clone(), TEST_SHELL, "127.0.0.1");
+        release.record.set(b"the release shell's record").unwrap();
+        assert_eq!(test_shell.record.get().unwrap(), None);
+        test_shell.record.set(b"the test shell's record").unwrap();
+        test_shell.record.delete().unwrap();
+        assert_eq!(test_shell.record.get().unwrap(), None);
         assert_eq!(
-            release.get().unwrap().as_deref(),
-            Some("synthetic-release-shell-token")
+            release.record.get().unwrap().as_deref(),
+            Some(&b"the release shell's record"[..])
         );
 
         // The entries: the service UNIIVERSE, the build's identifier and the server's authority in
         // the user. On Windows the target is
         // `desktop-session:app.uniiverse.desktop[.test]@127.0.0.1.UNIIVERSE`.
         assert_eq!(
-            entry_of(&release.credential),
+            entry_of(&release.record),
             (
                 "UNIIVERSE".to_owned(),
                 "desktop-session:app.uniiverse.desktop@127.0.0.1".to_owned()
             )
         );
         assert_eq!(
-            entry_of(&test_shell.credential),
+            entry_of(&test_shell.record),
             (
                 "UNIIVERSE".to_owned(),
                 "desktop-session:app.uniiverse.desktop.test@127.0.0.1".to_owned()
@@ -266,27 +220,8 @@ mod tests {
         );
 
         // One build's sessions with two servers stay apart too.
-        let elsewhere = TokenStore::new(store, RELEASE_SHELL, "uniiverse.example");
-        assert_eq!(elsewhere.get().unwrap(), None);
-    }
-
-    #[test]
-    fn the_token_store_keeps_the_record_s_credential_as_bytes() {
-        // Until the commands keep the session record (PLAN-phase8.md 8k), phase 7's token store
-        // writes the bare token in the record's own credential, as UTF-8 bytes (no longer
-        // set_password's UTF-16), so the session record reads it as garbage and deletes it.
-        let store = keyring_core::mock::Store::new().unwrap();
-        let tokens = TokenStore::new(store.clone(), RELEASE_SHELL, "127.0.0.1:3000");
-        tokens.set("synthetic-session-token").unwrap();
-        let sessions = SessionStore::new(store, RELEASE_SHELL, "127.0.0.1:3000");
-        assert_eq!(
-            sessions.record.get().unwrap().as_deref(),
-            Some(&b"synthetic-session-token"[..])
-        );
-        assert_eq!(sessions.pending.get().unwrap(), None);
-        // Bytes that are not UTF-8 are no token.
-        sessions.record.set(&[0xff, 0xfe, 0x00]).unwrap();
-        assert!(matches!(tokens.get(), Err(Error::CredentialStore(_))));
+        let elsewhere = SessionStore::new(store, RELEASE_SHELL, "uniiverse.example");
+        assert_eq!(elsewhere.record.get().unwrap(), None);
     }
 
     #[test]

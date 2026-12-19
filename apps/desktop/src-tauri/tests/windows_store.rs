@@ -18,7 +18,7 @@ use std::sync::Arc;
 
 use serde_json::json;
 use uniiverse_desktop::error::Error;
-use uniiverse_desktop::secure::{platform_session_store, platform_token_store, SessionStore};
+use uniiverse_desktop::secure::{platform_session_store, SessionStore};
 use uniiverse_desktop::session::{
     decode, encode, Decoded, Facts, Found, Keep, Live, Moved, Record, Sessions, Taken, Token,
     MAX_RECORD_BYTES,
@@ -110,22 +110,24 @@ fn utf16(text: &str) -> Vec<u8> {
 #[test]
 #[cfg_attr(not(windows), ignore = "needs a session keyring (keyctl session -)")]
 fn the_session_token_is_kept_on_this_computer_and_removed_on_sign_out() {
+    // Phase 7's test, on the session record's credential since 8k retired the bare token store.
     let host = format!("check-{}.invalid", std::process::id());
-    let tokens = platform_token_store(RELEASE_SHELL, &host).unwrap();
-    assert_eq!(tokens.get().unwrap(), None);
+    let record = || platform_session_store(RELEASE_SHELL, &host).unwrap().record;
+    let first = record();
+    assert_eq!(first.get().unwrap(), None);
 
-    tokens.set("synthetic-session-token").unwrap();
-    let again = platform_token_store(RELEASE_SHELL, &host).unwrap();
+    first.set(b"synthetic-session-record").unwrap();
+    let again = record();
     assert_eq!(
         again.get().unwrap().as_deref(),
-        Some("synthetic-session-token")
+        Some(&b"synthetic-session-record"[..])
     );
     #[cfg(windows)]
     assert_eq!(again.persistence().unwrap().as_deref(), Some("Local"));
 
-    tokens.delete().unwrap();
+    first.delete().unwrap();
     assert_eq!(again.get().unwrap(), None);
-    tokens.delete().unwrap();
+    first.delete().unwrap();
 }
 
 #[test]
@@ -135,19 +137,19 @@ fn each_build_keeps_its_own_session_token() {
     // workflow's Windows job: two entries, so neither starts signed in with the other's session
     // nor signs the other out.
     let host = format!("check-{}-builds.invalid", std::process::id());
-    let release = platform_token_store(RELEASE_SHELL, &host).unwrap();
-    let test_shell = platform_token_store(TEST_SHELL, &host).unwrap();
+    let release = platform_session_store(RELEASE_SHELL, &host).unwrap().record;
+    let test_shell = platform_session_store(TEST_SHELL, &host).unwrap().record;
     assert_eq!(release.get().unwrap(), None);
     assert_eq!(test_shell.get().unwrap(), None);
 
-    release.set("synthetic-release-shell-token").unwrap();
+    release.set(b"the release shell's record").unwrap();
     assert_eq!(test_shell.get().unwrap(), None);
-    test_shell.set("synthetic-test-shell-token").unwrap();
+    test_shell.set(b"the test shell's record").unwrap();
     test_shell.delete().unwrap();
     assert_eq!(test_shell.get().unwrap(), None);
     assert_eq!(
         release.get().unwrap().as_deref(),
-        Some("synthetic-release-shell-token")
+        Some(&b"the release shell's record"[..])
     );
 
     release.delete().unwrap();

@@ -64,6 +64,10 @@ pub const ENDED_CHECK_MS: i64 = 7 * DAY_MS;
 /// (None), the recommendation built until the owner answers P8-R, the question of how far the
 /// server's `account-ended` answer reaches; `Some(ENDED_CHECK_MS)` with "P8-R: a week".
 pub const ENDED_TOKEN_KEEP_MS: Option<i64> = None;
+/// The end check (PLAN-phase8.md K3) after sign-ins that did not succeed: at most one a minute.
+pub const END_CHECK_REFUSAL_GAP_MS: i64 = 60_000;
+/// The end check when the window regains focus: at most one an hour.
+pub const END_CHECK_FOCUS_GAP_MS: i64 = 3_600_000;
 /// The most tokens the pending end holds.
 pub const MAX_PENDING: usize = 4;
 /// A token's length in characters, all of them from `[A-Za-z0-9._~+/=-]`: at least the proxy's 40
@@ -170,7 +174,7 @@ pub fn retention_days(facts: Option<&Value>) -> Option<u32> {
 }
 
 /// A UUID's text: 8-4-4-4-12 hexadecimal digits.
-fn is_uuid(text: &str) -> bool {
+pub fn is_uuid(text: &str) -> bool {
     text.len() == 36
         && text.bytes().enumerate().all(|(n, c)| match n {
             8 | 13 | 18 | 23 => c == b'-',
@@ -762,6 +766,19 @@ fn take(store: &SessionStore) -> Result<Found> {
     })
 }
 
+fn take_if(store: &SessionStore, sent: &Token) -> Result<bool> {
+    // As stored, as `holds` reads it: an expiry or a clock rule keeps the token anyway.
+    let holds = match read(store)? {
+        Some(Decoded::Record(Record::Live(live))) => live.token == *sent,
+        Some(Decoded::Record(Record::Ended(ended))) => ended.token.as_ref() == Some(sent),
+        _ => false,
+    };
+    if holds {
+        store.record.delete()?;
+    }
+    Ok(holds)
+}
+
 fn take_to_pending(store: &SessionStore, now: i64) -> Result<Taken> {
     // An unreadable record is not deleted, and nothing is moved.
     let Some(stored) = read(store)? else {
@@ -1042,6 +1059,15 @@ impl Sessions {
     /// session to end). A store that cannot be read is an error, and nothing is deleted.
     pub async fn take(&self) -> Result<Found> {
         self.run(take).await
+    }
+
+    /// The removal for an `account-ended` answer to `sent` (PLAN-phase8.md K3): the record is
+    /// deleted only while it holds `sent`, live or ended, in one job, so a newer sign-in's record
+    /// is never deleted. Nothing goes to the pending end: the server holds no session to end.
+    /// Whether it deleted the record.
+    pub async fn take_if(&self, sent: &Token) -> Result<bool> {
+        let sent = sent.clone();
+        self.run(move |store| take_if(store, &sent)).await
     }
 
     /// A sign-out: a live token goes to the pending end, then the record is deleted, whatever it
@@ -1484,6 +1510,39 @@ mod tests {
             Moved::Nothing
         );
         assert!(sessions.holds(&token(9)).await.unwrap());
+    }
+
+    #[tokio::test]
+    async fn take_if_deletes_only_a_record_that_holds_the_token_sent() {
+        // K3's removal: an `account-ended` answer to an older token never deletes a newer
+        // sign-in's record, and nothing goes to the pending end.
+        let (sessions, credentials) = sessions();
+        sessions.replace(live(token(1), T0), T0).await.unwrap();
+        assert!(!sessions.take_if(&token(2)).await.unwrap());
+        assert!(credentials.record.get().unwrap().is_some());
+        assert!(sessions.take_if(&token(1)).await.unwrap());
+        assert_eq!(credentials.record.get().unwrap(), None);
+        assert!(sessions.pending(T0).await.unwrap().is_empty());
+        // Nothing stored: nothing to delete.
+        assert!(!sessions.take_if(&token(1)).await.unwrap());
+
+        // An ended record that kept its token, as stored: the clock does not hide it.
+        let kept = Record::Ended(ended(T0, T0, DEFAULT_RETENTION_DAYS, Some(token(3))));
+        credentials.record.set(&encode(&kept).unwrap()).unwrap();
+        assert!(!sessions.take_if(&token(1)).await.unwrap());
+        assert!(sessions.take_if(&token(3)).await.unwrap());
+        assert_eq!(credentials.record.get().unwrap(), None);
+
+        // An ended record with no token, a newer record and garbage hold no token: all are kept.
+        let bare = Record::Ended(ended(T0, T0, DEFAULT_RETENTION_DAYS, None));
+        credentials.record.set(&encode(&bare).unwrap()).unwrap();
+        assert!(!sessions.take_if(&token(3)).await.unwrap());
+        assert!(credentials.record.get().unwrap().is_some());
+        for kept in [&b"{\"v\":2,\"state\":\"live\"}"[..], b"garbage"] {
+            credentials.record.set(kept).unwrap();
+            assert!(!sessions.take_if(&token(3)).await.unwrap());
+            assert_eq!(credentials.record.get().unwrap().as_deref(), Some(kept));
+        }
     }
 
     #[tokio::test]

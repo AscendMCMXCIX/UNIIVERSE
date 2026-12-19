@@ -31,7 +31,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tauri::http::{header, HeaderMap, HeaderValue, Method, Request, Response, StatusCode};
 
 use crate::error::Error;
-use crate::server::ServerClient;
+use crate::server::Upstream;
 use fetch::{Breakers, Failure, Flights, InFlight, Misses, Permits, ReadError, Sent, Slot};
 use route::Origins;
 use store::{Entry, Key, Ticket, Written};
@@ -366,7 +366,7 @@ impl Images {
     /// After a sign-in the server accepted: a new generation (a fetch that began before is not
     /// kept), nothing refused, and every other session's folder of members' pictures moved into
     /// trash, then deleted in the background. `session` is the new token's session key
-    /// (`ServerClient::image_session`); None when it could not be read back, and then no folder is
+    /// (`server::image_session`); None when it could not be read back, and then no folder is
     /// kept. False if the change could not be made, or a session's folder stayed in v1/private
     /// (development builds note how many); it never fails the sign-in.
     pub async fn signed_in(
@@ -424,9 +424,20 @@ impl Images {
         left
     }
 
-    /// Answers one request of the image scheme, from the window labelled `label`, with the server
-    /// client (None when this build's server or credential store is unusable) and the app's cache
-    /// folder (asked for at the store's first use). Refused with nothing fetched: another window
+    /// Empties the trash now, on a blocking thread, waiting at most `limit` (D4 #5: a sign-out
+    /// answers with the members' pictures gone from the disk, not only moved). True once the trash
+    /// was emptied; false when the store is not open, or it took longer (it then goes on).
+    pub async fn empty_trash_now(&self, limit: Duration) -> bool {
+        let cell = self.store.clone();
+        let emptied = tokio::task::spawn_blocking(move || {
+            cell.get().map(Store::empty_trash).is_some()
+        });
+        matches!(tokio::time::timeout(limit, emptied).await, Ok(Ok(true)))
+    }
+
+    /// Answers one request of the image scheme, from the window labelled `label`, with what it
+    /// may ask of the server (None when this build's server is unusable: `server::Upstream`) and
+    /// the app's cache folder (asked for at the store's first use). Refused with nothing fetched: another window
     /// (403), another method (405), a request that does not show it is an image load (403, before
     /// the address is read: `image_load`), an address the allowlist does not parse or a source
     /// whose cap is zero (404, CommunityDragon until D9). Past the deadline, 504. The image is
@@ -434,7 +445,7 @@ impl Images {
     /// runs after answering.
     pub async fn serve(
         &self,
-        server: Option<&ServerClient>,
+        server: Option<Upstream<'_>>,
         label: &str,
         request: &Request<Vec<u8>>,
         cache_dir: impl FnOnce() -> Option<PathBuf> + Send + 'static,
@@ -468,7 +479,7 @@ impl Images {
     /// `serve` for an address the allowlist accepted, within its deadline.
     async fn answer(
         &self,
-        server: Option<&ServerClient>,
+        server: Option<Upstream<'_>>,
         target: Target,
         cache_dir: impl FnOnce() -> Option<PathBuf> + Send + 'static,
     ) -> (Response<Vec<u8>>, Pending) {
@@ -479,14 +490,15 @@ impl Images {
             None if third_party => None,
             None => return refused(StatusCode::SERVICE_UNAVAILABLE),
         };
-        let origin = server.filter(|_| !third_party).map(ServerClient::origin);
+        let origin = server.filter(|_| !third_party).map(|server| server.origin());
         let Some(upstream) = target.upstream_on(origin, &self.origins) else {
             return refused(StatusCode::NOT_FOUND);
         };
         let key = Key::of(source, &upstream);
-        // A member's picture belongs to the session of the stored token, named by its hash.
+        // A member's picture belongs to the live session, named by its token's hash: none is
+        // asked for, or read from disk, while no session is live.
         let session = match (source, server) {
-            (Source::Member, Some(server)) => match server.image_session() {
+            (Source::Member, Some(server)) => match server.member_session().await {
                 Ok(Some(session)) => Some(session),
                 Ok(None) => return refused(StatusCode::UNAUTHORIZED),
                 Err(_) => return refused(StatusCode::SERVICE_UNAVAILABLE),
