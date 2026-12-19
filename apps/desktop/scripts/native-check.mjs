@@ -277,6 +277,7 @@ import {
   localChecksOf,
   localStep,
   namesIdentifier,
+  openLogin,
   processesNaming,
   reset as resetMachine,
   serverMode,
@@ -1727,21 +1728,20 @@ async function runLocalMode() {
       await wd("POST", `/session/${session}/timeouts`, { script: 30000 });
       await until("the page", async () => (await inPage("return document.readyState === 'complete' && typeof window.__TAURI_INTERNALS__ === 'object';")).value, 60_000);
     },
-    login: async () => {
-      const opfs = (await inPage(`return typeof navigator.storage?.getDirectory === "function";`)).value;
-      if (!opfs) return { skip: "this web view has no origin-private file system (WebKitGTK), so the app's start stops at its unsupported screen until 8s; /login renders in WebView2" };
-      let seen = null;
-      const by = Date.now() + 60_000;
-      while (Date.now() < by) {
-        const page = await inPage(`return { path: location.pathname, heading: document.querySelector("h1")?.textContent?.trim() || null };`).catch(() => null);
-        if (page?.ok) {
-          seen = page.value;
-          if (seen.path === "/login" && seen.heading) return seen;
-        }
-        await sleep(500);
-      }
-      return seen;
-    },
+    // /login opened at its address, as the release check's start checks open theirs: the release build's start goes to /public.
+    login: () =>
+      openLogin({
+        opfs: async () => (await inPage(`return typeof navigator.storage?.getDirectory === "function";`)).value === true,
+        open: async (path) => {
+          const origin = (await inPage("return location.origin;")).value;
+          await wd("POST", `/session/${session}/url`, { url: `${origin}${path}` });
+        },
+        read: async () => {
+          const page = await inPage(`return { path: location.pathname, heading: document.querySelector("h1")?.textContent?.trim() || null };`);
+          return page.ok ? page.value : null;
+        },
+        sleep,
+      }),
     signInRefused: async () => {
       const answer = await invoke("sign_in", { username: members.normal.username, password: `wrong-${randomBytes(12).toString("hex")}` });
       const after = await invoke("session_status");

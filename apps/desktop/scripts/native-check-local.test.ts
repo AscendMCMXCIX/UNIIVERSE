@@ -20,6 +20,7 @@ import {
   lm0,
   localChecksOf,
   localStep,
+  openLogin,
   namesHost,
   namesIdentifier,
   processesNaming,
@@ -401,6 +402,65 @@ describe("the disk pass", () => {
     ] as const) {
       expect(diskOffVerdict(seen).pass, what).toBe(false);
     }
+  });
+});
+
+describe("LM0's /login", () => {
+  /** A stand-in web view: the release build's start at /public with no heading (nobody signed in), until /login is opened at its address. */
+  const webView = ({ opfs = true, reaches = true, loading = 0 } = {}) => {
+    let at: { path: string; heading: string | null } = { path: "/public", heading: null };
+    let clock = 0;
+    let unreadable = 0;
+    const opened: string[] = [];
+    return {
+      opened,
+      page: {
+        opfs: async () => opfs,
+        open: async (path: string) => {
+          opened.push(path);
+          unreadable = loading;
+          if (reaches) at = { path, heading: "Sign in" };
+        },
+        // While the new document loads, a script cannot run in it.
+        read: async () => {
+          if (unreadable > 0) {
+            unreadable -= 1;
+            throw new Error("javascript error: the document is loading");
+          }
+          return { ...at };
+        },
+        sleep: async (ms: number) => {
+          clock += ms;
+        },
+        now: () => clock,
+      },
+    };
+  };
+
+  it("opens /login at its address, since the release build's start goes to /public with nobody signed in, and reads its heading", async () => {
+    const { page, opened } = webView();
+    expect(await openLogin(page)).toEqual({ path: "/login", heading: "Sign in" });
+    expect(opened).toEqual(["/login"]);
+  });
+
+  it("reads again while the new document cannot be read yet", async () => {
+    const { page, opened } = webView({ loading: 3 });
+    expect(await openLogin(page, { within: 10_000, every: 500 })).toEqual({ path: "/login", heading: "Sign in" });
+    expect(opened).toEqual(["/login"]);
+  });
+
+  it("gives what it read last once its wait is over, when /login never comes", async () => {
+    const { page, opened } = webView({ reaches: false });
+    expect(await openLogin(page, { within: 2_000, every: 500 })).toEqual({ path: "/public", heading: null });
+    expect(opened).toEqual(["/login"]);
+  });
+
+  it("is a skip with its reason, and opens nothing, where the web view has no origin-private file system", async () => {
+    const { page, opened } = webView({ opfs: false });
+    const result = await openLogin(page);
+    expect(result).not.toBeNull();
+    expect(result && "skip" in result ? result.skip : null).toMatch(/origin-private file system/);
+    expect(opened).toEqual([]);
   });
 });
 

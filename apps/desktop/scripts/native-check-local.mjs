@@ -443,6 +443,37 @@ const isClear = (state) => state.processes === 0 && !state.folder && state.crede
 const describeState = (state) =>
   `${state.processes} of the app's processes, its data folder ${state.folder ? "there" : "not there"}, ${state.credentials} credential(s) naming the identifier, ${state.authFailures} row(s) of auth_failures`;
 
+/** Why /login cannot render where the web view has no origin-private file system. */
+const NO_OPFS = "this web view has no origin-private file system (WebKitGTK), so the app's start stops at its unsupported screen until 8s; /login renders in WebView2";
+
+/**
+ * LM0's /login: opened at its address, a new document where the app starts again, then read until
+ * it is at /login with a heading, `within` ms at most. The release build's start goes to /public
+ * with nobody signed in (the release check's start check; Desktop run 50467563795), so /login is
+ * opened, not waited for. What was read last when it never came (null if nothing could be read); a
+ * skip with its reason, opening nothing, where the web view has no origin-private file system.
+ * @param {import("./native-check-local.d.mts").LoginPage} page
+ * @param {{ within?: number, every?: number }} [options]
+ */
+export async function openLogin(page, { within = 60_000, every = 500 } = {}) {
+  if (!(await page.opfs())) return { skip: NO_OPFS };
+  await page.open("/login");
+  const now = page.now ?? Date.now;
+  const by = now() + within;
+  /** @type {{ path: string, heading: string | null } | null} */
+  let seen = null;
+  while (now() < by) {
+    // A script cannot run in a document that is still loading: read again.
+    const read = await page.read().catch(() => null);
+    if (read) {
+      seen = read;
+      if (read.path === "/login" && read.heading) return read;
+    }
+    await page.sleep(every);
+  }
+  return seen;
+}
+
 /**
  * LM0 (PLAN-phase8 8w's table; 8c): the app starts against the local server; /login renders; the
  * reset and the recording work. Through `context` (native-check.mjs's local harness):

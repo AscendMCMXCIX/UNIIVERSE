@@ -139,7 +139,7 @@ on:
         type: boolean
         default: false
       local_server:
-        description: "Also build the website, run the server check against next start on the Windows runner's PostgreSQL 17, and the native check's local modes on a BitLocker volume (about 10 more minutes)"
+        description: "Also build the website, run the server check against next start on the Windows runner's PostgreSQL 17, and the native check's local modes on a BitLocker volume (about 5 more minutes)"
         type: boolean
         default: false
 
@@ -254,9 +254,11 @@ jobs:
     # same specs took 11.5 and 14.4 minutes on two runners), and a run with both inputs fits too. The
     # local server's checks (8b) took 66 seconds (run 48914236729: PostgreSQL's start 3 s, the build
     # 47 s, the server check 16 s; that job took 66 minutes, its specs 45), so a run with all three
-    # inputs, the probe at its limit, came to about 95. The disk pass and local modes A and B (8c) add
-    # an estimated 10 minutes (to be measured at 8c's run): with them, a run with all three inputs and
-    # the probe at its limit may not fit, so the probe and the local server are best run apart.
+    # inputs, the probe at its limit, came to about 95. The disk pass and local modes A and B (8c) took
+    # 3 minutes more (run 50467563795, on the runner with Defender's real-time protection off: the disk
+    # pass 99 s, local mode A 70 s, B 8 s, the clean-up 5 s; 8b's steps 75 s; the job 67 minutes, its
+    # specs 42): with them, a run with all three inputs and the probe at its limit comes to about 98,
+    # so the probe and the local server are best run apart.
     timeout-minutes: 100
     env:
       # The package checks (D2 and A7), the BitLocker probe (D4) and the local server's checks (8b):

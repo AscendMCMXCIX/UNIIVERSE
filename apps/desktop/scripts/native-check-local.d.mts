@@ -92,4 +92,17 @@ export interface LocalContext {
   /** Ends the app's session as a member ends it. */
   end(): Promise<void>;
 }
+/** LM0's web view, as openLogin reads it. */
+export interface LoginPage {
+  /** Whether the web view has an origin-private file system. */
+  opfs(): Promise<boolean>;
+  /** Opens `path` of the app's origin in the session's window: a new document. */
+  open(path: string): Promise<void>;
+  /** Where the page is, and its first heading; it may throw while a document loads. */
+  read(): Promise<{ path: string; heading: string | null } | null>;
+  sleep(ms: number): Promise<void>;
+  /** The clock (Date.now when left out). */
+  now?(): number;
+}
+export declare function openLogin(page: LoginPage, options?: { within?: number; every?: number }): Promise<{ path: string; heading: string | null } | { skip: string } | null>;
 export declare function lm0(context: LocalContext): Promise<{ status: "pass" | "fail" | "skip"; detail: string }>;
