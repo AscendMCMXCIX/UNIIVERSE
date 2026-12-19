@@ -285,6 +285,12 @@ import {
   gateReading,
   LAUNCH_TEMP,
   lm0,
+  lm10,
+  lm11,
+  lm18,
+  lm6,
+  lm7,
+  lm8,
   LOCAL_CHECKS,
   localChecksOf,
   localStep,
@@ -293,6 +299,7 @@ import {
   processesNaming,
   reset as resetMachine,
   serverMode,
+  signedInOf,
 } from "./native-check-local.mjs";
 import {
   buildMode,
@@ -1911,10 +1918,11 @@ async function runLocalMode() {
         },
         sleep,
       }),
+    // Phase 8's sign_in takes the page's attempt id (K11), and its status names the session's state (8k).
     signInRefused: async () => {
-      const answer = await invoke("sign_in", { username: members.normal.username, password: `wrong-${randomBytes(12).toString("hex")}` });
+      const answer = await invoke("sign_in", { attempt: randomUUID(), username: members.normal.username, password: `wrong-${randomBytes(12).toString("hex")}` });
       const after = await invoke("session_status");
-      return { status: answer.ok && answer.value ? (answer.value.status ?? null) : null, signedIn: after.ok && after.value ? (after.value.signedIn ?? null) : null };
+      return { status: answer.ok && answer.value ? (answer.value.status ?? null) : null, signedIn: after.ok && after.value ? signedInOf(after.value) : null };
     },
     requests: () => local.requests(),
     plant: async () => {
@@ -1929,6 +1937,132 @@ async function runLocalMode() {
     end: async () => {
       await endSession();
     },
+  };
+  /** Loaded with the server (local-server.mjs): makes a synthetic member on the run's database. */
+  let makeMember = null;
+  /** The second desktop sessions' tokens, by their handles: never printed, never in a verdict. */
+  const remoteTokens = new WeakMap();
+  /** The website's server itself, behind the proxy: the second desktop session's requests are not the app's, and are not recorded. */
+  const remote = (path, init = {}) => fetch(`${local.serverOrigin}${path}`, { ...init, headers: { "user-agent": `UNIIVERSE-Desktop/${version} (native-check)`, ...(init.headers ?? {}) }, signal: AbortSignal.timeout(60_000) });
+  /** Where the start left the window's document (native-check-local.d.mts, StartOutcome), or null while it starts. */
+  const outcomeNow = async () => {
+    const read = await inPage(`const stop = document.querySelector('[data-testid="start-stop"]'); const screen = document.querySelector('[data-testid="start-session"]');
+      const text = document.body ? document.body.innerText.trim() : "";
+      const name = document.querySelector('[data-testid="account-current-name"]')?.textContent.trim();
+      const button = document.querySelector('[data-testid="account-menu-button"]')?.getAttribute("aria-label");
+      return { path: location.pathname, failed: text.startsWith("UNIIVERSE could not start"), stop: stop?.getAttribute("data-reason") ?? null,
+        heading: document.querySelector("h1")?.textContent.trim() || null, alert: document.querySelector('[role="alert"]')?.textContent.trim() || null,
+        screen: screen?.getAttribute("data-kind") ?? null, buttons: screen ? [...screen.querySelectorAll("button")].map((b) => b.textContent.trim()) : [],
+        named: Boolean(name || button), document: window.__nativeCheckDocument ?? null };`).catch(() => null);
+    const now = read?.ok ? read.value : null;
+    return now && (now.failed || now.stop !== null || now.alert !== null || now.heading !== null || now.screen !== null) ? now : null;
+  };
+  /** The start's outcome once it has held for a second, 60 s at most (null after). */
+  const settledOutcome = () => {
+    let last = null;
+    let since = 0;
+    return until(
+      "the start's outcome",
+      async () => {
+        const now = await outcomeNow();
+        const key = now && JSON.stringify([now.path, now.failed, now.stop, now.heading, now.screen, now.named]);
+        if (key !== last) {
+          last = key;
+          since = Date.now();
+          return null;
+        }
+        return now !== null && Date.now() - since >= 1000 ? now : null;
+      },
+      60_000,
+    ).catch(() => null);
+  };
+  /** The field or button `selector` of the page, through WebDriver. */
+  const element = async (selector) => (await wd("POST", `/session/${session}/element`, { using: "css selector", value: selector }))[ELEMENT];
+  /** 8v's harness (native-check-local.d.mts, SessionContext): LM0's, and the session's own. */
+  const sessionContext = {
+    ...context,
+    member: (kind) => makeMember(local.sql, { kind }),
+    signIn: async (member) => {
+      const answer = await invoke("sign_in", { attempt: randomUUID(), username: member.username, password: member.password });
+      return answer.ok ? { status: answer.value?.status ?? null, error: null } : { status: null, error: answer.error };
+    },
+    open: async (path) => {
+      const origin = (await inPage("return location.origin;")).value;
+      await wd("POST", `/session/${session}/url`, { url: `${origin}${path}` });
+      return settledOutcome();
+    },
+    now: outcomeNow,
+    mark: async () => {
+      const mark = randomUUID();
+      await inPage(`window.__nativeCheckDocument = ${JSON.stringify(mark)};`);
+      return mark;
+    },
+    waitFor: (test, ms) => until("the window", test, ms).catch(() => null),
+    shownName: async () =>
+      (
+        await inPage(`const name = document.querySelector('[data-testid="account-current-name"]')?.textContent.trim();
+          const button = document.querySelector('[data-testid="account-menu-button"]')?.getAttribute("aria-label");
+          return name || (button ? button.replace(/^Your account: /, "") : null);`).catch(() => null)
+      )?.value ?? null,
+    // The page's clock past the 10 minutes after which the focus refreshes (session-watch.ts, REFRESH_AFTER_MS): the release build has no hook for it.
+    comeBack: async () => {
+      await inPage(`const real = performance.now.bind(performance); performance.now = () => real() + ${11 * 60 * 1000}; window.dispatchEvent(new Event("focus")); return true;`);
+    },
+    status: async (member) => {
+      const now = await invoke("session_status").catch(() => null);
+      const value = now?.ok ? now.value : null;
+      return { state: value?.state ?? null, member: value?.userId === member.id, mustChangePassword: value?.state === "live" ? (value.snapshot?.mustChangePassword ?? null) : null };
+    },
+    pageRequest: async (method, path) => {
+      const asked = await inPage(
+        `try { const reply = await window.__TAURI_INTERNALS__.invoke("server_request", arguments[0]); return { refused: false, kind: null, status: reply?.status ?? null }; }
+          catch (error) { return { refused: true, kind: typeof error?.kind === "string" ? error.kind : null, status: null }; }`,
+        [{ method, path }],
+      );
+      return asked.ok ? asked.value : { refused: false, kind: null, status: null };
+    },
+    type: async (selector, text) => {
+      const field = await element(selector);
+      await wd("POST", `/session/${session}/element/${field}/clear`, {});
+      await wd("POST", `/session/${session}/element/${field}/value`, { text });
+    },
+    click: async (selector) => {
+      await wd("POST", `/session/${session}/element/${await element(selector)}/click`, {});
+    },
+    text: async (selector) => (await inPage("return document.querySelector(arguments[0])?.textContent.trim() || null;", [selector]).catch(() => null))?.value ?? null,
+    // The member's username and display name, passed apart from the script and never printed.
+    holdsMarker: async (member) => (await inPage("const html = document.documentElement.outerHTML; return arguments[0].some((marker) => html.includes(marker));", [[member.username]])).value === true,
+    signOut: async () => {
+      const out = await invoke("sign_out");
+      return out.ok ? { ok: true, error: null } : { ok: false, error: out.error };
+    },
+    remoteSignIn: async (member) => {
+      const answer = await remote("/api/desktop/session", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ username: member.username, password: member.password }) });
+      const body = await answer.json().catch(() => null);
+      if (answer.status !== 200 || typeof body?.token !== "string") return { status: answer.status, handle: null };
+      const handle = Object.freeze({});
+      remoteTokens.set(handle, body.token);
+      return { status: answer.status, handle };
+    },
+    remoteAction: async (handle, action, args) => {
+      const answer = await remote("/api/desktop/actions/run", { method: "POST", headers: { authorization: `Bearer ${remoteTokens.get(handle)}`, "content-type": "application/json" }, body: JSON.stringify({ action, args }) });
+      const body = await answer.json().catch(() => null);
+      return { status: answer.status, ok: answer.status === 200 && body?.ok === true && body.result?.ok === true };
+    },
+    remoteCheck: async (handle) => {
+      const answer = await remote("/api/desktop/session", { headers: { authorization: `Bearer ${remoteTokens.get(handle)}` } });
+      await answer.arrayBuffer().catch(() => undefined);
+      return answer.status;
+    },
+    rename: async (member) => {
+      const label = `Check member ${randomBytes(4).toString("hex")}`;
+      await local.sql`UPDATE users SET display_name = ${label} WHERE id = ${member.id}`;
+      return label;
+    },
+    ageSessions: async (member, hours) =>
+      (await local.sql`UPDATE sessions SET created_at = created_at - make_interval(hours => ${hours}) WHERE user_id = ${member.id} AND client = 'desktop' RETURNING id`).length,
+    halt: () => local.halt(),
+    resume: () => local.resume(),
   };
   /** A local check's outcome, as record and skip take it. */
   const decide = (name, verdict) => (verdict.status === "skip" ? skip(name, verdict.detail) : record(name, verdict.status === "pass", verdict.detail));
@@ -1946,6 +2080,7 @@ async function runLocalMode() {
     if (running) throw new Error(`${running} process(es) of the app already run, and every launch shares its data folder: close it first`);
     // Loaded here only: the harness brings postgres and the website's migrations, which the synthetic mode never needs.
     const { createSyntheticMember, MEMBER_KINDS, startLocalServer } = await import("./local-server.mjs");
+    makeMember = createSyntheticMember;
     local = await startLocalServer({
       databaseUrl: process.env.CHECK_DATABASE_URL ?? "postgres://uniiverse:uniiverse@127.0.0.1:5432/uniiverse",
       port: await freePort(),
@@ -1972,6 +2107,21 @@ async function runLocalMode() {
         // Once LM0's last reset has ended the app: its folder and TEMP as its launches had them.
         const verdict = diskOnVerdict(readGate(diskPass.temp));
         record(LOCAL_CHECKS.diskOn.name, verdict.pass, verdict.detail);
+      }
+      // 8v's: the session while the app is open, each from a reset of its own (native-check-local.mjs).
+      for (const [check, run] of [
+        [LOCAL_CHECKS.lm6, lm6],
+        [LOCAL_CHECKS.lm7, lm7],
+        [LOCAL_CHECKS.lm8, lm8],
+        [LOCAL_CHECKS.lm10, lm10],
+        [LOCAL_CHECKS.lm11, lm11],
+        [LOCAL_CHECKS.lm18, lm18],
+      ]) {
+        try {
+          decide(check.name, await run(sessionContext));
+        } catch (error) {
+          failUndecided([check.name], error);
+        }
       }
     } else {
       const first = await context.reset();

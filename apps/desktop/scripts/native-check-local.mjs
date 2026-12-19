@@ -28,6 +28,7 @@
   status of the app's places is the protection reader's (src-tauri/src/protection.rs), read through
   gate_probe --app (gateReading) until the app's own session_status says it (8ab).
 */
+import { randomBytes } from "node:crypto";
 import { readdirSync, rmSync } from "node:fs";
 import { join, posix, win32 } from "node:path";
 
@@ -89,6 +90,33 @@ export const LOCAL_CHECKS = Object.freeze({
   diskOff: Object.freeze({
     name: 'the disk pass (K18): once the mounted folder\'s access path is removed, the app\'s folder a plain folder on C:, the status reads copy "memory" with reason "off"; with the access path back on an empty folder of the same name, "disk" again',
     step: "B",
+  }),
+  // 8v's: the session while the app is open, against the website's own server. Native's status names
+  // no copy mode yet (8ab), so each start is a Memory start, which keeps no copy on disk: the parts
+  // of these rows about the copy on disk (kept hidden, not made, made, untouched) are a Disk start's.
+  lm6: Object.freeze({
+    name: "LM6: a display name changed by SQL shows after a focus refresh and the reload it brings; the page's server_request refuses GET and POST /api/desktop/session and /session/end, with a query or a trailing slash, and sends nothing",
+    step: "A",
+  }),
+  lm7: Object.freeze({
+    name: "LM7: a second desktop session (Node's fetch, no Origin) changes the password through the action call; the app's next call, the focus refresh, gets 401: the session ends, the page's next call goes out with no token (none is sent), and /login shows (the copy kept hidden is a Disk start's, 8ab)",
+    step: "A",
+  }),
+  lm8: Object.freeze({
+    name: "LM8: the session's created_at moved back 24 hours by SQL: the next refresh gets 401; the session ends, the page's next call goes out with no token (none is sent), and /login shows (the copy kept hidden is a Disk start's, 8ab)",
+    step: "A",
+  }),
+  lm10: Object.freeze({
+    name: "LM10: a temporary password: /welcome and its form alone; the permanent password set through the form refreshes the session, then the start runs again and opens the app; the member's other session ends and this one stays (the copy's absence, then its making, are a Disk start's, 8ab)",
+    step: "A",
+  }),
+  lm11: Object.freeze({
+    name: "LM11: unfinished setup: the setupOnWebsite screen, with Open the website, Continue and Sign out on this PC, and the app not opened (no copy on disk is a Disk start's, 8ab)",
+    step: "A",
+  }),
+  lm18: Object.freeze({
+    name: "LM18: with the server stopped, a live session's start shows connectionNeeded, with no member marker in the DOM; with the server back, Try again (or the automatic attempt) opens the page with no new sign-in; stopped again, sign-out completes on this PC and a sign-in shows the connection message (the copy untouched is a Disk start's, 8ab)",
+    step: "A",
   }),
 });
 
@@ -447,6 +475,19 @@ export function diskOffVerdict({ removed, off, added, on }) {
 }
 
 // ---- LM0 -----------------------------------------------------------------------------------------
+/**
+ * Whether the app is signed in, from the shell's session_status: phase 8's names the session's
+ * state (src-tauri/src/commands.rs, SessionState: none, newer, ended, live), and only live is signed
+ * in. Phase 7's signedIn, which LM0 read before the lanes met (8c beside 8k), is not given any more:
+ * anything without a state is unknown (null), which LM0 fails.
+ * @param {unknown} status
+ * @returns {boolean | null}
+ */
+export function signedInOf(status) {
+  if (typeof status !== "object" || status === null || !("state" in status) || typeof status.state !== "string") return null;
+  return status.state === "live";
+}
+
 /** @param {import("./native-check-local.d.mts").MachineState} state */
 const isClear = (state) => state.processes === 0 && !state.folder && state.credentials === 0 && state.authFailures === 0;
 /** @param {import("./native-check-local.d.mts").MachineState} state */
@@ -542,4 +583,344 @@ export async function lm0(context) {
   else notes.push(`before the second reset ${describeState(made)}; ${describeReset(last)}; after it the machine read clear`);
   const detail = [...problems, ...notes].join("; ");
   return { status: problems.length ? "fail" : skipped ? "skip" : "pass", detail };
+}
+
+// ---- 8v: the session while the app is open (LM6, LM7, LM8, LM10, LM11, LM18) ---------------------
+/*
+  Each check starts from a reset, starts the app, makes a synthetic member of its own (so a password
+  one check changes is no other's) and signs it in through the shell's sign_in, as the page's form
+  does. Then the app's page is opened, a new document where the start runs, and the window is read
+  where a change takes it. A start is a Memory start here (native's status names no copy mode yet,
+  8ab): no copy is kept on disk, so the rows' parts about the copy on disk are left to a Disk start.
+  What a check says is paths, counts, booleans, and the start's kinds and statuses: never a name,
+  a username, a password, a token or a heading that is not the app's own.
+*/
+/** The app's page a check opens for a member: Settings, which an empty copy renders. */
+export const APP_PAGE = "/settings";
+const APP_HEADING = "Settings";
+/** How long a check waits for the window to go where a change takes it. */
+export const SHOWN_WITHIN = 30_000;
+/** How long LM18 waits for the app once the server is back: the start's attempt, by Try again or by itself. */
+export const BACK_WITHIN = 60_000;
+/** The action call's path, the one the page's server_request may send. */
+const ACTION_PATH = "/api/desktop/actions/run";
+/** The session's own endpoints, which the page's server_request refuses (K6, N9): with a query and a trailing slash too. */
+export const SESSION_PATHS = Object.freeze(["/api/desktop/session", "/api/desktop/session?x=1", "/api/desktop/session/", "/api/desktop/session/end", "/api/desktop/session/end?x=1", "/api/desktop/session/end/"]);
+/** The sign-in form's words when no connection could be made (src/platform/sign-in.ts, SIGN_IN_MESSAGES.unreachable). */
+export const CONNECTION_MESSAGE = "Signing in needs a connection to the server. Check this PC's internet connection and try again.";
+/** setupOnWebsite's buttons, in their order (src/platform/session-screens.ts). */
+export const SETUP_BUTTONS = Object.freeze(["Open the website", "Continue", "Sign out on this PC"]);
+/** The headings a check's detail may name: the app's own, never a page's that could hold a member's name. */
+const OWN_HEADINGS = new Set([APP_HEADING, "Sign in"]);
+const DISK_LATER = "a Memory start keeps no copy on disk, so the copy's part is a Disk start's (8ab)";
+/** A new password of the run's own, for a check's member: within the website's rules, and never printed. */
+const newPassword = () => randomBytes(18).toString("base64url");
+
+/** A request the recording holds: the session check (GET /api/desktop/session), the sign-in, or the action call. */
+const isSessionCheck = (/** @type {import("./local-server.mjs").RecordedRequest} */ request) => request.method === "GET" && request.path === "/api/desktop/session";
+const isSignIn = (/** @type {import("./local-server.mjs").RecordedRequest} */ request) => request.method === "POST" && request.path === "/api/desktop/session";
+const isActionCall = (/** @type {import("./local-server.mjs").RecordedRequest} */ request) => request.method === "POST" && request.path === ACTION_PATH;
+
+/**
+ * Whether the start opened the app's page for a member: at `path`, its heading Settings, the
+ * account's name shown, and no session screen, stop screen or failure.
+ * @param {import("./native-check-local.d.mts").StartOutcome | null} outcome
+ */
+export function appOpened(outcome, path = APP_PAGE) {
+  return outcome !== null && outcome.path === path && outcome.heading === APP_HEADING && outcome.named && outcome.screen === null && outcome.stop === null && !outcome.failed;
+}
+
+/**
+ * Where the start left the window, for a detail: its path and what shows, naming only the app's own
+ * headings (a page's heading can hold a member's name).
+ * @param {import("./native-check-local.d.mts").StartOutcome | null} outcome
+ */
+export function describeOutcome(outcome) {
+  if (!outcome) return "nothing within its wait";
+  const at = `at ${outcome.path}`;
+  if (outcome.failed) return `${at}: the start failed`;
+  if (outcome.stop !== null) return `${at}: the start screen's ${outcome.stop} stop screen`;
+  if (outcome.screen !== null) return `${at}: the ${outcome.screen} screen`;
+  const heading = outcome.heading === null ? "no heading" : OWN_HEADINGS.has(outcome.heading) ? `the heading "${outcome.heading}"` : "a page's heading";
+  return `${at}: ${heading}${outcome.named ? ", the account's name shown" : ""}`;
+}
+
+/**
+ * A reset, the app started, and a new synthetic member of `kind` signed in through the shell's
+ * sign_in: the member, or why not.
+ * @param {import("./native-check-local.d.mts").SessionContext} context
+ * @param {import("./local-server.mjs").MemberKind} kind
+ */
+async function signedIn(context, kind) {
+  const cleared = await context.reset();
+  if (!cleared.ok) return { member: null, why: cleared.refused ? `the reset refused: ${cleared.refused}` : `the reset left something: ${describeReset(cleared)}` };
+  await context.start();
+  const member = await context.member(kind);
+  const answer = await context.signIn(member);
+  if (answer.status !== 200) return { member: null, why: `the ${kind} member's sign-in answered ${answer.status ?? answer.error ?? "nothing"}` };
+  return { member, why: null };
+}
+
+/**
+ * The member signed in and the app's page opened: the member and the page's document mark, or why not.
+ * @param {import("./native-check-local.d.mts").SessionContext} context
+ * @param {import("./local-server.mjs").MemberKind} kind
+ */
+async function atTheApp(context, kind) {
+  const first = await signedIn(context, kind);
+  if (!first.member) return { member: null, document: null, why: first.why };
+  const shown = await context.open(APP_PAGE);
+  if (!appOpened(shown)) return { member: null, document: null, why: `the app's page did not open: ${describeOutcome(shown)}` };
+  return { member: first.member, document: await context.mark(), why: null };
+}
+
+/** The verdict of a check's problems and notes. @param {string[]} problems @param {string[]} notes */
+const verdictOf = (problems, notes) => ({ status: /** @type {"pass" | "fail"} */ (problems.length ? "fail" : "pass"), detail: [...problems, ...notes].join("; ") });
+
+/**
+ * LM6 (8v; L4, R4 with K6, N9). The display name the website keeps, changed by SQL while the app shows
+ * the member's page: the window's focus, once the page's clock is past the 10 minutes after which it
+ * refreshes rather than checks (session-watch.ts), refreshes the session at the server, and the
+ * changed snapshot loads the page again, in a new document, with the new name. Then the page's
+ * server_request asks for the session's own endpoints, GET and POST, with a query and a trailing
+ * slash: each refused by the shell as not the page's (its kind "path"), and none of them sent.
+ * @param {import("./native-check-local.d.mts").SessionContext} context
+ */
+export async function lm6(context) {
+  const at = await atTheApp(context, "normal");
+  if (!at.member) return { status: "fail", detail: at.why ?? "" };
+  const { member, document } = at;
+  const problems = [];
+  const notes = [];
+  if ((await context.shownName()) !== member.username) problems.push("before the change, the app did not show the name the website gave the member");
+  const label = await context.rename(member);
+  const from = context.requests().length;
+  await context.comeBack();
+  const reloaded = await context.waitFor(async () => {
+    const now = await context.now();
+    return now && now.document !== document && now.path === APP_PAGE && (await context.shownName()) === label ? now : null;
+  }, SHOWN_WITHIN);
+  const checks = context.requests().slice(from).filter(isSessionCheck);
+  const refreshed = checks.filter((request) => request.status === 200).length;
+  if (refreshed === 0) problems.push(`the focus brought no session check the server answered (${checks.length} recorded, statuses ${checks.map((request) => request.status ?? "none").join(", ") || "none"})`);
+  if (reloaded === null) {
+    const now = await context.now();
+    problems.push(`the new name did not show in a new document within ${SHOWN_WITHIN / 1000} s (${now === null ? "nothing read" : `${describeOutcome(now)}, ${now.document === document ? "the same document" : "a new document"}`})`);
+  } else notes.push(`the focus after the page's clock moved: ${refreshed} session check(s) answered 200, then ${APP_PAGE} in a new document with the new name`);
+
+  const mark = context.requests().length;
+  const asked = [];
+  for (const method of ["GET", "POST"]) for (const path of SESSION_PATHS) asked.push(await context.pageRequest(method, path));
+  const sent = context.requests().slice(mark).filter((request) => request.path.startsWith("/api/desktop/session")).length;
+  const refused = asked.filter((answer) => answer.refused && answer.kind === "path").length;
+  if (refused !== asked.length) problems.push(`the page's server_request refused ${refused} of the ${asked.length} asks for the session's endpoints as not the page's (kinds: ${asked.map((answer) => (answer.refused ? answer.kind ?? "none" : `answered ${answer.status ?? "none"}`)).join(", ")})`);
+  if (sent !== 0) problems.push(`${sent} of those asks reached the server`);
+  if (refused === asked.length && sent === 0) notes.push(`the page's server_request refused all ${asked.length} asks for GET and POST ${SESSION_PATHS.length} forms of the session's endpoints, and none reached the server`);
+  return verdictOf(problems, notes);
+}
+
+/**
+ * After a change at the server ended the app's session: the focus (the page's clock past the 10
+ * minutes) makes the app's next call, its refresh. What the window and the shell show then.
+ * @param {import("./native-check-local.d.mts").SessionContext} context
+ * @param {import("./native-check-local.d.mts").CheckMember} member
+ * @param {string} document the app's page's document mark
+ */
+async function endedAtTheNextCall(context, member, document) {
+  const from = context.requests().length;
+  await context.comeBack();
+  const landed = await context.waitFor(async () => {
+    const now = await context.now();
+    return now && now.document !== document && now.path === "/login" ? now : null;
+  }, SHOWN_WITHIN);
+  const checks = context.requests().slice(from).filter(isSessionCheck);
+  const state = await context.status(member);
+  // The page's next call: refused as signed out by the shell, and nothing sent (the token is no longer the app's to send).
+  const mark = context.requests().length;
+  const call = await context.pageRequest("POST", ACTION_PATH);
+  const sent = context.requests().slice(mark).filter(isActionCall).length;
+  return { landed: landed !== null, where: landed ?? (await context.now()), statuses: checks.map((request) => request.status), state: state.state, member: state.member, call, sent };
+}
+
+/**
+ * What endedAtTheNextCall read, against the row: the next call's 401, the session ended for the
+ * member, /login in a new document, and the page's next call refused as signed out with nothing sent.
+ * @param {Awaited<ReturnType<typeof endedAtTheNextCall>>} read
+ */
+function endedProblems(read) {
+  const problems = [];
+  if (!read.statuses.includes(401)) problems.push(`the app's next call got no 401 (session checks: ${read.statuses.map((status) => status ?? "none").join(", ") || "none"})`);
+  if (read.state !== "ended" || !read.member) problems.push(`the session is ${read.state ?? "unread"}${read.member ? "" : ", not the member's"}, not ended`);
+  if (!read.landed) problems.push(`/login did not show in a new document within ${SHOWN_WITHIN / 1000} s (${describeOutcome(read.where)})`);
+  if (!read.call.refused || read.call.kind !== "signedOut") problems.push(`the page's next call was ${read.call.refused ? `refused as ${read.call.kind ?? "nothing named"}` : `answered ${read.call.status ?? "nothing"}`}, not as signed out`);
+  if (read.sent !== 0) problems.push(`the page's next call reached the server (${read.sent})`);
+  return problems;
+}
+const describeEnded = (/** @type {Awaited<ReturnType<typeof endedAtTheNextCall>>} */ read) =>
+  `the app's next call got 401 (session checks: ${read.statuses.map((status) => status ?? "none").join(", ")}); the session ended; /login in a new document; the page's next call refused as signed out, nothing sent`;
+
+/**
+ * LM7 (8v; server R7, L5). While the app shows the member's page, a second desktop session of the
+ * same member, signed in with Node's fetch (no Origin) straight to the server, changes the password
+ * through the action call, which ends the member's other sessions. The app's next call then gets 401.
+ * @param {import("./native-check-local.d.mts").SessionContext} context
+ */
+export async function lm7(context) {
+  const at = await atTheApp(context, "normal");
+  if (!at.member) return { status: "fail", detail: at.why ?? "" };
+  const { member, document } = at;
+  const problems = [];
+  const second = await context.remoteSignIn(member);
+  if (second.handle === null) return { status: "fail", detail: `the second desktop session's sign-in answered ${second.status}` };
+  const next = newPassword();
+  const changed = await context.remoteAction(second.handle, "changeOwnPasswordAction", [{ current: member.password, next, confirm: next }]);
+  if (changed.status !== 200 || !changed.ok) return { status: "fail", detail: `the password change through the second session's action call answered ${changed.status}${changed.ok ? "" : ", not ok"}` };
+  const read = await endedAtTheNextCall(context, member, document);
+  problems.push(...endedProblems(read));
+  return verdictOf(problems, problems.length ? [] : [`the second session (Node's fetch) signed in (200) and changed the password through the action call (200, ok)`, describeEnded(read), DISK_LATER]);
+}
+
+/**
+ * LM8 (8v; server R8, N5). While the app shows the member's page, its desktop session's created_at is
+ * moved back 24 hours by SQL: the server refuses a session 24 hours after its sign-in (D1), so the
+ * app's next call gets 401.
+ * @param {import("./native-check-local.d.mts").SessionContext} context
+ */
+export async function lm8(context) {
+  const at = await atTheApp(context, "normal");
+  if (!at.member) return { status: "fail", detail: at.why ?? "" };
+  const { member, document } = at;
+  const moved = await context.ageSessions(member, 24);
+  if (moved !== 1) return { status: "fail", detail: `the SQL moved ${moved} desktop session row(s) of the member back, not its one` };
+  const read = await endedAtTheNextCall(context, member, document);
+  const problems = endedProblems(read);
+  return verdictOf(problems, problems.length ? [] : ["its one desktop session row moved back 24 hours", describeEnded(read), DISK_LATER]);
+}
+
+/**
+ * LM10 (8v; L7). A member signed in with a temporary password: the start opens /welcome, with its
+ * set-password form, and nothing else of the app. A second desktop session of the member (Node's
+ * fetch) is signed in; then the permanent password is typed into the form and saved. The action's
+ * redirect refreshes the session (the action call, then the session check), then loads the start
+ * again in a new document, which opens the app; the second session ends (401), and the app's stays
+ * live for the member, its snapshot no longer asking for a new password.
+ * @param {import("./native-check-local.d.mts").SessionContext} context
+ */
+export async function lm10(context) {
+  const first = await signedIn(context, "temporary");
+  if (!first.member) return { status: "fail", detail: first.why ?? "" };
+  const member = first.member;
+  const problems = [];
+  const notes = [];
+  const welcome = await context.open("/");
+  const form = welcome?.path === "/welcome" ? await context.text('[data-testid="set-password-form"] button[type="submit"]') : null;
+  if (welcome?.path !== "/welcome" || form === null || welcome.screen !== null) return { status: "fail", detail: `the start did not open /welcome with its form: ${describeOutcome(welcome)}` };
+  const second = await context.remoteSignIn(member);
+  if (second.handle === null) return { status: "fail", detail: `the second desktop session's sign-in answered ${second.status}` };
+  const document = await context.mark();
+  const from = context.requests().length;
+  const next = newPassword();
+  await context.type("#new-password", next);
+  await context.type("#new-confirm", next);
+  await context.click('[data-testid="set-password-form"] button[type="submit"]');
+  const opened = await context.waitFor(async () => {
+    const now = await context.now();
+    return now && now.document !== document && now.named && now.screen === null && !["/welcome", "/login"].includes(now.path) ? now : null;
+  }, SHOWN_WITHIN);
+  const after = context.requests().slice(from);
+  const call = after.findIndex(isActionCall);
+  const refresh = call < 0 ? -1 : after.findIndex((request, index) => index > call && isSessionCheck(request));
+  const state = await context.status(member);
+  const other = await context.remoteCheck(second.handle);
+  if (call < 0 || after[call]?.status !== 200) problems.push(`the form's action call was ${call < 0 ? "not recorded" : `answered ${after[call]?.status ?? "nothing"}`}`);
+  else if (refresh < 0 || after[refresh]?.status !== 200) problems.push(`no session check the server answered followed the action call (${refresh < 0 ? "none recorded" : `answered ${after[refresh]?.status ?? "nothing"}`})`);
+  if (opened === null) problems.push(`the app did not open in a new document within ${SHOWN_WITHIN / 1000} s (${describeOutcome(await context.now())})`);
+  if (state.state !== "live" || !state.member || state.mustChangePassword !== false) problems.push(`the app's session is ${state.state ?? "unread"}${state.member ? "" : ", not the member's"}${state.mustChangePassword === false ? "" : ", its snapshot still asking for a new password"}`);
+  if (other !== 401) problems.push(`the member's other session's check answered ${other}, not 401`);
+  if (!problems.length) {
+    notes.push(
+      "/welcome with its form alone",
+      `the form's action call (200), then a session check (200), then the app opened in a new document (at ${opened?.path})`,
+      "the app's session live for the member, no longer asking for a new password; the other session's check 401",
+      DISK_LATER,
+    );
+  }
+  return verdictOf(problems, notes);
+}
+
+/**
+ * LM11 (8v; L8, start row 12). A member whose first setup is not finished: the start shows
+ * setupOnWebsite, with its three buttons, and opens nothing of the app; the session stays live.
+ * @param {import("./native-check-local.d.mts").SessionContext} context
+ */
+export async function lm11(context) {
+  const first = await signedIn(context, "unfinished");
+  if (!first.member) return { status: "fail", detail: first.why ?? "" };
+  const shown = await context.open("/");
+  const state = await context.status(first.member);
+  const problems = [];
+  if (shown?.screen !== "setupOnWebsite") problems.push(`the start did not show setupOnWebsite: ${describeOutcome(shown)}`);
+  else if (JSON.stringify(shown.buttons) !== JSON.stringify(SETUP_BUTTONS)) problems.push(`setupOnWebsite's buttons: ${shown.buttons.length} (${shown.buttons.every((label) => SETUP_BUTTONS.includes(label)) ? "its own, in another order or count" : "not its own"})`);
+  if (shown?.named) problems.push("the app's account name shows: the app opened");
+  if (state.state !== "live" || !state.member) problems.push(`the session is ${state.state ?? "unread"}${state.member ? "" : ", not the member's"}, not live`);
+  return verdictOf(problems, problems.length ? [] : [`setupOnWebsite at ${shown?.path}, with ${SETUP_BUTTONS.join(", ")}; the app not opened; the session live`, DISK_LATER]);
+}
+
+/**
+ * LM18 (8v; L12, ADR 0022 decision 1). The member's page open; the server stopped (nothing listens
+ * at the app's server address); the page opened again, a new document: the start's check cannot
+ * reach the server, so it shows connectionNeeded, and no marker of the member (its username, its
+ * display name) is in the document. The server back: Try again (or the start's own attempt) opens
+ * the page in the same document, with no sign-in request since the stop. The server stopped again:
+ * sign_out completes on this PC (signed out, the server's end left pending); the sign-in form,
+ * given the member's username and password, shows the connection message. The server is back after.
+ * @param {import("./native-check-local.d.mts").SessionContext} context
+ */
+export async function lm18(context) {
+  const at = await atTheApp(context, "normal");
+  if (!at.member) return { status: "fail", detail: at.why ?? "" };
+  const { member } = at;
+  const problems = [];
+  const notes = [];
+  const from = context.requests().length;
+  await context.halt();
+  let up = false;
+  try {
+    const down = await context.open(APP_PAGE);
+    if (down?.screen !== "connectionNeeded") problems.push(`with the server stopped, the start did not show connectionNeeded: ${describeOutcome(down)}`);
+    if (await context.holdsMarker(member)) problems.push("with the server stopped, the document holds a marker of the member");
+    const document = await context.mark();
+    await context.resume();
+    up = true;
+    // Try again, unless the start's own attempt came first (its button is then gone).
+    if ((await context.now())?.screen === "connectionNeeded") await context.click('[data-testid="start-tryAgain"]').catch(() => undefined);
+    const back = await context.waitFor(async () => {
+      const now = await context.now();
+      return appOpened(now) ? now : null;
+    }, BACK_WITHIN);
+    const signIns = context.requests().slice(from).filter(isSignIn).length;
+    if (back === null) problems.push(`with the server back, the page did not open within ${BACK_WITHIN / 1000} s (${describeOutcome(await context.now())})`);
+    if (signIns !== 0) problems.push(`${signIns} sign-in request(s) since the server stopped`);
+    if (!problems.length) notes.push(`with the server stopped: connectionNeeded, no member marker in the document; back: ${APP_PAGE} opened (${back?.document === document ? "in the same document" : "in a new document"}), no sign-in request`);
+
+    await context.halt();
+    up = false;
+    const out = await context.signOut();
+    const state = await context.status(member);
+    if (!out.ok || state.state !== "none") problems.push(`with the server stopped, sign-out ${out.ok ? "answered" : `failed (${out.error ?? "no reason"})`}, the session then ${state.state ?? "unread"}`);
+    const form = await context.open("/login");
+    if (form?.path !== "/login" || form.heading !== "Sign in") problems.push(`with the server stopped, the sign-in form did not show: ${describeOutcome(form)}`);
+    else {
+      await context.type("#username", member.username);
+      await context.type("#password", member.password);
+      await context.click('[data-testid="login-form"] button[type="submit"]');
+      const said = await context.waitFor(() => context.text('[data-testid="login-error"]'), SHOWN_WITHIN);
+      if (said !== CONNECTION_MESSAGE) problems.push(`with the server stopped, the sign-in form said ${said === null ? "nothing" : "something other than the connection message"}`);
+      else notes.push("stopped again: sign-out completed on this PC (signed out); the sign-in form showed the connection message");
+    }
+  } finally {
+    if (!up) await context.resume();
+  }
+  if (!problems.length) notes.push(DISK_LATER);
+  return verdictOf(problems, notes);
 }
