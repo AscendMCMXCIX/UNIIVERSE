@@ -1242,6 +1242,11 @@ mod tests {
         let mut attempts = 0;
         let found = read_with(path, MINIMUM, |path| {
             attempts += 1;
+            // A read that tried past its bound fails here at once, rather than hanging the test.
+            assert!(
+                attempts <= READ_RETRY_DELAYS.len() + 1,
+                "more attempts than the bound"
+            );
             if attempts <= refused {
                 Err(std::io::Error::from(kind))
             } else {
@@ -1394,6 +1399,7 @@ mod tests {
             let mut attempts = 0;
             let found = read_with(Path::new(STATE_FILE), MINIMUM, |_| {
                 attempts += 1;
+                assert!(attempts <= bound, "more attempts than the bound");
                 let kind = errors.get(attempts - 1).copied().unwrap_or(NotFound);
                 Err(std::io::Error::from(kind))
             });

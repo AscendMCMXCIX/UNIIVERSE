@@ -122,8 +122,9 @@ describe("the directive", () => {
     expect(mayHoldUseServer(`import x from "y";\nexport const a = 'use client';`)).toBe(false);
   });
 
-  // This test and the next have a limit of their own, as the tests that run PowerShell have: the
-  // first of them to run reads and parses every module of the web app (904 ms on the Windows runner
+  // This test, the next and the stubs' test below have a limit of their own, as the tests that run
+  // PowerShell have: whichever of them runs first (a filtered run can start at any) reads and parses
+  // every module of the web app (904 ms on the Windows runner
   // in run 48924214429; over vitest's 5 s default once locally, on a busy machine).
   it("finds the modules in src/server/actions, every one the catalogue names, and none elsewhere", async () => {
     // Named from src/ with "/" on every host (the files are listed with the host's own separator).
@@ -211,7 +212,7 @@ describe("the step over the web app's own modules", () => {
     }
     expect([...called].sort()).toEqual(Object.keys(DESKTOP_ACTIONS).sort());
     expect([...refused].sort()).toEqual(Object.keys(NOT_ON_DESKTOP).sort());
-  });
+  }, 60_000);
 
   it("gives a stub no source map of its own, so the action's source is not in the bundle's maps", async () => {
     expect(await transformed(`"use server";\nexport async function changeDisplayNameAction(x: string) { return x; }`)).toEqual({ code: expect.stringContaining('__call("changeDisplayNameAction", args)'), map: { mappings: "" } });
