@@ -40,8 +40,8 @@
   generic refusal, a wrong password's answer exactly. Their verdicts are
   scripts/server-check-verdicts.mjs's, which its unit test holds to each way the server could
   answer otherwise. The whole check with them passed on Windows, 60 of 60 against next start on the
-  image's PostgreSQL 17.12, in Desktop run 50537823650 (19 Dec 2026, at 87d9156), and in the
-  development container on PostgreSQL 16.15.
+  image's PostgreSQL 17.12, in Desktop runs 50537823650 and 50546160029 (19 Dec 2026, at 87d9156
+  and a34be94), and in the development container on PostgreSQL 16.15.
 
   Each check's requests carry an x-forwarded-for of their own from 198.51.100.0/24 (TEST-NET-2,
   RFC 5737): next start keeps the one a client sends, and the website's throttles key on it, so no

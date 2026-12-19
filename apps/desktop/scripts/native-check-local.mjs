@@ -1179,7 +1179,9 @@ export function lm21c(context) {
   its fields as typed. The window's close is the harness's, by SQL, as the Owner's "Switch off now" does
   (closeSyntheticWindow): the account inactive and its session noted, so the relaunch's refresh is
   told account-ended. The recording keeps statuses alone: the 401's kind is seen in what follows it,
-  the restart, the accountEnded screen and web-folder.json's notice.
+  the restart, the accountEnded screen and web-folder.json's notice. Passed on Windows as a Disk start,
+  in the disk pass, in Desktop run 50546160029 (19 Dec 2026, at a34be94), in 24 s: through the notice,
+  the message shown, the row unchanged, one session ended and noted, a new process after 509 ms.
 */
 /** What the page shows for a refused write of the certification account (8v: apps/desktop/src/platform/server-actions.ts; 8z's CERTIFICATION_VIEW_ONLY). */
 export const READ_ONLY_MESSAGE = "This account can only view. Nothing was changed.";

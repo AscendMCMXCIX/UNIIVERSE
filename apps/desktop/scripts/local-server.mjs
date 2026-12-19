@@ -55,7 +55,9 @@
   migration 0077): the account, with the module's username and no profile or password_hash, and an
   open window of 7 days whose password is random per run, in the module's format, stored as its hash.
   There is one per database. closeSyntheticWindow(sql) closes its window as the Owner's "Switch off
-  now" does (SC17, LM22). Every password, and each member's username, is kept in memory, left out of
+  now" does (SC17, LM22). The six kinds, SC15–SC17 and LM22 passed on Windows in Desktop runs
+  50537823650 (the server check) and 50546160029 (both, at a34be94), against the image's PostgreSQL
+  17.12. Every password, and each member's username, is kept in memory, left out of
   anything that prints the account (JSON, inspect) and never printed. hashPasswordLikeTheApp hashes
   as the website does (src/server/auth/password.ts): scrypt, N = 16384, a 16-byte salt and a 64-byte
   key in base64url, the password normalised to NFKC.
