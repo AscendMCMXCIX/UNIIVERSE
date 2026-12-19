@@ -10,9 +10,13 @@ import type { DbHandle } from "@/server/db/create";
     - for every kind of viewer the web's cookie routes tell apart, the desktop route gives the
       cookie route's own answer: the same status, and for a picture the same type, headers and
       bytes. A refusal is its status alone, with an empty body;
-    - who asks is the bearer token alone: none, a malformed one, an expired or revoked session or a
-      deactivated account's is 401; a cookie never opens the route or changes who asks, and no
-      cookie jar is opened inside a desktop request;
+    - who asks is the desktop bearer token alone ("Bearer d1.<43 characters>", a desktop session's
+      row: docs/2.0/PLAN.md, phase 8): none, a malformed one, a website session's (live or not), an
+      expired or ended desktop session or a deactivated account's is 401, and a token whose
+      account ended through the app gets that same empty 401 (the shell never acts on a picture's
+      401); a cookie never opens the route or changes who asks, and no cookie jar is opened inside a
+      desktop request;
+    - a browser (an Origin or Sec-Fetch-Site header) is refused 403, before the database is opened;
     - a server in locked mode, a deployment missing its production setup, and the database failing,
       in the session's lookup or as the picture is read, answer 503. A failure logs one line, with
       its digest and its code (a SQLSTATE, or the error's kind), never its message: the tests make
@@ -72,17 +76,19 @@ vi.mock("@/server/auth/session", async (original) => {
   };
 });
 
+import { randomBytes } from "node:crypto";
 import { format } from "node:util";
 import { eq, sql } from "drizzle-orm";
 import sharp from "sharp";
-import { playerCardBanners, userAvatars, users } from "@/server/db/schema";
+import { playerCardBanners, sessions, userAvatars, users } from "@/server/db/schema";
 import * as desktopAvatarRoute from "@/app/api/desktop/images/avatars/[userId]/route";
 import * as desktopBannerRoute from "@/app/api/desktop/images/card-banners/[playerId]/route";
 import { GET as cookieAvatarGet } from "@/app/api/avatars/[userId]/route";
 import { GET as cookieBannerGet } from "@/app/api/card-banners/[playerId]/route";
 import { SESSION_COOKIE } from "@/server/auth/session";
 import { SESSION_MAX_AGE_MS } from "@/server/auth/config";
-import { createSession, hashSessionToken, revokeSession } from "@/server/auth/sessions";
+import { accountEnded, createSession, endDesktopSession, hashSessionToken, revokeSession } from "@/server/auth/sessions";
+import { setAccountActive } from "@/server/auth/account-admin";
 import { createPlayer, getOrCreateTeam, setTeamMember } from "@/server/repositories/team";
 import { makeServedCopy } from "@/server/avatars/served-avatar";
 import { runDesktopSessionCall } from "@/server/desktop/session-call";
@@ -94,8 +100,10 @@ type Viewer = "ace" | "mate" | "solo" | "owner" | "admin";
 let handle: DbHandle;
 const player: Record<string, string> = {};
 const user: Record<string, string> = {};
-/** Each viewer's session token, used as a cookie on the web's routes and as a bearer token on the desktop's. */
-const token: Record<string, string> = {};
+/** Each viewer's website session token, the cookie on the web's routes. */
+const webToken: Record<string, string> = {};
+/** Each viewer's desktop session token ("d1.", a row marked 'desktop'), the bearer token on the desktop's routes. */
+const desktopToken: Record<string, string> = {};
 const stored: Record<string, Buffer> = {};
 const env: Record<string, string | undefined> = {};
 const MISSING = "00000000-0000-4000-8000-000000000000";
@@ -176,10 +184,12 @@ async function withRenamed<T>(rename: string, back: string, check: () => Promise
   }
 }
 
-/** Which of the made-up members' tokens, token hashes and ids `printed` holds, by label. */
+/** Which of the made-up members' tokens (of both kinds), token hashes and ids `printed` holds, by label. */
 function namedIn(printed: string): string[] {
   const names: Array<[string, string]> = [];
-  for (const [who, value] of Object.entries(token)) names.push([`${who}'s token`, value], [`${who}'s token hash`, hashSessionToken(value)]);
+  for (const [kind, tokens] of [["website", webToken], ["desktop", desktopToken]] as const) {
+    for (const [who, value] of Object.entries(tokens)) names.push([`${who}'s ${kind} token`, value], [`${who}'s ${kind} token hash`, hashSessionToken(value)]);
+  }
   for (const [who, value] of Object.entries(user)) names.push([`${who}'s account id`, value]);
   for (const [who, value] of Object.entries(player)) names.push([`${who}'s player id`, value]);
   return names.filter(([, value]) => printed.includes(value)).map(([label]) => label);
@@ -226,7 +236,8 @@ beforeAll(async () => {
   for (const a of accounts) {
     const [row] = await db.insert(users).values({ username: `${a.name}_check`, displayName: `Check ${a.name}`, role: a.role, playerId: a.playerId, isAdmin: a.isAdmin ?? false, setupCompletedAt: new Date() }).returning({ id: users.id });
     user[a.name] = row!.id;
-    token[a.name] = (await createSession(db, row!.id)).token;
+    webToken[a.name] = (await createSession(db, row!.id)).token;
+    desktopToken[a.name] = (await createSession(db, row!.id, { client: "desktop" })).token;
   }
   // Pictures: Ace's, Solo's and the Owner's (an account without a profile); Mate has none.
   stored.avatarAce = await picture(320, 320, 200, 40, 90);
@@ -282,8 +293,8 @@ describe("the desktop's member pictures", () => {
     for (const target of targets) {
       for (const viewer of ["ace", "mate", "solo", "owner", "admin"] as const) {
         const what = `${target.name}, seen by ${viewer}`;
-        const fromWeb = await web(target.kind, target.id, token[viewer]!);
-        const fromDesktop = await desktop(target.kind, target.id, bearer(token[viewer]!));
+        const fromWeb = await web(target.kind, target.id, webToken[viewer]!);
+        const fromDesktop = await desktop(target.kind, target.id, bearer(desktopToken[viewer]!));
         expect(fromDesktop.status, what).toBe(fromWeb.status);
         if (target.seen.includes(viewer)) {
           expect(fromWeb.status, what).toBe(200);
@@ -316,8 +327,8 @@ describe("the desktop's member pictures", () => {
 
   it("answer an unversioned address as the web does: the browser checks again each time", async () => {
     for (const [kind, id] of [["avatar", user.ace!], ["banner", player.ace!]] as const) {
-      const fromWeb = await web(kind, id, token.mate!, "");
-      const fromDesktop = await desktop(kind, id, bearer(token.mate!), "");
+      const fromWeb = await web(kind, id, webToken.mate!, "");
+      const fromDesktop = await desktop(kind, id, bearer(desktopToken.mate!), "");
       expect(fromDesktop.status, kind).toBe(200);
       expect(fromDesktop.headers, kind).toEqual(fromWeb.headers);
       expect(Object.fromEntries(fromDesktop.headers)["cache-control"], kind).toBe("private, no-cache");
@@ -329,34 +340,46 @@ describe("the desktop's member pictures", () => {
     for (const kind of ["avatar", "banner"] as const) {
       for (const id of ["not-a-uuid", "../../etc/passwd", `${MISSING}x`]) {
         const opened = state.dbOpened;
-        expectRefusal(await desktop(kind, id, bearer(token.owner!)), 404, `${kind} ${id}`);
+        expectRefusal(await desktop(kind, id, bearer(desktopToken.owner!)), 404, `${kind} ${id}`);
         expect(state.dbOpened, `${kind} ${id}`).toBe(opened);
-        expect((await web(kind, id, token.owner!)).status, `${kind} ${id}`).toBe(404);
+        expect((await web(kind, id, webToken.owner!)).status, `${kind} ${id}`).toBe(404);
       }
     }
   });
 
-  it("are the bearer token's alone: none, a malformed one, or an ended session is signed out, before the database when there is no token", async () => {
-    const expired = await createSession(handle.db, user.ace!, { now: new Date(Date.now() - SESSION_MAX_AGE_MS - 60_000) });
-    const revoked = await createSession(handle.db, user.ace!);
-    await revokeSession(handle.db, revoked.token);
+  it("are the desktop bearer token's alone: none, a malformed one, a website session's, or an ended desktop session is signed out, before the database when there is no desktop token", async () => {
+    const expired = await createSession(handle.db, user.ace!, { client: "desktop", now: new Date(Date.now() - SESSION_MAX_AGE_MS - 60_000) });
+    const ended = await createSession(handle.db, user.ace!, { client: "desktop" });
+    // The website's sign-out never ends a desktop session; the desktop's own does.
+    await revokeSession(handle.db, ended.token);
+    expect((await desktop("avatar", user.ace!, bearer(ended.token))).status, "a desktop session after the website's sign-out").toBe(200);
+    expect(await endDesktopSession(handle.db, ended.token)).toBe(1);
     const [gone] = await handle.db.insert(users).values({ username: "gone_check", displayName: "Check gone", role: "player", setupCompletedAt: new Date() }).returning({ id: users.id });
-    const goneSession = await createSession(handle.db, gone!.id);
+    const goneSession = await createSession(handle.db, gone!.id, { client: "desktop" });
+    // Deactivated in SQL: no note, so today's answer.
     await handle.db.update(users).set({ isActive: false }).where(eq(users.id, gone!.id));
+    // A desktop token whose row is a website session's (client NULL), as rows made by hand could be: no desktop session.
+    const unmarked = await createSession(handle.db, user.ace!, { client: "desktop" });
+    await handle.db.update(sessions).set({ client: null }).where(eq(sessions.tokenHash, hashSessionToken(unmarked.token)));
     const signedOut: Array<[string, Record<string, string>]> = [
       ["an expired session", bearer(expired.token)],
-      ["a revoked session", bearer(revoked.token)],
+      ["an ended session", bearer(ended.token)],
       ["a deactivated account's session", bearer(goneSession.token)],
-      ["a token that is no session", bearer(`s1.${"x".repeat(43)}`)],
-      ["a token that is not a session's shape", bearer("abc")],
+      ["a desktop token that is no session", bearer(`d1.${randomBytes(32).toString("base64url")}`)],
+      ["a desktop token whose row is a website session's", bearer(unmarked.token)],
     ];
     const noToken: Array<[string, Record<string, string>]> = [
       ["no Authorization header", {}],
       ["another scheme", { authorization: `Basic ${btoa("ace_check:x")}` }],
-      ["a token with a space in it", { authorization: `Bearer ${token.ace} x` }],
-      ["a token with characters no token has", { authorization: `Bearer <${token.ace}>` }],
+      ["the scheme in another case", { authorization: `bearer ${desktopToken.ace}` }],
+      ["a token with a space in it", { authorization: `Bearer ${desktopToken.ace} x` }],
+      ["a token with characters no token has", { authorization: `Bearer <${desktopToken.ace}>` }],
       ["an empty token", { authorization: "Bearer " }],
-      ["a token over 512 characters", bearer(`s1.${"x".repeat(520)}`)],
+      // A live website session's token is no desktop session (docs/2.0/PLAN.md §8, the bearer row).
+      ["a website session's live token", bearer(webToken.ace!)],
+      ["a website session's shape with no session", bearer(`s1.${"x".repeat(43)}`)],
+      ["a token that is not a session's shape", bearer("abc")],
+      ["a token over 512 characters", bearer(`d1.${"x".repeat(520)}`)],
     ];
     for (const kind of ["avatar", "banner"] as const) {
       const id = kind === "avatar" ? user.ace! : player.ace!;
@@ -366,8 +389,39 @@ describe("the desktop's member pictures", () => {
         expectRefusal(await desktop(kind, id, headers), 401, `${kind}: ${what}`);
         expect(state.dbOpened, `${kind}: ${what} is refused before the database is opened`).toBe(opened);
       }
-      // The same member's live session is answered.
-      expect((await desktop(kind, id, bearer(token.ace!))).status, kind).toBe(200);
+      // The same member's live desktop session is answered.
+      expect((await desktop(kind, id, bearer(desktopToken.ace!))).status, kind).toBe(200);
+    }
+  });
+
+  it("answer a token whose account ended through the app with the same empty 401 as any ended session: the shell never acts on a picture's 401", async () => {
+    // The action call words this 401 "account-ended" (desktop-actions.test.ts); a picture's refusal is its status alone.
+    const [ended] = await handle.db.insert(users).values({ username: "ended_check", displayName: "Check ended", role: "player", setupCompletedAt: new Date() }).returning({ id: users.id });
+    const session = await createSession(handle.db, ended!.id, { client: "desktop" });
+    expect((await desktop("avatar", user.ace!, bearer(session.token))).status).toBe(200);
+    await setAccountActive(handle.db, user.owner!, ended!.id, false);
+    expect(await accountEnded(handle.db, session.token)).toBe(true);
+    for (const [kind, id] of [["avatar", user.ace!], ["banner", player.ace!]] as const) expectRefusal(await desktop(kind, id, bearer(session.token)), 401, `${kind}: the account ended`);
+    // A plain reactivation withdraws the account's end; the session is still over.
+    await setAccountActive(handle.db, user.owner!, ended!.id, true);
+    expect(await accountEnded(handle.db, session.token)).toBe(false);
+    for (const [kind, id] of [["avatar", user.ace!], ["banner", player.ace!]] as const) expectRefusal(await desktop(kind, id, bearer(session.token)), 401, `${kind}: reactivated`);
+  });
+
+  it("refuse a browser with an empty 403, whatever it carries, before the database is opened", async () => {
+    const browsers: Record<string, string>[] = [{ origin: "https://evil.example" }, { origin: "http://localhost" }, { origin: "null" }, { "sec-fetch-site": "cross-site" }, { "sec-fetch-site": "same-origin" }, { "sec-fetch-site": "none" }];
+    for (const [kind, id] of [["avatar", user.ace!], ["banner", player.ace!]] as const) {
+      for (const browser of browsers) {
+        const carried: Record<string, string>[] = [bearer(desktopToken.ace!), {}, { cookie: `${SESSION_COOKIE}=${webToken.ace}` }];
+        for (const credentials of carried) {
+          const what = `${kind}: ${JSON.stringify(browser)} ${Object.keys(credentials).join(",") || "nothing"}`;
+          const opened = state.dbOpened;
+          expectRefusal(await desktop(kind, id, { ...browser, ...credentials }), 403, what);
+          expect(state.dbOpened, what).toBe(opened);
+        }
+      }
+      // Node's fetch sends Sec-Fetch-Mode, which says nothing about a browser.
+      expect((await desktop(kind, id, { ...bearer(desktopToken.ace!), "sec-fetch-mode": "no-cors" })).status, kind).toBe(200);
     }
   });
 
@@ -375,20 +429,20 @@ describe("the desktop's member pictures", () => {
     for (const kind of ["avatar", "banner"] as const) {
       const solo = kind === "avatar" ? user.solo! : player.solo!;
       // A cookie-only request, with the Owner's session in the jar and on the request: signed out.
-      state.cookies.set(SESSION_COOKIE, token.owner!);
-      expectRefusal(await desktop(kind, solo, { cookie: `${SESSION_COOKIE}=${token.owner}` }), 401, `${kind}: a cookie alone`);
+      state.cookies.set(SESSION_COOKIE, webToken.owner!);
+      expectRefusal(await desktop(kind, solo, { cookie: `${SESSION_COOKIE}=${webToken.owner}` }), 401, `${kind}: a cookie alone`);
       // Mate's bearer token with the Owner's cookie: the answer is Mate's (not found), never the Owner's.
-      state.cookies.set(SESSION_COOKIE, token.owner!);
-      expectRefusal(await desktop(kind, solo, { ...bearer(token.mate!), cookie: `${SESSION_COOKIE}=${token.owner}` }), 404, `${kind}: Mate's token, the Owner's cookie`);
+      state.cookies.set(SESSION_COOKIE, webToken.owner!);
+      expectRefusal(await desktop(kind, solo, { ...bearer(desktopToken.mate!), cookie: `${SESSION_COOKIE}=${webToken.owner}` }), 404, `${kind}: Mate's token, the Owner's cookie`);
       // The web's route, with that cookie, is the Owner's.
-      expect((await web(kind, solo, token.owner!)).status, kind).toBe(200);
+      expect((await web(kind, solo, webToken.owner!)).status, kind).toBe(200);
     }
     // afterEach: no cookie jar was opened inside a desktop request; desktop(): none at all.
   });
 
   it("say the server is unavailable while it is locked, before any picture is read", async () => {
     state.locked = true;
-    for (const kind of ["avatar", "banner"] as const) expectRefusal(await desktop(kind, kind === "avatar" ? user.ace! : player.ace!, bearer(token.ace!)), 503, kind);
+    for (const kind of ["avatar", "banner"] as const) expectRefusal(await desktop(kind, kind === "avatar" ? user.ace! : player.ace!, bearer(desktopToken.ace!)), 503, kind);
   });
 
   it("say the server is unavailable while the deployment is missing its production setup, before any database is opened", async () => {
@@ -399,7 +453,7 @@ describe("the desktop's member pictures", () => {
     try {
       for (const kind of ["avatar", "banner"] as const) {
         const opened = state.dbOpened;
-        expectRefusal(await desktop(kind, kind === "avatar" ? user.ace! : player.ace!, bearer(token.ace!)), 503, kind);
+        expectRefusal(await desktop(kind, kind === "avatar" ? user.ace! : player.ace!, bearer(desktopToken.ace!)), 503, kind);
         expect(state.dbOpened, kind).toBe(opened);
       }
     } finally {
@@ -408,7 +462,7 @@ describe("the desktop's member pictures", () => {
         else process.env[key] = value;
       }
     }
-    expect((await desktop("avatar", user.ace!, bearer(token.ace!))).status).toBe(200);
+    expect((await desktop("avatar", user.ace!, bearer(desktopToken.ace!))).status).toBe(200);
   });
 
   it("say the server is unavailable when the database or the session's lookup fails before the picture, and log one line: its digest and the error's kind, never its message", async () => {
@@ -421,7 +475,7 @@ describe("the desktop's member pictures", () => {
           logged.mockClear();
           // An error with no code is logged by its kind: its message, which a real failure fills
           // with the query and its parameters, never (the next two tests).
-          expectStopped(await desktop(kind, id, bearer(token.ace!)), logged, line, "Error", what);
+          expectStopped(await desktop(kind, id, bearer(desktopToken.ace!)), logged, line, "Error", what);
           expect(format(...logged.mock.calls[0]!), what).not.toContain(message);
         }
         state[failing] = false;
@@ -441,7 +495,7 @@ describe("the desktop's member pictures", () => {
       for (const [kind, id, line] of [["avatar", user.ace!, "[desktop image] the request stopped before its picture"], ["banner", player.ace!, "[desktop image] the request stopped before its banner"]] as const) {
         const what = `${kind}: the account's row unreadable`;
         logged.mockClear();
-        const answer = await withRenamed("alter table users rename column display_name to display_name_gone", "alter table users rename column display_name_gone to display_name", () => servedByNext(kind, id, bearer(token.ace!)));
+        const answer = await withRenamed("alter table users rename column display_name to display_name_gone", "alter table users rename column display_name_gone to display_name", () => servedByNext(kind, id, bearer(desktopToken.ace!)));
         // 42703: undefined_column.
         expectStopped(answer, logged, line, "42703", what);
       }
@@ -449,7 +503,7 @@ describe("the desktop's member pictures", () => {
       logged.mockRestore();
     }
     // Renamed back, Ace is answered again.
-    expect((await desktop("avatar", user.ace!, bearer(token.ace!))).status).toBe(200);
+    expect((await desktop("avatar", user.ace!, bearer(desktopToken.ace!))).status).toBe(200);
   });
 
   it("say the server is unavailable when the database fails as the picture is read, and log its code alone, never the id the query was given", async () => {
@@ -464,7 +518,7 @@ describe("the desktop's member pictures", () => {
       ] as const) {
         const what = `${kind}: ${table} unreadable`;
         logged.mockClear();
-        const answer = await withRenamed(`alter table ${table} rename to ${table}_gone`, `alter table ${table}_gone rename to ${table}`, () => servedByNext(kind, id, bearer(token.ace!)));
+        const answer = await withRenamed(`alter table ${table} rename to ${table}_gone`, `alter table ${table}_gone rename to ${table}`, () => servedByNext(kind, id, bearer(desktopToken.ace!)));
         // 42P01: undefined_table.
         expectStopped(answer, logged, line, "42P01", what);
       }
@@ -472,7 +526,7 @@ describe("the desktop's member pictures", () => {
       logged.mockRestore();
     }
     // Renamed back, both are served again.
-    for (const [kind, id] of [["avatar", user.ace!], ["banner", player.ace!]] as const) expect((await desktop(kind, id, bearer(token.ace!))).status, kind).toBe(200);
+    for (const [kind, id] of [["avatar", user.ace!], ["banner", player.ace!]] as const) expect((await desktop(kind, id, bearer(desktopToken.ace!))).status, kind).toBe(200);
   });
 
   it("leave Next's own control flow in the work to Next: the prelude answers failures, not a notFound() or a redirect()", async () => {
@@ -482,7 +536,7 @@ describe("the desktop's member pictures", () => {
         ["notFound()", () => notFound(), /^NEXT_HTTP_ERROR_FALLBACK;404$/],
         ["redirect()", () => redirect("/players"), /^NEXT_REDIRECT;/],
       ] as const) {
-        const request = new Request("http://localhost/api/desktop/images/avatars/x", { headers: bearer(token.ace!) });
+        const request = new Request("http://localhost/api/desktop/images/avatars/x", { headers: bearer(desktopToken.ace!) });
         const call = runDesktopSessionCall(request, async () => work(), (status) => new Response(null, { status }), "[desktop image] the request stopped before its picture");
         // Rejected with Next's own error, which Next answers (404, or the redirect), as it did before the prelude caught failures.
         await expect(call, what).rejects.toMatchObject({ digest: expect.stringMatching(digest) });

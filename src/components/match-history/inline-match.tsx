@@ -3,6 +3,7 @@
 import * as React from "react";
 import { ChevronLeft, ChevronRight, ChevronUp, X } from "lucide-react";
 import { cn } from "@/lib/cn";
+import { layoutHeight } from "@/lib/screen";
 import { UnfoldHeader, UnfoldRegion } from "@/components/ui/unfold";
 import type { MatchDetailResult } from "@/server/players/match-history";
 import type { PortraitChampion } from "@/components/champion-portrait";
@@ -224,7 +225,7 @@ function GameFooter({ id, nav, onClose }: { id: string; nav: GameNav | null; onC
       const pinned = parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop) || 0;
       const top = (card ?? region).getBoundingClientRect().top;
       const end = mark.getBoundingClientRect().top;
-      setNeeded(end - top > window.innerHeight - pinned + 1);
+      setNeeded(end - top > layoutHeight() - pinned + 1);
     };
     measure();
     const ro = new ResizeObserver(measure);

@@ -23,7 +23,7 @@ export const ACCOUNT_STATUS: Record<AccountStatus, { label: string; tone: BadgeT
   active: { label: "Active", tone: "good", hint: "Signed in and set up." },
   "awaiting-login": { label: "Awaiting first login", tone: "info", hint: "Created, but they have not signed in with their temporary password yet." },
   setup: { label: "Setup incomplete", tone: "warn", hint: "Signed in, but has not finished choosing their password, roles and champions." },
-  deactivated: { label: "Deactivated", tone: "bad", hint: "Cannot sign in until reactivated. Nothing of theirs was removed." },
+  deactivated: { label: "Deactivated", tone: "bad", hint: "Cannot sign in until reactivated. Their data stays on the server; the desktop app removes its copy from their PCs when it next connects." },
 };
 
 export function accountStatus(account: Pick<AccountView, "isActive" | "setupComplete" | "playerId" | "lastLoginAt" | "password">): AccountStatus {
@@ -322,7 +322,7 @@ export function AccountActions({ account, currentUserId, viewerIsOwner = false, 
         open={confirming === "deactivate"}
         busy={busy}
         title={`Deactivate ${account.username}?`}
-        description="They are signed out everywhere and cannot sign in until reactivated. Nothing is deleted."
+        description="They are signed out everywhere and cannot sign in until reactivated. Nothing is deleted on the server; the desktop app removes its copy of their data from their PCs when it next connects."
         confirmLabel="Deactivate"
         onCancel={() => setConfirming(null)}
         onConfirm={() => void run(() => setAccountActiveAction(account.userId, false), `${account.username} deactivated.`)}
@@ -331,7 +331,7 @@ export function AccountActions({ account, currentUserId, viewerIsOwner = false, 
         open={confirming === "reactivate"}
         busy={busy}
         title={`Reactivate ${account.username}?`}
-        description="They can sign in again with the password they had. If they were deactivated for security, reactivate with a new temporary password instead."
+        description="They can sign in again with the password they had, and the desktop app no longer removes its copy of their data from PCs that have not connected since. If they were deactivated for security, reactivate with a new temporary password instead."
         confirmLabel="Reactivate"
         onCancel={() => setConfirming(null)}
         onConfirm={() => void run(() => setAccountActiveAction(account.userId, true), `${account.username} reactivated; their password works again.`)}
@@ -340,7 +340,7 @@ export function AccountActions({ account, currentUserId, viewerIsOwner = false, 
         open={confirming === "reactivate-new"}
         busy={busy}
         title={`Reactivate ${account.username} with a new temporary password?`}
-        description="Their old password never works again. You get a temporary password to give them; they choose a new one at their next sign-in."
+        description="Their old password never works again. You get a temporary password to give them; they choose a new one at their next sign-in. The desktop app still removes its copy of their data from every PC they used before."
         confirmLabel="Reactivate with a new password"
         onCancel={() => setConfirming(null)}
         onConfirm={() => void run(() => reactivateWithTemporaryPasswordAction(account.userId), `${account.username} reactivated with a new temporary password.`).then((d) => d && setIssued(d))}

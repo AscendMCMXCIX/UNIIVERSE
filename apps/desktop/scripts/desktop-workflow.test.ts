@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
+import { databaseHostProblem } from "./local-server.mjs";
 
 /*
   The Desktop workflow (.github/workflows/desktop.yml), read as text:
@@ -26,7 +27,20 @@ import { describe, expect, it } from "vitest";
   - the native check runs in both of its modes, each in a step of its own with its own limit, driver
     log and screenshot (which the failure upload takes), on the same condition, so that neither's
     failure skips the other: the test shell's (--build test), then the release shell's (its default
-    mode), inside the WebDriver builds of both shells (one step, scripts/build-shells.mjs --webdriver).
+    mode), inside the WebDriver builds of both shells (one step, scripts/build-shells.mjs --webdriver);
+  - the local server's checks (PLAN-phase8 8b, K9) run only on a run by hand with its local_server
+    input ticked, as the package checks do with theirs: the image's PostgreSQL 17 started, the
+    website's production build (pnpm build), and the server check (scripts/server-check.mjs) against
+    next start on a database of its own, on loopback. Every step of either job that runs pnpm build,
+    the server check or a local mode of the native check (--server local, 8c) is one of them, so a
+    pull request's run never builds the website. Each has a limit of its own, 15 minutes at most;
+    they come right after the native checks and before the package checks, which turn Defender's
+    real-time protection on (A7).
+  - the Windows 11 Arm job (the owner's approval of 12 Dec 2026: optional, by hand, free runners;
+    Windows x64 stays the primary target) runs only on a run by hand with its windows_11_arm input
+    ticked, never on a pull request: D4's probe alone, on GitHub's windows-11-arm runner, with a time
+    limit of its own and no permission wider than the workflow's. It builds nothing, no job needs it,
+    and the other jobs' conditions and order are as they were.
 */
 
 const repo = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
@@ -117,7 +131,17 @@ const INPUTS: Record<string, string> = {
 const DISPATCH_INPUTS: Record<string, string> = {
   package_checks: "the package checks (D2's MSIX check and A7's standard-user install) in the Windows job",
   bitlocker_probe: "D4's BitLocker probe, the Windows job's last step before its upload",
+  local_server:
+    "the local server's checks (8b, K9): the image's PostgreSQL 17, the website's production build and the server check against next start, then the native check's local modes A and B on the disk pass's BitLocker volume (8c, K18), in the Windows job",
+  windows_11_arm: "D4's probe again, in a job of its own on GitHub's Windows 11 Arm runner (the app's tests stay on Windows x64)",
 };
+/** The Windows 11 Arm job (approved 12 Dec 2026): its id, and its whole condition, true only on a run by hand with windows_11_arm ticked. */
+const ARM = "windows-11-arm";
+const ARM_IF = "    if: github.event_name == 'workflow_dispatch' && inputs.windows_11_arm";
+/** The condition of the jobs that were there before it: every run but a draft pull request's. */
+const NOT_DRAFT = "    if: github.event_name != 'pull_request' || !github.event.pull_request.draft";
+/** The probe's command, the same in the Windows job and the Windows 11 Arm job: Windows PowerShell, no profile, no prompts. */
+const PROBE_RUN = "        run: powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File apps\\desktop\\scripts\\bitlocker-probe.ps1";
 /** The Windows job's package-check steps, in order: each gated on PACKAGE_CHECKS, which only package_checks sets. */
 const PACKAGE_STEPS = ["release-kept", "msix-pack", "msix-run", "standard-user", "package-cleanup"];
 /** What marks a step as the package checks': their scripts, their folder, their gate. */
@@ -126,15 +150,35 @@ const PACKAGE_MARKS = ["package-check.ps1", "package-check.mjs", "standard-user-
 const PROBE_STEPS = ["bitlocker-probe"];
 /** What marks a step as the probe's: its script, its gate. */
 const PROBE_MARKS = ["bitlocker-probe.ps1", "BITLOCKER_PROBE"];
+/**
+ * The local server's steps (8b and 8c, K9 and K18), in order: each gated on LOCAL_SERVER, which only
+ * local_server sets. The disk pass's volume is mounted before local mode A and removed after local
+ * mode B.
+ */
+const LOCAL_SERVER_STEPS = ["postgres", "web-build", "server-check", "disk-pass", "local-a", "local-b", "disk-cleanup"];
+/** What marks a step as the local server's: the website's build, the server check and the harness, a local mode of the native check (8c), the disk pass's script, the image's PostgreSQL service, the check's database URL, their gate. */
+const LOCAL_SERVER_MARKS = ["pnpm build", "server-check", "local-server.mjs", "--server local", "disk-pass.ps1", "postgresql-x64-17", "CHECK_DATABASE_URL", "LOCAL_SERVER"];
+/** The steps that reach the database: the server check and both local modes, each with the same URL in its own env. */
+const DATABASE_STEPS = ["server-check", "local-a", "local-b"];
 /** Each input's one reader, a variable of the Windows job, with the steps gated on it (in order) and what marks a step as theirs. */
 const GATES = [
   { input: "package_checks", variable: "PACKAGE_CHECKS", steps: PACKAGE_STEPS, marks: PACKAGE_MARKS },
   { input: "bitlocker_probe", variable: "BITLOCKER_PROBE", steps: PROBE_STEPS, marks: PROBE_MARKS },
+  { input: "local_server", variable: "LOCAL_SERVER", steps: LOCAL_SERVER_STEPS, marks: LOCAL_SERVER_MARKS },
 ];
 /** A gate's line in the Windows job's env: true only on a run by hand with its input ticked. */
 const gateLine = (gate: (typeof GATES)[number]) => `      ${gate.variable}: \${{ github.event_name == 'workflow_dispatch' && inputs.${gate.input} }}`;
-/** Files only the website, its tests or the docs read: a change to them alone runs no Desktop job. */
-const NOT_INPUTS = ["docs/2.0/PLAN.md", "README.md", "e2e/team.spec.ts", "tests/db/desktop-read-paths.test.ts", "next.config.ts", "playwright.config.ts", ".github/workflows/ci.yml", "public/riot.txt"];
+/** Files only the website, its tests or the docs read, each with what reads it: a change to them alone runs no Desktop job. */
+const NOT_INPUTS: Record<string, string> = {
+  "docs/2.0/PLAN.md": "the plan, read by people",
+  "README.md": "the repository's readme, read by people",
+  "e2e/team.spec.ts": "the website's browser specs, which CI runs",
+  "tests/db/desktop-read-paths.test.ts": "the website's database tests, which CI runs",
+  "next.config.ts": "the website's build settings, read only by the dispatch-only steps (pnpm build, for the server check), which a pull request's run never has",
+  "playwright.config.ts": "the website's browser specs' settings (the desktop's specs have their own)",
+  ".github/workflows/ci.yml": "CI's own workflow",
+  "public/riot.txt": "the website's public files, served by next start only in the dispatch-only steps",
+};
 
 describe("the Desktop workflow", () => {
   it("runs on ready pull requests and by hand only (D5), never on a push or a schedule", () => {
@@ -152,10 +196,12 @@ describe("the Desktop workflow", () => {
       expect(under(input)).toContain("        type: boolean");
       expect(under(input)).toContain("        default: false");
     }
-    // Two jobs, each skipping draft pull requests; a run by hand is not a pull request.
-    expect(keysUnder(JOBS)).toEqual(["linux", "windows"]);
+    // Three jobs, in this order: the two that skip draft pull requests (a run by hand is not a pull
+    // request), each with that condition alone, as before the third; then the Windows 11 Arm job, by
+    // hand only (its own test, below).
+    expect(keysUnder(JOBS)).toEqual(["linux", "windows", ARM]);
     for (const job of ["linux", "windows"]) {
-      expect(under(lineOf(`  ${job}:`, JOBS))).toContain("    if: github.event_name != 'pull_request' || !github.event.pull_request.draft");
+      expect(under(lineOf(`  ${job}:`, JOBS)).filter((line) => line.startsWith("    if: ")), job).toEqual([NOT_DRAFT]);
     }
   });
 
@@ -169,7 +215,7 @@ describe("the Desktop workflow", () => {
       expect(existsSync(join(repo, file)), `${file} exists`).toBe(true);
       expect(PATHS.some((pattern) => filterMatches(pattern, file)), `${file}: ${why}`).toBe(true);
     }
-    for (const file of NOT_INPUTS) expect(PATHS.some((pattern) => filterMatches(pattern, file)), file).toBe(false);
+    for (const [file, why] of Object.entries(NOT_INPUTS)) expect(PATHS.some((pattern) => filterMatches(pattern, file)), `${file}: ${why}`).toBe(false);
   });
 
   it("ends a native check that hangs within minutes, not at its job's limit (run 48483374917 waited 50 minutes on one)", () => {
@@ -229,16 +275,17 @@ describe("the Desktop workflow", () => {
     }
   });
 
-  it("runs the package checks and the BitLocker probe only by hand, each with its own input ticked, never on a pull request", () => {
+  it("runs the package checks, the BitLocker probe and the local server's checks only by hand, each with its own input ticked, never on a pull request", () => {
     const windows = lineOf("  windows:", JOBS);
-    // Each input has its gate, and each gate its input.
-    expect(GATES.map((gate) => gate.input)).toEqual(Object.keys(DISPATCH_INPUTS));
+    // Each input has its gate, and each gate its input: package_checks and bitlocker_probe a variable
+    // of the Windows job's, windows_11_arm the Windows 11 Arm job's own condition.
+    expect([...GATES.map((gate) => gate.input), "windows_11_arm"]).toEqual(Object.keys(DISPATCH_INPUTS));
     // The gates are the Windows job's whole env (comments aside): each true only on a run by hand with
     // its input ticked. A pull request's run has no inputs, and its event is not workflow_dispatch.
     expect(under(lineOf("    env:", windows)).filter(isContent)).toEqual(GATES.map(gateLine));
-    // The inputs are read there and nowhere else.
+    // The inputs are read there and in the Windows 11 Arm job's condition, nowhere else.
     const content = LINES.filter(isContent);
-    expect(content.filter((line) => /\binputs\b(?!:)/.test(line))).toEqual(GATES.map(gateLine));
+    expect(content.filter((line) => /\binputs\b(?!:)/.test(line))).toEqual([...GATES.map(gateLine), ARM_IF]);
     const steps = stepsOf(windows);
     for (const gate of GATES) {
       // Set there and nowhere else (no workflow, job or step env, no GITHUB_ENV write), and otherwise
@@ -261,8 +308,96 @@ describe("the Desktop workflow", () => {
         expect(limit, step.first).toBeLessThanOrEqual(30);
       }
     }
-    expect(under(lineOf("  linux:", JOBS)).filter((line) => /PACKAGE_CHECKS|BITLOCKER_PROBE|package-check|standard-user|bitlocker/i.test(line))).toEqual([]);
+    expect(under(lineOf("  linux:", JOBS)).filter((line) => /PACKAGE_CHECKS|BITLOCKER_PROBE|LOCAL_SERVER|package-check|standard-user|bitlocker|pnpm build|server-check|local-server|--server local|disk-pass|postgresql|CHECK_DATABASE_URL/i.test(line))).toEqual([]);
     expect(under(windows)).toContain("    timeout-minutes: 100");
+  });
+
+  it("builds the website and runs the server check only by hand with local_server ticked, after the native checks and before Defender is turned on, against a database on loopback", () => {
+    const windows = lineOf("  windows:", JOBS);
+    // Every step of either job that runs the website's build, the server check or a local mode of the
+    // native check carries the dispatch condition: LOCAL_SERVER, true only on a run by hand with
+    // local_server ticked (the gate test above holds the variable and its condition).
+    for (const job of ["linux", "windows"]) {
+      for (const step of stepsOf(lineOf(`  ${job}:`, JOBS))) {
+        if (!step.lines.some((line) => /pnpm build|server-check|--server local/.test(line))) continue;
+        expect(step.lines.filter((line) => line.trimStart().startsWith("if: ")), `${job}: ${step.first}`).toEqual([
+          expect.stringMatching(/^        if: \$\{\{ !cancelled\(\) && env\.LOCAL_SERVER == 'true'( && [^|]+)? \}\}$/),
+        ]);
+      }
+    }
+    const steps = stepsOf(windows);
+    const order = steps.map((step) => step.first);
+    const stepOf = (id: string) => steps.find((step) => step.first === `      - id: ${id}`)!.lines;
+    // Right after the native checks, so that they cost the native checks nothing, and before the
+    // package checks: A7 turns Defender's real-time protection on for the steps after it.
+    const native = order.indexOf(`      - name: ${NATIVE_CHECKS[1]}`);
+    expect(LOCAL_SERVER_STEPS.map((id) => order.indexOf(`      - id: ${id}`))).toEqual(LOCAL_SERVER_STEPS.map((_, i) => native + 1 + i));
+    // Each needs what it uses: the build the type check, the server check the database and the build.
+    expect(stepOf("postgres")).toContain("        if: ${{ !cancelled() && env.LOCAL_SERVER == 'true' }}");
+    expect(stepOf("web-build")).toContain("        if: ${{ !cancelled() && env.LOCAL_SERVER == 'true' && steps.typecheck.outcome == 'success' }}");
+    expect(stepOf("server-check")).toContain("        if: ${{ !cancelled() && env.LOCAL_SERVER == 'true' && steps.postgres.outcome == 'success' && steps.web-build.outcome == 'success' }}");
+    expect(stepOf("postgres")).toContain("        shell: pwsh");
+    expect(stepOf("postgres").join("\n")).toContain("Start-Service -Name postgresql-x64-17");
+    expect(stepOf("web-build")).toContain("        run: pnpm build");
+    expect(stepOf("server-check")).toContain("        run: node --no-warnings apps/desktop/scripts/server-check.mjs");
+    // Each with a limit of its own, 15 minutes at most; the server check's is 15. The job's stays 100.
+    const limit = (lines: string[]) => Number(lines.find((line) => line.startsWith("        timeout-minutes: "))?.slice("        timeout-minutes: ".length));
+    for (const id of LOCAL_SERVER_STEPS) {
+      expect(limit(stepOf(id)), id).toBeGreaterThan(0);
+      expect(limit(stepOf(id)), id).toBeLessThanOrEqual(15);
+    }
+    expect(limit(stepOf("server-check"))).toBe(15);
+    expect(under(windows)).toContain("    timeout-minutes: 100");
+    // The database of the server check and of both local modes: the runner's own PostgreSQL on
+    // loopback, which the harness takes, named in each of those steps' env once and nowhere else, the
+    // same in each; the harness refuses any other host before it connects.
+    const urls = LINES.filter(isContent).filter((line) => line.includes("CHECK_DATABASE_URL"));
+    expect(urls).toHaveLength(DATABASE_STEPS.length);
+    expect(new Set(urls).size).toBe(1);
+    for (const id of DATABASE_STEPS) expect(stepOf(id).filter((line) => line.includes("CHECK_DATABASE_URL")), id).toEqual([urls[0]]);
+    const url = urls[0]!.trim().replace(/^CHECK_DATABASE_URL: /, "");
+    expect(url).toMatch(/^postgres:\/\/[^@/]+@127\.0\.0\.1:5432\/postgres$/);
+    expect(databaseHostProblem(url, {})).toBeNull();
+    // A failure of theirs fails the run.
+    for (const id of LOCAL_SERVER_STEPS) expect(stepOf(id).filter((line) => line.includes("continue-on-error")), id).toEqual([]);
+  });
+
+  it("mounts the disk pass's volume, runs local modes A and B on it and removes it, only by hand with local_server ticked", () => {
+    const steps = stepsOf(lineOf("  windows:", JOBS));
+    const stepOf = (id: string) => steps.find((step) => step.first === `      - id: ${id}`)!.lines;
+    const limit = (lines: string[]) => Number(lines.find((line) => line.startsWith("        timeout-minutes: "))?.slice("        timeout-minutes: ".length));
+    const script = "powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File apps\\desktop\\scripts\\disk-pass.ps1";
+    const state = '-State "$env:RUNNER_TEMP\\disk-pass.json"';
+    // The volume (K18): mounted once the native checks are done, whatever they found.
+    expect(stepOf("disk-pass")).toContain("        if: ${{ !cancelled() && env.LOCAL_SERVER == 'true' }}");
+    expect(stepOf("disk-pass")).toContain("        shell: pwsh");
+    expect(stepOf("disk-pass")).toContain(`        run: ${script} -Action Mount ${state}`);
+    // Each local mode: the release shell's WebDriver build, attached (K8), against the local server, on the volume.
+    const needs = [
+      "steps.postgres.outcome == 'success'",
+      "steps.web-build.outcome == 'success'",
+      "steps.disk-pass.outcome == 'success'",
+      "steps.webdriver-build.outcome == 'success'",
+      "steps.tauri-driver.outcome == 'success'",
+      "steps.edge-driver.outcome == 'success'",
+    ].join(" && ");
+    for (const [id, step] of [
+      ["local-a", "A"],
+      ["local-b", "B"],
+    ] as const) {
+      const lines = stepOf(id);
+      expect(lines, id).toContain(`        if: \${{ !cancelled() && env.LOCAL_SERVER == 'true' && ${needs} }}`);
+      expect(lines, id).toContain("        working-directory: apps/desktop");
+      expect(lines, id).toContain("        shell: pwsh");
+      expect(lines, id).toContain(`        run: node --no-warnings scripts/native-check.mjs --server local --step ${step} --disk-pass "$env:RUNNER_TEMP\\disk-pass.json" --native-driver "$env:EDGE_DRIVER"`);
+      expect(limit(lines), id).toBe(15);
+      // No driver log or screenshot: msedgedriver's log would hold the synthetic members' sign-in arguments.
+      expect(lines.join("\n"), id).not.toMatch(/--driver-log|--screenshot/);
+    }
+    // Removed whatever happened before it (a cancelled run ends the runner itself).
+    expect(stepOf("disk-cleanup")).toContain("        if: ${{ !cancelled() && env.LOCAL_SERVER == 'true' }}");
+    expect(stepOf("disk-cleanup")).toContain("        shell: pwsh");
+    expect(stepOf("disk-cleanup")).toContain(`        run: ${script} -Action Cleanup ${state}`);
   });
 
   it("places the package checks among the Windows job's steps, lets each fail the job, and uploads no package, installer or certificate", () => {
@@ -271,7 +406,8 @@ describe("the Desktop workflow", () => {
     const order = steps.map((step) => step.first);
     expect(order.indexOf("      - id: release-kept")).toBe(order.indexOf("      - id: shell") + 1);
     expect(order.indexOf("      - id: webdriver-build")).toBe(order.indexOf("      - id: release-kept") + 1);
-    expect(order.indexOf("      - id: msix-pack")).toBe(order.indexOf("      - name: Native check (tauri-driver, WebView2)") + 1);
+    // The local server's steps come between the native checks and the package checks (their own test has why).
+    expect(order.indexOf("      - id: msix-pack")).toBe(order.indexOf(`      - id: ${LOCAL_SERVER_STEPS.at(-1)}`) + 1);
     // The failure upload comes after every package step, so it keeps their evidence.
     expect(order.indexOf("      - uses: actions/upload-artifact@v7")).toBeGreaterThan(order.indexOf("      - id: package-cleanup"));
     // A package check that fails fails the run: none of their steps carries on past an error.
@@ -302,11 +438,55 @@ describe("the Desktop workflow", () => {
     expect(probe).toContain("        continue-on-error: true");
     expect(probe).toContain("        timeout-minutes: 25");
     expect(probe).toContain("        shell: pwsh");
-    expect(probe).toContain("        run: powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File apps\\desktop\\scripts\\bitlocker-probe.ps1");
+    expect(probe).toContain(PROBE_RUN);
     // Its budget, which ends its readings and leaves time for its cleanup and report, is minutes inside the step's limit.
     const budget = Number(read("apps/desktop/scripts/bitlocker-probe.ps1").match(/\[ValidateRange\(2, 60\)\] \[int\] \$Minutes = (\d+)/)?.[1]);
     expect(budget).toBeGreaterThan(0);
     expect(budget).toBeLessThanOrEqual(25 - 4);
+  });
+
+  it("runs D4's probe on GitHub's Windows 11 Arm runner only by hand with windows_11_arm ticked: a job of its own with its own limit, nothing built, no job needing it", () => {
+    const arm = lineOf(`  ${ARM}:`, JOBS);
+    const own = under(arm).filter(isContent);
+    // Its keys, whole and in this order: no needs, env, strategy, services or container.
+    expect(keysUnder(arm)).toEqual(["name", "if", "runs-on", "timeout-minutes", "permissions", "steps"]);
+    // Only on a run by hand with its input ticked: a pull request's run is not workflow_dispatch, and has no inputs.
+    expect(own.filter((line) => line.startsWith("    if: "))).toEqual([ARM_IF]);
+    // GitHub's standard Windows 11 Arm runner, free in a public repository (D5: standard runners only).
+    expect(own.filter((line) => line.startsWith("    runs-on: "))).toEqual(["    runs-on: windows-11-arm"]);
+    // A limit of its own: above its probe step's 25 minutes, and about 30.
+    const limit = Number(own.find((line) => line.startsWith("    timeout-minutes: "))?.slice("    timeout-minutes: ".length));
+    expect(limit).toBeGreaterThan(25);
+    expect(limit).toBeLessThanOrEqual(30);
+    // No permission wider than the workflow's read-only token.
+    expect(under(lineOf("permissions:")).filter(isContent)).toEqual(["  contents: read"]);
+    expect(under(lineOf("    permissions:", arm)).filter(isContent)).toEqual(["      contents: read"]);
+    // No other job needs it, or names it or its input at all (comments aside).
+    for (const job of ["linux", "windows"]) {
+      expect(under(lineOf(`  ${job}:`, JOBS)).filter((line) => isContent(line) && (line.includes(ARM) || line.includes("windows_11_arm"))), job).toEqual([]);
+    }
+
+    // Three steps: the image, the checkout, the probe.
+    const steps = stepsOf(arm);
+    expect(steps.map((step) => step.first)).toEqual(["      - name: The runner image", "      - uses: actions/checkout@v7", "      - id: bitlocker-probe"]);
+    const [image, checkout, probe] = steps.map((step) => step.lines);
+    // The image, in the job's summary as the Windows job's first step writes it: the image's name and
+    // version, Windows' edition and build, and the processor's architecture.
+    expect(image).toContain("        shell: pwsh");
+    const imageScript = script(lineOf("        run: |", arm));
+    for (const fact of ["$env:ImageOS", "$env:ImageVersion", "$os.Caption", "$os.BuildNumber", "Win32_Processor", "OSArchitecture", "$env:GITHUB_STEP_SUMMARY"]) {
+      expect(imageScript, fact).toContain(fact);
+    }
+    // The checkout every job uses, at the same version, its credentials not kept.
+    expect(new Set(LINES.filter((line) => line.trim().startsWith("- uses: actions/checkout@")).map((line) => line.trim()))).toEqual(new Set(["- uses: actions/checkout@v7"]));
+    expect(checkout).toEqual(["      - uses: actions/checkout@v7", "        with:", "          persist-credentials: false"]);
+    // The probe as the Windows job runs it: Windows PowerShell, a limit of its own, never failing the
+    // job, and after a failed step before it too (it needs only its script).
+    expect(probe).toEqual(expect.arrayContaining(["        if: ${{ !cancelled() }}", "        continue-on-error: true", "        timeout-minutes: 25", "        shell: pwsh", PROBE_RUN]));
+    expect(stepsOf(lineOf("  windows:", JOBS)).at(-1)!.lines).toContain(PROBE_RUN);
+    // Nothing built or installed: no Node, pnpm, Rust, Tauri or Playwright, no cache and no upload.
+    expect(own.filter((line) => /\b(pnpm|npm|npx|node|setup-node|cargo|rustup|rustc|tauri|playwright)\b|actions\/cache|upload-artifact/i.test(line))).toEqual([]);
+    expect(own.filter((line) => /^\s*(- )?uses: /.test(line))).toEqual(["      - uses: actions/checkout@v7"]);
   });
 
   it("restores CI's entry of Playwright's Chromium and saves none of its own; its one saved entry is tauri-driver's", () => {

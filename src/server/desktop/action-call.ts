@@ -2,19 +2,21 @@ import { decodeWire, encodeWire, type Wire } from "@/lib/action-wire";
 import { DESKTOP_ACTIONS, desktopAction, mayWrite, type DesktopAction } from "@/lib/desktop-actions";
 import { desktopRequest } from "@/server/auth/desktop-request";
 import { cursorAfterWrites } from "@/server/sync/pull";
-import { errorDigest, runDesktopSessionCall, type DesktopRefusal } from "./session-call";
+import { errorDigest, logDesktopStop, runDesktopSessionCall, type DesktopRefusal, type DesktopRefusalReason } from "./session-call";
 
 /*
   The desktop's action call: POST /api/desktop/actions/run (docs/2.0/decisions/0012-desktop-action-call.md).
 
   The desktop's build turns every server action into a call here. This runs the same action, as
   the web's server would, with the desktop's session:
-    - who: the bearer token alone, inside a desktop request (auth/desktop-request.ts), through the
-      prelude every desktop session endpoint shares (src/server/desktop/session-call.ts): no cookie
-      decides who is asking, and nothing run here reads or sets one (session-state.ts refuses to
-      start or end a browser session inside one). No session: 401, and the device forgets its
-      token. A server missing its production setup, or failing before the action runs: 503, and
-      the device keeps it.
+    - who: the bearer token alone, a desktop session's, inside a desktop request
+      (auth/desktop-request.ts), through the prelude every desktop session endpoint shares
+      (src/server/desktop/session-call.ts): no cookie decides who is asking, and nothing run here
+      reads or sets one (session-state.ts refuses to start or end a browser session inside one). A
+      browser (Origin or Sec-Fetch-Site): 403. No session: 401, and the device forgets its token;
+      "account-ended" when the token's account has ended since, and the device removes the member's
+      data. A server missing its production setup, or failing before the action runs: 503, and the
+      device keeps it.
     - what: only an action in the allowlist (src/lib/desktop-actions.ts), named by its exported
       name; anything else is 404 before its arguments are read. At most Next's own number of
       arguments (ACTION_ARGS_LIMIT): 400 beyond it, before they are decoded.
@@ -27,11 +29,13 @@ import { errorDigest, runDesktopSessionCall, type DesktopRefusal } from "./sessi
     200 { ok: true, result, refresh, cursor? }   the action returned
     200 { ok: true, redirect: { url, type }, refresh, cursor? }   the action called redirect()
     200 { ok: true, notFound: true, refresh, cursor? }   the action called notFound()
-    400 bad-request · 401 signed-out · 404 unknown-action · 413 too-large · 503 unavailable
+    400 bad-request · 401 signed-out · 401 account-ended · 403 browser · 404 unknown-action ·
+    413 too-large · 503 unavailable
         all before the action runs
     500 { ok: false, error: "failed", digest, refresh, cursor? }   the action threw: the device shows
-        what the web shows in production, a generic message with the digest, and the server logs
-        the error with that digest (never the arguments, which may hold passwords).
+        what the web shows in production, a generic message with the digest, and the server logs one
+        line with that digest and the error's code (logDesktopStop), never its message, query,
+        parameters or stack, nor the arguments, which may hold passwords.
     500 { ok: false, error: "unanswerable", digest, refresh, cursor? }   the action returned, but
         its result cannot cross the wire: whatever it changed stands, so the device says that it
         may or may not have been saved, never that it failed.
@@ -179,9 +183,11 @@ async function prepare(request: Request): Promise<Prepared | Response> {
 /** The line logged when the call stops before its action, by the prelude (the database, the session's lookup) or here (the body, the action's module). */
 const STOPPED = "[desktop action] the call stopped before its action";
 
-/** The prelude's refusals, as the call has always worded them. */
-function refusal(status: DesktopRefusal): Response {
-  return status === 401 ? answer(401, { ok: false, error: "signed-out" }) : answer(503, { ok: false, error: "unavailable" });
+/** The prelude's refusals, as the call words them. */
+function refusal(status: DesktopRefusal, reason?: DesktopRefusalReason): Response {
+  if (status === 403) return answer(403, { ok: false, error: "browser" });
+  if (status === 401) return answer(401, { ok: false, error: reason === "account-ended" ? "account-ended" : "signed-out" });
+  return answer(503, { ok: false, error: "unavailable" });
 }
 
 export async function runDesktopActionCall(request: Request): Promise<Response> {
@@ -191,8 +197,7 @@ export async function runDesktopActionCall(request: Request): Promise<Response> 
       prepared = await prepare(request);
     } catch (error) {
       // The body or the action's module failed: nothing ran, and the device keeps its token.
-      const digest = errorDigest(error);
-      console.error(`${STOPPED} (digest ${digest}):`, error);
+      logDesktopStop(STOPPED, error);
       return answer(503, { ok: false, error: "unavailable" });
     }
     if (prepared instanceof Response) return prepared;
@@ -214,8 +219,8 @@ export async function runDesktopActionCall(request: Request): Promise<Response> 
     const after = { refresh, ...(cursor ? { cursor } : {}) };
 
     if (thrown !== null) {
-      const digest = errorDigest(thrown);
-      console.error(`[desktop action] ${name} failed (digest ${digest}):`, thrown);
+      // `name` is an allowlisted export's (prepare): the line names the action, never its arguments.
+      const digest = logDesktopStop(`[desktop action] ${name} failed`, thrown);
       return answer(500, { ok: false, error: "failed", digest, ...after });
     }
     let outcome: Outcome;
@@ -224,8 +229,7 @@ export async function runDesktopActionCall(request: Request): Promise<Response> 
       try {
         outcome = { result: encodeWire(returned!.value) };
       } catch (error) {
-        const digest = errorDigest(error);
-        console.error(`[desktop action] ${name} returned what the wire cannot carry (digest ${digest}):`, error);
+        const digest = logDesktopStop(`[desktop action] ${name} returned what the wire cannot carry`, error);
         return answer(500, { ok: false, error: "unanswerable", digest, ...after });
       }
     }

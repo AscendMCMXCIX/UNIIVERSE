@@ -666,3 +666,155 @@ describe("the Win32 tool's source", () => {
     120_000,
   );
 });
+
+/*
+  Local mode's commands (PLAN-phase8 8c): their arguments and the parts that need no Win32, checked
+  here through PowerShell on Linux (the tool's Main answers its argument checks there, and each call
+  that reaches Windows' own DLLs fails with DllNotFoundException, which shows it got that far). The
+  credential names must match scripts/native-check-local.mjs's on every case.
+*/
+describe("the Win32 tool's local mode commands (8c), through PowerShell on Linux", () => {
+  const TARGETS = [
+    ["desktop-session@127.0.0.1.app.uniiverse.desktop", "app.uniiverse.desktop", "127.0.0.1"],
+    ["desktop-session:app.uniiverse.desktop@127.0.0.1:3000.UNIIVERSE", "app.uniiverse.desktop", "127.0.0.1"],
+    ["desktop-session-end:app.uniiverse.desktop@127.0.0.1:3000.UNIIVERSE", "app.uniiverse.desktop", "127.0.0.1:3000"],
+    ["desktop-session@127.0.0.1.app.uniiverse.desktop.test", "app.uniiverse.desktop", "127.0.0.1"],
+    ["desktop-session@127.0.0.1.app.uniiverse.desktop.test", "app.uniiverse.desktop.test", "127.0.0.10"],
+    ["desktop-session:app.uniiverse.desktop.test@127.0.0.1:3001.UNIIVERSE", "app.uniiverse.desktop", "127.0.0.1:3000"],
+    ["desktop-session@127.0.0.1.xapp.uniiverse.desktop", "app.uniiverse.desktop", "127.0.0.1"],
+    ["keyring:desktop-session@127.0.0.1@app.uniiverse.desktop", "app.uniiverse.desktop", "127.0.0.1"],
+    ["app.uniiverse.desktopx", "app.uniiverse.desktop", "127.0.0.1"],
+    ["git:https://github.com", "app.uniiverse.desktop", "github.com"],
+  ] as const;
+  const SNAPSHOTS: Array<[string, boolean]> = [
+    ['{"v":1,"state":"live","snapshot":{"members":[]},"facts":{}}', true],
+    ['{"v":1,"snapshot":null}', false],
+    ['{ "snapshot" : { } }', true],
+    ['{"a":"x\\"snapshot\\":{","snapshot":{}}', true],
+    ['{"a":{"snapshot":{}}}', false],
+    ['{"a":[1,{"b":"}"}],"snapshot":{"c":[]}}', true],
+    ['{"snap\\u0073hot":{}}', true],
+    ['[{"snapshot":{}}]', false],
+    ['{"v":1', false],
+    ["", false],
+    ["not json", false],
+  ];
+  const ASKED: Array<[string[], RegExp]> = [
+    [["keys", "1:2", "app.uniiverse.desktop", "ctrl+x"], /ArgumentException: keys sends ctrl\+s, ctrl\+p or ctrl\+shift\+s/],
+    [["keys", "notanid", "app.uniiverse.desktop", "ctrl+s"], /ArgumentException: a process is named <pid>:<created>/],
+    [["keys", "1:2", "app.uniiverse.desktop"], /ArgumentException: keys needs at least one combination/],
+    [["menu", "1:2", ""], /ArgumentException: a window class is needed/],
+    [["cred-count", "a"], /ArgumentException: an identifier is reverse-DNS labels/],
+    [["cred-clear", "*"], /ArgumentException: an identifier is reverse-DNS labels/],
+    [["has-snapshot", "app.uniiverse.desktop", ""], /ArgumentException: has-snapshot needs the server's host/],
+    [["crash-thread", "x", "C:\\a.exe"], /ArgumentException: a process is named <pid>:<created>/],
+    [["crash-thread", "1:2", ""], /ArgumentException: crash-thread needs the build's executable/],
+    [["crash-thread", "1:2"], /IndexOutOfRangeException/],
+    [["no-such-command"], /ArgumentException: unknown command/],
+  ];
+  /**
+   * Arguments that pass: the call goes on to Windows' own DLL, which Linux does not have (in
+   * PowerShell's in-memory assembly the runtime's search for it fails as ArgumentNullException,
+   * elsewhere as DllNotFoundException): an error, never an argument's refusal.
+   */
+  const PASSING = [
+    ["cred-count", "app.uniiverse.desktop", "127.0.0.1"],
+    ["cred-clear", "app.uniiverse.desktop"],
+    ["has-snapshot", "app.uniiverse.desktop", "127.0.0.1"],
+  ];
+  let answer: {
+    identifier: boolean[];
+    host: boolean[];
+    snapshot: boolean[];
+    text: string[];
+    combinations: Array<number[] | "refused">;
+    identifiers: string[];
+    asked: Array<{ code: number; out: string }>;
+  } | null = null;
+
+  beforeAll(() => {
+    if (!powershell) return;
+    const cases = {
+      targets: TARGETS.map(([target, identifier, host]) => ({ target, identifier, host })),
+      snapshots: SNAPSHOTS.map(([json]) => json),
+      blobs: [Buffer.from('{"snapshot":{}}', "utf8"), Buffer.from('{"snapshot":{}}', "utf16le"), Buffer.from("é\u{1F600}", "utf8")].map((b) => b.toString("base64")),
+      combinations: ["ctrl+s", "ctrl+p", "ctrl+shift+s", "ctrl+x", "CTRL+S"],
+      identifiers: ["app.uniiverse.desktop", "app.uniiverse.desktop.test", "a", "", "*", "app..desktop", "app.uniiverse.desktop@x"],
+      asked: [...ASKED.map(([args]) => args), ...PASSING],
+    };
+    const script = String.raw`$ErrorActionPreference = 'Stop'
+      $source = Get-Content -Raw -LiteralPath $env:WIN32_SOURCE
+      Add-Type -TypeDefinition $source -Language CSharp -CompilerOptions '-langversion:5'
+      $T = [NativeCheckWin32]
+      $cases = $env:CASES | ConvertFrom-Json
+      function Ask([string[]] $Arguments) {
+        $old = [Console]::Out
+        $writer = [IO.StringWriter]::new()
+        [Console]::SetOut($writer)
+        try { $code = $T::Main($Arguments) } finally { [Console]::SetOut($old) }
+        [ordered]@{ code = $code; out = $writer.ToString().Trim() }
+      }
+      $result = [ordered]@{
+        identifier = @($cases.targets | ForEach-Object { $T::NamesIdentifier($_.target, $_.identifier) })
+        host = @($cases.targets | ForEach-Object { $T::NamesHost($_.target, $_.host) })
+        snapshot = @($cases.snapshots | ForEach-Object { $T::SnapshotIn([string]$_) })
+        text = @($cases.blobs | ForEach-Object { $T::BlobText([Convert]::FromBase64String($_)) })
+        combinations = @($cases.combinations | ForEach-Object { try { ,@($T::Combination($_) | ForEach-Object { [int]$_ }) } catch { 'refused' } })
+        identifiers = @($cases.identifiers | ForEach-Object { try { $T::CheckIdentifier([string]$_); 'ok' } catch { 'refused' } })
+        asked = @($cases.asked | ForEach-Object { Ask ([string[]]$_) })
+      }
+      $result | ConvertTo-Json -Compress -Depth 6`;
+    const result = spawnSync("pwsh", ["-NoProfile", "-NonInteractive", "-Command", script], {
+      encoding: "utf8",
+      env: { ...process.env, WIN32_SOURCE, CASES: JSON.stringify(cases) },
+      timeout: 110_000,
+    });
+    const last = result.stdout.trim().split("\n").pop() ?? "";
+    answer = last.startsWith("{") ? JSON.parse(last) : null;
+    if (!answer) throw new Error(`PowerShell gave no answer: ${`${result.stdout}${result.stderr}`.slice(-800)}`);
+  }, 120_000);
+
+  it.skipIf(!powershell)("matches credential names as the native check's reset does, on every case", async () => {
+    const { namesHost, namesIdentifier } = await import("./native-check-local.mjs");
+    expect(answer!.identifier).toEqual(TARGETS.map(([target, identifier]) => namesIdentifier(target, identifier)));
+    expect(answer!.host).toEqual(TARGETS.map(([target, , host]) => namesHost(target, host)));
+    // Both kinds occur among the cases.
+    expect(answer!.identifier).toContain(true);
+    expect(answer!.identifier).toContain(false);
+    expect(answer!.host).toContain(true);
+    expect(answer!.host).toContain(false);
+  });
+
+  it.skipIf(!powershell)("says whether a record holds a snapshot: a top-level object only, whatever its strings hold", () => {
+    expect(answer!.snapshot).toEqual(SNAPSHOTS.map(([, has]) => has));
+  });
+
+  it.skipIf(!powershell)("reads a blob as UTF-16LE when it looks so, as UTF-8 otherwise", () => {
+    expect(answer!.text).toEqual(['{"snapshot":{}}', '{"snapshot":{}}', "é\u{1F600}"]);
+  });
+
+  it.skipIf(!powershell)("sends Ctrl+S, Ctrl+P and Ctrl+Shift+S, and no other combination", () => {
+    expect(answer!.combinations).toEqual([[0x11, 0x53], [0x11, 0x50], [0x11, 0x10, 0x53], "refused", "refused"]);
+  });
+
+  it.skipIf(!powershell)("takes only a build's identifier, so that no command matches every credential", () => {
+    expect(answer!.identifiers).toEqual(["ok", "ok", "refused", "refused", "refused", "refused", "refused"]);
+  });
+
+  it.skipIf(!powershell)("refuses wrong arguments before it asks Windows anything, with exit code 1 and the error as JSON", () => {
+    expect(answer!.asked).toHaveLength(ASKED.length + PASSING.length);
+    for (const [i, [args, said]] of ASKED.entries()) {
+      const { code, out } = answer!.asked[i]!;
+      expect(code, args.join(" ")).toBe(1);
+      const error = (JSON.parse(out) as { error: string }).error;
+      expect(error, args.join(" ")).toMatch(said);
+    }
+    for (const [i, args] of PASSING.entries()) {
+      const { code, out } = answer!.asked[ASKED.length + i]!;
+      expect(code, args.join(" ")).toBe(1);
+      const error = (JSON.parse(out) as { error: string }).error;
+      expect(error, args.join(" ")).toMatch(/^(DllNotFoundException|ArgumentNullException): /);
+      expect(error, args.join(" ")).not.toMatch(/^ArgumentException: /);
+    }
+  });
+});

@@ -51,6 +51,27 @@ windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_UI_Wind
 # the strings they take. The versions wry 0.58 uses, already in Cargo.lock through it.
 webview2-com = "0.39"
 windows-core = "0.62"
+# The protection reader (src/protection.rs; encryption-gate.md §1-§2): fveapi's FveGetStatusW, loaded
+# from System32 alone, with its module's path checked (LibraryLoader, SystemInformation); the
+# volumes of the gate's paths as written and as resolved (FileSystem, Security for CreateFileW);
+# the shell property System.Volume.BitLockerProtection on a single-threaded apartment (Com,
+# StructuredStorage, Variant, UI_Shell, PropertiesSystem); the residual places' registry values
+# (Registry); and whether the app runs packaged (Packaging_Appx). 0.62.2 is already in Cargo.lock
+# through webview2-com.
+windows = { version = "0.62", features = [
+  "Win32_Foundation",
+  "Win32_Security",
+  "Win32_Storage_FileSystem",
+  "Win32_Storage_Packaging_Appx",
+  "Win32_System_Com",
+  "Win32_System_Com_StructuredStorage",
+  "Win32_System_LibraryLoader",
+  "Win32_System_Registry",
+  "Win32_System_SystemInformation",
+  "Win32_System_Variant",
+  "Win32_UI_Shell",
+  "Win32_UI_Shell_PropertiesSystem",
+] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # Linux builds are a build check only (the product is Windows first): the kernel's key retention service.

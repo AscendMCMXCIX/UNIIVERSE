@@ -7,8 +7,9 @@
 //! included, to another origin), and no updater configuration that does not require signed versions.
 //! The main window is the shell's to build and show (docs/2.0/decisions/0016-window-and-shell.md),
 //! its navigation goes through the shell's policy, its native title stays the product's name, and
-//! release builds have no developer tools. The app keeps to one instance, and a second launch looks
-//! for the app's own window alone, by a class that is the running build's identifier. The window is
+//! release builds have no developer tools. The app keeps to one instance, a second launch looks for
+//! the app's own window alone, by a class that is the running build's identifier, and only a process
+//! that holds the instance lock reads or writes the session. The window is
 //! placed while hidden, where it was last left, its size and position are recorded from its first
 //! show on, and they are saved before an update's installer starts. The shell prints no address.
 
@@ -234,7 +235,15 @@ fn the_main_window_is_built_by_the_shell_hidden_on_the_theme_s_background() {
 
 #[test]
 fn the_shell_builds_the_window_in_its_setup() {
-    assert!(text("src/lib.rs").contains(".setup(window::setup)"));
+    // The window first; the session's background work (the pending end, the start's end check)
+    // starts after it (src/commands.rs, `after_window`).
+    let lib = text("src/lib.rs");
+    assert!(lib.contains(".setup(setup)"));
+    assert_eq!(lib.matches(".setup(").count(), 1);
+    let setup = &lib[position(&lib, "fn setup(app: &mut tauri::App)")..];
+    let window = position(setup, "window::setup(app)?;");
+    let after = position(setup, "commands::after_window(app.handle());");
+    assert!(window < after);
 }
 
 /// Where `needle` is in `haystack`, or a failure naming what the source should hold.
@@ -381,7 +390,14 @@ fn the_window_is_placed_while_hidden_and_recorded_from_its_first_show() {
 
 #[test]
 fn the_window_s_size_and_position_are_recorded_from_the_main_window_s_events() {
-    assert!(text("src/lib.rs").contains(".on_window_event(window_state::on_window_event)"));
+    let lib = text("src/lib.rs");
+    assert!(lib.contains(".on_window_event(window_event)"));
+    let events = &lib[position(
+        &lib,
+        "fn window_event<R: Runtime>(window: &Window<R>, event: &WindowEvent) {",
+    )..];
+    let events = &events[..position(events, "\n}\n")];
+    assert!(events.contains("window_state::on_window_event(window, event);"));
     let state = text("src/window_state.rs");
     let handler = position(
         &state,
@@ -414,7 +430,15 @@ fn the_window_s_size_and_position_are_saved_before_an_update_installs() {
 
 /// Every print in the shell: the file under src/, the line, and why it holds no address. A print
 /// that is not here fails the_shell_prints_no_address until it is listed with its reason.
-const PRINTS: [(&str, &str, &str); 11] = [
+const PRINTS: [(&str, &str, &str); 12] = [
+    (
+        "protection.rs",
+        "eprintln!(\"{}\", describe(reading));",
+        "the protection reader's note in development builds: classes, counts, drive letters and \
+         fveapi's flags in hex, never a path beyond a drive letter or a volume GUID (K17, \
+         encryption-gate.md section 1.10; src/protection.rs, describe, and its test \
+         read_through_both_readers)",
+    ),
     (
         "links.rs",
         "eprintln!(\"{}\", describe(request, kind, opened, url));",
@@ -545,10 +569,13 @@ fn the_image_scheme_is_registered_with_the_app_s_version_and_the_release_origins
     // Each request is answered behind the guard, and the image kept after its answer.
     let handler = &lib[position(&lib, "fn image_request")..position(&lib, "pub fn run()")];
     let guarded = position(handler, "images::ResponderGuard::new(");
-    let served = position(
+    // Members' pictures with the live session alone, in a process that holds the instance lock.
+    let upstream = position(
         handler,
-        ".serve(shell.server.as_ref().ok(), &label, &request, cache_dir)",
+        "let upstream = shell.upstream(app.try_state::<instance::InstanceLock>().is_some());",
     );
+    let served = position(handler, ".serve(upstream, &label, &request, cache_dir)");
+    assert!(guarded < upstream && upstream < served);
     let answered = position(handler, "guard.respond(response);");
     let kept = position(handler, "pending.keep().await;");
     assert!(guarded < served && served < answered && answered < kept);
@@ -564,35 +591,77 @@ fn the_image_scheme_is_registered_with_the_app_s_version_and_the_release_origins
 }
 
 #[test]
+fn the_app_uses_the_session_only_while_it_holds_the_instance_lock() {
+    // One writer for the session's credentials across processes (P8D-08). The commands ask their
+    // host whether this process holds the instance lock (`Host::instance_held`). tests/commands.rs
+    // (RC15) gives a test host's own answer, so the app's answer is pinned here: whether window.rs
+    // put the lock in Tauri's managed state, which it does only once it holds it (RV-N2-3).
+    let commands = text("src/commands.rs");
+    assert!(commands.contains("\nuse crate::instance::InstanceLock;\n"));
+    let app = &commands[position(&commands, "impl<R: Runtime> Host for AppHandle<R> {")..];
+    let app = &app[..position(app, "\n}\n")];
+    assert!(app.contains(
+        "    fn instance_held(&self) -> bool {\n        self.try_state::<InstanceLock>().is_some()\n    }\n"
+    ));
+    // That is the one answer in commands.rs: the trait declares it without a body.
+    assert_eq!(
+        commands
+            .matches("fn instance_held(&self) -> bool {")
+            .count(),
+        1
+    );
+    // window.rs manages the lock in one place, the arm where the launch holds it.
+    let window = text("src/window.rs");
+    assert_eq!(window.matches("manage(lock)").count(), 1);
+    let held = position(&window, "Launch::Continue(Some(lock)) => {");
+    let managed = position(&window, "app.manage(lock);");
+    let unheld = position(&window, "Launch::Continue(None) => {}");
+    assert!(held < managed && managed < unheld);
+}
+
+#[test]
 fn a_sign_in_and_a_sign_out_move_the_members_pictures_and_never_fail_on_it() {
     let commands = text("src/commands.rs");
-    let sign_in = &commands[position(&commands, "pub async fn sign_in(")
-        ..position(&commands, "pub async fn sign_out(")];
-    // After a sign-in the server accepted, and only then.
-    let signed = position(
+    // Every change of the session moves the pictures, whatever the move answers.
+    let changed = &commands[position(&commands, "async fn session_changed<H: Host>(")..];
+    let changed = &changed[..position(changed, "\n}\n")];
+    assert!(changed.contains("Some(key) => images.signed_in(Some(key), host.cache_dir()).await,"));
+    assert!(changed.contains("None => images.signed_out(host.cache_dir()).await,"));
+    assert!(!changed.contains('?'));
+    // After a sign-in the server accepted and the record took, and only then.
+    let sign_in = &commands[position(&commands, "async fn sign_in_once<H: Host>(")..];
+    let sign_in = &sign_in[..position(sign_in, "\n}\n")];
+    let sent = position(
         sign_in,
-        "let reply = server.sign_in(&username, &password).await?;",
+        "let answer = server.sign_in(username, password).await?;",
     );
-    let accepted = position(sign_in, "if reply.status == 200 {");
-    let session = position(
+    let refused = position(sign_in, "if answer.status != 200 {");
+    let stored = position(sign_in, "match sessions.replace(live, now).await {");
+    let moved = position(
         sign_in,
-        "let session = server.image_session().ok().flatten();",
+        "session_changed(host, Some(image_session(&token))).await;",
     );
-    let moved = position(sign_in, "images.signed_in(session, cache_dir(&app)).await;");
-    assert!(signed < accepted && accepted < session && session < moved);
+    assert!(sent < refused && refused < stored && stored < moved);
     assert!(
         !sign_in[moved..].contains('?'),
         "the move never fails the sign-in"
     );
-    // After a sign-out, whatever the server or the credential store answered: nothing returns
-    // before the move.
-    let sign_out = &commands[position(&commands, "pub async fn sign_out(")
-        ..position(&commands, "pub async fn server_request(")];
-    let out = position(sign_out, "Ok(server) => server.sign_out().await,");
-    let moved = position(sign_out, "images.signed_out(cache_dir(&app)).await;");
-    assert!(out < moved);
-    assert!(!sign_out[..moved].contains('?'));
-    assert!(!sign_out[..moved].contains("return"));
+    // After a sign-out, whatever the credential store answered: nothing returns before the move
+    // and the trash's emptying.
+    let sign_out = &commands[position(&commands, "pub async fn sign_out_now<H: Host>(")..];
+    let sign_out = &sign_out[..position(sign_out, "\n}\n")];
+    let taken = position(
+        sign_out,
+        "let taken = sessions.take_to_pending(shell.clock.now()).await;",
+    );
+    let moved = position(sign_out, "session_changed(host, None).await;");
+    let emptied = position(
+        sign_out,
+        "host.images().empty_trash_now(EMPTY_TRASH_LIMIT).await;",
+    );
+    assert!(taken < moved && moved < emptied);
+    assert!(!sign_out[taken..emptied].contains('?'));
+    assert!(!sign_out[taken..emptied].contains("return"));
 }
 
 #[test]
@@ -788,21 +857,28 @@ fn the_server_client_is_given_the_app_s_package_version() {
     let lib =
         std::fs::read_to_string(format!("{}/src/lib.rs", env!("CARGO_MANIFEST_DIR"))).unwrap();
     assert!(lib.contains("let version = context.package_info().version.to_string();"));
-    assert!(lib.contains("server: server_client(&identifier, &version),"));
+    assert!(lib.contains(".manage(shell(&identifier, &version))"));
+    let shell = &lib[position(&lib, "fn shell(identifier: &str, version: &str)")..];
+    assert!(
+        shell.contains("server::ServerClient::new(origin, version, server::Timeouts::default())")
+    );
 }
 
 #[test]
 fn the_session_is_stored_under_the_running_build_s_identifier() {
-    // Each build keeps its own session token (src/secure.rs): the release shell's identifier, or the
-    // test shell's own from tauri.test.conf.json, names its entry in the credential store, as it
-    // names its data folder, lock and window class (K24). So the two shells never share a session
-    // on a machine that runs both against one server, as the Desktop workflow's Windows job does.
-    // run() is held by text, as above; the entries themselves are tested in src/secure.rs.
+    // Each build keeps its own session (src/secure.rs): the release shell's identifier, or the test
+    // shell's own from tauri.test.conf.json, names its credentials in the store, as it names its
+    // data folder, lock and window class (K24), and so does the server's authority, its host and
+    // any port its origin names. So the two shells never share a session on a machine that runs
+    // both against one server, as the Desktop workflow's Windows job does, and neither do two
+    // servers on one host. run() is held by text, as above; the names themselves are tested in
+    // src/secure.rs and tests/windows_store.rs.
     let lib =
         std::fs::read_to_string(format!("{}/src/lib.rs", env!("CARGO_MANIFEST_DIR"))).unwrap();
     assert!(lib.contains("let identifier = context.config().identifier.clone();"));
-    assert!(lib.contains("server: server_client(&identifier, &version),"));
-    assert!(lib.contains("secure::platform_token_store(identifier, &host)"));
+    assert!(lib.contains(".manage(shell(&identifier, &version))"));
+    assert!(lib.contains("let authority = secure::authority(&origin);"));
+    assert!(lib.contains("secure::platform_session_store(identifier, &authority)"));
 }
 
 #[test]
