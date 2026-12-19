@@ -283,7 +283,7 @@ export const CHECKS = Object.freeze({
   shown: { name: "the window starts hidden and is shown by its first page load, before the 5 s fallback", mode: "release", hooks: false },
   close: { name: "closing the window saves its size and position at once, and the app exits", mode: "release", hooks: false },
   // The session and the shell: both modes.
-  launch: { name: "tauri-driver starts the app and opens a WebDriver session in its web view", mode: "both", hooks: false },
+  launch: { name: "the app starts and a WebDriver session opens in its web view: tauri-driver starts it on Linux; on Windows the check starts it and the session attaches (K8)", mode: "both", hooks: false },
   origin: { name: "the page runs from the app's own origin", mode: "both", hooks: false },
   identity: { name: "the shell runs as its own build: its identifier names its data folder and instance lock, and on Windows its window's class", mode: "both", hooks: false },
   title: { name: "the native title stays the product's name while the page's title changes", mode: "release", hooks: false },
@@ -377,6 +377,12 @@ export const CHECKS = Object.freeze({
     hooks: false,
   },
   roundTrip: { name: "a new size and position are saved within a second, and the next launch opens there", mode: "release", hooks: false },
+  // Attach mode's probe (PLAN-phase8 K8, F0): release mode, last, once every session has ended, since it starts the app on its own data folder.
+  attach: {
+    name: "F0, attach mode: the check starts the WebDriver build itself with no WEBVIEW2_* variable, its DevTools port is under the folder in use, a session attached through tauri-driver answers a WebDriver command, the same after a relaunch, and the DevTools protocol fallback, forced once, answers",
+    mode: "release",
+    hooks: false,
+  },
 });
 
 /** Each check's name, by its id: what native-check.mjs records and skips under. */

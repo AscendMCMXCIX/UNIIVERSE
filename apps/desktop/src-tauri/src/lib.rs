@@ -11,10 +11,12 @@ pub mod images;
 pub mod instance;
 mod links;
 mod opener;
+pub mod protection;
 pub mod secure;
 pub mod server;
 pub mod session;
 pub mod updates;
+pub mod web_folder;
 mod window;
 mod window_state;
 

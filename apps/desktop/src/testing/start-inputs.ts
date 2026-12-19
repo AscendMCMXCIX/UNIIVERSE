@@ -14,6 +14,11 @@
       ?store=memory asks for the copy in memory instead (copy-store.ts decides), made from the
       image and prepared on this thread, as a web view without the private file system needs (the
       native check's test mode on WebKitGTK); ?migrations= does not apply to it;
+      ?prototype=image or ?prototype=initdb asks for the memory-only prototype's copy instead
+      (prototype-hook.ts and memory-prototype.ts, PLAN-phase8 8ac): in memory, made from the empty-schema image or by
+      initdb, with PGlite's defaults or ?settings=lean (lever 1), filled with the synthetic data at
+      production's volume that its driver hands the page (scripts/memory-prototype.mjs), and signed
+      in as the member that data was served to;
     - the session status (8s): a stand-in shell's, live for the demo account, with the copy on the
       disk (copy "disk"), or in memory for ?store=memory, and the check always answered. The
       encryption notice is taken as shown, so a start opens the copy at once, unless ?notice=show;
@@ -25,7 +30,8 @@
       the start reads them as the server's own answer is (start-status.ts, readServerFacts), so a zone
       in no zone's shape is dropped;
     - the hooks that the browser tests, the native check and the performance checks read:
-      __desktopDb (the database client, once open), __desktopBoot (once the first page is rendered:
+      __desktopPrototype (with ?prototype= only: the prototype's times, its feed, pulls and
+      readings), __desktopDb (the database client, once open), __desktopBoot (once the first page is rendered:
       the start's timings, and its copy: existing, created, applied, checkMs, repaired and copyId,
       and after a replacement rebuildMs, how long its steps took: copy-lifecycle.ts, RebuildTimes),
       __desktopNavTimings and __desktopRouter (the router's timings and the mounted router, from the
@@ -38,7 +44,7 @@ import { PGlite, type PGliteInterface } from "@electric-sql/pglite";
 import { eq } from "drizzle-orm";
 import { sessionFromUser } from "@/server/auth/session-record";
 import type { Session } from "@/server/auth/permissions";
-import { players } from "@/server/db/schema";
+import { players, users } from "@/server/db/schema";
 import type { Db } from "@/server/db/types";
 import type { CopyMeta, OpenedDatabase } from "../platform/copy-lifecycle";
 import { CopyOpenError, dbFailure, dbReady, type DbStage } from "../platform/db-messages";
@@ -46,6 +52,7 @@ import { NOTICE_KEY } from "../platform/web-folder";
 import type * as Release from "../platform/start-inputs";
 import type { StartInputs } from "../platform/start-inputs";
 import { navTimings } from "../router/app";
+import { prototypeHook, prototypeSettings, prototypeWay } from "./prototype-hook";
 import { currentRouter } from "../router/context";
 import type * as Self from "./start-inputs";
 import { parseMigrations } from "./test-migrations";
@@ -79,6 +86,30 @@ async function openMemory(meta: CopyMeta, onStage: (stage: DbStage) => void): Pr
   }
 }
 
+/** The memory-only prototype of this page, once its start has asked for its copy (?prototype=). */
+let prototype: ReturnType<typeof prototypeHook> | null = null;
+
+/** The prototype's copy: in memory, made and filled once its driver has handed the page the data (memory-prototype.ts). */
+async function openPrototypeMemory(_meta: CopyMeta, onStage: (stage: DbStage) => void): Promise<OpenedDatabase<PGliteInterface>> {
+  onStage("creating");
+  try {
+    const opened = await prototype!.open();
+    return { client: opened.client, report: dbReady("create", { applied: opened.applied, checkMs: opened.checkMs }) };
+  } catch (error) {
+    throw new CopyOpenError(dbFailure(error, "create"));
+  }
+}
+
+/** As the member the prototype's data was served to (scripts/make-scale-data.ts): the account linked to the demo's member player. */
+async function prototypeMember(db: Db): Promise<Session | null> {
+  const { DEMO_MEMBER_PLAYER } = await import("@/server/auth/demo-viewer");
+  const [player] = await db.select({ id: players.id }).from(players).where(eq(players.displayName, DEMO_MEMBER_PLAYER)).limit(1);
+  const [user] = player ? await db.select({ id: users.id, username: users.username }).from(users).where(eq(users.playerId, player.id)).limit(1) : [];
+  return player && user
+    ? { userId: user.id, role: "player", label: DEMO_MEMBER_PLAYER, playerId: player.id, username: user.username, hasPassword: true, mustChangePassword: false, setupComplete: true, avatarVersion: null, teamMember: true, admin: false }
+    : null;
+}
+
 /** As the web demo's "member" viewer: a Standard Player whose profile is the demo's ADC, on the local owner's account row. */
 async function demoMember(db: Db): Promise<Session | null> {
   const [{ findUserByUsername }, { DEMO_MEMBER_PLAYER }] = await Promise.all([import("@/server/repositories/users"), import("@/server/auth/demo-viewer")]);
@@ -109,6 +140,12 @@ function demoFacts(): Record<string, unknown> | undefined {
 
 export const startInputs: StartInputs = {
   copy() {
+    const way = prototypeWay(param("prototype"));
+    if (way) {
+      prototype = prototypeHook(way, prototypeSettings(param("settings")));
+      (window as unknown as { __desktopPrototype: unknown }).__desktopPrototype = prototype.hook;
+      return { release: false, startWorker, store: "memory" as const, openMemory: openPrototypeMemory };
+    }
     const migrations = parseMigrations(param("migrations"));
     // An older release's copy (upto) is made empty: the image holds every migration of this build.
     const image = migrations?.upto === undefined ? { image: fetchSeed } : {};
@@ -141,6 +178,7 @@ export const startInputs: StartInputs = {
   signOut: async () => ({ restarting: false }),
 
   async session(db) {
+    if (prototype) return prototypeMember(db);
     const as = param("as") ?? "local-owner";
     if (as === "member") return demoMember(db);
     const { findUserByUsername, getUser } = await import("@/server/repositories/users");
@@ -154,6 +192,7 @@ export const startInputs: StartInputs = {
   },
 
   started({ marks, copy }) {
+    prototype?.rendered();
     // existing: whether the copy on disk was there before this start (1) or made by it (0); unset in memory.
     // rebuildMs: only after a replacement.
     const { store, created, applied, checkMs, repaired, copyId, rebuildMs } = copy;

@@ -19,8 +19,10 @@ export const TEST_FIXTURES: Readonly<Record<string, EmbeddedMigration>> = {
   "e2e-table": fixture(9001, "e2e_table", ["CREATE TABLE e2e_t (x int)"]),
   // Fails with 23502 once e2e_t holds a NULL: an upgrade the data blocks.
   "e2e-not-null": fixture(9002, "e2e_not_null", ["ALTER TABLE e2e_t ALTER x SET NOT NULL"]),
-  // pg_sleep waits in PGlite too: an upgrade long enough to see.
-  "e2e-slow": fixture(9003, "e2e_slow", ["CREATE TABLE e2e_slow (x int)", "SELECT pg_sleep(4)"]),
+  // pg_sleep waits in PGlite too: an upgrade long enough to see. The rows after it (about 3.6 MB, in a
+  // table with no page yet) are writes a disk filled during the wait refuses (copy-lifecycle case 15):
+  // empty tables alone can fit in space the copy's files already hold, as they do since 0077.
+  "e2e-slow": fixture(9003, "e2e_slow", ["CREATE TABLE e2e_slow (x int)", "SELECT pg_sleep(4)", "INSERT INTO e2e_slow SELECT generate_series(1, 100000)"]),
   // e2e-table's tag with other SQL and another hash: a migration edited after it was applied.
   "e2e-table-edited": fixture(9001, "e2e_table", ["CREATE TABLE e2e_t (x int, y int)"], "e2e_table-fixture-edited"),
   // 42P01 on any database.

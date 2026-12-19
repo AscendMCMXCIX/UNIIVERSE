@@ -11,9 +11,10 @@ import type { DbHandle } from "@/server/db/create";
   production error with the digest the server logged; and a session that is over ends on the device.
 
   The stand-in does what the shell does (apps/desktop/src-tauri/src/server.rs): it sends the body as
-  JSON with the stored token as a bearer header, forgets the token on a 401, and passes the answer's
-  JSON back (null when there is none). The shell's own checks of paths, methods and redirects are
-  tested in its Rust tests and the native check.
+  JSON with the stored token as a bearer header, forgets the token on a 401 for the token it still
+  holds, and passes the answer's JSON back (null when there is none) with `ended`, true for that 401
+  alone. The shell's own checks of paths, methods and redirects are tested in its Rust tests and the
+  native check.
 */
 
 const state = vi.hoisted(() => ({
@@ -42,7 +43,8 @@ vi.mock("@/server/actions/matches", async (original) => {
 import { eq } from "drizzle-orm";
 import { users } from "@/server/db/schema";
 import { POST } from "@/app/api/desktop/actions/run/route";
-import { createSession, findSession, revokeSession } from "@/server/auth/sessions";
+import { createSession, endDesktopSession, findSession } from "@/server/auth/sessions";
+import { setAccountActive } from "@/server/auth/account-admin";
 import { createUser, getUser } from "@/server/repositories/users";
 import { installCapture } from "@/server/sync/capture";
 import { registerRouter, type DesktopRouter } from "../../apps/desktop/src/router/context";
@@ -54,17 +56,23 @@ let handle: DbHandle;
 const ids: Record<string, string> = {};
 const PASSWORD = "Correct-horse-9";
 
-/** The stand-in shell: the token it holds, and every request it sent. */
+/** The stand-in shell: the token it holds, every request it sent, and every answer's status and body. */
 const shell = {
   token: null as string | null,
   sent: [] as { method: string; path: string; authorization: string }[],
+  statuses: [] as number[],
+  bodies: [] as unknown[],
   async invoke(command: string, args: { method: string; path: string; body?: unknown }) {
     if (command !== "server_request") throw `Command ${command} not allowed by ACL`;
     if (!shell.token) throw { kind: "signedOut", message: "not signed in" };
-    const authorization = `Bearer ${shell.token}`;
+    const sentWith = shell.token;
+    const authorization = `Bearer ${sentWith}`;
     shell.sent.push({ method: args.method, path: args.path, authorization });
     const response = await POST(new Request(`http://localhost${args.path}`, { method: args.method, headers: { authorization, "content-type": "application/json" }, body: JSON.stringify(args.body) }));
-    if (response.status === 401) shell.token = null;
+    // As the shell does (src-tauri/src/commands.rs, PageReply): a 401 for the token it still holds
+    // ends that session, and the reply says so (`ended`, K3); the page acts on `ended` alone.
+    const ended = response.status === 401 && shell.token === sentWith;
+    if (ended) shell.token = null;
     const text = await response.text();
     let body: unknown = null;
     try {
@@ -72,7 +80,9 @@ const shell = {
     } catch {
       body = null;
     }
-    return { status: response.status, body };
+    shell.statuses.push(response.status);
+    shell.bodies.push(body);
+    return { status: response.status, body, ended };
   },
 };
 
@@ -87,7 +97,8 @@ const router: DesktopRouter = {
 };
 
 async function signInAs(name: string): Promise<string> {
-  const { token } = await createSession(handle.db, ids[name]!);
+  // A desktop session, as the desktop's sign-in opens one.
+  const { token } = await createSession(handle.db, ids[name]!, { client: "desktop" });
   shell.token = token;
   return token;
 }
@@ -111,6 +122,8 @@ beforeEach(() => {
   state.bookmark = null;
   navigation.length = 0;
   shell.sent.length = 0;
+  shell.statuses.length = 0;
+  shell.bodies.length = 0;
   shell.token = null;
 });
 
@@ -166,6 +179,8 @@ describe("the desktop's action call, client to server", () => {
       expect(error.message).toBe(SERVER_ERROR_MESSAGE);
       expect(error.digest).toMatch(/^\d+$/);
       expect(String(logged.mock.calls[0]?.[0])).toContain(`digest ${error.digest}`);
+      // One line, the digest and the error's code (ADR 0025): nothing of the error itself.
+      expect(logged.mock.calls[0]).toHaveLength(1);
       // The server's message stays on the server.
       expect(JSON.stringify(error)).not.toContain("Database said no");
       expect(error.message).not.toContain("NA1_42");
@@ -176,7 +191,7 @@ describe("the desktop's action call, client to server", () => {
 
   it("ends the session on the device when the server has ended it, and sends nothing more", async () => {
     const token = await signInAs("pat");
-    await revokeSession(handle.db, token);
+    await endDesktopSession(handle.db, token);
     const ended = vi.fn();
     const stop = onSignedOut(ended);
     try {
@@ -187,6 +202,24 @@ describe("the desktop's action call, client to server", () => {
       expect(await callServerAction("ownSocialLinksAction", []).catch((e: unknown) => e)).toMatchObject({ failure: "signed-out" });
       expect(shell.sent).toHaveLength(1);
       expect(ended).toHaveBeenCalledTimes(2);
+    } finally {
+      stop();
+    }
+  });
+
+  it("ends the session on the device when the account ended, as for any 401 (the shell acts on account-ended itself)", async () => {
+    const ended = (await createUser(handle.db, { username: "client-ended", password: PASSWORD, role: "player", setupCompletedAt: new Date() })).id;
+    ids["client-ended"] = ended;
+    await signInAs("client-ended");
+    await setAccountActive(handle.db, ids.olive!, ended, false);
+    const signedOut = vi.fn();
+    const stop = onSignedOut(signedOut);
+    try {
+      expect(await callServerAction("ownSocialLinksAction", []).catch((e: unknown) => e)).toMatchObject({ name: "DesktopActionError", failure: "signed-out" });
+      expect(shell.token).toBeNull();
+      expect(signedOut).toHaveBeenCalledTimes(1);
+      expect(shell.statuses).toEqual([401]);
+      expect(shell.bodies).toEqual([{ ok: false, error: "account-ended" }]);
     } finally {
       stop();
     }

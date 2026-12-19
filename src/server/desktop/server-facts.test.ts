@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { CHANGE_LOG_RETENTION_DAYS } from "@/sync/protocol";
 import { desktopServerFacts } from "./server-facts";
 
 /*
@@ -46,10 +47,16 @@ describe("the server's facts for the desktop", () => {
     expect(desktopServerFacts().defaultRiotPlatform).toBe("oc1");
   });
 
-  it("are exactly the four facts, and cross as JSON unchanged", () => {
+  it("give the days the server keeps its change log: the protocol's constant, whatever the environment (docs/2.0/PLAN.md, phase 8, K4)", () => {
+    environment({ RIOT_API_KEY: undefined, UNIIVERSE_PUBLIC_RIOT_DATA: undefined, NEXT_PUBLIC_UNIIVERSE_TIME_ZONE: undefined, RIOT_DEFAULT_PLATFORM: undefined });
+    expect(desktopServerFacts().changeLogRetentionDays).toBe(CHANGE_LOG_RETENTION_DAYS);
+    expect(CHANGE_LOG_RETENTION_DAYS).toBe(30);
+  });
+
+  it("are exactly the five facts, and cross as JSON unchanged", () => {
     environment({ RIOT_API_KEY: KEY, UNIIVERSE_PUBLIC_RIOT_DATA: "true", NEXT_PUBLIC_UNIIVERSE_TIME_ZONE: "America/Argentina/Buenos_Aires", RIOT_DEFAULT_PLATFORM: "kr" });
     const facts = desktopServerFacts();
-    expect(facts).toStrictEqual({ riotConfigured: true, publicRiotData: true, timeZone: "America/Argentina/Buenos_Aires", defaultRiotPlatform: "kr" });
+    expect(facts).toStrictEqual({ riotConfigured: true, publicRiotData: true, timeZone: "America/Argentina/Buenos_Aires", defaultRiotPlatform: "kr", changeLogRetentionDays: 30 });
     expect(JSON.parse(JSON.stringify(facts))).toStrictEqual(facts);
   });
 });

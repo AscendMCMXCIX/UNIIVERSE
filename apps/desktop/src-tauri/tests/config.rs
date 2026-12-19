@@ -7,10 +7,12 @@
 //! included, to another origin), and no updater configuration that does not require signed versions.
 //! The main window is the shell's to build and show (docs/2.0/decisions/0016-window-and-shell.md),
 //! its navigation goes through the shell's policy, its native title stays the product's name, and
-//! release builds have no developer tools. The app keeps to one instance, and a second launch looks
-//! for the app's own window alone, by a class that is the running build's identifier. The window is
+//! release builds have no developer tools. The app keeps to one instance, a second launch looks for
+//! the app's own window alone, by a class that is the running build's identifier, and only a process
+//! that holds the instance lock reads or writes the session. The window is
 //! placed while hidden, where it was last left, its size and position are recorded from its first
 //! show on, and they are saved before an update's installer starts. The shell prints no address.
+//! The server client's reqwest declares the system proxy itself.
 
 use serde_json::Value;
 
@@ -429,7 +431,15 @@ fn the_window_s_size_and_position_are_saved_before_an_update_installs() {
 
 /// Every print in the shell: the file under src/, the line, and why it holds no address. A print
 /// that is not here fails the_shell_prints_no_address until it is listed with its reason.
-const PRINTS: [(&str, &str, &str); 10] = [
+const PRINTS: [(&str, &str, &str); 12] = [
+    (
+        "protection.rs",
+        "eprintln!(\"{}\", describe(reading));",
+        "the protection reader's note in development builds: classes, counts, drive letters and \
+         fveapi's flags in hex, never a path beyond a drive letter or a volume GUID (K17, \
+         encryption-gate.md section 1.10; src/protection.rs, describe, and its test \
+         read_through_both_readers)",
+    ),
     (
         "links.rs",
         "eprintln!(\"{}\", describe(request, kind, opened, url));",
@@ -485,6 +495,13 @@ const PRINTS: [(&str, &str, &str); 10] = [
         "images/store.rs",
         "eprintln!(\"skipped: no folder here refuses changes to this account\");",
         "the same note in a second unit test",
+    ),
+    (
+        "web_folder.rs",
+        "eprintln!(\"{}\", sweep_line(swept));",
+        "the sweep's note in development builds: counts only, never a path or a folder's name \
+         (src/web_folder.rs, sweep_line, and its test \
+         sweep_runs_on_its_own_thread_and_notes_counts_only)",
     ),
 ];
 
@@ -575,6 +592,35 @@ fn the_image_scheme_is_registered_with_the_app_s_version_and_the_release_origins
 }
 
 #[test]
+fn the_app_uses_the_session_only_while_it_holds_the_instance_lock() {
+    // One writer for the session's credentials across processes (P8D-08). The commands ask their
+    // host whether this process holds the instance lock (`Host::instance_held`). tests/commands.rs
+    // (RC15) gives a test host's own answer, so the app's answer is pinned here: whether window.rs
+    // put the lock in Tauri's managed state, which it does only once it holds it (RV-N2-3).
+    let commands = text("src/commands.rs");
+    assert!(commands.contains("\nuse crate::instance::InstanceLock;\n"));
+    let app = &commands[position(&commands, "impl<R: Runtime> Host for AppHandle<R> {")..];
+    let app = &app[..position(app, "\n}\n")];
+    assert!(app.contains(
+        "    fn instance_held(&self) -> bool {\n        self.try_state::<InstanceLock>().is_some()\n    }\n"
+    ));
+    // That is the one answer in commands.rs: the trait declares it without a body.
+    assert_eq!(
+        commands
+            .matches("fn instance_held(&self) -> bool {")
+            .count(),
+        1
+    );
+    // window.rs manages the lock in one place, the arm where the launch holds it.
+    let window = text("src/window.rs");
+    assert_eq!(window.matches("manage(lock)").count(), 1);
+    let held = position(&window, "Launch::Continue(Some(lock)) => {");
+    let managed = position(&window, "app.manage(lock);");
+    let unheld = position(&window, "Launch::Continue(None) => {}");
+    assert!(held < managed && managed < unheld);
+}
+
+#[test]
 fn a_sign_in_and_a_sign_out_move_the_members_pictures_and_never_fail_on_it() {
     let commands = text("src/commands.rs");
     // Every change of the session moves the pictures, whatever the move answers.
@@ -633,6 +679,26 @@ fn release_builds_have_no_developer_tools() {
             assert!(!source.contains(call), "{path} calls {call}");
         }
     }
+}
+
+#[test]
+fn the_server_client_names_the_system_proxy_itself() {
+    // desktop-session §3.5 (PLAN-phase8.md, correction 2): Windows' own proxy settings reach the
+    // server client through reqwest's system-proxy feature. The updater's default features turn it
+    // on as well, but the shell declares it on reqwest itself, so the server client's proxy does not
+    // rest on the updater's defaults (tests/proxy.rs and tests/proxy_windows.rs test what it does).
+    let manifest = text("Cargo.toml");
+    let dependencies = &manifest[position(&manifest, "\n[dependencies]\n")..];
+    let dependencies = &dependencies[..position(&dependencies[1..], "\n[") + 1];
+    let reqwest = dependencies
+        .lines()
+        .find(|line| line.starts_with("reqwest = "))
+        .expect("reqwest is one of [dependencies]");
+    let features = &reqwest[position(reqwest, "features = [")..];
+    assert!(
+        features.contains("\"system-proxy\""),
+        "reqwest's features name system-proxy: {reqwest}"
+    );
 }
 
 #[test]

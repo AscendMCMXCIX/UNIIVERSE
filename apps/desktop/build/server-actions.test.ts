@@ -130,6 +130,10 @@ describe("the directive", () => {
     expect(mayHoldUseServer(`import x from "y";\nexport const a = 'use client';`)).toBe(false);
   });
 
+  // This test, the next and the stubs' test below have a limit of their own, as the tests that run
+  // PowerShell have: whichever of them runs first (a filtered run can start at any) reads and parses
+  // every module of the web app (904 ms on the Windows runner
+  // in run 48924214429; over vitest's 5 s default once locally, on a busy machine).
   it("finds the modules in src/server/actions, every one the catalogue names, and none elsewhere", async () => {
     // Named from src/ with "/" on every host (the files are listed with the host's own separator).
     const found = (await parsedWebModules()).filter((m) => isUseServerProgram(m.program)).map((m) => relative(SRC, m.file).split(sep).join("/"));
@@ -142,11 +146,11 @@ describe("the directive", () => {
     expect(found.sort()).toEqual(inActionsDir.filter((name) => name !== null).sort());
     // The catalogue's modules (src/lib/desktop-actions.test.ts finds them with TypeScript's parser).
     for (const name of new Set(Object.values(DESKTOP_ACTIONS).map((a) => a.module))) expect(found).toContain(`server/actions/${name}.ts`);
-  });
+  }, 60_000);
 
   it("finds no inline action in the web app", async () => {
     expect((await parsedWebModules()).filter((m) => inlineUseServer(m.program)).map((m) => m.file)).toEqual([]);
-  });
+  }, 60_000);
 });
 
 describe("the names a module exports", () => {
@@ -243,7 +247,7 @@ describe("the step over the web app's own modules", () => {
     expect([...refused].sort()).toEqual(Object.keys(NOT_ON_DESKTOP).sort());
     expect([...doneOnDevice].sort()).toEqual(Object.keys(NATIVE_ON_DESKTOP).sort());
     expect(doneOnDevice).toEqual(new Set(["loginAction"]));
-  });
+  }, 60_000);
 
   it("gives a stub no source map of its own, so the action's source is not in the bundle's maps", async () => {
     expect(await transformed(`"use server";\nexport async function changeDisplayNameAction(x: string) { return x; }`)).toEqual({ code: expect.stringContaining('__call("changeDisplayNameAction", args)'), map: { mappings: "" } });

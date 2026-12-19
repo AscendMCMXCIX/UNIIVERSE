@@ -16,6 +16,26 @@
 // `processes` and `snapshot` give it): Windows reuses ids, so an id alone can name another process
 // by the time it is used.
 //
+// Local mode's commands (PLAN-phase8 8c): credentials by the build's identifier (a whole name in the
+// target, as scripts/native-check-local.mjs matches it), never a value printed; keys and the context
+// menu of the app's window, once it is the foreground window; a crash of the build under test.
+//
+//   native-check-win32.exe cred-count <identifier> [<host>] how many credentials name the identifier,
+//                                                          and of those how many name the host
+//   native-check-win32.exe cred-clear <identifier>        deletes every credential naming it
+//                                                          (the native check's reset)
+//   native-check-win32.exe has-snapshot <identifier> <host>
+//                                                          whether a session record of that build and
+//                                                          host is there, and holds a snapshot: booleans
+//   native-check-win32.exe keys <pid>:<created> <class> <ctrl+s|ctrl+p|ctrl+shift+s>...
+//                                                          sends each combination to the window
+//   native-check-win32.exe menu <pid>:<created> <class> [<ms>]
+//                                                          opens its context menu (Shift+F10), names
+//                                                          its items, and closes it (Escape)
+//   native-check-win32.exe crash-thread <pid>:<created> <exe>
+//                                                          starts a thread at address 0 in that
+//                                                          process of the build under test
+//
 //   native-check-win32.exe windows <pid> <class>          the process's windows of that class
 //                                                          (pid 0: any process's)
 //   native-check-win32.exe watch <exe> <class> <ms> <poll> launches <exe>, watches its window appear;
@@ -228,8 +248,9 @@ public static class NativeCheckWin32
         {
             try
             {
-                // DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2: physical pixels, as the app has them.
-                SetThreadDpiAwarenessContext(new IntPtr(-4));
+                // DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2: physical pixels, as the app has them. Not
+                // asked off Windows (the unit test's PowerShell), where only the argument checks answer.
+                if (Environment.OSVersion.Platform == PlatformID.Win32NT) SetThreadDpiAwarenessContext(new IntPtr(-4));
             }
             catch (EntryPointNotFoundException)
             {
@@ -237,7 +258,13 @@ public static class NativeCheckWin32
             }
             string command = args.Length > 0 ? args[0] : "";
             string json;
-            if (command == "windows") json = WindowsJson(UInt(args[1]), args[2]);
+            if (command == "cred-count") json = CredCount(args[1], args.Length > 2 ? args[2] : null);
+            else if (command == "cred-clear") json = CredClear(args[1]);
+            else if (command == "has-snapshot") json = HasSnapshot(args[1], args[2]);
+            else if (command == "keys") json = Keys(args[1], args[2], args, 3);
+            else if (command == "menu") json = Menu(args[1], args[2], args.Length > 3 ? Int(args[3]) : 3000);
+            else if (command == "crash-thread") json = CrashThread(args[1], args[2]);
+            else if (command == "windows") json = WindowsJson(UInt(args[1]), args[2]);
             else if (command == "watch") json = Watch(args[1], args[2], Int(args[3]), Int(args[4]));
             else if (command == "set-rect") json = SetRect(UInt(args[1]), args[2], Int(args[3]), Int(args[4]), Int(args[5]), Int(args[6]), args.Length > 7 && args[7] == "close");
             else if (command == "close") json = Close(UInt(args[1]), args[2], Int(args[3]));
@@ -752,6 +779,565 @@ public static class NativeCheckWin32
     static string Named(uint pid, string image)
     {
         return "{\"pid\":" + Long(pid) + ",\"image\":" + (image == null ? "null" : Str(Path.GetFileName(image))) + "}";
+    }
+
+    // ---- Local mode's commands (PLAN-phase8 8c) ----
+    // Their declarations have names of their own (EntryPoint), apart from any other command's.
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct CREDENTIAL_ENTRY
+    {
+        public uint Flags;
+        public uint Type;
+        public IntPtr TargetName;
+        public IntPtr Comment;
+        public uint LastWrittenLow;
+        public uint LastWrittenHigh;
+        public uint CredentialBlobSize;
+        public IntPtr CredentialBlob;
+        public uint Persist;
+        public uint AttributeCount;
+        public IntPtr Attributes;
+        public IntPtr TargetAlias;
+        public IntPtr UserName;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct MOUSEINPUT
+    {
+        public int dx;
+        public int dy;
+        public uint mouseData;
+        public uint dwFlags;
+        public uint time;
+        public IntPtr dwExtraInfo;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct KEYBDINPUT
+    {
+        public ushort wVk;
+        public ushort wScan;
+        public uint dwFlags;
+        public uint time;
+        public IntPtr dwExtraInfo;
+    }
+
+    /// INPUT's union: as large as its largest member, the mouse's.
+    [StructLayout(LayoutKind.Explicit)]
+    public struct INPUT_UNION
+    {
+        [FieldOffset(0)]
+        public MOUSEINPUT mi;
+        [FieldOffset(0)]
+        public KEYBDINPUT ki;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct INPUT
+    {
+        public uint type;
+        public INPUT_UNION u;
+    }
+
+    /// IAccessible (oleacc), its members up to accRole in its vtable's order: what the menu's walk reads.
+    [ComImport, Guid("618736E0-3C3D-11CF-810C-00AA00389B71"), InterfaceType(ComInterfaceType.InterfaceIsDual)]
+    public interface IAccessibleMenu
+    {
+        [return: MarshalAs(UnmanagedType.IDispatch)]
+        object Parent();
+        int ChildCount();
+        [return: MarshalAs(UnmanagedType.IDispatch)]
+        object Child(object child);
+        [return: MarshalAs(UnmanagedType.BStr)]
+        string Name(object child);
+        [return: MarshalAs(UnmanagedType.BStr)]
+        string Value(object child);
+        [return: MarshalAs(UnmanagedType.BStr)]
+        string Description(object child);
+        object Role(object child);
+    }
+
+    [DllImport("advapi32.dll", EntryPoint = "CredEnumerateW", CharSet = CharSet.Unicode, SetLastError = true)]
+    static extern bool EnumerateCredentials(string filter, uint flags, out uint count, out IntPtr credentials);
+    [DllImport("advapi32.dll", EntryPoint = "CredDeleteW", CharSet = CharSet.Unicode, SetLastError = true)]
+    static extern bool DeleteCredential(string target, uint type, uint flags);
+    [DllImport("advapi32.dll", EntryPoint = "CredFree")]
+    static extern void FreeCredentials(IntPtr buffer);
+    [DllImport("user32.dll", SetLastError = true)]
+    static extern uint SendInput(uint count, INPUT[] inputs, int size);
+    [DllImport("user32.dll")]
+    static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")]
+    static extern bool SetForegroundWindow(IntPtr hwnd);
+    [DllImport("oleacc.dll")]
+    static extern int AccessibleObjectFromWindow(IntPtr hwnd, uint objectId, ref Guid iid, [MarshalAs(UnmanagedType.IUnknown)] out object accessible);
+    [DllImport("oleacc.dll")]
+    static extern int AccessibleChildren(IAccessibleMenu container, int start, int count, [Out] object[] children, out int obtained);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern IntPtr CreateRemoteThread(IntPtr process, IntPtr attributes, UIntPtr stackSize, IntPtr start, IntPtr parameter, uint flags, out uint threadId);
+
+    const int ERROR_NOT_FOUND = 1168;
+    const uint INPUT_KEYBOARD = 1;
+    const uint KEYEVENTF_KEYUP = 0x0002;
+    const ushort VK_SHIFT = 0x10;
+    const ushort VK_CONTROL = 0x11;
+    const ushort VK_MENU = 0x12;
+    const ushort VK_ESCAPE = 0x1B;
+    const ushort VK_F10 = 0x79;
+    const uint OBJID_CLIENT = 0xFFFFFFFC;
+    const int CHILDID_SELF = 0;
+    const int ROLE_SYSTEM_MENUITEM = 12;
+    const uint PROCESS_CREATE_THREAD = 0x0002;
+    const uint PROCESS_VM_OPERATION = 0x0008;
+    const uint PROCESS_VM_READ = 0x0010;
+    const uint PROCESS_VM_WRITE = 0x0020;
+    const uint PROCESS_QUERY_INFORMATION = 0x0400;
+    /// The start of phase 8's end record's target (desktop-session-end:<identifier>@<host>…): not a session record.
+    const string END_RECORD = "desktop-session-end:";
+
+    /// Refuses anything but a build's identifier as Tauri's are, reverse-DNS labels (two at least) of
+    /// letters, digits and hyphens: so that no command matches every credential.
+    public static void CheckIdentifier(string identifier)
+    {
+        if (identifier == null || !System.Text.RegularExpressions.Regex.IsMatch(identifier, "^[A-Za-z0-9-]+(\\.[A-Za-z0-9-]+)+$"))
+            throw new ArgumentException("an identifier is reverse-DNS labels, such as app.uniiverse.desktop");
+    }
+
+    /// Whether a credential's target names the identifier as a whole name: after its start, ':', '@'
+    /// or '.', and before its end or '@' (scripts/native-check-local.mjs, namesIdentifier).
+    public static bool NamesIdentifier(string target, string identifier)
+    {
+        if (string.IsNullOrEmpty(target) || string.IsNullOrEmpty(identifier)) return false;
+        for (int at = target.IndexOf(identifier, StringComparison.Ordinal); at >= 0; at = target.IndexOf(identifier, at + 1, StringComparison.Ordinal))
+        {
+            int end = at + identifier.Length;
+            char before = at == 0 ? '\0' : target[at - 1];
+            char after = end < target.Length ? target[end] : '\0';
+            if ((before == '\0' || before == ':' || before == '@' || before == '.') && (after == '\0' || after == '@')) return true;
+        }
+        return false;
+    }
+
+    /// Whether a target names the host (with or without its port) after an '@' (namesHost).
+    public static bool NamesHost(string target, string host)
+    {
+        if (string.IsNullOrEmpty(target) || string.IsNullOrEmpty(host)) return false;
+        string needle = "@" + host;
+        for (int at = target.IndexOf(needle, StringComparison.Ordinal); at >= 0; at = target.IndexOf(needle, at + 1, StringComparison.Ordinal))
+        {
+            int end = at + needle.Length;
+            char after = end < target.Length ? target[end] : '\0';
+            if (after == '\0' || after == ':' || after == '.' || after == '@') return true;
+        }
+        return false;
+    }
+
+    /// One credential as CredEnumerateW gives it: its target, its type, and its blob when asked for.
+    sealed class CredentialSeen
+    {
+        public string Target;
+        public uint Type;
+        public byte[] Blob;
+    }
+
+    /// Every credential of this account (CredEnumerateW, no filter): ERROR_NOT_FOUND is none.
+    static List<CredentialSeen> AllCredentials(bool blobs)
+    {
+        List<CredentialSeen> all = new List<CredentialSeen>();
+        uint count;
+        IntPtr list;
+        if (!EnumerateCredentials(null, 0, out count, out list))
+        {
+            int code = Marshal.GetLastWin32Error();
+            if (code == ERROR_NOT_FOUND) return all;
+            throw new InvalidOperationException("CredEnumerateW failed with " + I(code));
+        }
+        try
+        {
+            for (int i = 0; i < count; i++)
+            {
+                CREDENTIAL_ENTRY entry = (CREDENTIAL_ENTRY)Marshal.PtrToStructure(Marshal.ReadIntPtr(list, i * IntPtr.Size), typeof(CREDENTIAL_ENTRY));
+                CredentialSeen seen = new CredentialSeen();
+                seen.Target = entry.TargetName == IntPtr.Zero ? null : Marshal.PtrToStringUni(entry.TargetName);
+                seen.Type = entry.Type;
+                seen.Blob = new byte[blobs ? entry.CredentialBlobSize : 0];
+                if (blobs && entry.CredentialBlobSize > 0 && entry.CredentialBlob != IntPtr.Zero) Marshal.Copy(entry.CredentialBlob, seen.Blob, 0, seen.Blob.Length);
+                all.Add(seen);
+            }
+        }
+        finally
+        {
+            FreeCredentials(list);
+        }
+        return all;
+    }
+
+    /// How many credentials name the identifier, and of those how many name the host (null without one).
+    static string CredCount(string identifier, string host)
+    {
+        CheckIdentifier(identifier);
+        int count = 0;
+        int withHost = 0;
+        foreach (CredentialSeen seen in AllCredentials(false))
+        {
+            if (!NamesIdentifier(seen.Target, identifier)) continue;
+            count++;
+            if (host != null && NamesHost(seen.Target, host)) withHost++;
+        }
+        return "{\"count\":" + I(count) + ",\"withHost\":" + (host == null ? "null" : I(withHost)) + "}";
+    }
+
+    /// Deletes every credential naming the identifier (CredDeleteW): how many it found, deleted and
+    /// could not delete. One already gone counts as deleted.
+    static string CredClear(string identifier)
+    {
+        CheckIdentifier(identifier);
+        int found = 0;
+        int deleted = 0;
+        int failed = 0;
+        foreach (CredentialSeen seen in AllCredentials(false))
+        {
+            if (!NamesIdentifier(seen.Target, identifier)) continue;
+            found++;
+            if (DeleteCredential(seen.Target, seen.Type, 0) || Marshal.GetLastWin32Error() == ERROR_NOT_FOUND) deleted++;
+            else failed++;
+        }
+        return "{\"found\":" + I(found) + ",\"deleted\":" + I(deleted) + ",\"failed\":" + I(failed) + "}";
+    }
+
+    /// Whether a session record of the build and host is there (a credential naming both that is not
+    /// the end record), and whether one holds a snapshot: booleans and a count, never a value. Each
+    /// blob is cleared once read.
+    static string HasSnapshot(string identifier, string host)
+    {
+        CheckIdentifier(identifier);
+        if (string.IsNullOrEmpty(host)) throw new ArgumentException("has-snapshot needs the server's host");
+        int records = 0;
+        bool snapshot = false;
+        foreach (CredentialSeen seen in AllCredentials(true))
+        {
+            if (NamesIdentifier(seen.Target, identifier) && NamesHost(seen.Target, host) && !seen.Target.StartsWith(END_RECORD, StringComparison.Ordinal))
+            {
+                records++;
+                if (SnapshotIn(BlobText(seen.Blob))) snapshot = true;
+            }
+            Array.Clear(seen.Blob, 0, seen.Blob.Length);
+        }
+        return "{\"present\":" + Bool(records > 0) + ",\"records\":" + I(records) + ",\"hasSnapshot\":" + Bool(snapshot) + "}";
+    }
+
+    /// A credential's blob as text: UTF-16LE when it looks so (a password the keyring store wrote),
+    /// UTF-8 otherwise (a secret's bytes, as phase 8's record is written).
+    public static string BlobText(byte[] blob)
+    {
+        if (blob == null || blob.Length == 0) return "";
+        bool wide = blob.Length % 2 == 0;
+        for (int i = 1; wide && i < blob.Length; i += 2) wide = blob[i] == 0;
+        return wide ? Encoding.Unicode.GetString(blob) : Encoding.UTF8.GetString(blob);
+    }
+
+    /// Whether `json` is an object whose top-level "snapshot" is an object (phase 8's record:
+    /// "snapshot": {...} or null). A small scanner: strings with their escapes, other values skipped.
+    public static bool SnapshotIn(string json)
+    {
+        if (json == null) return false;
+        int i = 0;
+        SkipSpace(json, ref i);
+        if (i >= json.Length || json[i] != '{') return false;
+        i++;
+        for (;;)
+        {
+            SkipSpace(json, ref i);
+            if (i >= json.Length || json[i] != '"') return false;
+            string key = ReadString(json, ref i);
+            if (key == null) return false;
+            SkipSpace(json, ref i);
+            if (i >= json.Length || json[i] != ':') return false;
+            i++;
+            SkipSpace(json, ref i);
+            if (i >= json.Length) return false;
+            if (key == "snapshot") return json[i] == '{';
+            if (!SkipValue(json, ref i)) return false;
+            SkipSpace(json, ref i);
+            if (i >= json.Length || json[i] != ',') return false;
+            i++;
+        }
+    }
+
+    static void SkipSpace(string s, ref int i)
+    {
+        while (i < s.Length && (s[i] == ' ' || s[i] == '\t' || s[i] == '\r' || s[i] == '\n')) i++;
+    }
+
+    /// The string at s[i] (its opening quote), unescaped; i then after its closing quote. Null if it does not end.
+    static string ReadString(string s, ref int i)
+    {
+        StringBuilder text = new StringBuilder();
+        i++;
+        while (i < s.Length)
+        {
+            char c = s[i++];
+            if (c == '"') return text.ToString();
+            if (c != '\\')
+            {
+                text.Append(c);
+                continue;
+            }
+            if (i >= s.Length) return null;
+            char e = s[i++];
+            if (e == 'u')
+            {
+                int code;
+                if (i + 4 > s.Length || !int.TryParse(s.Substring(i, 4), NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out code)) return null;
+                text.Append((char)code);
+                i += 4;
+            }
+            else text.Append(e == 'n' ? '\n' : e == 't' ? '\t' : e == 'r' ? '\r' : e == 'b' ? '\b' : e == 'f' ? '\f' : e);
+        }
+        return null;
+    }
+
+    /// Skips the value at s[i]: a string, an object or array (nested, strings and all), or a literal.
+    static bool SkipValue(string s, ref int i)
+    {
+        if (s[i] == '"') return ReadString(s, ref i) != null;
+        if (s[i] == '{' || s[i] == '[')
+        {
+            int depth = 0;
+            while (i < s.Length)
+            {
+                char c = s[i];
+                if (c == '"')
+                {
+                    if (ReadString(s, ref i) == null) return false;
+                    continue;
+                }
+                if (c == '{' || c == '[') depth++;
+                else if (c == '}' || c == ']')
+                {
+                    depth--;
+                    if (depth == 0)
+                    {
+                        i++;
+                        return true;
+                    }
+                }
+                i++;
+            }
+            return false;
+        }
+        int start = i;
+        while (i < s.Length && s[i] != ',' && s[i] != '}' && s[i] != ']' && s[i] != ' ' && s[i] != '\t' && s[i] != '\r' && s[i] != '\n') i++;
+        return i > start;
+    }
+
+    /// The key combinations `keys` sends (LM23), each as its virtual keys in the order pressed.
+    public static ushort[] Combination(string name)
+    {
+        if (name == "ctrl+s") return new ushort[] { VK_CONTROL, (ushort)'S' };
+        if (name == "ctrl+p") return new ushort[] { VK_CONTROL, (ushort)'P' };
+        if (name == "ctrl+shift+s") return new ushort[] { VK_CONTROL, VK_SHIFT, (ushort)'S' };
+        throw new ArgumentException("keys sends ctrl+s, ctrl+p or ctrl+shift+s, not '" + name + "'");
+    }
+
+    /// The app's window of class `cls` in the process named by "<pid>:<created>", while that process
+    /// still runs as itself. The arguments are checked before anything is asked of Windows.
+    static IntPtr AppWindow(string process, string cls)
+    {
+        uint pid;
+        long created;
+        Identity(process, out pid, out created);
+        if (string.IsNullOrEmpty(cls)) throw new ArgumentException("a window class is needed");
+        if (!RunningAs(pid, created)) throw new InvalidOperationException("process " + pid + " no longer runs as itself");
+        return One(pid, cls);
+    }
+
+    static INPUT Key(ushort key, bool up)
+    {
+        INPUT input = new INPUT();
+        input.type = INPUT_KEYBOARD;
+        input.u.ki.wVk = key;
+        input.u.ki.dwFlags = up ? KEYEVENTF_KEYUP : 0;
+        return input;
+    }
+
+    /// Presses `keys` in order and releases them in reverse, as one SendInput: how many events went.
+    static uint Press(ushort[] keys)
+    {
+        INPUT[] inputs = new INPUT[keys.Length * 2];
+        for (int i = 0; i < keys.Length; i++)
+        {
+            inputs[i] = Key(keys[i], false);
+            inputs[keys.Length * 2 - 1 - i] = Key(keys[i], true);
+        }
+        return SendInput((uint)inputs.Length, inputs, Marshal.SizeOf(typeof(INPUT)));
+    }
+
+    /// Makes `hwnd` the foreground window (an Alt press first, which lets a process in the background
+    /// do so), and says whether it is: keys go only to the foreground window, never to another's.
+    static bool Foreground(IntPtr hwnd)
+    {
+        if (GetForegroundWindow() == hwnd) return true;
+        Press(new ushort[] { VK_MENU });
+        SetForegroundWindow(hwnd);
+        for (int i = 0; i < 40 && GetForegroundWindow() != hwnd; i++) Thread.Sleep(50);
+        return GetForegroundWindow() == hwnd;
+    }
+
+    /// Sends each combination to the app's window (LM23), once it is the foreground window and while
+    /// it stays so: how many were sent.
+    static string Keys(string process, string cls, string[] args, int first)
+    {
+        List<ushort[]> combinations = new List<ushort[]>();
+        for (int i = first; i < args.Length; i++) combinations.Add(Combination(args[i]));
+        if (combinations.Count == 0) throw new ArgumentException("keys needs at least one combination");
+        IntPtr hwnd = AppWindow(process, cls);
+        if (!Foreground(hwnd)) return "{\"foreground\":false,\"sent\":0}";
+        int sent = 0;
+        foreach (ushort[] keys in combinations)
+        {
+            if (GetForegroundWindow() != hwnd) break;
+            if (Press(keys) == keys.Length * 2) sent++;
+            Thread.Sleep(300);
+        }
+        return "{\"foreground\":true,\"sent\":" + I(sent) + "}";
+    }
+
+    /// Every visible top-level window.
+    static List<IntPtr> VisibleTopLevel()
+    {
+        List<IntPtr> found = new List<IntPtr>();
+        EnumWindowsProc visit = delegate (IntPtr hwnd, IntPtr lParam)
+        {
+            if (IsWindowVisible(hwnd)) found.Add(hwnd);
+            return true;
+        };
+        EnumWindows(visit, IntPtr.Zero);
+        GC.KeepAlive(visit);
+        return found;
+    }
+
+    static int RoleOf(IAccessibleMenu node, object child)
+    {
+        try
+        {
+            object role = node.Role(child);
+            return role is int ? (int)role : -1;
+        }
+        catch (Exception)
+        {
+            return -1;
+        }
+    }
+
+    static void AddName(List<string> names, IAccessibleMenu node, object child)
+    {
+        try
+        {
+            string name = node.Name(child);
+            if (!string.IsNullOrEmpty(name)) names.Add(name);
+        }
+        catch (Exception)
+        {
+            // An item without a name is left out.
+        }
+    }
+
+    /// The names of the menu items under `node`, through IAccessible, a few levels deep.
+    static void MenuItemsUnder(IAccessibleMenu node, int depth, List<string> names)
+    {
+        if (depth > 6 || names.Count > 64) return;
+        int count;
+        try
+        {
+            count = node.ChildCount();
+        }
+        catch (Exception)
+        {
+            return;
+        }
+        if (count <= 0) return;
+        object[] children = new object[count];
+        int obtained;
+        if (AccessibleChildren(node, 0, count, children, out obtained) != 0) return;
+        for (int i = 0; i < obtained; i++)
+        {
+            IAccessibleMenu element = children[i] as IAccessibleMenu;
+            if (element != null)
+            {
+                if (RoleOf(element, CHILDID_SELF) == ROLE_SYSTEM_MENUITEM) AddName(names, element, CHILDID_SELF);
+                MenuItemsUnder(element, depth + 1, names);
+            }
+            else if (children[i] is int && RoleOf(node, children[i]) == ROLE_SYSTEM_MENUITEM) AddName(names, node, children[i]);
+        }
+    }
+
+    /// The names of the menu items in window `hwnd` (none for a window that is not a menu).
+    static List<string> MenuItems(IntPtr hwnd)
+    {
+        List<string> names = new List<string>();
+        Guid iid = typeof(IAccessibleMenu).GUID;
+        object found;
+        if (AccessibleObjectFromWindow(hwnd, OBJID_CLIENT, ref iid, out found) != 0) return names;
+        IAccessibleMenu root = found as IAccessibleMenu;
+        if (root != null) MenuItemsUnder(root, 0, names);
+        return names;
+    }
+
+    /// Opens the app's context menu as the keyboard does (Shift+F10, once its window is the foreground
+    /// window), reads its items' names through Active Accessibility (the menu is WebView2's own
+    /// window, which appears as the menu opens), and closes it with Escape (LM23).
+    static string Menu(string process, string cls, int timeoutMs)
+    {
+        IntPtr hwnd = AppWindow(process, cls);
+        List<IntPtr> before = VisibleTopLevel();
+        if (!Foreground(hwnd)) return "{\"foreground\":false,\"opened\":false,\"items\":[]}";
+        Press(new ushort[] { VK_SHIFT, VK_F10 });
+        Stopwatch clock = Stopwatch.StartNew();
+        List<string> items = new List<string>();
+        while (items.Count == 0 && clock.ElapsedMilliseconds < timeoutMs)
+        {
+            Thread.Sleep(100);
+            foreach (IntPtr window in VisibleTopLevel())
+            {
+                if (before.Contains(window)) continue;
+                items = MenuItems(window);
+                if (items.Count > 0) break;
+            }
+        }
+        Press(new ushort[] { VK_ESCAPE });
+        List<string> quoted = new List<string>();
+        foreach (string item in items) quoted.Add(Str(item));
+        return "{\"foreground\":true,\"opened\":" + Bool(items.Count > 0) + ",\"items\":[" + string.Join(",", quoted.ToArray()) + "],\"ms\":" + Long(clock.ElapsedMilliseconds) + "}";
+    }
+
+    /// Starts a thread at address 0 in the process named by "<pid>:<created>" (LM24's recorded
+    /// observation: what a crash of the shell leaves): only while it runs as itself and runs `exe`,
+    /// the build under test. Whether the thread started, and whether the process then exited.
+    static string CrashThread(string process, string exe)
+    {
+        uint pid;
+        long created;
+        Identity(process, out pid, out created);
+        if (string.IsNullOrEmpty(exe)) throw new ArgumentException("crash-thread needs the build's executable");
+        IntPtr handle = OpenProcess(PROCESS_CREATE_THREAD | PROCESS_QUERY_INFORMATION | PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_VM_OPERATION | PROCESS_VM_READ | PROCESS_VM_WRITE | SYNCHRONIZE, false, pid);
+        if (handle == IntPtr.Zero) return "{\"started\":false,\"code\":" + I(Marshal.GetLastWin32Error()) + "}";
+        try
+        {
+            if (CreatedOf(handle) != created || HasExited(handle)) return "{\"started\":false,\"why\":\"gone\"}";
+            string image = ImageOf(handle);
+            if (image == null || !SamePath(image, exe)) return "{\"started\":false,\"why\":\"not the build under test\"}";
+            uint thread;
+            IntPtr started = CreateRemoteThread(handle, IntPtr.Zero, UIntPtr.Zero, IntPtr.Zero, IntPtr.Zero, 0, out thread);
+            if (started == IntPtr.Zero) return "{\"started\":false,\"code\":" + I(Marshal.GetLastWin32Error()) + "}";
+            CloseHandle(started);
+            return "{\"started\":true,\"exited\":" + Bool(WaitForSingleObject(handle, 15000) == 0) + "}";
+        }
+        finally
+        {
+            CloseHandle(handle);
+        }
     }
 
     // ---- JSON and numbers, culture-free ----

@@ -314,13 +314,18 @@ test("Reactivate with a new temporary password: a deactivated member comes back 
   const view = await openPerson(page, username);
   await view.getByTestId("person-danger").locator("summary").click();
   await view.getByTestId("person-danger").getByRole("button", { name: "Deactivate" }).click();
-  await page.getByRole("dialog", { name: new RegExp(`^Deactivate ${username}\\?$`) }).getByTestId("confirm-dialog-confirm").click();
+  const deactivate = page.getByRole("dialog", { name: new RegExp(`^Deactivate ${username}\\?$`) });
+  // Deactivating deletes nothing on the server, but the desktop app's copy leaves their PCs (docs/2.0/PLAN.md, phase 8, K3).
+  await expect(deactivate).toContainText("Nothing is deleted on the server; the desktop app removes its copy of their data from their PCs when it next connects.");
+  await deactivate.getByTestId("confirm-dialog-confirm").click();
   const again = view.getByTestId("reactivate-new-password");
   await expect(again).toBeVisible();
   await expect(view.getByTestId("reactivate").first()).toBeVisible();
   await again.click();
   const confirm = page.getByRole("dialog", { name: new RegExp(`^Reactivate ${username} with a new temporary password\\?$`) });
   await expect(confirm).toContainText("Their old password never works again.");
+  // A reactivation made for security does not stop that removal; the plain Reactivate would.
+  await expect(confirm).toContainText("The desktop app still removes its copy of their data from every PC they used before.");
   await confirm.getByTestId("confirm-dialog-confirm").click();
   const issued = page.getByRole("dialog", { name: "Temporary password" });
   await expect(issued.getByTestId("temporary-password-value")).not.toBeEmpty();
