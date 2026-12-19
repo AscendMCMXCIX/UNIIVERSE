@@ -29,9 +29,9 @@ export function online(): boolean {
   return typeof navigator === "undefined" || navigator.onLine !== false;
 }
 
-/** The website's start page, in the system browser. */
-export function openWebsite(): void {
-  window.open(`${websiteAddress()}/`, "_blank", "noopener,noreferrer");
+/** A page of the website (its start page unless `path` names another), in the system browser. */
+export function openWebsite(path = "/"): void {
+  window.open(`${websiteAddress()}${path}`, "_blank", "noopener,noreferrer");
 }
 
 /** Takes the private file system away from the window (Memory). */
