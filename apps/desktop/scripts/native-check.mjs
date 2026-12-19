@@ -2888,7 +2888,8 @@ try {
   }
 
   // A 401 signed-out on the action call ends the session: the page is told (ended), and the record
-  // is kept ended, its token for the end check alone (K3).
+  // is kept ended, its token kept for the end check (K3) and, once a sign-out or a sign-in lets the
+  // record go, the server's end (K2); no other request carries it.
   if ((await status())?.state !== "live") await signIn();
   const expired = await action("expire");
   const afterExpiry = await status();
