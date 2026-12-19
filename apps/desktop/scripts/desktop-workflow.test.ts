@@ -131,7 +131,8 @@ const INPUTS: Record<string, string> = {
 const DISPATCH_INPUTS: Record<string, string> = {
   package_checks: "the package checks (D2's MSIX check and A7's standard-user install) in the Windows job",
   bitlocker_probe: "D4's BitLocker probe, the Windows job's last step before its upload",
-  local_server: "the local server's checks (8b, K9): the image's PostgreSQL 17, the website's production build and the server check against next start, in the Windows job",
+  local_server:
+    "the local server's checks (8b, K9): the image's PostgreSQL 17, the website's production build and the server check against next start, then the native check's local modes A and B on the disk pass's BitLocker volume (8c, K18), in the Windows job",
   windows_11_arm: "D4's probe again, in a job of its own on GitHub's Windows 11 Arm runner (the app's tests stay on Windows x64)",
 };
 /** The Windows 11 Arm job (approved 12 Dec 2026): its id, and its whole condition, true only on a run by hand with windows_11_arm ticked. */
@@ -149,10 +150,16 @@ const PACKAGE_MARKS = ["package-check.ps1", "package-check.mjs", "standard-user-
 const PROBE_STEPS = ["bitlocker-probe"];
 /** What marks a step as the probe's: its script, its gate. */
 const PROBE_MARKS = ["bitlocker-probe.ps1", "BITLOCKER_PROBE"];
-/** The local server's steps (8b, K9), in order: each gated on LOCAL_SERVER, which only local_server sets. */
-const LOCAL_SERVER_STEPS = ["postgres", "web-build", "server-check"];
-/** What marks a step as the local server's: the website's build, the server check and the harness, a local mode of the native check (8c), the image's PostgreSQL service, the check's database URL, their gate. */
-const LOCAL_SERVER_MARKS = ["pnpm build", "server-check", "local-server.mjs", "--server local", "postgresql-x64-17", "CHECK_DATABASE_URL", "LOCAL_SERVER"];
+/**
+ * The local server's steps (8b and 8c, K9 and K18), in order: each gated on LOCAL_SERVER, which only
+ * local_server sets. The disk pass's volume is mounted before local mode A and removed after local
+ * mode B.
+ */
+const LOCAL_SERVER_STEPS = ["postgres", "web-build", "server-check", "disk-pass", "local-a", "local-b", "disk-cleanup"];
+/** What marks a step as the local server's: the website's build, the server check and the harness, a local mode of the native check (8c), the disk pass's script, the image's PostgreSQL service, the check's database URL, their gate. */
+const LOCAL_SERVER_MARKS = ["pnpm build", "server-check", "local-server.mjs", "--server local", "disk-pass.ps1", "postgresql-x64-17", "CHECK_DATABASE_URL", "LOCAL_SERVER"];
+/** The steps that reach the database: the server check and both local modes, each with the same URL in its own env. */
+const DATABASE_STEPS = ["server-check", "local-a", "local-b"];
 /** Each input's one reader, a variable of the Windows job, with the steps gated on it (in order) and what marks a step as theirs. */
 const GATES = [
   { input: "package_checks", variable: "PACKAGE_CHECKS", steps: PACKAGE_STEPS, marks: PACKAGE_MARKS },
@@ -301,7 +308,7 @@ describe("the Desktop workflow", () => {
         expect(limit, step.first).toBeLessThanOrEqual(30);
       }
     }
-    expect(under(lineOf("  linux:", JOBS)).filter((line) => /PACKAGE_CHECKS|BITLOCKER_PROBE|LOCAL_SERVER|package-check|standard-user|bitlocker|pnpm build|server-check|local-server|--server local|postgresql|CHECK_DATABASE_URL/i.test(line))).toEqual([]);
+    expect(under(lineOf("  linux:", JOBS)).filter((line) => /PACKAGE_CHECKS|BITLOCKER_PROBE|LOCAL_SERVER|package-check|standard-user|bitlocker|pnpm build|server-check|local-server|--server local|disk-pass|postgresql|CHECK_DATABASE_URL/i.test(line))).toEqual([]);
     expect(under(windows)).toContain("    timeout-minutes: 100");
   });
 
@@ -324,7 +331,7 @@ describe("the Desktop workflow", () => {
     // Right after the native checks, so that they cost the native checks nothing, and before the
     // package checks: A7 turns Defender's real-time protection on for the steps after it.
     const native = order.indexOf(`      - name: ${NATIVE_CHECKS[1]}`);
-    expect(LOCAL_SERVER_STEPS.map((id) => order.indexOf(`      - id: ${id}`))).toEqual([native + 1, native + 2, native + 3]);
+    expect(LOCAL_SERVER_STEPS.map((id) => order.indexOf(`      - id: ${id}`))).toEqual(LOCAL_SERVER_STEPS.map((_, i) => native + 1 + i));
     // Each needs what it uses: the build the type check, the server check the database and the build.
     expect(stepOf("postgres")).toContain("        if: ${{ !cancelled() && env.LOCAL_SERVER == 'true' }}");
     expect(stepOf("web-build")).toContain("        if: ${{ !cancelled() && env.LOCAL_SERVER == 'true' && steps.typecheck.outcome == 'success' }}");
@@ -341,16 +348,56 @@ describe("the Desktop workflow", () => {
     }
     expect(limit(stepOf("server-check"))).toBe(15);
     expect(under(windows)).toContain("    timeout-minutes: 100");
-    // The server check's database: the runner's own PostgreSQL on loopback, which the harness takes,
-    // named in that step's env alone; the harness refuses any other host before it connects.
+    // The database of the server check and of both local modes: the runner's own PostgreSQL on
+    // loopback, which the harness takes, named in each of those steps' env once and nowhere else, the
+    // same in each; the harness refuses any other host before it connects.
     const urls = LINES.filter(isContent).filter((line) => line.includes("CHECK_DATABASE_URL"));
-    expect(urls).toHaveLength(1);
-    expect(stepOf("server-check")).toContain(urls[0]);
+    expect(urls).toHaveLength(DATABASE_STEPS.length);
+    expect(new Set(urls).size).toBe(1);
+    for (const id of DATABASE_STEPS) expect(stepOf(id).filter((line) => line.includes("CHECK_DATABASE_URL")), id).toEqual([urls[0]]);
     const url = urls[0]!.trim().replace(/^CHECK_DATABASE_URL: /, "");
     expect(url).toMatch(/^postgres:\/\/[^@/]+@127\.0\.0\.1:5432\/postgres$/);
     expect(databaseHostProblem(url, {})).toBeNull();
     // A failure of theirs fails the run.
     for (const id of LOCAL_SERVER_STEPS) expect(stepOf(id).filter((line) => line.includes("continue-on-error")), id).toEqual([]);
+  });
+
+  it("mounts the disk pass's volume, runs local modes A and B on it and removes it, only by hand with local_server ticked", () => {
+    const steps = stepsOf(lineOf("  windows:", JOBS));
+    const stepOf = (id: string) => steps.find((step) => step.first === `      - id: ${id}`)!.lines;
+    const limit = (lines: string[]) => Number(lines.find((line) => line.startsWith("        timeout-minutes: "))?.slice("        timeout-minutes: ".length));
+    const script = "powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File apps\\desktop\\scripts\\disk-pass.ps1";
+    const state = '-State "$env:RUNNER_TEMP\\disk-pass.json"';
+    // The volume (K18): mounted once the native checks are done, whatever they found.
+    expect(stepOf("disk-pass")).toContain("        if: ${{ !cancelled() && env.LOCAL_SERVER == 'true' }}");
+    expect(stepOf("disk-pass")).toContain("        shell: pwsh");
+    expect(stepOf("disk-pass")).toContain(`        run: ${script} -Action Mount ${state}`);
+    // Each local mode: the release shell's WebDriver build, attached (K8), against the local server, on the volume.
+    const needs = [
+      "steps.postgres.outcome == 'success'",
+      "steps.web-build.outcome == 'success'",
+      "steps.disk-pass.outcome == 'success'",
+      "steps.webdriver-build.outcome == 'success'",
+      "steps.tauri-driver.outcome == 'success'",
+      "steps.edge-driver.outcome == 'success'",
+    ].join(" && ");
+    for (const [id, step] of [
+      ["local-a", "A"],
+      ["local-b", "B"],
+    ] as const) {
+      const lines = stepOf(id);
+      expect(lines, id).toContain(`        if: \${{ !cancelled() && env.LOCAL_SERVER == 'true' && ${needs} }}`);
+      expect(lines, id).toContain("        working-directory: apps/desktop");
+      expect(lines, id).toContain("        shell: pwsh");
+      expect(lines, id).toContain(`        run: node --no-warnings scripts/native-check.mjs --server local --step ${step} --disk-pass "$env:RUNNER_TEMP\\disk-pass.json" --native-driver "$env:EDGE_DRIVER"`);
+      expect(limit(lines), id).toBe(15);
+      // No driver log or screenshot: msedgedriver's log would hold the synthetic members' sign-in arguments.
+      expect(lines.join("\n"), id).not.toMatch(/--driver-log|--screenshot/);
+    }
+    // Removed whatever happened before it (a cancelled run ends the runner itself).
+    expect(stepOf("disk-cleanup")).toContain("        if: ${{ !cancelled() && env.LOCAL_SERVER == 'true' }}");
+    expect(stepOf("disk-cleanup")).toContain("        shell: pwsh");
+    expect(stepOf("disk-cleanup")).toContain(`        run: ${script} -Action Cleanup ${state}`);
   });
 
   it("places the package checks among the Windows job's steps, lets each fail the job, and uploads no package, installer or certificate", () => {
@@ -360,7 +407,7 @@ describe("the Desktop workflow", () => {
     expect(order.indexOf("      - id: release-kept")).toBe(order.indexOf("      - id: shell") + 1);
     expect(order.indexOf("      - id: webdriver-build")).toBe(order.indexOf("      - id: release-kept") + 1);
     // The local server's steps come between the native checks and the package checks (their own test has why).
-    expect(order.indexOf("      - id: msix-pack")).toBe(order.indexOf("      - id: server-check") + 1);
+    expect(order.indexOf("      - id: msix-pack")).toBe(order.indexOf(`      - id: ${LOCAL_SERVER_STEPS.at(-1)}`) + 1);
     // The failure upload comes after every package step, so it keeps their evidence.
     expect(order.indexOf("      - uses: actions/upload-artifact@v7")).toBeGreaterThan(order.indexOf("      - id: package-cleanup"));
     // A package check that fails fails the run: none of their steps carries on past an error.

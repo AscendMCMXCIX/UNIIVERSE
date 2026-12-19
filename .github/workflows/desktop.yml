@@ -60,8 +60,8 @@
 # 25) and never fails the job. The Windows job's limit leaves room for both inputs at once (its
 # comment has the measured times).
 #
-# The local server's checks (PLAN-phase8 8b, which applies K9 and D7's local harness) run the same
-# way, only with their own input local_server ticked, as three steps of the Windows job right after
+# The local server's checks (PLAN-phase8 8b and 8c, which apply K9, K18 and D7's local harness) run
+# the same way, only with their own input local_server ticked, as seven steps of the Windows job right after
 # the native checks (so a failure of theirs costs the native checks nothing) and before the package
 # checks, which turn Defender's real-time protection on. They start the image's PostgreSQL 17 (its
 # service, postgresql-x64-17, which the image leaves stopped and disabled), build the website as it
@@ -70,6 +70,9 @@
 # itself with no shell, on a database the harness creates on that service and drops at the end (it
 # refuses any host but loopback), with synthetic members whose passwords are random per run and
 # never printed, its processes ended by id and creation time as the native check ends the app's.
+# Then (8c) the disk pass mounts a BitLocker volume of the run's own at the release app's data folder
+# (apps/desktop/scripts/disk-pass.ps1), and the native check's local modes A and B run the release
+# shell's WebDriver build, attached, against next start on that volume; a last step removes the volume.
 # Every step that runs pnpm build, the server check or a local mode of the native check is one of
 # them (desktop-workflow.test.ts holds this), so a pull request's run never builds the website; each
 # has a limit of its own, 15 minutes at most. They print counts and booleans only: no database URL,
@@ -147,7 +150,7 @@ on:
         type: boolean
         default: false
       local_server:
-        description: "Also build the website and run the server check against next start on the Windows runner's PostgreSQL 17 (about 1 more minute)"
+        description: "Also build the website, run the server check against next start on the Windows runner's PostgreSQL 17, and the native check's local modes on a BitLocker volume (about 5 more minutes)"
         type: boolean
         default: false
       windows_11_arm:
@@ -266,7 +269,12 @@ jobs:
     # same specs took 11.5 and 14.4 minutes on two runners), and a run with both inputs fits too. The
     # local server's checks (8b) took 66 seconds (run 48914236729: PostgreSQL's start 3 s, the build
     # 47 s, the server check 16 s; that job took 66 minutes, its specs 45), so a run with all three
-    # inputs, the probe at its limit, comes to about 95.
+    # inputs, the probe at its limit, came to about 95. The disk pass and local modes A and B (8c) took
+    # 3 minutes more (run 50467563795, on the runner with Defender's real-time protection off: the disk
+    # pass 99 s, local mode A 70 s, B 8 s, the clean-up 5 s; 8b's steps 75 s; the job 67 minutes, its
+    # specs 42), and 1.5 in run 50474132442 (the disk pass 65 s, A 15 s, B 5 s, the clean-up 4 s; the
+    # job 44 minutes, its specs 28.5): with them, a run with all three inputs and the probe at its
+    # limit comes to about 98, so the probe and the local server are best run apart.
     timeout-minutes: 100
     env:
       # The package checks (D2 and A7), the BitLocker probe (D4) and the local server's checks (8b):
@@ -535,6 +543,57 @@ jobs:
         env:
           CHECK_DATABASE_URL: postgres://postgres:root@127.0.0.1:5432/postgres
         run: node --no-warnings apps/desktop/scripts/server-check.mjs
+      # The disk pass (8c, K18; only when LOCAL_SERVER is true): the runner's C: and D: are not
+      # encrypted, so every launch here would keep member data in memory; local modes A and B test the
+      # copy on disk on a BitLocker volume of the run's own, mounted at the release app's data folder
+      # (apps/desktop/scripts/disk-pass.ps1): the BitLocker feature installed where the image lacks it
+      # (no restart), a 2 GB VHDX with BitLocker on (used space only, a password protector random per
+      # run, masked and never printed), read as on by the app's own reader (gate_probe, which the shell
+      # tests' cargo test built), a second VHDX of 1 GB without BitLocker or a letter (LM28), and the
+      # first mounted at %LOCALAPPDATA%\app.uniiverse.desktop beside its drive letter. Its state file in
+      # RUNNER_TEMP names the letter, the folder and the launches' TEMP; it holds no secret.
+      - id: disk-pass
+        name: "Local server: the disk pass's BitLocker volume, mounted at the app's folder (by hand only)"
+        if: ${{ !cancelled() && env.LOCAL_SERVER == 'true' }}
+        timeout-minutes: 15
+        shell: pwsh
+        run: powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File apps\desktop\scripts\disk-pass.ps1 -Action Mount -State "$env:RUNNER_TEMP\disk-pass.json"
+      # Local modes A and B (8c): the release shell's WebDriver build, its sessions attached (K8),
+      # against the website's production build on this runner (local-server.mjs: next start on a
+      # database of the run's own on the image's PostgreSQL 17, behind the recording proxy on
+      # 127.0.0.1:3000, the build's own server), with the four synthetic members, on the disk pass's
+      # volume; a reset between checks ends the app, empties its folder, deletes the credentials naming
+      # its identifier and clears auth_failures. A: LM0 (the app starts, /login renders, the reset and
+      # the recording work) and the status on disk; B: the status in memory once the volume's access
+      # path is removed, and on disk once it is back. No driver log or screenshot: msedgedriver's log
+      # would hold the synthetic members' sign-in arguments.
+      - id: local-a
+        name: "Local mode A: LM0 and the copy on disk (by hand only)"
+        if: ${{ !cancelled() && env.LOCAL_SERVER == 'true' && steps.postgres.outcome == 'success' && steps.web-build.outcome == 'success' && steps.disk-pass.outcome == 'success' && steps.webdriver-build.outcome == 'success' && steps.tauri-driver.outcome == 'success' && steps.edge-driver.outcome == 'success' }}
+        timeout-minutes: 15
+        working-directory: apps/desktop
+        shell: pwsh
+        env:
+          CHECK_DATABASE_URL: postgres://postgres:root@127.0.0.1:5432/postgres
+        run: node --no-warnings scripts/native-check.mjs --server local --step A --disk-pass "$env:RUNNER_TEMP\disk-pass.json" --native-driver "$env:EDGE_DRIVER"
+      - id: local-b
+        name: "Local mode B: the copy in memory without the volume, on disk with it back (by hand only)"
+        if: ${{ !cancelled() && env.LOCAL_SERVER == 'true' && steps.postgres.outcome == 'success' && steps.web-build.outcome == 'success' && steps.disk-pass.outcome == 'success' && steps.webdriver-build.outcome == 'success' && steps.tauri-driver.outcome == 'success' && steps.edge-driver.outcome == 'success' }}
+        timeout-minutes: 15
+        working-directory: apps/desktop
+        shell: pwsh
+        env:
+          CHECK_DATABASE_URL: postgres://postgres:root@127.0.0.1:5432/postgres
+        run: node --no-warnings scripts/native-check.mjs --server local --step B --disk-pass "$env:RUNNER_TEMP\disk-pass.json" --native-driver "$env:EDGE_DRIVER"
+      # The disk pass's volumes detached and deleted, whatever happened before (best effort: it says
+      # what it could not do and never fails the job). The plan's if: always() is not used: the gated
+      # steps never run on a cancelled run, which ends the runner itself.
+      - id: disk-cleanup
+        name: "Local server: the disk pass's volumes detached and deleted (by hand only)"
+        if: ${{ !cancelled() && env.LOCAL_SERVER == 'true' }}
+        timeout-minutes: 5
+        shell: pwsh
+        run: powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File apps\desktop\scripts\disk-pass.ps1 -Action Cleanup -State "$env:RUNNER_TEMP\disk-pass.json"
       # D2 (only when PACKAGE_CHECKS is true): both builds packed as MSIX with the Windows SDK's
       # makeappx, signed with its signtool and a certificate made on this runner and trusted here only.
       # pwsh starts powershell.exe directly, so pwsh's module paths are dropped for it; the Node script

@@ -153,7 +153,7 @@ export const CHECKS = Object.freeze({
   shown: { name: "the window starts hidden and is shown by its first page load, before the 5 s fallback", mode: "release", hooks: false },
   close: { name: "closing the window saves its size and position at once, and the app exits", mode: "release", hooks: false },
   // The session and the shell: both modes.
-  launch: { name: "tauri-driver starts the app and opens a WebDriver session in its web view", mode: "both", hooks: false },
+  launch: { name: "the app starts and a WebDriver session opens in its web view: tauri-driver starts it on Linux; on Windows the check starts it and the session attaches (K8)", mode: "both", hooks: false },
   origin: { name: "the page runs from the app's own origin", mode: "both", hooks: false },
   identity: { name: "the shell runs as its own build: its identifier names its data folder and instance lock, and on Windows its window's class", mode: "both", hooks: false },
   title: { name: "the native title stays the product's name while the page's title changes", mode: "release", hooks: false },
