@@ -970,7 +970,9 @@ ConvertTo-Json -Compress -Depth 5 -InputObject $result`;
       // Run 50453379580 (RV-G1-R1): resumed for the whole row, a new volume's conversion ended within
       // the row (encrypting: 0.4%, 14.7%, 71.9%, then on, within about 4 s), so the conversion is held
       // paused between readings and has data to work through. BitLocker, the readers and the waits
-      // are stand-ins that record their calls; the second resume fails.
+      // are stand-ins that record their calls; the second resume fails, and so does the third pause
+      // (RV-G1-R4), both around "encrypting"'s second reading, "administrator, new process": each
+      // failure goes into that reading's hold, the log's line and the report's Held line.
       const script = `${DEFINE_ALL}
 ${PROBE_STATE}
 $script:calls = New-Object 'System.Collections.Generic.List[string]'
@@ -984,9 +986,11 @@ function New-Password { 'x' }
 function ConvertTo-SecureString { [CmdletBinding()] param($String, [switch] $AsPlainText, [switch] $Force) New-Object System.Security.SecureString }
 function Act([scriptblock] $Block) { $script:calls.Add('act ' + ($Block.ToString().Trim() -split '\\s+')[0]); $null }
 $script:resumes = 0
+$script:pauses = 0
 function Invoke-Bde([string[]] $Arguments) {
   $script:calls.Add('bde ' + ($Arguments -join ' '))
   if ($Arguments[0] -eq '-resume') { $script:resumes++; if ($script:resumes -eq 2) { return 'manage-bde -resume: exit 0x80310030 ERROR: stand-in' } }
+  if ($Arguments[0] -eq '-pause') { $script:pauses++; if ($script:pauses -eq 3) { return 'manage-bde -pause: exit 0x80310030 ERROR: stand-in pause' } }
   return $null
 }
 function Wait-Conversion([string] $Letter, [string] $Until, [int] $Seconds) { $script:calls.Add(('wait {0} {1}' -f $Until, $Seconds)); return ('{0} after 1 s' -f $Until) }
@@ -1074,7 +1078,11 @@ ConvertTo-Json -Compress -Depth 6 -InputObject $out`;
       expect(byStep.encrypting).toEqual({
         step: "encrypting",
         actions: held,
-        holds: readings.map((reading, k) => `${reading}: resume ${k === 1 ? "manage-bde -resume: exit 0x80310030 ERROR: stand-in" : ""}; pause ; after encryption paused`),
+        holds: readings.map((reading, k) =>
+          k === 1
+            ? `${reading}: resume manage-bde -resume: exit 0x80310030 ERROR: stand-in; pause manage-bde -pause: exit 0x80310030 ERROR: stand-in pause; after encryption paused`
+            : `${reading}: resume ; pause ; after encryption paused`,
+        ),
       });
       expect(byStep.decrypting).toEqual({ step: "decrypting", actions: held, holds: readings.map((reading) => `${reading}: resume ; pause ; after encryption paused`) });
       // Only those two rows are held.
@@ -1084,11 +1092,11 @@ ConvertTo-Json -Compress -Depth 6 -InputObject $out`;
       expect(byStep["on (used space only)"]!.actions).toBe("the data removed; Enable-BitLocker -UsedSpaceOnly -PasswordProtector; FullyEncrypted after 1 s");
       // The log's line for each held row, and the report: what was held, fveapi after each pause, what failed.
       const heldLine = (text: string, step: string) => text.split("\n").find((line) => line.startsWith(`- Held, "${step}": `)) ?? "";
-      expect(answer.log).toMatch(/VHDX step "encrypting": .*; held: each of the 5 readings resumed just before it and paused just after it, [\d.]+ s in all; fveapi after each pause: (encryption paused \(0x002001A1, \d+%\), ){4}encryption paused \(0x002001A1, \d+%\); failed: resume before administrator, new process: manage-bde -resume: exit 0x80310030 ERROR: stand-in$/m);
+      expect(answer.log).toMatch(/VHDX step "encrypting": .*; held: each of the 5 readings resumed just before it and paused just after it, [\d.]+ s in all; fveapi after each pause: (encryption paused \(0x002001A1, \d+%\), ){4}encryption paused \(0x002001A1, \d+%\); failed: resume before administrator, new process: manage-bde -resume: exit 0x80310030 ERROR: stand-in; pause after administrator, new process: manage-bde -pause: exit 0x80310030 ERROR: stand-in pause$/m);
       expect(answer.log).toMatch(/VHDX step "decrypting": .*; held: each of the 5 readings .*; failed: none$/m);
       expect(answer.log).not.toMatch(/VHDX step "on": .*held/);
       expect(heldLine(answer.report, "encrypting")).toMatch(
-        /^- Held, "encrypting": each of the 5 readings resumed just before it and paused just after it, [\d.]+ s in all; fveapi after each pause: .*; failed: resume before administrator, new process: manage-bde -resume: exit 0x80310030 ERROR: stand-in$/,
+        /^- Held, "encrypting": each of the 5 readings resumed just before it and paused just after it, [\d.]+ s in all; fveapi after each pause: .*; failed: resume before administrator, new process: manage-bde -resume: exit 0x80310030 ERROR: stand-in; pause after administrator, new process: manage-bde -pause: exit 0x80310030 ERROR: stand-in pause$/,
       );
       expect(heldLine(answer.report, "decrypting")).toMatch(/^- Held, "decrypting": each of the 5 readings .*; failed: none$/);
       expect(answer.report).toContain("- Data on it before BitLocker (Write-VhdData), for its conversion to work through: 4096 MB, written in 25 s");

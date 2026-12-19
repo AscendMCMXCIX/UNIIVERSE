@@ -75,6 +75,8 @@ export declare function sessionRefreshProblems(seen: {
   changed: { mounted: boolean; before: boolean; refreshes: number; newDocument: boolean; after: boolean };
   other: WatchedEnd & { refreshes: number };
 }): string[];
+/** Phase 8's N15, the shell's half (memoryStart): what was wrong, each in words; none when it passes. */
+export declare function memoryStartProblems(seen: { windows: boolean; status: unknown; fileSystems: { found: number; unlisted: number } | null }): string[];
 export declare function connectionNeededStart(seen: { signedIn: number | null; claimed: boolean; closed: number; screen: string | null; memberTexts: number | null; state: string | null }): boolean;
 export declare const CHECKS: Readonly<Record<string, Readonly<Check>>>;
 export declare const CHECK: Readonly<Record<string, string>>;

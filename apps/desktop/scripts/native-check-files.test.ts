@@ -18,10 +18,14 @@ import {
   imageKey,
   imageSession,
   listable,
+  foldersNamed,
   nameOf,
+  pictureKept,
+  pictureOnDisk,
   pictureVerdict,
   png,
   removeFiles,
+  sweptFrom,
   type Unread,
   userDirs,
 } from "./native-check-files.mjs";
@@ -189,15 +193,39 @@ describe("the scan for a member's picture, wherever the app or its web view coul
     expect(nativeCheck).toMatch(/avatar: png\(3, 3, \[randomInt\(256\), randomInt\(256\), randomInt\(256\)\]\)/);
   });
 
-  it("counts the web view's profile as looked in only when it was found and could be listed", () => {
+  it("counts the web view's profile as looked in only when it was found and could be listed, or is gone from the app's folder", () => {
     const root = folder();
     writeFileSync(join(root, "a-file"), "x");
     expect(listable(root)).toBe(true);
     expect(listable(join(root, "a-file"))).toBe(false);
     expect(listable(join(root, "not-there"))).toBe(false);
     // On Windows a scan with no profile, or one it could not list, is not scoped, and says why.
-    expect(nativeCheck).toContain("const scoped = !windows || (found.length > 0 && found.every(listable));");
+    expect(nativeCheck).toContain("const scoped = !windows || (found.length > 0 && found.every((profile) => listable(profile) || swept.includes(profile)));");
     expect(nativeCheck).toMatch(/found\.length === 0 \? "was not found[^"]*" : "could not be listed"/);
+  });
+
+  it("takes a profile found earlier as gone only when it lived under the app's folder, which the scan reads whole, and nothing is at its path (8p: the sweep after a sign-out)", () => {
+    const app = folder();
+    const profile = join(app, "webview", "0123456789abcdef", "EBWebView");
+    mkdirSync(profile, { recursive: true });
+    // There, listable or not: not gone.
+    expect(sweptFrom(profile, app)).toBe(false);
+    rmSync(join(app, "webview", "0123456789abcdef"), { recursive: true });
+    expect(sweptFrom(profile, app)).toBe(true);
+    // Windows does not tell cases apart: the app's folder as another case names it. With `caseless`
+    // everywhere; without it only on Windows, whose paths node compares without case (run
+    // 50513749919 failed on the line that said otherwise).
+    expect(sweptFrom(profile, app.toUpperCase(), { caseless: true })).toBe(true);
+    expect(sweptFrom(profile, app.toUpperCase())).toBe(process.platform === "win32");
+    // Outside the app's folder, or the app's folder itself: never taken as gone.
+    const elsewhere = join(folder(), "EBWebView");
+    expect(sweptFrom(elsewhere, app)).toBe(false);
+    expect(sweptFrom(join(app, "..", "not-there"), app)).toBe(false);
+    rmSync(app, { recursive: true });
+    expect(sweptFrom(app, app)).toBe(false);
+    // What the scan says of it, and that only a profile it found earlier and cannot list is checked.
+    expect(nativeCheck).toContain("const swept = found.filter((profile) => !listable(profile) && sweptFrom(profile, memberDataFolder, { caseless: windows }));");
+    expect(nativeCheck).toMatch(/swept\.length > 0 \? `; the web view's profile found earlier is gone from the app's folder/);
   });
 });
 
@@ -305,6 +333,111 @@ describe("what the picture scan could not read, and the verdict both image check
     expect(manySaid).toContain("f18 (1 bytes, EBUSY), z-store (5000 bytes, EBUSY), and 4 more");
     expect(manySaid).not.toContain("f19");
     for (const text of [said, manySaid]) expect(text).not.toMatch(/[A-Za-z]:\\|\/home\/|\/tmp\/|\/Users\//);
+  });
+});
+
+/*
+  Where a member's picture is kept, by the copy mode native's status names (8ab; encryption-gate.md
+  §3.6): a Disk process keeps it in its session's private folder alone, a Memory process in the
+  shell's memory alone. The stub check runs as the runner is, in Memory (K18, correction 10); the
+  disk pass runs in Disk.
+*/
+describe("where a member's picture is kept, by the process's copy mode (imageAvatar, imageFromDisk, N13; 8ab)", () => {
+  const noKinds = { entry: 0, imageCache: 0, webView: 0, other: 0 };
+  const sessionFolder = "0123456789abcdef0123456789abcdef";
+  const entryName = "k.img";
+  const inEntry = { scoped: true, holding: ["/c/image-cache/v1/private/s/k.img"], files: 1913, unreadable: 0, unread: [], kinds: { ...noKinds, entry: 1 } };
+  const inNone = { scoped: true, holding: [], files: 1913, unreadable: 0, unread: [], kinds: noKinds };
+  const disk = { copy: "disk", sessions: [sessionFolder], sessionFolder, inSession: [entryName], entryName, scan: inEntry };
+  const memory = { copy: "memory", sessions: [], sessionFolder, inSession: [], entryName, scan: inNone };
+
+  it("a Disk process keeps it in its session's private folder alone, its entry the one file the scan finds holding it", () => {
+    expect(pictureKept(disk)).toBe(true);
+    expect(pictureKept({ ...disk, sessions: [] })).toBe(false);
+    expect(pictureKept({ ...disk, sessions: [sessionFolder, "fedcba9876543210fedcba9876543210"] })).toBe(false);
+    expect(pictureKept({ ...disk, sessions: ["fedcba9876543210fedcba9876543210"] })).toBe(false);
+    expect(pictureKept({ ...disk, inSession: [] })).toBe(false);
+    expect(pictureKept({ ...disk, inSession: [entryName, "other.img"] })).toBe(false);
+    expect(pictureKept({ ...disk, inSession: ["other.img"] })).toBe(false);
+    // The scan's verdict is pictureVerdict's: the entry and no other file, in a scan that looked everywhere.
+    expect(pictureKept({ ...disk, scan: inNone })).toBe(false);
+    expect(pictureKept({ ...disk, scan: { ...inEntry, scoped: false } })).toBe(false);
+    expect(pictureKept({ ...disk, scan: { ...inEntry, holding: [...inEntry.holding, "/p/Default/Cache/Cache_Data/data_1"], kinds: { ...noKinds, entry: 1, webView: 1 } } })).toBe(false);
+  });
+
+  it("a Memory process keeps it in the shell's memory alone: no session's folder in the private folder, and no file the scan finds holding it", () => {
+    expect(pictureKept(memory)).toBe(true);
+    // Kept on the disk after all: its session's folder, its entry, or any file holding it.
+    expect(pictureKept({ ...memory, sessions: [sessionFolder] })).toBe(false);
+    expect(pictureKept({ ...memory, sessions: [sessionFolder], inSession: [entryName], scan: inEntry })).toBe(false);
+    expect(pictureKept({ ...memory, scan: inEntry })).toBe(false);
+    expect(pictureKept({ ...memory, scan: { ...inNone, holding: ["/p/Default/Cache/Cache_Data/data_1"], kinds: { ...noKinds, webView: 1 } } })).toBe(false);
+    expect(pictureKept({ ...memory, scan: { ...inNone, scoped: false } })).toBe(false);
+  });
+
+  it("fails a copy mode that is neither, or none: the check cannot tell where the picture belongs", () => {
+    for (const copy of [undefined, null, "", "Memory", "DISK", "mixed", 1, true]) {
+      expect(pictureKept({ ...memory, copy })).toBe(false);
+      expect(pictureKept({ ...disk, copy })).toBe(false);
+    }
+  });
+
+  it("on the disk in a Disk process, not in a Memory one, and unknown for any other mode, which no file's presence matches", () => {
+    expect(pictureOnDisk("disk")).toBe(true);
+    expect(pictureOnDisk("memory")).toBe(false);
+    for (const copy of [undefined, null, "", "Memory", "mixed", 0, false]) expect(pictureOnDisk(copy)).toBeNull();
+  });
+});
+
+/*
+  Phase 8's N15 (8ab): after the start, the web folder holds no "File System" folder, where
+  WebView2 keeps an origin's private file system on the disk; an InPrivate profile keeps it in
+  memory.
+*/
+describe("the folders of a name under the web folder (N15)", () => {
+  it("counts every folder of the name under the roots, each once however the roots nest, and no file of the name", () => {
+    const app = folder();
+    const profile = join(app, "EBWebView");
+    mkdirSync(join(profile, "Default", "File System", "000", "t"), { recursive: true });
+    mkdirSync(join(profile, "Guest Profile", "File System"), { recursive: true });
+    mkdirSync(join(app, "webview", "Default"), { recursive: true });
+    writeFileSync(join(app, "webview", "Default", "File System"), "a file, not a folder");
+    expect(foldersNamed([app, profile], "File System", { caseless: false })).toEqual({ found: 2, unlisted: 0 });
+    expect(foldersNamed([profile], "File System", { caseless: false })).toEqual({ found: 2, unlisted: 0 });
+    expect(foldersNamed([join(app, "webview")], "File System", { caseless: false })).toEqual({ found: 0, unlisted: 0 });
+  });
+
+  it("finds none where there is none, or no root at all", () => {
+    const app = folder();
+    mkdirSync(join(app, "EBWebView", "Default", "Local Storage"), { recursive: true });
+    expect(foldersNamed([app], "File System", { caseless: false })).toEqual({ found: 0, unlisted: 0 });
+    expect(foldersNamed([join(app, "not-there")], "File System", { caseless: false })).toEqual({ found: 0, unlisted: 0 });
+    expect(foldersNamed([], "File System", { caseless: false })).toEqual({ found: 0, unlisted: 0 });
+  });
+
+  it("compares names without case where Windows does", () => {
+    const app = folder();
+    mkdirSync(join(app, "Default", "file system"), { recursive: true });
+    expect(foldersNamed([app], "File System", { caseless: true })).toEqual({ found: 1, unlisted: 0 });
+    expect(foldersNamed([app], "File System", { caseless: false })).toEqual({ found: 0, unlisted: 0 });
+  });
+
+  it("follows no link, and counts a folder that refuses its listing apart, never as holding none", () => {
+    const app = folder();
+    const elsewhere = folder();
+    mkdirSync(join(elsewhere, "File System"));
+    symlinkSync(elsewhere, join(app, "linked"), "dir");
+    const refusing = join(app, "Default");
+    mkdirSync(join(refusing, "File System"), { recursive: true });
+    const refused = {
+      ...nodeFs,
+      readdirSync: (path: string, options: { withFileTypes: true }) => {
+        if (path === refusing) throw Object.assign(new Error(`EPERM: scandir '${path}'`), { code: "EPERM" });
+        return nodeFs.readdirSync(path, options);
+      },
+    };
+    expect(foldersNamed([app], "File System", { caseless: false })).toEqual({ found: 1, unlisted: 0 });
+    expect(foldersNamed([app], "File System", { caseless: false }, refused as never)).toEqual({ found: 0, unlisted: 1 });
   });
 });
 

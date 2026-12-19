@@ -30,13 +30,13 @@ const READ = "personActivityAction"; // a read
 let order: string[];
 let router: DesktopRouter;
 
-/** An answer as the server gives it; the shell adds whether it ended the session, which the action call does not read. */
-type Reply = Omit<ServerReply, "ended">;
+/** An answer as the server gives it; the shell adds whether it ended the session and whether it may be kept on the drive (8ab), neither of which the action call reads. */
+type Reply = Omit<ServerReply, "ended" | "disk">;
 
 function answers(reply: Reply | NativeError) {
   request.mockImplementation(async () => {
     if (reply instanceof NativeError) throw reply;
-    return { ...reply, ended: reply.status === 401 };
+    return { ...reply, ended: reply.status === 401, disk: false };
   });
 }
 
@@ -234,19 +234,19 @@ describe("the failures the web has no counterpart for", () => {
 
 describe("a 401: signed out only when native ended the session (K3)", () => {
   it("is signed-out when the answer ended the session native holds (ended)", async () => {
-    request.mockResolvedValue({ status: 401, body: { ok: false, error: "signed-out" }, ended: true });
+    request.mockResolvedValue({ status: 401, body: { ok: false, error: "signed-out" }, ended: true, disk: false });
     const error = await failure(WRITE);
     expect(error).toMatchObject({ name: "DesktopActionError", failure: "signed-out", action: WRITE });
     expect((error as Error).message).toBe("Your session has ended. Sign in again to continue.");
   });
 
   it("is a failure the member can retry when it was for a session native had already replaced (ended false): nothing was done, and the same call goes through after it", async () => {
-    request.mockResolvedValueOnce({ status: 401, body: { ok: false, error: "signed-out" }, ended: false });
+    request.mockResolvedValueOnce({ status: 401, body: { ok: false, error: "signed-out" }, ended: false, disk: false });
     const error = await failure(WRITE);
     expect(error).toMatchObject({ name: "DesktopActionError", failure: "stale", action: WRITE });
     expect((error as Error).message).toBe("This was sent with an earlier sign-in, so nothing was done. Try again.");
     expect(((await failure(READ)) as Error | undefined)?.message).not.toMatch(/Sign in again/);
-    request.mockResolvedValueOnce({ ...ok({ result: encodeWire(7) }), ended: false });
+    request.mockResolvedValueOnce({ ...ok({ result: encodeWire(7) }), ended: false, disk: false });
     await expect(callServerAction(WRITE, [])).resolves.toBe(7);
     expect(order).toEqual([]);
   });

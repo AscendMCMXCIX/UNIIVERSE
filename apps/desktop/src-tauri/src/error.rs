@@ -39,6 +39,30 @@ pub enum Error {
     /// folder check, src/web_folder.rs): a sign-in is refused, and nothing was sent.
     #[error("the app's web data folder is not the one it chose")]
     DataFolder,
+    /// A sign-out, or an ended account's removal, came while the sign-in was on its way: its
+    /// session is not kept, and its token goes to the pending end (PLAN-phase8.md K12).
+    #[error("the session changed while the sign-in was on its way")]
+    SessionChanged,
+    /// The web folder's state could not be read as this process left it, or written: the sign-in's
+    /// session is not kept, and its token goes to the pending end (K12).
+    #[error("the app's state on this PC could not be written")]
+    Storage,
+    /// The app is restarting for an identity change (K2), and sends nothing until it has.
+    #[error("the app is restarting")]
+    Restarting,
+    /// The start's protection checks did not pass (encryption-gate.md §3.2, §3.4, §3.11):
+    /// WebView2's policies, its crash-report folder, or in Memory the InPrivate check. A sign-in
+    /// is refused, and nothing was sent.
+    #[error("the app could not set up its web view to keep the team's data off the drive")]
+    Protection,
+    /// A copy-only route's answer, in a Disk process after a reading refused (`changed`,
+    /// encryption-gate.md §2.5): nothing of it may reach the copy on the disk.
+    #[error("the drive's protection changed since the app started")]
+    ProtectionChanged,
+    /// A copy-only route's answer, in a Disk process whose reading before the write failed
+    /// (encryption-gate.md §2.5): held this time; the next write reads again.
+    #[error("the drive's protection could not be read before the write")]
+    ProtectionUnread,
 }
 
 impl Error {
@@ -58,6 +82,12 @@ impl Error {
             Error::Invalid(_) => "invalid",
             Error::TooLong(..) => "tooLarge",
             Error::DataFolder => "dataFolder",
+            Error::SessionChanged => "sessionChanged",
+            Error::Storage => "storage",
+            Error::Restarting => "restarting",
+            Error::Protection => "protection",
+            Error::ProtectionChanged => "protectionChanged",
+            Error::ProtectionUnread => "protectionUnread",
         }
     }
 }
@@ -94,6 +124,12 @@ mod tests {
             (Error::Invalid("the attempt".into()), "invalid"),
             (Error::TooLong("password", 1_024), "tooLarge"),
             (Error::DataFolder, "dataFolder"),
+            (Error::SessionChanged, "sessionChanged"),
+            (Error::Storage, "storage"),
+            (Error::Restarting, "restarting"),
+            (Error::Protection, "protection"),
+            (Error::ProtectionChanged, "protectionChanged"),
+            (Error::ProtectionUnread, "protectionUnread"),
         ];
         for (error, kind) in cases {
             let value = serde_json::to_value(&error).unwrap();
