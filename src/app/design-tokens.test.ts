@@ -170,7 +170,7 @@ export function tokenProblems(source: string, tokens: Map<string, string>, optio
       }
     }
     // An arbitrary max(gutter, inset) padding for the top or bottom edge that a safe-area utility writes.
-    for (const m of text.matchAll(/(?<![\w-])(pt|pb)-\[max\(([^,\]]+),env\(safe-area-inset-(top|bottom)\)\)\]/g)) {
+    for (const m of text.matchAll(/(?<![\w-])(pt|pb)-\[max\(([^,\]]+),(?:env\(safe-area-inset-|var\(--safe-)(top|bottom)\)\)\]/g)) {
       const value = canonical(m[2]!);
       const steps = value?.endsWith("rem") ? Number(value.slice(0, -3)) * 4 : NaN;
       if ((m[1] === "pt") === (m[3] === "top") && Number.isInteger(steps)) problems.push(`${at}: ${m[0]} is ${m[1]}-safe-${steps}`);
@@ -386,7 +386,7 @@ describe("design tokens", () => {
       `<span className="text-2xs uppercase tracking-wide" /><span className="rounded-full uppercase tracking-wide" /><span className="uppercase tracking-label sm:tracking-wider" /><span className="uppercase tracking-label @max-[15rem]/card:tracking-[0.04em]" />`,
       `<div className="max-w-[72rem] lg:max-w-6xl max-w-[var(--measure)] max-w-[80rem]" />`,
       `<div className="px-4 py-4 pb-safe sm:py-5" /><div className="pt-3 pb-safe-3" /><div className="p-2 pt-safe-2" /><div className="pb-safe-4 sm:pb-safe-5 short:pb-safe-4 pt-4" /><div className="max-sm:pb-safe-4 pb-tabbar" />`,
-      `<div className="pb-[max(1rem,env(safe-area-inset-bottom))] max-sm:pt-[max(0.75rem,env(safe-area-inset-top))] pb-[max(1rem,env(safe-area-inset-top))] pb-[max(0.6rem,env(safe-area-inset-bottom))] pb-[calc(1rem+env(safe-area-inset-bottom))]" />`,
+      `<div className="pb-[max(1rem,env(safe-area-inset-bottom))] max-sm:pt-[max(0.75rem,var(--safe-top))] pb-[max(1rem,env(safe-area-inset-top))] pb-[max(0.6rem,env(safe-area-inset-bottom))] pb-[calc(1rem+env(safe-area-inset-bottom))]" />`,
       `<p className="shadow-accent/15 hover:shadow-accent drop-shadow-accent shadow-accent-strong shadow-[0_0_60px_-20px_var(--color-accent)] shadow-accent-2 shadow-black/40 shadow-[0_0_60px_-20px_var(--color-accent-2)] ring-1 ring-inset ring-accent/40" />`,
       `<p className="shadow-(color:--color-accent) inset-shadow-(color:--color-accent-strong)/30 drop-shadow-(--color-accent) shadow-(color:--color-accent-2) shadow-(--my-shadow)" />`,
       `<p className="text-[0.65rem] text-[0.75rem] text-[0.7rem]" />`,
@@ -420,7 +420,7 @@ describe("design tokens", () => {
       "7: p-2 beside pt-safe; pad that edge once (pt-safe-N is N steps, or the inset where larger)",
       "7: pb-tabbar beside pb-safe; pad that edge once (pb-safe-N is N steps, or the inset where larger)",
       "8: pb-[max(1rem,env(safe-area-inset-bottom))] is pb-safe-4",
-      "8: pt-[max(0.75rem,env(safe-area-inset-top))] is pt-safe-3",
+      "8: pt-[max(0.75rem,var(--safe-top))] is pt-safe-3",
       "9: shadow-accent/15 is a blue glow or shadow; use a neutral shadow (shadow-black/40), or violet (accent-2) for light",
       "9: shadow-accent is a blue glow or shadow; use a neutral shadow (shadow-black/40), or violet (accent-2) for light",
       "9: drop-shadow-accent is a blue glow or shadow; use a neutral shadow (shadow-black/40), or violet (accent-2) for light",
