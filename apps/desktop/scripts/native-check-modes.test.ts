@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import { defaultPaths } from "../build/release-scan.mjs";
 import { COPY_NAME, SEAL_NAME } from "../src/platform/copy-files";
 import { readSession } from "../src/platform/session-snapshot";
-import { buildMode, CHECK, CHECKS, checksOf, connectionNeededStart, copyFound, copyNames, diskStoreWithoutOpfs, ENDED_SHOWN_WITHIN, formSignInProblems, MODES, mergePatch, NO_OPFS, ownCopy, refusalLayer, requestKind, runsIn, sessionEndsProblems, sessionRefreshProblems, shellOf, showsSignIn, signedOutStart, SIGNED_IN_REPLY, undecided, userAgentOf, userAgentProblems } from "./native-check-modes.mjs";
+import { buildMode, CHECK, CHECKS, checksOf, connectionNeededStart, copyFound, copyNames, diskStoreWithoutOpfs, ENDED_SHOWN_WITHIN, formSignInProblems, memoryStartProblems, MODES, mergePatch, NO_OPFS, ownCopy, refusalLayer, requestKind, runsIn, sessionEndsProblems, sessionRefreshProblems, shellOf, showsSignIn, signedOutStart, SIGNED_IN_REPLY, undecided, userAgentOf, userAgentProblems } from "./native-check-modes.mjs";
 
 /*
   The native check's two modes (native-check-modes.mjs): which shell each checks, which checks each
@@ -183,6 +183,7 @@ describe("the checks each mode runs", () => {
       "signOut",
       "tokenNativeOnly",
       "userAgent",
+      "memoryStart",
     ]);
   });
 
@@ -515,6 +516,78 @@ describe("the refresh while the app shows a session (release: sessionRefreshed, 
   });
 });
 
+/*
+  Phase 8's N15, the shell's half (8ab; K18 and correction 10): the stub check's starts run as the
+  runner is, in Memory. Its page half, the start screen's Memory line and no notice, is 8w's.
+*/
+describe("phase 8's N15: the stub check's starts run as the runner is, in Memory (8ab)", () => {
+  const windowsStatus = { state: "none", server: "http://127.0.0.1:3000", updates: false, copy: "memory", reason: "off", drive: "C", changed: false, removed: false, residual: [{ kind: "pagingFile", drive: "C" }] };
+  const linuxStatus = { ...windowsStatus, reason: "unknown", drive: null, residual: [] };
+  const none = { found: 0, unlisted: 0 };
+
+  it("passes on Windows when native's status names the copy memory, the drive's reason off on C, nothing blocked, and the web folder holds no File System folder", () => {
+    expect(memoryStartProblems({ windows: true, status: windowsStatus, fileSystems: none })).toEqual([]);
+    // Signed in or not: the state is the session's, not the start's mode.
+    expect(memoryStartProblems({ windows: true, status: { ...windowsStatus, state: "live", userId: "u" }, fileSystems: none })).toEqual([]);
+  });
+
+  it("on Linux, where no reader runs, the reason is unknown with no drive", () => {
+    expect(memoryStartProblems({ windows: false, status: linuxStatus, fileSystems: none })).toEqual([]);
+    expect(memoryStartProblems({ windows: false, status: windowsStatus, fileSystems: none })).toEqual(['the drive\'s reason was "off", not "unknown"', 'its drive was "C", not none']);
+    expect(memoryStartProblems({ windows: true, status: linuxStatus, fileSystems: none })).toEqual(['the drive\'s reason was "unknown", not "off"', 'its drive was none, not "C"']);
+  });
+
+  it("fails a Disk start, or one whose copy mode is missing or unknown", () => {
+    expect(memoryStartProblems({ windows: true, status: { ...windowsStatus, copy: "disk", reason: null, drive: null }, fileSystems: none })).toEqual([
+      'the copy\'s mode was "disk", not memory',
+      "the drive's reason was none, not \"off\"",
+      'its drive was none, not "C"',
+    ]);
+    const { copy: _, ...noCopy } = windowsStatus;
+    expect(memoryStartProblems({ windows: true, status: noCopy, fileSystems: none })).toEqual(["the copy's mode was none, not memory"]);
+  });
+
+  it("fails a start the protection or the data folder blocked, which names no reading", () => {
+    expect(memoryStartProblems({ windows: true, status: { state: "blocked", reason: "protection", copy: "memory", drive: null, changed: false, removed: false, residual: [] }, fileSystems: none })).toEqual([
+      "the start was blocked (protection)",
+    ]);
+    expect(memoryStartProblems({ windows: true, status: { state: "blocked", reason: "dataFolder", copy: "memory", drive: null, changed: false, removed: false, residual: [] }, fileSystems: none })).toEqual([
+      "the start was blocked (dataFolder)",
+    ]);
+  });
+
+  it("fails a process that says its drive's protection changed, which only a Disk process can", () => {
+    expect(memoryStartProblems({ windows: true, status: { ...windowsStatus, changed: true }, fileSystems: none })).toEqual(["changed was not false"]);
+    expect(memoryStartProblems({ windows: true, status: { ...windowsStatus, changed: undefined }, fileSystems: none })).toEqual(["changed was not false"]);
+  });
+
+  it("fails when the web folder holds a File System folder, has one it could not list, or was not looked in", () => {
+    expect(memoryStartProblems({ windows: true, status: windowsStatus, fileSystems: { found: 1, unlisted: 0 } })).toEqual(["the web folder held 1 File System folder(s)"]);
+    expect(memoryStartProblems({ windows: true, status: windowsStatus, fileSystems: { found: 0, unlisted: 2 } })).toEqual(["2 folder(s) under the web folder could not be listed"]);
+    expect(memoryStartProblems({ windows: true, status: windowsStatus, fileSystems: null })).toEqual(["the web folder was not looked in"]);
+  });
+
+  it("fails when native's status was not read", () => {
+    for (const status of [null, undefined, "memory", 7]) expect(memoryStartProblems({ windows: true, status, fileSystems: none })).toEqual(["native's status was not read"]);
+  });
+
+  it("runs in both modes, and native-check.mjs records it once in each: after the release build's start checks, and after the test build's disk store", () => {
+    expect(CHECKS.memoryStart).toMatchObject({ mode: "both", hooks: false });
+    expect(CHECK.memoryStart).toContain("N15");
+    expect(nativeCheck).toMatch(/^import \{[^}]*\bmemoryStartProblems\b[^}]*\} from "\.\/native-check-modes\.mjs";$/m);
+    expect(nativeCheck.match(/const memoryStart = async \(\) => \{/g)).toHaveLength(1);
+    expect(nativeCheck.match(/await memoryStart\(\);/g)).toHaveLength(2);
+    const release = nativeCheck.indexOf("await memoryStart();");
+    const test = nativeCheck.indexOf("await memoryStart();", release + 1);
+    expect(release).toBeGreaterThan(nativeCheck.indexOf("record(CHECK.copy, "));
+    expect(release).toBeLessThan(nativeCheck.indexOf("// ---- Phase 8's N2"));
+    expect(test).toBeGreaterThan(nativeCheck.indexOf("CHECK.diskStore,"));
+    expect(test).toBeLessThan(nativeCheck.indexOf("CHECK.teamHub,"));
+    const body = nativeCheck.slice(nativeCheck.indexOf("const memoryStart = async () => {"), nativeCheck.indexOf("\n  };\n", nativeCheck.indexOf("const memoryStart = async () => {")));
+    for (const step of ['invoke("session_status")', 'foldersNamed(', '"File System"', "record(CHECK.memoryStart, problems.length === 0"]) expect(body).toContain(step);
+  });
+});
+
 describe("phase 8's N14: a live record's start with the server absent (8o; ADR 0022 decision 1)", () => {
   const seen = { signedIn: 200, claimed: true, closed: 2, screen: "connectionNeeded", memberTexts: 0, state: "live" };
 
@@ -673,16 +746,35 @@ describe("the image checks", () => {
     expect(CHECK.imageSignOut).toMatch(/once the app and its web view have exited, a scan that reads every file and lists every folder there finds none holding it/);
   });
 
-  it("imageAvatar requires the scan to find the picture in its session's entry and nowhere else, by the verdict it shares with imageSignOut", () => {
+  it("imageAvatar requires the scan to find the picture where the process's copy mode keeps it, by pictureKept, which takes the verdict it shares with imageSignOut (8ab)", () => {
+    // The copy mode is native's status's, read once the image checks have signed in.
+    order(nativeCheck, ["imagesToken = lastToken();", 'const imagesStatus = await invoke("session_status");', "const imagesCopy = imagesStatus.ok ? (imagesStatus.value?.copy ?? null) : null;", "// A member's picture: through its bearer route"]);
     const avatar = step("// A member's picture: through its bearer route");
-    order(avatar, ["drawImage(`${base}${avatarAt}`)", "const keptScan = pictureScan();", "CHECK.imageAvatar", 'pictureVerdict(keptScan, { holders: "entry" }) &&']);
+    order(avatar, [
+      "drawImage(`${base}${avatarAt}`)",
+      "const keptScan = pictureScan();",
+      "CHECK.imageAvatar",
+      "pictureKept({ copy: imagesCopy, sessions, sessionFolder, inSession, entryName: basename(kept.avatar), scan: keptScan }) &&",
+    ]);
   });
 
-  it("both records take their verdict from native-check-files.mjs's pictureVerdict, and hold no rule of their own (M1-VER-2)", () => {
+  it("both records take their verdict from native-check-files.mjs's pictureVerdict, imageAvatar's through pictureKept, and hold no rule of their own (M1-VER-2)", () => {
     expect(nativeCheck).toMatch(/import \{[^}]*\bpictureVerdict\b[^}]*\} from "\.\/native-check-files\.mjs";/);
-    expect(nativeCheck.match(/pictureVerdict\(/g)).toHaveLength(3);
+    expect(nativeCheck).toMatch(/import \{[^}]*\bpictureKept\b[^}]*\} from "\.\/native-check-files\.mjs";/);
+    expect(nativeCheck.match(/pictureVerdict\(/g)).toHaveLength(2);
+    expect(nativeCheck.match(/pictureKept\(/g)).toHaveLength(1);
     expect(nativeCheck).not.toMatch(/Scan\.holding\.length === [01]/);
     expect(nativeCheck).not.toMatch(/Scan\.scoped &&/);
+    // No rule of the private folder's own either: pictureKept holds it, for both copy modes.
+    expect(nativeCheck).not.toMatch(/sessions\.length === [01] &&/);
+  });
+
+  it("imageFromDisk and N13 expect the member's picture on the disk exactly when the copy mode keeps it there (pictureOnDisk; 8ab)", () => {
+    const fromDisk = step("// A reload while the server is down");
+    expect(fromDisk).toContain("onDisk.avatar === avatarOnDisk &&");
+    expect(nativeCheck).toContain("const avatarOnDisk = pictureOnDisk(imagesCopy);");
+    const n13 = step("// ---- Phase 8's N13");
+    order(n13, ["const signedAgain = await signIn();", 'const n13Status = await invoke("session_status");', "const drawnForN13 = await drawImage(", "CHECK.credentialGone,\n", "cached === pictureOnDisk(n13Copy) &&"]);
   });
 
   it("imageSignOut draws the picture in the document the sign-out left and reports it, scans, and judges the shell in a new document", () => {

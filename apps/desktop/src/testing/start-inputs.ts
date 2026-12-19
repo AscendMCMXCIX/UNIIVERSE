@@ -20,7 +20,7 @@
       production's volume that its driver hands the page (scripts/memory-prototype.mjs), and signed
       in as the member that data was served to;
     - the session status (8s): a stand-in shell's, live for the demo account, with the copy on the
-      disk (copy "disk"), or in memory for ?store=memory, and the check always answered. The
+      disk (copy "disk"), or in memory for ?store=memory and ?prototype=, and the check always answered. The
       encryption notice is taken as shown, so a start opens the copy at once, unless ?notice=show;
       sign-out does nothing here (the release build's start calls native's);
     - who is signed in: ?as=<username>, the local owner by default; ?as=member is the web demo's
@@ -124,7 +124,7 @@ async function demoMember(db: Db): Promise<Session | null> {
   The stand-in status (8s): a live record for one demo account, whatever ?as= asks, so the demo
   copy's seal names the same account at every start; checked at once, as a server that answers
   would. Its copy mode is the disk, as native's is on a PC whose drive is confirmed encrypted, and
-  memory with ?store=memory. The session the pages see is ?as='s (session below), once the copy is
+  memory with ?store=memory or ?prototype=, whose copies are in memory. The session the pages see is ?as='s (session below), once the copy is
   open. ?zone= and ?riot=on stand for the server's facts, read as the server's own are.
 */
 export const DEMO_ACCOUNT = "00000000-0000-4000-8000-00000000de30";
@@ -153,7 +153,8 @@ export const startInputs: StartInputs = {
   },
 
   async sessionStatus({ refresh }) {
-    const memory = param("store") === "memory";
+    // In memory for ?store=memory and for the memory-only prototype (?prototype=), whose copy is in memory.
+    const memory = param("store") === "memory" || prototypeWay(param("prototype")) !== null;
     // The encryption notice (row 13) was shown in this web folder, as on a PC the member uses
     // already: the browser tests start from fresh profiles. ?notice=show leaves it to be shown.
     // Memory shows no notice and keeps nothing in the folder, so nothing is written for it.

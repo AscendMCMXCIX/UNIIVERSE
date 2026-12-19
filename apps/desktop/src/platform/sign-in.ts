@@ -52,6 +52,8 @@ export const SIGN_IN_MESSAGES = {
   sessionChanged: "This PC signed in or out again while your sign-in was on its way, so it was not kept. Sign in again.",
   storage: "This PC could not save your sign-in, so it was not kept. Restart the app and try again.",
   restarting: "The app is restarting. Sign in again once it has opened.",
+  /** encryption-gate.md §3.2 and §5.7: the web view could not be set up to keep the team's data off the drive. */
+  protection: "Signing in is turned off on this PC: the app's web view could not be set up to keep your team's data off the drive. Make sure Windows is up to date, then reopen the app.",
   /** invalid, and anything else. */
   failed: "Signing in failed. Try again in a few minutes.",
 } as const;
@@ -80,6 +82,11 @@ function nativeFailure(kind: NativeErrorKind | null): string {
       return SIGN_IN_MESSAGES.storage;
     case "restarting":
       return SIGN_IN_MESSAGES.restarting;
+    case "protection":
+      return SIGN_IN_MESSAGES.protection;
+    // Phase 9's copy-only routes' kinds: never a sign-in's.
+    case "protectionChanged":
+    case "protectionUnread":
     case "invalid":
     case "path":
     case "method":

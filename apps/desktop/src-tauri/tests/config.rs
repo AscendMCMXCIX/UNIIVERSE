@@ -617,15 +617,19 @@ fn the_image_scheme_is_registered_with_the_app_s_version_and_the_release_origins
     let handler = &lib[position(&lib, "fn image_request")..position(&lib, "pub fn run()")];
     let guarded = position(handler, "images::ResponderGuard::new(");
     // Members' pictures with the live session alone, in a process that holds the instance lock.
-    let upstream = position(
+    let held = position(
         handler,
-        "let upstream = shell.upstream(app.try_state::<instance::InstanceLock>().is_some());",
+        "let held = app.try_state::<instance::InstanceLock>().is_some();",
     );
+    let upstream = position(handler, "let upstream = shell.upstream(held);");
     let served = position(handler, ".serve(upstream, &label, &request, cache_dir)");
-    assert!(guarded < upstream && upstream < served);
+    assert!(guarded < held && held < upstream && upstream < served);
     let answered = position(handler, "guard.respond(response);");
-    let kept = position(handler, "pending.keep().await;");
-    assert!(guarded < served && served < answered && answered < kept);
+    // A member's picture is kept on the disk only where the drive's protection lets it, asked of
+    // the shell just before the write (8ab; encryption-gate.md §3.6).
+    let gate = position(handler, "let gate: &dyn server::PictureGate = &*shell;");
+    let kept = position(handler, "pending.keep(Some(gate), held).await;");
+    assert!(guarded < served && served < answered && answered < gate && gate < kept);
     // No build path sets other origins for Data Dragon or CommunityDragon: only tests do.
     for (path, source) in sources() {
         let file = path.replace('\\', "/");
@@ -635,6 +639,86 @@ fn the_image_scheme_is_registered_with_the_app_s_version_and_the_release_origins
             assert!(!source.contains("Origins::new("), "{file}");
         }
     }
+}
+
+#[test]
+fn the_shell_makes_webview2_s_environment_and_guards_the_window() {
+    // 8ab (encryption-gate.md §2.4, §3.2): WebView2's overrides leave the process's environment in
+    // main, once the DLL search is hardened and before anything else runs (src/webview_env.rs holds
+    // which, and that WEBVIEW2_USER_DATA_FOLDER stays).
+    let main = text("src/main.rs");
+    let hardened = position(&main, "uniiverse_desktop::protection::harden_dll_search();");
+    let removed = position(
+        &main,
+        "uniiverse_desktop::webview_env::remove_process_overrides();",
+    );
+    let run = position(&main, "uniiverse_desktop::run();");
+    assert!(hardened < removed && removed < run);
+    // The window, on Windows: the start first, then the policies, the environment and the crash
+    // folder (prepare), then the builder with that environment and, in Memory, InPrivate; once
+    // built, the folder check, then Save As and Print off and the InPrivate check (attach_guards).
+    // Elsewhere nothing more blocks the protection check.
+    let window = text("src/window.rs");
+    let started = position(
+        &window,
+        "web_folder::start(app.handle(), folder.as_deref(), locked);",
+    );
+    let prepared = position(&window, "webview_env::win::prepare(");
+    let environment = position(&window, ".with_environment(prepared.environment)");
+    let incognito = position(&window, ".incognito(mode == Mode::Memory);");
+    let built = position(&window, ".build()?;");
+    let checked = position(&window, "web_folder::check_data_folder(");
+    let guarded = position(
+        &window,
+        "webview_env::win::attach_guards(&window, mode, &guards, reports)?;",
+    );
+    assert!(started < prepared && prepared < environment && environment < incognito);
+    assert!(incognito < built && built < checked && checked < guarded);
+    assert_eq!(window.matches(".incognito(").count(), 1);
+    assert!(window
+        .contains("#[cfg(not(windows))]\n    app.state::<Shell>().protection.check.set(Ok(()));"));
+    // At the app's exit, the crash reports' last deletion.
+    let lib = text("src/lib.rs");
+    assert!(lib.contains(
+        "if let tauri::RunEvent::Exit = event {\n                webview_env::at_exit(app);\n            }"
+    ));
+}
+
+#[test]
+fn webview2_s_environment_is_made_in_the_main_thread_s_apartment() {
+    // Run 50508150298: both shells exited with 101 at start on Windows. Setup makes WebView2's
+    // environment before the window, when the main thread has not entered COM yet: tao enters it
+    // only as it makes the window, and wry's `new_in_hwnd` enters it before an environment of its
+    // own (wry-0.58.2 src/webview2/mod.rs:127). So `environment` enters the thread's
+    // single-threaded apartment first, then makes the environment (`made_in`), which nothing else
+    // calls; prepare makes it through `environment`. src/webview_env.rs's
+    // `environment_needs_the_apartment` holds both on Windows, with WebView2 itself.
+    let source = text("src/webview_env.rs");
+    let code = &source[..position(&source, "#[cfg(test)]\nmod tests {")];
+    let environment = &code[position(code, "pub(crate) fn environment(")..];
+    let environment = &environment[..position(environment, "\n    }\n")];
+    let entered = position(
+        environment,
+        "unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) }",
+    );
+    let made = position(environment, "made_in(folder, arguments)");
+    assert!(entered < made);
+    assert_eq!(
+        code.matches("made_in(").count(),
+        2,
+        "made_in's definition and environment's call"
+    );
+    let made_in = &code[position(code, "pub(crate) fn made_in(")..];
+    assert!(made_in[..position(made_in, "\n    }\n")]
+        .contains("CreateCoreWebView2EnvironmentWithOptions("));
+    assert_eq!(
+        code.matches("CreateCoreWebView2EnvironmentWithOptions(")
+            .count(),
+        1
+    );
+    let prepare = &code[position(code, "pub fn prepare(")..];
+    assert!(prepare[..position(prepare, "\n    }\n")]
+        .contains("let environment = environment(folder, &arguments)?;"));
 }
 
 #[test]

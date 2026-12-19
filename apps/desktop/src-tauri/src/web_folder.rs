@@ -635,6 +635,26 @@ pub fn plan_start(
     )
 }
 
+/// The start's plan and mode once the chosen folder is resolved again, just before the builder
+/// (encryption-gate.md §2.1, item 6; PLAN-phase8.md 8ab): in Disk, a plan that sweeps (rows 3 to
+/// 10) and whose folder does not lie on a confirmed volume is made again in Memory with the same
+/// new id: a fresh folder, and a sweep. `plan` makes the plan for a mode; `confirmed` reads the
+/// folder's volume, asked only then. Rows 1 and 2 write nothing and use no session; a Memory start
+/// never goes to Disk.
+pub fn plan_on_web_folder(
+    mode: Mode,
+    plan: impl Fn(Mode) -> Plan,
+    confirmed: impl FnOnce(&FolderId) -> bool,
+) -> (Plan, Mode) {
+    let first = plan(mode);
+    match (&first.folder, mode) {
+        (Some(folder), Mode::Disk) if first.sweep && !confirmed(folder) => {
+            (plan(Mode::Memory), Mode::Memory)
+        }
+        _ => (first, mode),
+    }
+}
+
 /// What a sweep did: counts only, never a name or a path.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub struct Swept {
@@ -766,6 +786,28 @@ fn clear(
 fn same_name(name: &OsStr, expected: &str) -> bool {
     name.to_str()
         .is_some_and(|name| name.eq_ignore_ascii_case(expected))
+}
+
+/// Removes everything under `folder`, by the sweep's rules (`clear`, `remove`): the folder is
+/// entered only if it is a real folder, never through a link or a junction (one is counted as
+/// left); a link inside is removed itself, never followed. The folder itself stays. Counts only.
+/// For WebView2's crash reports in Memory (src/webview_env.rs, `delete_reports`).
+pub fn delete_under(folder: &Path) -> Swept {
+    let mut swept = Swept::default();
+    match fs::symlink_metadata(folder) {
+        Ok(metadata) if metadata.is_dir() => {
+            clear(
+                folder,
+                |_| false,
+                &mut |path, kind| remove(path, kind),
+                &mut swept,
+            );
+        }
+        Ok(_) => swept.left += 1,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(_) => swept.left += 1,
+    }
+    swept
 }
 
 /// Removes the entry at `path`, of type `kind` as read without following it: a real folder whole,
@@ -1184,9 +1226,12 @@ impl<R: Runtime> StartSteps for AppSteps<'_, R> {
 /// The drive's protection reading starts first (fveapi loaded and checked, then both readers'
 /// threads), beside the record's read (`Sessions::load`, in a process that holds the lock). The
 /// mode is decided once fveapi has answered, or its limits passed: Disk only if the reading
-/// confirms. Then the plan (`plan_start`) is carried out in its order (`carry_out`), the early
-/// check among its steps, and the window is built on `Started::folder`. The full reading completes
-/// on its own thread and becomes the status's latest.
+/// confirms. In Disk, the plan's folder is resolved again (item 6, `plan_on_web_folder`): one that
+/// does not lie on a confirmed volume sends the start to Memory, planned again. The mode is then set
+/// for the process, before anything is carried out (`settle_mode`). Then the plan (`plan_start`) is
+/// carried out in its order (`carry_out`), the early check among its steps, and the window is built
+/// on `Started::folder`. The full reading completes on its own thread and becomes the status's
+/// latest.
 ///
 /// A start that falls back, or that could not end the record, sets the folder check to unknown
 /// before the window exists, so that no session runs in a folder its member does not own; a
@@ -1200,13 +1245,14 @@ pub fn start<R: Runtime>(app: &AppHandle<R>, app_folder: Option<&Path>, locked: 
         // Row 1: the record is not read without the lock (P8D-08).
         Holder::None
     };
-    let mode = decide_mode(app, reading);
+    let (mode, readings) = first_mode(reading);
     let origin = shell
         .server
         .as_ref()
         .ok()
         .map(|server| server.origin().origin().ascii_serialization());
     let (Some(app_folder), Some(origin)) = (app_folder, origin) else {
+        settle_mode(app, mode, readings, locked);
         shell.data_folder.set(FolderState::Unknown);
         note("[web folder] start: no app folder or no server; fell back to the default folder");
         return Started::fallback();
@@ -1216,19 +1262,41 @@ pub fn start<R: Runtime>(app: &AppHandle<R>, app_folder: Option<&Path>, locked: 
     // plan that would use it falls back.
     let fresh = new_folder_id(app_folder);
     let placeholder = FolderId::from_bytes([0; 8]);
-    let plan = plan_start(
-        locked,
-        read(app_folder),
-        &origin,
-        holder,
+    let new_id = fresh.as_ref().map_or(placeholder.clone(), Clone::clone);
+    let found = read(app_folder);
+    // Item 6 (encryption-gate.md §2.1): in Disk, the chosen folder is resolved again before the
+    // builder. A placeholder is not resolved: its plan falls back to Tauri's default folder.
+    let (plan, mode) = plan_on_web_folder(
         mode,
-        fresh.as_ref().map_or(placeholder.clone(), Clone::clone),
+        |mode| {
+            plan_start(
+                locked,
+                found.clone(),
+                &origin,
+                holder.clone(),
+                mode,
+                new_id.clone(),
+            )
+        },
+        |id| *id == placeholder || web_folder_confirmed(&folder_path(app_folder, id)),
     );
+    settle_mode(app, mode, readings, locked);
     let started = if fresh.is_err() && plan.sweep && plan.folder.as_ref() == Some(&placeholder) {
         Started::fallback()
     } else {
         carry_out(&plan, live, &mut AppSteps { app, app_folder })
     };
+    // The status's `removed` (encryption-gate.md §3.1, §5.3): this start condemned a folder a
+    // member's session had used in Disk mode, and swept it.
+    if plan.removed && !started.fell_back {
+        shell.protection.mark_removed();
+    }
+    // The readings before writes, in Disk: the gate list with the window's folder (item 6).
+    let used = started
+        .folder
+        .as_ref()
+        .map(|id| folder_path(app_folder, id));
+    renew_readings(app, app_folder, used);
     if started.unchecked() {
         shell.data_folder.set(FolderState::Unknown);
     }
@@ -1250,15 +1318,7 @@ fn begin_reading<R: Runtime>(
     // On Windows the app's cache folder is its local data folder; the image cache is item 3.
     let cache = app.cache_dir()().unwrap_or_else(|| app_folder.clone());
     let places = protection::places(app_folder, cache, None, None);
-    let request = protection::Request {
-        gate: protection::gate_paths(&places)
-            .into_iter()
-            .map(|(_, path)| path)
-            .collect(),
-        profile: protection::profile_paths(),
-        residual: Vec::new(),
-    };
-    Some(protection::Protection::new(protection::Windows::new()).start(request))
+    Some(reader().start(request_for(&places)))
 }
 
 #[cfg(not(windows))]
@@ -1266,35 +1326,144 @@ fn begin_reading<R: Runtime>(_: &AppHandle<R>, _: Option<&Path>) -> Option<prote
     None
 }
 
-/// The mode (K17): Disk only if the start's reading confirms within its limits (fveapi at most
-/// 2 s, the shell at most 250 ms more); Memory otherwise, and with no reader. The reading is the
-/// status's latest until the full one, completed on its own thread, replaces it.
-fn decide_mode<R: Runtime>(app: &AppHandle<R>, reading: Option<protection::Pending>) -> Mode {
-    let shell = app.state::<Shell>();
+/// The process's reader (Windows): one, so that its cap on threads holds across the start's
+/// readings and the readings before writes.
+#[cfg(windows)]
+fn reader() -> &'static protection::Protection<protection::Windows> {
+    static READER: OnceLock<protection::Protection<protection::Windows>> = OnceLock::new();
+    READER.get_or_init(|| protection::Protection::new(protection::Windows::new()))
+}
+
+/// What a reading reads (encryption-gate.md §2.1–§2.3): the gate list built from `places`, in its
+/// order; the profile's folders; the residual places, by the executable's name.
+#[cfg(windows)]
+fn request_for(places: &protection::Places) -> protection::Request {
+    protection::Request {
+        gate: protection::gate_paths(places)
+            .into_iter()
+            .map(|(_, path)| path)
+            .collect(),
+        profile: protection::profile_paths(),
+        residual: protection::residual_places(
+            &crate::webview_env::executable_name().unwrap_or_default(),
+        ),
+    }
+}
+
+/// Item 6's second resolution (encryption-gate.md §2.1): whether the chosen folder lies on a
+/// confirmed volume (`volume_confirmed`).
+#[cfg(windows)]
+fn web_folder_confirmed(folder: &Path) -> bool {
+    volume_confirmed(protection::Item::WebFolder, folder)
+}
+
+/// Whether `path`'s volume is confirmed, as a start's reading decides it (fveapi within its limit,
+/// the shell's veto within 250 ms more): item 6's second resolution, and item 7's, the crash-report
+/// folder outside the web folder in Disk (src/webview_env.rs). The process's one reader.
+#[cfg(windows)]
+pub fn volume_confirmed(item: protection::Item, path: &Path) -> bool {
+    let list = vec![(item, path.to_path_buf())];
+    let reading = reader().start(protection::Request::gate(list)).mode();
+    protection::note(&reading);
+    reading.decision.confirmed
+}
+
+/// No reader: never Disk, so never asked.
+#[cfg(not(windows))]
+fn web_folder_confirmed(_: &Path) -> bool {
+    false
+}
+
+/// The places the readings before writes read (8ab), once the start has chosen the window's
+/// folder: window.rs adds the crash-report folder when it lies outside that folder (item 7).
+#[cfg(windows)]
+static READ_PLACES: OnceLock<std::sync::Mutex<protection::Places>> = OnceLock::new();
+
+/// The readings before writes (encryption-gate.md §2.4): a full reading of the gate list with the
+/// window's folder (item 6), the profile's folders and the residual places, `Limits::LATER`.
+#[cfg(windows)]
+fn renew_readings<R: Runtime>(app: &AppHandle<R>, app_folder: &Path, web_folder: Option<PathBuf>) {
+    let cache = app.cache_dir()().unwrap_or_else(|| app_folder.to_path_buf());
+    let places = protection::places(app_folder.to_path_buf(), cache, web_folder, None);
+    let places = READ_PLACES.get_or_init(|| std::sync::Mutex::new(places));
+    app.state::<Shell>()
+        .protection
+        .set_renewer(std::sync::Arc::new(move || {
+            let request = request_for(&places.lock().unwrap_or_else(|e| e.into_inner()));
+            reader().read(request)
+        }));
+}
+
+#[cfg(not(windows))]
+fn renew_readings<R: Runtime>(_: &AppHandle<R>, _: &Path, _: Option<PathBuf>) {}
+
+/// Item 7 joins the gate list of the readings before writes (encryption-gate.md §3.4): WebView2's
+/// crash-report folder, judged outside the web folder in Disk.
+#[cfg(windows)]
+pub fn gate_crash_reports(folder: PathBuf) {
+    if let Some(places) = READ_PLACES.get() {
+        places
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .crash_reports = Some(folder);
+    }
+}
+
+/// The start reading's mode (K17): Disk only if it confirms within its limits (fveapi at most
+/// 2 s, the shell at most 250 ms more); Memory otherwise, and with no reader. With the reading and
+/// what completes it.
+fn first_mode(
+    reading: Option<protection::Pending>,
+) -> (Mode, Option<(protection::Reading, protection::Pending)>) {
     let Some(mut pending) = reading else {
-        shell.protection.set_mode(Mode::Memory);
-        return Mode::Memory;
+        return (Mode::Memory, None);
     };
     let first = pending.mode();
+    protection::note(&first);
     let mode = if first.decision.confirmed {
         Mode::Disk
     } else {
         Mode::Memory
     };
-    protection::note(&first);
-    shell.record_reading(first);
+    (mode, Some((first, pending)))
+}
+
+/// Sets the process's mode, once and before anything of the plan is carried out, then records the
+/// start's readings: the first now, the status's latest until the full one, completed on its own
+/// thread, replaces it. The record's stored snapshot is stripped (encryption-gate.md §2.2): in
+/// Memory now; in Disk once the full reading is in, unless it lets the snapshot stay on the disk
+/// (`keep_snapshot`), and at once if that reading cannot come.
+fn settle_mode<R: Runtime>(
+    app: &AppHandle<R>,
+    mode: Mode,
+    readings: Option<(protection::Reading, protection::Pending)>,
+    locked: bool,
+) {
+    let shell = app.state::<Shell>();
     shell.protection.set_mode(mode);
+    if mode == Mode::Memory {
+        shell.strip_snapshot(locked);
+    }
+    let Some((first, pending)) = readings else {
+        return;
+    };
+    shell.record_reading(first, locked);
     let app = app.clone();
     let completed = thread::Builder::new()
         .name("protection-start".to_owned())
         .spawn(move || {
             let full = pending.complete();
             protection::note(&full);
-            app.state::<Shell>().record_reading(full);
+            let shell = app.state::<Shell>();
+            shell.record_reading(full, locked);
+            if !shell.keeps_snapshot() {
+                shell.strip_snapshot(locked);
+            }
         });
     // Without its thread the full reading never comes; the first stays the latest.
-    drop(completed);
-    mode
+    if completed.is_err() {
+        shell.strip_snapshot(locked);
+    }
 }
 
 /// The folder check (local-protection §3.3), after `build()`: on Windows, the folder the window's
@@ -1334,7 +1503,7 @@ pub fn check_data_folder<R: Runtime>(
 
 /// WebView2's own report of its folders (Windows).
 #[cfg(windows)]
-mod webview2 {
+pub(crate) mod webview2 {
     use std::path::PathBuf;
     use std::sync::mpsc;
 
@@ -1369,7 +1538,9 @@ mod webview2 {
         path(folder)
     }
 
-    fn crash_reports(environment: &ICoreWebView2Environment) -> Option<PathBuf> {
+    /// The crash reports' folder an environment reports (`ICoreWebView2Environment11`); none
+    /// where the interface or the call failed. Also judged before the window (src/webview_env.rs).
+    pub(crate) fn crash_reports(environment: &ICoreWebView2Environment) -> Option<PathBuf> {
         let environment = environment.cast::<ICoreWebView2Environment11>().ok()?;
         let mut folder = PWSTR::null();
         // SAFETY: as in `user_data_folder`.
@@ -2095,6 +2266,146 @@ mod tests {
             .flat_map(|row| [(row, true), (row, false)])
             .collect();
         assert_eq!(seen, every_row, "rows 1 to 10, in both modes");
+    }
+
+    /// 8n's table, the Memory column (encryption-gate.md §3.1; PLAN-phase8.md 8ab): with the lock,
+    /// rows 3 to 10 give a fresh folder, every one sweeps and takes the members' pictures out; rows
+    /// 4 and 8 keep the owner tag and the notice carries over; `removed` is set only for a folder
+    /// with an owner that a Disk start marked; the new state is never marked `disk`.
+    #[test]
+    fn plan_start_memory_rows() {
+        let fresh = id('f');
+        let mut rows = BTreeSet::new();
+        for (read_name, read) in reads() {
+            for (holder_name, holder) in holders() {
+                let case = format!("{read_name} / {holder_name}");
+                let plan = plan_start(
+                    true,
+                    read.clone(),
+                    ORIGIN,
+                    holder.clone(),
+                    Mode::Memory,
+                    fresh.clone(),
+                );
+                if plan.row < 3 {
+                    assert!(!plan.sweep && !plan.write && !plan.removed, "{case}");
+                    continue;
+                }
+                rows.insert(plan.row);
+                let old = match &read {
+                    Read::Ok(state) => Some(state.clone()),
+                    _ => None,
+                };
+                let state = plan.state.clone().unwrap();
+                assert_eq!(plan.folder, Some(fresh.clone()), "{case}: a fresh folder");
+                assert_eq!(state.folder, fresh, "{case}");
+                assert!(!state.disk, "{case}: never marked disk");
+                assert!(plan.write && plan.sweep && plan.pictures_out, "{case}");
+                if matches!(plan.row, 4 | 8) {
+                    let old = old.as_ref().unwrap();
+                    assert_eq!(state.owner, old.owner, "{case}: the owner tag kept");
+                    assert_eq!(state.notice, old.notice, "{case}: the notice carried over");
+                }
+                if matches!(plan.row, 3 | 5 | 9 | 10) {
+                    assert_eq!((state.owner, state.notice), (None, None), "{case}");
+                }
+                let owned_disk = old
+                    .as_ref()
+                    .is_some_and(|old| old.owner.is_some() && old.disk);
+                assert_eq!(plan.removed, owned_disk, "{case}: removed");
+            }
+        }
+        assert_eq!(rows, (3..=10).collect(), "rows 3 to 10");
+        // In Disk, `removed` is never set.
+        for (_, read) in reads() {
+            for (_, holder) in holders() {
+                let plan = plan_start(
+                    true,
+                    read.clone(),
+                    ORIGIN,
+                    holder,
+                    Mode::Disk,
+                    fresh.clone(),
+                );
+                assert!(!plan.removed);
+            }
+        }
+    }
+
+    /// Item 6's second resolution (encryption-gate.md §2.1; PLAN-phase8.md 8ab): just before the
+    /// builder, a Disk plan's folder that does not lie on a confirmed volume sends the start to
+    /// Memory, planned again with the same new id: a fresh folder, and a sweep. A confirmed one
+    /// keeps the Disk plan. Rows 1 and 2, and a Memory start, are not resolved again.
+    #[test]
+    fn replan_on_web_folder() {
+        let fresh = id('f');
+        let mut rows = BTreeSet::new();
+        for (read_name, read) in reads() {
+            for (holder_name, holder) in holders() {
+                for locked in [true, false] {
+                    let case = format!("{read_name} / {holder_name} / locked {locked}");
+                    let plan = |mode| {
+                        plan_start(
+                            locked,
+                            read.clone(),
+                            ORIGIN,
+                            holder.clone(),
+                            mode,
+                            fresh.clone(),
+                        )
+                    };
+                    let disk = plan(Mode::Disk);
+                    let mut asked = Vec::new();
+                    let confirmed = plan_on_web_folder(Mode::Disk, plan, |folder| {
+                        asked.push(folder.clone());
+                        true
+                    });
+                    assert_eq!(confirmed, (disk.clone(), Mode::Disk), "{case}");
+                    let unconfirmed = plan_on_web_folder(Mode::Disk, plan, |_| false);
+                    if disk.sweep {
+                        // Resolved once, the folder the Disk plan chose.
+                        assert_eq!(asked, vec![disk.folder.clone().unwrap()], "{case}");
+                        rows.insert(disk.row);
+                        let memory = plan(Mode::Memory);
+                        assert_eq!(unconfirmed, (memory.clone(), Mode::Memory), "{case}");
+                        assert_eq!(memory.folder, Some(fresh.clone()), "{case}: fresh");
+                        assert!(memory.sweep && memory.pictures_out, "{case}: swept");
+                        assert!(!memory.state.unwrap().disk, "{case}");
+                    } else {
+                        assert!(asked.is_empty(), "{case}: rows 1 and 2 are not resolved");
+                        assert_eq!(unconfirmed, (disk, Mode::Disk), "{case}");
+                    }
+                    // A Memory start is never resolved again, and never goes to Disk.
+                    let memory = plan_on_web_folder(Mode::Memory, plan, |_| {
+                        panic!("{case}: a Memory start is not resolved again")
+                    });
+                    assert_eq!(memory, (plan(Mode::Memory), Mode::Memory), "{case}");
+                }
+            }
+        }
+        assert_eq!(rows, (3..=10).collect(), "rows 3 to 10 are resolved again");
+        // A kept folder (row 8) on a volume that is not confirmed: a fresh one, the old one swept.
+        let a = owner_tag(USER_A);
+        let member_a = Holder::Member {
+            tag: a.clone(),
+            live: true,
+        };
+        let kept = Read::Ok(state(Some(a), true, None));
+        let plan = |mode| {
+            plan_start(
+                true,
+                kept.clone(),
+                ORIGIN,
+                member_a.clone(),
+                mode,
+                fresh.clone(),
+            )
+        };
+        assert_eq!(plan(Mode::Disk).folder, Some(id('a')));
+        let (again, mode) = plan_on_web_folder(Mode::Disk, plan, |folder| *folder != id('a'));
+        assert_eq!(mode, Mode::Memory);
+        assert_eq!((again.row, again.folder), (8, Some(fresh)));
+        assert!(again.sweep && again.removed);
     }
 
     #[test]

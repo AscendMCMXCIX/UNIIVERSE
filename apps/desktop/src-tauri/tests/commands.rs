@@ -16,21 +16,22 @@ use common::{serve_fn, Answer, Mock, Recorded};
 use serde_json::{json, Value};
 use tokio::sync::Semaphore;
 use uniiverse_desktop::commands::{
-    after_window, end_check, page_request, send_pending_ends, sign_in_attempt, sign_out_now,
-    start_early_check, start_end_record, start_holder, status, Block, CacheDir, Clock, EndCheck,
-    Host, PageReply, SessionState, SessionStatus, Shell, SignInReply, Task, Trigger,
-    FOLDER_CHECK_LIMIT,
+    after_window, end_check, page_request, relay, route_of, send_pending_ends, sign_in_attempt,
+    sign_out_now, start_early_check, start_end_record, start_holder, status, Block, CacheDir,
+    Clock, EndCheck, Host, PageReply, Route, SessionState, SessionStatus, Shell, SignInReply, Task,
+    Trigger, WriteGate, FOLDER_CHECK_LIMIT, PROTECTION_CHECK_LIMIT, READING_FRESH_FOR, RENEW_LIMIT,
 };
 use uniiverse_desktop::error::Error;
 use uniiverse_desktop::images::Images;
-use uniiverse_desktop::protection::{Decision, Reading, Reason};
+use uniiverse_desktop::protection::{Decision, Reading, Reason, Residual, ResidualKind};
 use uniiverse_desktop::secure::SessionStore;
 use uniiverse_desktop::server::{image_session, parse_origin, ServerClient, Timeouts};
 use uniiverse_desktop::session::{
-    decode, reduce_facts, Decoded, Facts, Live, Record, Sessions, Token, DEFAULT_RETENTION_DAYS,
-    MAX_LIFETIME_MS,
+    decode, encode, reduce_facts, Decoded, Facts, Live, Record, Sessions, Token,
+    DEFAULT_RETENTION_DAYS, MAX_LIFETIME_MS,
 };
 use uniiverse_desktop::web_folder::{owner_tag, FolderState, Holder, Mode};
+use uniiverse_desktop::webview_env::{inprivate_verdict, Guard, InPrivate};
 
 const VERSION: &str = "9.8.7-test.1";
 const IDENTIFIER: &str = "app.uniiverse.desktop.test";
@@ -244,15 +245,19 @@ async fn harness() -> Harness {
 
 /// The harness with `timeouts`, the folder check answered `Own`.
 async fn harness_with(timeouts: Timeouts) -> Harness {
-    harness_of(timeouts, Some(FolderState::Own)).await
+    harness_of(timeouts, Some(FolderState::Own), Some(Ok(()))).await
 }
 
 /// The harness, with the folder check answered `folder`, or not answered (8o).
 async fn harness_folder(folder: Option<FolderState>) -> Harness {
-    harness_of(quick(), folder).await
+    harness_of(quick(), folder, Some(Ok(()))).await
 }
 
-async fn harness_of(timeouts: Timeouts, folder: Option<FolderState>) -> Harness {
+async fn harness_of(
+    timeouts: Timeouts,
+    folder: Option<FolderState>,
+    protection: Option<Result<(), Guard>>,
+) -> Harness {
     let script = Arc::new(Script::default());
     let route = script.clone();
     let server = serve_fn(Arc::new(move |request: &Recorded| route.answer(request))).await;
@@ -278,6 +283,9 @@ async fn harness_of(timeouts: Timeouts, folder: Option<FolderState>) -> Harness 
     }));
     if let Some(folder) = folder {
         assert!(app.0.shell.data_folder.set(folder));
+    }
+    if let Some(checked) = protection {
+        assert!(app.0.shell.protection.check.set(checked));
     }
     Harness {
         app,
@@ -1765,14 +1773,14 @@ async fn o8_the_status_names_the_copy_s_mode_and_the_drive_s_protection() {
     // A Disk start, its reading confirmed: no reason, no drive.
     let shell = &h.app.0.shell;
     assert!(shell.protection.set_mode(Mode::Disk));
-    shell.record_reading(reading(true, None, None));
+    shell.record_reading(reading(true, None, None), true);
     let value = shown(&status(&h.app, false).await.unwrap());
     assert_eq!(value["copy"], "disk");
     assert_eq!(value["reason"], Value::Null);
     assert_eq!(value["drive"], Value::Null);
     // The mode never changes within a process; the reason and the drive follow the latest reading.
     assert!(!shell.protection.set_mode(Mode::Memory));
-    shell.record_reading(reading(false, Some(Reason::Suspended), Some('D')));
+    shell.record_reading(reading(false, Some(Reason::Suspended), Some('D')), true);
     let value = shown(&status(&h.app, false).await.unwrap());
     assert_eq!(value["copy"], "disk");
     assert_eq!(value["reason"], "suspended");
@@ -1781,13 +1789,13 @@ async fn o8_the_status_names_the_copy_s_mode_and_the_drive_s_protection() {
     let h = harness().await;
     let shell = &h.app.0.shell;
     assert!(shell.protection.set_mode(Mode::Memory));
-    shell.record_reading(reading(false, Some(Reason::Off), Some('C')));
+    shell.record_reading(reading(false, Some(Reason::Off), Some('C')), true);
     let value = shown(&status(&h.app, false).await.unwrap());
     assert_eq!(
         (&value["copy"], &value["reason"], &value["drive"]),
         (&json!("memory"), &json!("off"), &json!("C"))
     );
-    shell.record_reading(reading(false, None, None));
+    shell.record_reading(reading(false, None, None), true);
     assert_eq!(
         shown(&status(&h.app, false).await.unwrap())["reason"],
         "unknown"
@@ -1969,4 +1977,539 @@ async fn o8_the_start_reads_and_ends_the_record() {
     // Without the instance lock, the record is not read: unreadable here.
     h.app.0.held.store(false, Ordering::SeqCst);
     assert_eq!(start_holder(&h.app).await, Holder::StoreError);
+}
+
+// ---- 8ab: memory-only mode in the commands (encryption-gate.md §2.2–§2.5, §3.2, §3.11) --------------
+
+/// A full reading that confirms the gate but not the profile's volumes (the runner's disk pass:
+/// the app's folder on the VHDX, the profile on C:).
+fn gate_only() -> Reading {
+    let mut confirms = reading(true, None, None);
+    confirms.profile_confirmed = Some(false);
+    confirms
+}
+
+/// A full reading that refuses: a suspended volume.
+fn refusing() -> Reading {
+    reading(false, Some(Reason::Suspended), Some('D'))
+}
+
+/// A full reading that fails: no reading.
+fn failing() -> Reading {
+    reading(false, None, None)
+}
+
+impl Harness {
+    /// A Disk process whose start's full reading, recorded now, confirmed the gate and the
+    /// profile's volumes. Its renewals give `renewals` in turn, then fail; how many ran is counted.
+    fn disk(&self, renewals: Vec<Reading>) -> Arc<AtomicUsize> {
+        let shell = &self.app.0.shell;
+        assert!(shell.protection.set_mode(Mode::Disk));
+        assert!(!shell.record_reading(reading(true, None, None), true));
+        let queue = Mutex::new(VecDeque::from(renewals));
+        let count = Arc::new(AtomicUsize::new(0));
+        let counted = Arc::clone(&count);
+        assert!(shell.protection.set_renewer(Arc::new(move || {
+            counted.fetch_add(1, Ordering::SeqCst);
+            queue.lock().unwrap().pop_front().unwrap_or_else(failing)
+        })));
+        count
+    }
+
+    /// The live record's snapshot as stored on the disk.
+    fn stored_snapshot(&self) -> Option<Value> {
+        match self.record() {
+            Some(Record::Live(live)) => live.snapshot,
+            other => panic!("not live: {other:?}"),
+        }
+    }
+
+    /// The live session's snapshot as the status shows it.
+    async fn shown_snapshot(&self) -> Option<Value> {
+        match self.status().await {
+            SessionState::Live { snapshot, .. } => snapshot,
+            other => panic!("not live: {other:?}"),
+        }
+    }
+
+    fn renamed(&self, label: &str) {
+        Script::queue(
+            &self.script.session,
+            json_answer(200, session_answer(USER, label)),
+        );
+    }
+}
+
+#[tokio::test]
+async fn keep_snapshot_rules() {
+    // Disk, not blocked, before `changed`, under a fresh full reading that confirms the profile's
+    // volumes: the record keeps its snapshot.
+    let h = harness().await;
+    h.disk(Vec::new());
+    h.sign_in(1).await.unwrap();
+    assert_eq!(h.stored_snapshot().unwrap()["label"], "Demo");
+    // In Memory: never on the disk; the status shows it from memory.
+    let h = harness().await;
+    assert!(h.app.0.shell.protection.set_mode(Mode::Memory));
+    h.sign_in(1).await.unwrap();
+    assert_eq!(h.stored_snapshot(), None);
+    assert_eq!(h.shown_snapshot().await.unwrap()["label"], "Demo");
+    h.renamed("Renamed");
+    assert!(matches!(
+        h.refresh().await,
+        SessionState::Live {
+            refreshed: Some(true),
+            ..
+        }
+    ));
+    assert_eq!(h.stored_snapshot(), None, "a refresh's 200 in Memory");
+    assert_eq!(h.shown_snapshot().await.unwrap()["label"], "Renamed");
+    // Disk, but the profile's volumes not confirmed (the runner's disk pass): null.
+    let h = harness().await;
+    let shell = &h.app.0.shell;
+    assert!(shell.protection.set_mode(Mode::Disk));
+    shell.record_reading(gate_only(), true);
+    h.sign_in(1).await.unwrap();
+    assert_eq!(h.stored_snapshot(), None);
+    assert_eq!(h.shown_snapshot().await.unwrap()["label"], "Demo");
+    // Disk, blocked by the start's protection checks: null.
+    let h = harness_of(quick(), Some(FolderState::Own), Some(Err(Guard::Policies))).await;
+    h.disk(Vec::new());
+    h.plant_live(1).await;
+    assert_eq!(h.stored_snapshot(), None, "blocked: never on the disk");
+    // Disk, the full reading older than 60 s: renewed first; a confirming renewal keeps it.
+    let h = harness().await;
+    let renewals = h.disk(vec![reading(true, None, None)]);
+    h.advance(61_000);
+    h.sign_in(1).await.unwrap();
+    assert_eq!(renewals.load(Ordering::SeqCst), 1);
+    assert_eq!(h.stored_snapshot().unwrap()["label"], "Demo");
+    // A failed reading stores null that time only: the next write, under a confirming reading,
+    // stores it again.
+    let h = harness().await;
+    let renewals = h.disk(vec![failing(), reading(true, None, None)]);
+    h.sign_in(1).await.unwrap();
+    assert_eq!(h.stored_snapshot().unwrap()["label"], "Demo");
+    h.advance(61_000);
+    h.renamed("Failed read");
+    assert!(matches!(
+        h.refresh().await,
+        SessionState::Live {
+            refreshed: Some(true),
+            ..
+        }
+    ));
+    assert_eq!(renewals.load(Ordering::SeqCst), 1);
+    assert_eq!(
+        h.stored_snapshot(),
+        None,
+        "the reading before the write failed"
+    );
+    assert_eq!(h.shown_snapshot().await.unwrap()["label"], "Failed read");
+    assert!(
+        !h.app.0.shell.protection.changed(),
+        "a failed reading is no refusal"
+    );
+    h.advance(61_000);
+    h.renamed("Read again");
+    h.refresh().await;
+    assert_eq!(renewals.load(Ordering::SeqCst), 2);
+    assert_eq!(h.stored_snapshot().unwrap()["label"], "Read again");
+    // After `changed`: a refresh's 200, a sign-in and an update each store null.
+    let h = harness().await;
+    h.disk(vec![refusing()]);
+    h.sign_in(1).await.unwrap();
+    assert_eq!(h.stored_snapshot().unwrap()["label"], "Demo");
+    h.advance(61_000);
+    h.renamed("After the refusal");
+    h.refresh().await;
+    assert!(h.app.0.shell.protection.changed());
+    assert_eq!(h.stored_snapshot(), None, "a refresh's 200 after changed");
+    assert_eq!(
+        h.shown_snapshot().await.unwrap()["label"],
+        "After the refusal"
+    );
+    h.sign_in(2).await.unwrap();
+    assert_eq!(h.stored_snapshot(), None, "a sign-in after changed");
+    assert_eq!(h.shown_snapshot().await.unwrap()["label"], "Demo");
+    let token = Token::parse(&token(2)).unwrap();
+    let updated = h
+        .sessions()
+        .update_if(&token, h.now(), |live: &mut Live| {
+            live.snapshot = Some(snapshot(USER, "Updated"));
+        })
+        .await;
+    assert!(updated.unwrap());
+    assert_eq!(h.stored_snapshot(), None, "an update_if after changed");
+    assert_eq!(h.shown_snapshot().await.unwrap()["label"], "Updated");
+    // The snapshot kept in memory goes with the session: the same sign-in's record, written again
+    // after the sign-out (here by the test, beside the shell), shows none.
+    let Some(Record::Live(stored)) = h.record() else {
+        panic!("not live");
+    };
+    sign_out_now(&h.app).await.unwrap();
+    let bytes = encode(&Record::Live(stored)).unwrap();
+    h.credentials.record.set(&bytes).unwrap();
+    assert_eq!(
+        h.shown_snapshot().await,
+        None,
+        "nothing of the signed-out session's"
+    );
+}
+
+#[tokio::test]
+async fn write_freshness() {
+    assert_eq!(READING_FRESH_FOR, Duration::from_secs(60));
+    assert_eq!(RENEW_LIMIT, Duration::from_secs(5));
+    let h = harness().await;
+    let renewals = h.disk(vec![reading(true, None, None)]);
+    let shell = &h.app.0.shell;
+    // Within 60 s of the full confirming reading: no reading.
+    h.advance(60_000);
+    assert_eq!(shell.write_gate(true).await, WriteGate::Disk);
+    assert_eq!(renewals.load(Ordering::SeqCst), 0);
+    // Staler: read first.
+    h.advance(1);
+    assert_eq!(shell.write_gate(true).await, WriteGate::Disk);
+    assert_eq!(renewals.load(Ordering::SeqCst), 1);
+    // The renewal serves the next minute's writes.
+    h.advance(30_000);
+    assert_eq!(shell.write_gate(true).await, WriteGate::Disk);
+    assert_eq!(renewals.load(Ordering::SeqCst), 1);
+    // A start reading without the shell's answer (not full) serves no write.
+    let h = harness().await;
+    let shell = &h.app.0.shell;
+    assert!(shell.protection.set_mode(Mode::Disk));
+    let mut partial = reading(true, None, None);
+    partial.full = false;
+    partial.shell_ms = None;
+    shell.record_reading(partial, true);
+    assert_eq!(
+        shell.write_gate(true).await,
+        WriteGate::Unread,
+        "no renewer: unread"
+    );
+    let count = Arc::new(AtomicUsize::new(0));
+    let counted = Arc::clone(&count);
+    assert!(shell.protection.set_renewer(Arc::new(move || {
+        counted.fetch_add(1, Ordering::SeqCst);
+        reading(true, None, None)
+    })));
+    assert_eq!(shell.write_gate(true).await, WriteGate::Disk);
+    assert_eq!(count.load(Ordering::SeqCst), 1, "the write read first");
+    // Writes at the same time share one renewal.
+    let h = harness().await;
+    let shell_count = Arc::new(AtomicUsize::new(0));
+    let shell = &h.app.0.shell;
+    assert!(shell.protection.set_mode(Mode::Disk));
+    let counted = Arc::clone(&shell_count);
+    assert!(shell.protection.set_renewer(Arc::new(move || {
+        counted.fetch_add(1, Ordering::SeqCst);
+        std::thread::sleep(Duration::from_millis(100));
+        reading(true, None, None)
+    })));
+    let writes: Vec<_> = (0..4)
+        .map(|_| {
+            let app = h.app.clone();
+            tokio::spawn(async move { app.0.shell.write_gate(true).await })
+        })
+        .collect();
+    for write in writes {
+        assert_eq!(write.await.unwrap(), WriteGate::Disk);
+    }
+    assert_eq!(shell_count.load(Ordering::SeqCst), 1, "one renewal, joined");
+    // In Memory nothing is read, and nothing goes to the disk.
+    let h = harness().await;
+    assert!(h.app.0.shell.protection.set_mode(Mode::Memory));
+    assert_eq!(h.app.0.shell.write_gate(true).await, WriteGate::Memory);
+}
+
+#[tokio::test]
+async fn relay_rules() {
+    // The mark, by gate and route.
+    for route in [Route::CopyOnly, Route::Other, Route::Action] {
+        assert!(!relay(route, WriteGate::Memory).unwrap(), "{route:?}");
+        assert!(relay(route, WriteGate::Disk).unwrap(), "{route:?}");
+    }
+    for (gate, kind) in [
+        (WriteGate::Changed, "protectionChanged"),
+        (WriteGate::Unread, "protectionUnread"),
+    ] {
+        assert_eq!(relay(Route::CopyOnly, gate).unwrap_err().kind(), kind);
+        assert!(!relay(Route::Other, gate).unwrap());
+        assert!(!relay(Route::Action, gate).unwrap());
+    }
+    // The routes: the action call; nothing is copy-only before phase 9.
+    assert_eq!(route_of("POST", "/api/desktop/actions/run"), Route::Action);
+    assert_eq!(route_of("GET", "/api/desktop/sync/pull"), Route::Other);
+    // The action call through the shell, in Disk: fresh and confirming; stale, then confirming;
+    // stale, then refusing; stale, then failing; and after `changed`.
+    let h = harness().await;
+    let renewals = h.disk(vec![reading(true, None, None), refusing()]);
+    h.sign_in(1).await.unwrap();
+    let marked = |reply: PageReply| (reply.status, reply.disk);
+    Script::queue(&h.script.action, json_answer(200, json!({ "ok": true })));
+    assert_eq!(
+        marked(h.action().await.unwrap()),
+        (200, true),
+        "fresh and confirming"
+    );
+    h.advance(61_000);
+    Script::queue(&h.script.action, json_answer(200, json!({ "ok": true })));
+    assert_eq!(
+        marked(h.action().await.unwrap()),
+        (200, true),
+        "stale, then confirming"
+    );
+    assert_eq!(renewals.load(Ordering::SeqCst), 1);
+    h.advance(61_000);
+    Script::queue(&h.script.action, json_answer(200, json!({ "ok": true })));
+    assert_eq!(
+        marked(h.action().await.unwrap()),
+        (200, false),
+        "stale, then refusing"
+    );
+    assert!(h.app.0.shell.protection.changed());
+    Script::queue(&h.script.action, json_answer(200, json!({ "ok": true })));
+    assert_eq!(
+        marked(h.action().await.unwrap()),
+        (200, false),
+        "after changed"
+    );
+    assert_eq!(renewals.load(Ordering::SeqCst), 2, "changed reads no more");
+    let h = harness().await;
+    let renewals = h.disk(vec![failing(), reading(true, None, None)]);
+    h.sign_in(1).await.unwrap();
+    h.advance(61_000);
+    Script::queue(&h.script.action, json_answer(200, json!({ "ok": true })));
+    assert_eq!(
+        marked(h.action().await.unwrap()),
+        (200, false),
+        "stale, then failing"
+    );
+    assert!(!h.app.0.shell.protection.changed());
+    Script::queue(&h.script.action, json_answer(200, json!({ "ok": true })));
+    assert_eq!(
+        marked(h.action().await.unwrap()),
+        (200, true),
+        "the next write reads again"
+    );
+    assert_eq!(renewals.load(Ordering::SeqCst), 2);
+    // In Memory: `disk` is false and nothing is refused.
+    let h = harness().await;
+    assert!(h.app.0.shell.protection.set_mode(Mode::Memory));
+    h.sign_in(1).await.unwrap();
+    Script::queue(&h.script.action, json_answer(200, json!({ "ok": true })));
+    assert_eq!(marked(h.action().await.unwrap()), (200, false));
+    let text = serde_json::to_value(PageReply {
+        status: 200,
+        body: json!({}),
+        ended: false,
+        disk: true,
+    })
+    .unwrap();
+    assert_eq!(
+        text,
+        json!({ "status": 200, "body": {}, "ended": false, "disk": true })
+    );
+}
+
+#[tokio::test]
+async fn changed_after_refusal() {
+    // A refusing reading in Disk sets `changed`, strips the record's snapshot and marks the status.
+    let h = harness().await;
+    h.disk(Vec::new());
+    h.sign_in(1).await.unwrap();
+    assert_eq!(h.stored_snapshot().unwrap()["label"], "Demo");
+    let shell = &h.app.0.shell;
+    assert!(!shell.protection.changed());
+    assert!(
+        shell.record_reading(refusing(), true),
+        "the reading set changed"
+    );
+    let value = shown(&status(&h.app, false).await.unwrap());
+    assert_eq!(value["changed"], true);
+    assert_eq!(
+        (&value["reason"], &value["drive"]),
+        (&json!("suspended"), &json!("D"))
+    );
+    assert_eq!(h.stored_snapshot(), None, "stripped");
+    assert_eq!(
+        h.shown_snapshot().await.unwrap()["label"],
+        "Demo",
+        "kept in memory"
+    );
+    // A later confirming reading does not undo it; the next refusing one sets nothing new.
+    assert!(!shell.record_reading(reading(true, None, None), true));
+    assert!(shell.protection.changed());
+    assert_eq!(shell.write_gate(true).await, WriteGate::Changed);
+    assert!(!shell.record_reading(refusing(), true));
+    // A failed reading does not set `changed`; it holds only its write.
+    let h = harness().await;
+    h.disk(Vec::new());
+    h.sign_in(1).await.unwrap();
+    let shell = &h.app.0.shell;
+    assert!(!shell.record_reading(failing(), true));
+    assert!(!shell.protection.changed());
+    assert_eq!(
+        h.stored_snapshot().unwrap()["label"],
+        "Demo",
+        "nothing stripped"
+    );
+    assert_eq!(
+        shown(&status(&h.app, false).await.unwrap())["changed"],
+        false
+    );
+    // A partial reading that refuses (no shell answer yet) is no full reading: no `changed`.
+    let mut partial = refusing();
+    partial.full = false;
+    assert!(!shell.record_reading(partial, true));
+    assert!(!shell.protection.changed());
+    // In Memory a refusing reading changes nothing: `changed` is a Disk process's.
+    let h = harness().await;
+    let shell = &h.app.0.shell;
+    assert!(shell.protection.set_mode(Mode::Memory));
+    h.sign_in(1).await.unwrap();
+    assert!(!shell.record_reading(refusing(), true));
+    assert!(!shell.protection.changed());
+    // Without the instance lock nothing is stripped (one writer for the credential, P8D-08).
+    let h = harness().await;
+    h.disk(Vec::new());
+    h.sign_in(1).await.unwrap();
+    assert!(h.app.0.shell.record_reading(refusing(), false));
+    assert_eq!(h.stored_snapshot().unwrap()["label"], "Demo");
+}
+
+#[tokio::test]
+async fn inprivate_rules_block_the_status_and_the_sign_in() {
+    // The InPrivate check's verdicts (src/webview_env.rs), each set as the start sets it.
+    assert_eq!(PROTECTION_CHECK_LIMIT, Duration::from_secs(5));
+    for answer in [
+        Some(InPrivate::Read(true)),
+        Some(InPrivate::Read(false)),
+        Some(InPrivate::NoInterface),
+        Some(InPrivate::Failed),
+    ] {
+        let verdict = inprivate_verdict(answer);
+        let h = harness_of(quick(), Some(FolderState::Own), Some(verdict)).await;
+        assert!(h.app.0.shell.protection.set_mode(Mode::Memory));
+        h.plant_live(1).await;
+        if verdict.is_ok() {
+            assert!(
+                matches!(h.status().await, SessionState::Live { .. }),
+                "{answer:?}"
+            );
+            assert_eq!(h.sign_in(2).await.unwrap().status, 200, "{answer:?}");
+            continue;
+        }
+        let blocked = SessionState::Blocked {
+            reason: Block::Protection,
+        };
+        assert_eq!(h.status().await, blocked, "{answer:?}");
+        assert_eq!(h.refresh().await, blocked, "{answer:?}");
+        let value = shown(&status(&h.app, false).await.unwrap());
+        assert_eq!(
+            (&value["state"], &value["reason"]),
+            (&json!("blocked"), &json!("protection"))
+        );
+        assert_eq!(
+            h.sign_in(2).await.unwrap_err().kind(),
+            "protection",
+            "{answer:?}"
+        );
+        assert_eq!(h.sign_ins(), 0, "nothing sent: {answer:?}");
+        assert!(h.checks().is_empty(), "{answer:?}");
+    }
+    // No answer within 5 s: blocked too, after the wait.
+    let h = harness_of(quick(), Some(FolderState::Own), None).await;
+    h.plant_live(1).await;
+    let started = Instant::now();
+    let app = h.app.clone();
+    let sign_in = tokio::spawn(async move {
+        sign_in_attempt(&app, &attempt(2), "demo", "a synthetic password").await
+    });
+    assert_eq!(
+        h.status().await,
+        SessionState::Blocked {
+            reason: Block::Protection
+        }
+    );
+    assert_eq!(sign_in.await.unwrap().unwrap_err().kind(), "protection");
+    assert!(started.elapsed() >= PROTECTION_CHECK_LIMIT);
+    assert_eq!(h.sign_ins(), 0);
+    // The folder check comes first: a folder that is not the app's own is `dataFolder`.
+    let h = harness_of(
+        quick(),
+        Some(FolderState::Elsewhere),
+        Some(Err(Guard::InPrivate)),
+    )
+    .await;
+    h.plant_live(1).await;
+    assert_eq!(
+        h.status().await,
+        SessionState::Blocked {
+            reason: Block::DataFolder
+        }
+    );
+}
+
+#[tokio::test]
+async fn status_shape() {
+    // Every status carries the copy's mode, the reason, the drive, `changed`, `removed` and the
+    // residual places; a blocked one leaves its own reason alone.
+    let h = harness().await;
+    let shell = &h.app.0.shell;
+    assert!(shell.protection.set_mode(Mode::Disk));
+    let mut full = reading(true, None, None);
+    full.residual = vec![
+        Residual {
+            kind: ResidualKind::PagingFile,
+            drive: Some('D'),
+        },
+        Residual {
+            kind: ResidualKind::CrashDump,
+            drive: None,
+        },
+    ];
+    shell.record_reading(full, true);
+    shell.protection.mark_removed();
+    let value = shown(&status(&h.app, false).await.unwrap());
+    assert_eq!(
+        value,
+        json!({
+            "state": "none", "server": value["server"], "updates": false, "copy": "disk",
+            "reason": null, "drive": null, "changed": false, "removed": true,
+            "residual": [{ "kind": "pagingFile", "drive": "D" }, { "kind": "crashDump", "drive": null }],
+        })
+    );
+    h.sign_in(1).await.unwrap();
+    let value = shown(&status(&h.app, false).await.unwrap());
+    assert_eq!(value["state"], "live");
+    for member in ["copy", "reason", "drive", "changed", "removed", "residual"] {
+        assert!(value.get(member).is_some(), "{member}");
+    }
+    // A partial reading keeps the residual places of the last full one.
+    let mut partial = refusing();
+    partial.full = false;
+    shell.record_reading(partial, true);
+    let value = shown(&status(&h.app, false).await.unwrap());
+    assert_eq!(value["residual"].as_array().unwrap().len(), 2);
+    assert_eq!(value["changed"], false);
+    // Blocked: the block's reason, and the same fields beside it.
+    let h = harness_of(
+        quick(),
+        Some(FolderState::Own),
+        Some(Err(Guard::CrashReports)),
+    )
+    .await;
+    h.plant_live(1).await;
+    let value = shown(&status(&h.app, false).await.unwrap());
+    assert_eq!(
+        value,
+        json!({
+            "state": "blocked", "reason": "protection", "server": value["server"],
+            "updates": false, "copy": "memory", "drive": null, "changed": false,
+            "removed": false, "residual": [],
+        })
+    );
 }
