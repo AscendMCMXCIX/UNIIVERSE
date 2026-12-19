@@ -560,7 +560,8 @@ const describeAnswer = (answer) => (answer.status !== null ? `answered ${answer.
  * - a reset at the end, so the next check starts on a clean machine.
  * The folder check's own line is a debug build's only (web_folder.rs, note), so the release shell's
  * WebDriver build shows its result by what sign_in does. Its verdict and detail: kinds, counts and
- * booleans, no path, no username.
+ * booleans, no path, no username. Passed on Windows, in the disk pass, in Desktop run 50491256595
+ * (19 Dec 2026, at 92a96e5), its attached sign-in answered 404 there (no sign-in route before 8g).
  * @param {import("./native-check-local.d.mts").Lm19Context} context
  * @returns {Promise<{ status: "pass" | "fail", detail: string }>}
  */

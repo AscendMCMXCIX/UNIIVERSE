@@ -3590,6 +3590,7 @@ try {
     // keeps the record (row 8) and its early check meets no server: the page shows connectionNeeded,
     // its document holding none of the member's username, label and id (counted in the check, never
     // printed), and native's record is still live. Then the server is back and the session signed out.
+    // Passed on Windows in Desktop runs 50486773444 and 50491256595 (19 Dec 2026, at b9db218 and 92a96e5).
     try {
       let signedIn = null;
       webSnapshot = true;
