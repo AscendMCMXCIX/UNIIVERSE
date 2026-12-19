@@ -1111,7 +1111,9 @@ function Get-VhdSize($FreeGb) {
 # taking no real work, so a conversion's time comes from the data on the volume. Non-zero
 # bytes, written through to the disk for up to $Seconds (never past the budget, less two minutes for
 # the states after it), leaving the volume 1 GB free, into a new file (never over one). Its size
-# and time, and the error if any.
+# and time, and the error if any. In run 50483176697, 3664 MB in 25 s on an 11 GB VHDX: the five
+# held readings moved "encrypting" from 0.6% to 6% and "decrypting" from 67.2% to 71.1%, and each
+# conversion ended 36 s into its wait of 300 s.
 function Write-VhdData([string] $File, [int] $SizeMb, [int] $Seconds = 25) {
   $r = [ordered]@{ mb = 0; seconds = 0 }
   $Seconds = [math]::Min($Seconds, (Get-SecondsLeft) - 120)
