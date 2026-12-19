@@ -98,7 +98,12 @@ export function classify(failure: CopyFailure, { creating, estimateLow }: { crea
 }
 
 /** How a start ended without a copy: what the start screen says, and which actions it offers. */
-export type StopReason = "unsupported" | "busy" | "storage-full" | "resources" | "stuck" | "storage-unavailable" | "app-broken" | "limit" | "unknown";
+/**
+ * Why a start stopped. "foreign": the copy on disk is sealed for another account, or for none (8s;
+ * PLAN-phase8 K1, kept as defence in depth inside a web folder), and the start neither opens nor
+ * deletes it: the start shows its session screen, foreignCopy, with Sign out on this PC.
+ */
+export type StopReason = "unsupported" | "busy" | "storage-full" | "resources" | "stuck" | "storage-unavailable" | "app-broken" | "limit" | "unknown" | "foreign";
 
 /**
  * What the start did with the copy on disk before it stopped, which decides what the start screen may
@@ -183,6 +188,12 @@ export interface CopyDeps<C extends { close(): Promise<void> }> {
   newCopyId(): string;
   /** The app's version, for the seal. */
   app: string;
+  /**
+   * The account this start opens the copy for: the record's (start-decision.ts, row 14). A copy on
+   * disk sealed for another account, or for none, is refused (CopyStop "foreign") and never opened or
+   * deleted; a copy made is sealed with it.
+   */
+  account: string;
   /** Told each stage as the start reaches it (StartStage): the workers' own, and "replacing" as a rebuild begins. */
   onStage(stage: StartStage): void;
   /** navigator.storage.persist(), asked once a copy is made on disk, never for one in memory: its answer goes only into the details. */
@@ -332,7 +343,7 @@ export async function openCopy<C extends { close(): Promise<void> }>(deps: CopyD
       opened = await deps.open(withMigrations({ mode: "create" as const, store: "opfs" as const, ...(seed ? { seed } : {}) }), deps.onStage);
       // Last: only a copy the worker reported ready and checked is ever sealed.
       step = "seal";
-      const seal: Seal = { format: COPY_FORMAT, copyId: deps.newCopyId(), createdAt: new Date(deps.now()).toISOString(), createdBy: seed ? "image" : "empty", pgMajor: COPY_PG_MAJOR, app: deps.app };
+      const seal: Seal = { format: COPY_FORMAT, copyId: deps.newCopyId(), createdAt: new Date(deps.now()).toISOString(), createdBy: seed ? "image" : "empty", pgMajor: COPY_PG_MAJOR, app: deps.app, account: deps.account };
       await writeSeal(root, seal);
       deps.log.keepMarksFor(seal.copyId);
       const persisted = deps.persist ? await deps.persist().catch(() => undefined) : undefined;
@@ -415,6 +426,8 @@ export async function openCopy<C extends { close(): Promise<void> }>(deps: CopyD
   switch (state.state) {
     case "sealed": {
       const { seal } = state;
+      // Another account's copy, or none's, before anything else: not opened, not repaired, not deleted.
+      if (seal.account !== deps.account) throw new CopyStop("foreign", null, null, "kept");
       if (log.repair?.copyId === seal.copyId) {
         deps.log.clearRepair();
         return rebuild("member", seal.copyId, null);

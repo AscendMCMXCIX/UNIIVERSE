@@ -16,9 +16,11 @@
   and its data folder in their command lines, counted only); the app's data folder is removed
   (%LOCALAPPDATA%\<identifier> on Windows; in the disk pass, K18, the mounted folder is emptied
   instead, and its mount point never removed); every credential naming the build's identifier is
-  deleted; auth_failures is cleared, except inside LM20. Outside CI the first reset refuses to run if
-  the app's data folder, or a credential naming the identifier, was there before the check: it would
-  be a member's. What it says is counts and booleans.
+  deleted; auth_failures is cleared, except inside LM20. The folder and the credentials are read once
+  the app has ended, so what it writes as it ends is cleared too. Outside CI the first reset refuses
+  to run if the app's data folder, or a credential naming the identifier, was there before the check
+  or appears as the reset ends the app (the check has started nothing yet): it would be a member's.
+  What it says is counts and booleans.
 
   The disk pass (K18, Windows, CI only): scripts/disk-pass.ps1 mounts a BitLocker volume of its own at
   %LOCALAPPDATA%\app.uniiverse.desktop and gives it a drive letter, whose \tmp is the launches' TEMP
@@ -87,6 +89,10 @@ export const LOCAL_CHECKS = Object.freeze({
   diskOff: Object.freeze({
     name: 'the disk pass (K18): once the mounted folder\'s access path is removed, the app\'s folder a plain folder on C:, the status reads copy "memory" with reason "off"; with the access path back on an empty folder of the same name, "disk" again',
     step: "B",
+  }),
+  lm19: Object.freeze({
+    name: "LM19 (F1): a launch with WEBVIEW2_USER_DATA_FOLDER runs its web view elsewhere, so sign_in answers dataFolder and no sign-in reaches the server; an attached launch runs on the folder web-folder.json names (its EBWebView there), and the same sign-in goes to the server, one request",
+    step: "A",
   }),
 });
 
@@ -214,30 +220,38 @@ export function resetRefusal({ ci, first, folderThere, credentials }) {
 /**
  * The reset between local mode's checks, through `ops` (the platform's own, from native-check.mjs):
  * refused first if it may not run (resetRefusal), before anything is touched; then the app's
- * processes ended, its data folder cleared (removed, or in the disk pass emptied), the identifier's
- * credentials deleted, and auth_failures cleared unless `keepAuthFailures` (LM20). Each part counted
- * before and after: `ok` only once nothing is left.
+ * processes ended; then its data folder and the identifier's credentials read again, since an app
+ * may write them as it ends (a sign-in that lands, a launch's first files; RV-H-1), and refused on
+ * that read too (outside CI, at the first reset, the check has started nothing: what an app writes
+ * as it ends is not the check's); then the folder cleared (removed, or in the disk pass emptied), the
+ * credentials deleted, and auth_failures cleared unless `keepAuthFailures` (LM20). The processes
+ * counted before their end and after it; the folder and the credentials once the app has ended,
+ * before their clearing and after it, whatever the first read found: `ok` only once nothing is left.
  * @param {import("./native-check-local.d.mts").ResetOperations} ops
  * @param {{ ci: boolean, first: boolean, keepAuthFailures?: boolean }} options
  * @returns {Promise<import("./native-check-local.d.mts").ResetResult>}
  */
 export async function reset(ops, { ci, first, keepAuthFailures = false }) {
-  const folderBefore = ops.folderThere();
-  const credentialsBefore = await ops.credentials();
-  const refused = resetRefusal({ ci, first, folderThere: folderBefore, credentials: credentialsBefore });
+  const refused = resetRefusal({ ci, first, folderThere: ops.folderThere(), credentials: await ops.credentials() });
   if (refused) return { ok: false, refused, processes: null, folder: null, credentials: null, authFailures: null };
   const processesBefore = await ops.processes();
   if (processesBefore > 0) await ops.endProcesses();
   const processesAfter = processesBefore > 0 ? await ops.processes() : 0;
+  const processes = { before: processesBefore, after: processesAfter };
+  // Read again once the app has ended: the first read served the refusal only.
+  const folderBefore = ops.folderThere();
+  const credentialsBefore = await ops.credentials();
+  const late = resetRefusal({ ci, first, folderThere: folderBefore, credentials: credentialsBefore });
+  if (late) return { ok: false, refused: late, processes, folder: null, credentials: null, authFailures: null };
   if (folderBefore) await ops.clearFolder();
-  const folderAfter = folderBefore ? ops.folderThere() : false;
+  const folderAfter = ops.folderThere();
   const deleted = credentialsBefore > 0 ? await ops.deleteCredentials() : 0;
-  const credentialsAfter = credentialsBefore > 0 ? await ops.credentials() : 0;
+  const credentialsAfter = await ops.credentials();
   const authFailures = keepAuthFailures ? null : await ops.clearAuthFailures();
   return {
     ok: processesAfter === 0 && !folderAfter && credentialsAfter === 0 && (authFailures === null || authFailures.left === 0),
     refused: null,
-    processes: { before: processesBefore, after: processesAfter },
+    processes,
     folder: { before: folderBefore, after: folderAfter },
     credentials: { before: credentialsBefore, deleted, after: credentialsAfter },
     authFailures,
@@ -532,4 +546,61 @@ export async function lm0(context) {
   else notes.push(`before the second reset ${describeState(made)}; ${describeReset(last)}; after it the machine read clear`);
   const detail = [...problems, ...notes].join("; ");
   return { status: problems.length ? "fail" : skipped ? "skip" : "pass", detail };
+}
+
+// ---- LM19 ----------------------------------------------------------------------------------------
+/** @param {import("./native-check-local.d.mts").RecordedRequest[]} requests @param {number} from */
+const signInsSince = (requests, from) => requests.slice(from).filter((request) => request.method === "POST" && request.path === "/api/desktop/session").length;
+/** @param {{ status: number | null, kind: string | null }} answer */
+const describeAnswer = (answer) => (answer.status !== null ? `answered ${answer.status}` : answer.kind !== null ? `refused as ${answer.kind}` : "gave nothing");
+
+/**
+ * LM19 (PLAN-phase8 8o, F1; local-protection.md §3.3): the web view runs only on the folder the app
+ * chose, and nothing of a session is made anywhere else. Through `context` (native-check.mjs's local
+ * harness, on Windows):
+ * - a reset, then a launch with WEBVIEW2_USER_DATA_FOLDER at a folder of the check's own, its session
+ *   attached at the DevTools port under that folder: the shell's folder check finds the web view
+ *   elsewhere, so a sign-in with the normal member's password is refused as `dataFolder`, and no
+ *   sign-in reaches the server (the recording holds none);
+ * - a reset, then an attached launch on the app's own folder (K8): its web view runs on the folder
+ *   web-folder.json names (its EBWebView there), the folder check finds it the app's own, and the same
+ *   sign-in goes to the server, one request to the sign-in route, and an HTTP answer comes back
+ *   (sign_in sends nothing unless the check gave `own`). What the server answered is said, not
+ *   judged: that is LM0's and 8g's (the phase branch has no sign-in route before 8g, so 404);
+ * - a reset at the end, so the next check starts on a clean machine.
+ * The folder check's own line is a debug build's only (web_folder.rs, note), so the release shell's
+ * WebDriver build shows its result by what sign_in does. Its verdict and detail: kinds, counts and
+ * booleans, no path, no username. Passed on Windows, in the disk pass, in Desktop run 50491256595
+ * (19 Dec 2026, at 92a96e5), its attached sign-in answered 404 there (no sign-in route before 8g).
+ * @param {import("./native-check-local.d.mts").Lm19Context} context
+ * @returns {Promise<{ status: "pass" | "fail", detail: string }>}
+ */
+export async function lm19(context) {
+  const notes = [];
+  const problems = [];
+  const first = await context.reset();
+  if (!first.ok) return { status: "fail", detail: first.refused ? `the reset refused: ${first.refused}` : `the first reset left something: ${describeReset(first)}` };
+  const elsewhere = await context.startElsewhere();
+  if (!elsewhere.attached) problems.push(`the launch with WEBVIEW2_USER_DATA_FOLDER: no session attached (${elsewhere.why ?? "no reason given"})`);
+  else {
+    const mark = context.requests().length;
+    const answer = await context.signIn();
+    const sent = signInsSince(context.requests(), mark);
+    const said = `the launch with WEBVIEW2_USER_DATA_FOLDER: its sign-in ${describeAnswer(answer)}, with ${sent} sign-in request(s) recorded`;
+    (answer.status === null && answer.kind === "dataFolder" && sent === 0 ? notes : problems).push(said);
+  }
+  await context.end();
+  const between = await context.reset();
+  if (!between.ok) problems.push(`the reset after it: ${describeReset(between)}`);
+  await context.start();
+  const own = context.ownFolder();
+  const mark = context.requests().length;
+  const answer = await context.signIn();
+  const sent = signInsSince(context.requests(), mark);
+  const said = `the attached launch: its web view on the folder web-folder.json names ${own ? "yes" : "NO"}; its sign-in ${describeAnswer(answer)}, with ${sent} sign-in request(s) recorded`;
+  (own && answer.kind === null && answer.status !== null && sent === 1 ? notes : problems).push(said);
+  await context.end();
+  const last = await context.reset();
+  if (!last.ok) problems.push(`the last reset: ${describeReset(last)}`);
+  return { status: problems.length ? "fail" : "pass", detail: [...problems, ...notes].join("; ") };
 }

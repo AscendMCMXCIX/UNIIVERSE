@@ -10,7 +10,8 @@ import { fromBrowser } from "./browser";
 
 /*
   Who is asking, for every desktop endpoint that acts for the device's member: the action call
-  (src/server/desktop/action-call.ts) and the members' pictures (src/app/api/desktop/images/).
+  (src/server/desktop/action-call.ts), the members' pictures (src/app/api/desktop/images/) and the
+  session's refresh (src/server/desktop/session-endpoints.ts).
   One prelude, so each answers the same way before its own work (docs/2.0/decisions/0012-desktop-action-call.md):
     - a request from a browser (an Origin or Sec-Fetch-Site header: ./browser.ts): 403, before
       anything else, so no web page can make its visitors' browsers call it;
@@ -46,6 +47,52 @@ export type DesktopRefusal = 401 | 403 | 503;
 
 /** Why a 401, when it says more than "no live session": the token's account has ended since (K3). */
 export type DesktopRefusalReason = "account-ended";
+
+/** An endpoint's refusals, worded its own way: the action call's and the session's JSON, the pictures' empty answers. */
+export type DesktopRefuser = (status: DesktopRefusal, reason?: DesktopRefusalReason) => Response;
+
+/** A desktop endpoint's JSON answer, never kept by a cache: `headers` adds to the two every answer carries. */
+export function answer(status: number, body: Record<string, unknown>, headers: Record<string, string> = {}): Response {
+  return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", "cache-control": "no-store", ...headers } });
+}
+
+/** readBody's answer for a body over its limit. */
+export const TOO_LARGE = Symbol("too large");
+
+/**
+ * A request's body as text, read no further than `limit` bytes: TOO_LARGE past it (refused before a
+ * byte is read when its declared length says so), null when it is not UTF-8, strictly. A body that
+ * cannot be read (its sender gone) throws.
+ */
+export async function readBody(request: Request, limit: number): Promise<string | null | typeof TOO_LARGE> {
+  const declared = Number(request.headers.get("content-length"));
+  if (Number.isFinite(declared) && declared > limit) return TOO_LARGE;
+  if (!request.body) return "";
+  const reader = request.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > limit) {
+      await reader.cancel().catch(() => {});
+      return TOO_LARGE;
+    }
+    chunks.push(value);
+  }
+  const bytes = new Uint8Array(size);
+  let at = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, at);
+    at += chunk.byteLength;
+  }
+  try {
+    return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+  } catch {
+    return null;
+  }
+}
 
 /**
  * As Next digests an error in production: a hash of its message and stack, never the text itself. Any value thrown
@@ -105,17 +152,22 @@ export function logDesktopStop(stage: string, error: unknown): string {
 }
 
 /**
+ * The 401 for a desktop token with no live session: "account-ended" when its account has ended since
+ * (accountEnded: a note of the token whose account was deleted, or is inactive; PLAN-phase8 K3), a
+ * plain 401 otherwise. The prelude's, and the refresh's when the session the prelude found is gone by
+ * its own lookup (session-endpoints.ts), so both answer a vanished session the same way.
+ */
+export async function noLiveSession(db: Db, token: string, refusal: DesktopRefuser): Promise<Response> {
+  return (await accountEnded(db, token)) ? refusal(401, "account-ended") : refusal(401);
+}
+
+/**
  * Runs `work` for the member the request's bearer token names, or answers `refusal(status)` before
  * it (`refusal(401, "account-ended")` for a token whose account has ended since), or `refusal(503)`
  * when `work` fails. `stopped` is the stage logged when the database, the session's lookup or `work`
  * fails, e.g. "[desktop action] the call stopped before its action".
  */
-export async function runDesktopSessionCall(
-  request: Request,
-  work: (db: Db, session: Session) => Promise<Response>,
-  refusal: (status: DesktopRefusal, reason?: DesktopRefusalReason) => Response,
-  stopped: string,
-): Promise<Response> {
+export async function runDesktopSessionCall(request: Request, work: (db: Db, session: Session) => Promise<Response>, refusal: DesktopRefuser, stopped: string): Promise<Response> {
   // A browser never reaches the desktop's endpoints, whatever it carries.
   if (fromBrowser(request.headers)) return refusal(403);
   const token = desktopBearer(request.headers.get("authorization"));
@@ -129,7 +181,8 @@ export async function runDesktopSessionCall(
       db = await getAppDb();
       const auth = await getAuthState(db);
       if (auth.mode === "locked") return refusal(503);
-      if (!auth.session) return (await accountEnded(db, token)) ? refusal(401, "account-ended") : refusal(401);
+      // Awaited here, so a failure of its lookup is this catch's.
+      if (!auth.session) return await noLiveSession(db, token, refusal);
       session = auth.session;
     } catch (error) {
       // The database or the session's lookup failed: nothing ran, and the device keeps its token.

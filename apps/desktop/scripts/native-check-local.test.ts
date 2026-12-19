@@ -1,6 +1,7 @@
-import { mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   LAUNCH_TEMP,
@@ -18,6 +19,7 @@ import {
   folderHolds,
   gateReading,
   lm0,
+  lm19,
   localChecksOf,
   localStep,
   openLogin,
@@ -27,6 +29,7 @@ import {
   reset,
   resetRefusal,
   serverMode,
+  type Lm19Context,
   type LocalContext,
   type ResetOperations,
 } from "./native-check-local.mjs";
@@ -217,6 +220,18 @@ describe("the reset's refusals", () => {
     };
     return { ops, calls, state };
   };
+  /**
+   * The app's last writes as it is ended (RV-H-1): a sign-in that lands, or a launch's first files,
+   * as the reset ends its processes. Its folder and one credential, there only once it has ended.
+   */
+  const writesAsItEnds = (ops: ResetOperations, state: { folder: boolean; credentials: number }) => {
+    const end = ops.endProcesses;
+    ops.endProcesses = async () => {
+      await end();
+      state.folder = true;
+      state.credentials += 1;
+    };
+  };
 
   it("ends the app's processes first, then removes its folder, deletes its credentials and clears the throttle's rows, and says so in counts", async () => {
     const { ops, calls } = machine({ processes: 3, folder: true, credentials: 2, failures: 4 });
@@ -243,6 +258,36 @@ describe("the reset's refusals", () => {
       const result = await reset(ops, { ci: true, first: false });
       expect(result.ok, fault).toBe(false);
     }
+  });
+
+  it("reads the folder and the credentials again once the app has ended, and clears what the app wrote as it ended (RV-H-1)", async () => {
+    const { ops, state } = machine({ processes: 2, folder: false, credentials: 0, failures: 0 });
+    writesAsItEnds(ops, state);
+    const result = await reset(ops, { ci: true, first: false });
+    expect(state).toEqual({ processes: 0, folder: false, credentials: 0, failures: 0 });
+    expect(result).toMatchObject({ ok: true, refused: null, processes: { before: 2, after: 0 }, folder: { before: true, after: false }, credentials: { before: 1, deleted: 1, after: 0 } });
+  });
+
+  it("is not ok when what the app wrote as it ended is left (RV-H-1)", async () => {
+    for (const fault of ["folder", "credentials"] as const) {
+      const { ops, state } = machine({ processes: 1, folder: false, credentials: 0, failures: 0 }, { [fault]: true });
+      writesAsItEnds(ops, state);
+      const result = await reset(ops, { ci: true, first: false });
+      expect(result.ok, fault).toBe(false);
+      expect(fault === "folder" ? result.folder : result.credentials, fault).toMatchObject(fault === "folder" ? { before: true, after: true } : { before: 1, deleted: 0, after: 1 });
+    }
+  });
+
+  it("outside CI, refuses at its first run when the folder or a credential appears as it ends the app, and keeps them (RV-H-1)", async () => {
+    // At the first reset the check has started nothing: an app that writes as it is ended is not the check's.
+    const { ops, calls, state } = machine({ processes: 1, folder: false, credentials: 0, failures: 1 });
+    writesAsItEnds(ops, state);
+    const result = await reset(ops, { ci: false, first: true });
+    expect(result.ok).toBe(false);
+    expect(result.refused).toMatch(/data folder/);
+    expect(calls.filter((call) => ["clearFolder", "deleteCredentials", "clearAuthFailures"].includes(call))).toEqual([]);
+    expect(state).toEqual({ processes: 0, folder: true, credentials: 1, failures: 1 });
+    expect(describeReset(result)).toMatch(/^the reset refused: /);
   });
 
   it("keeps the throttle's rows inside LM20, which counts them", async () => {
@@ -544,5 +589,148 @@ describe("LM0", () => {
     // A reset that says it worked and left the planted credential.
     const leaky = harness({}, { leaveCredential: true });
     expect((await lm0(leaky)).status).toBe("fail");
+  });
+});
+
+describe("LM19 (F1, 8o): the web view runs only on the folder the app chose", () => {
+  const SIGN_IN = { method: "POST", path: "/api/desktop/session", requestHeaders: ["host", "user-agent", "content-type", "content-length"], responseHeaders: ["content-type"], status: 200 };
+  const done = { ok: true, refused: null, processes: { before: 0, after: 0 }, folder: { before: false, after: false }, credentials: { before: 0, deleted: 0, after: 0 }, authFailures: { cleared: 0, left: 0 } };
+  /** A stand-in harness where everything works: the launch elsewhere is refused its sign-in, sending nothing; the attached launch runs on its own folder, and its sign-in goes through. */
+  const harness = (overrides: Partial<Lm19Context> = {}) => {
+    const recorded: Array<typeof SIGN_IN> = [];
+    let where: "none" | "elsewhere" | "own" = "none";
+    const context: Lm19Context = {
+      reset: async () => {
+        where = "none";
+        return done;
+      },
+      startElsewhere: async () => {
+        where = "elsewhere";
+        return { attached: true, why: null };
+      },
+      start: async () => {
+        where = "own";
+      },
+      ownFolder: () => where === "own",
+      signIn: async () => {
+        if (where !== "own") return { status: null, kind: "dataFolder" };
+        recorded.push(SIGN_IN);
+        return { status: 200, kind: null };
+      },
+      requests: () => recorded,
+      end: async () => {
+        where = "none";
+      },
+      ...overrides,
+    };
+    return context;
+  };
+
+  it("passes when the launch elsewhere answers dataFolder and sends nothing, and the attached launch runs on its own folder and signs in", async () => {
+    const verdict = await lm19(harness());
+    expect(verdict.status, verdict.detail).toBe("pass");
+    expect(verdict.detail).toMatch(/dataFolder/);
+    expect(verdict.detail).not.toMatch(/[\\]|member-|password|[A-Za-z]:\//);
+  });
+
+  it("fails on anything else: a refused reset, a launch elsewhere not attached, its sign-in answered or sent, the attached launch elsewhere or its sign-in refused, sent twice or not at all", async () => {
+    const recordedOnce = (status: number | null, kind: string | null) => {
+      const recorded: unknown[] = [];
+      return {
+        signIn: async () => {
+          recorded.push(SIGN_IN);
+          return { status, kind };
+        },
+        requests: () => recorded as never,
+      };
+    };
+    const failing: Array<[string, Partial<Lm19Context>]> = [
+      ["a refused reset", { reset: async () => ({ ...done, ok: false, refused: "the app's data folder was there" }) }],
+      ["not attached elsewhere", { startElsewhere: async () => ({ attached: false, why: "no DevTools port" }) }],
+      ["a sign-in elsewhere that went through", recordedOnce(200, null)],
+      ["a sign-in that sent its request and was refused", recordedOnce(null, "dataFolder")],
+      ["another refusal elsewhere", { signIn: async () => ({ status: null, kind: "credentialStore" }) }],
+      ["the attached launch elsewhere", { ownFolder: () => false }],
+      ["an attached launch's sign-in refused", { signIn: async () => ({ status: null, kind: "dataFolder" }), requests: () => [] }],
+    ];
+    for (const [what, override] of failing) {
+      expect((await lm19(harness(override))).status, what).toBe("fail");
+    }
+    // The attached launch's sign-in, recorded twice or not at all.
+    for (const times of [0, 2]) {
+      const recorded: unknown[] = [];
+      let own = false;
+      const context = harness({
+        start: async () => {
+          own = true;
+        },
+        ownFolder: () => own,
+        signIn: async () => {
+          if (!own) return { status: null, kind: "dataFolder" };
+          for (let i = 0; i < times; i += 1) recorded.push(SIGN_IN);
+          return { status: 200, kind: null };
+        },
+        requests: () => recorded as never,
+      });
+      expect((await lm19(context)).status, `${times} requests`).toBe("fail");
+    }
+  });
+
+  it("reads the attached launch's own folder from its sign-in reaching the server, whatever the server answers (the phase branch has no sign-in route before 8g: 404); a sign-in with no answer fails", async () => {
+    const attachedAnswering = (answer: { status: number | null; kind: string | null }) => {
+      const recorded: unknown[] = [];
+      let own = false;
+      return harness({
+        start: async () => {
+          own = true;
+        },
+        ownFolder: () => own,
+        signIn: async () => {
+          if (!own) return { status: null, kind: "dataFolder" };
+          recorded.push(SIGN_IN);
+          return answer;
+        },
+        requests: () => recorded as never,
+      });
+    };
+    for (const status of [404, 401, 200]) {
+      const verdict = await lm19(attachedAnswering({ status, kind: null }));
+      expect(verdict.status, `${status}: ${verdict.detail}`).toBe("pass");
+      expect(verdict.detail).toContain(`its sign-in answered ${status}, with 1 sign-in request(s) recorded`);
+    }
+    for (const answer of [
+      { status: null, kind: null },
+      { status: null, kind: "network" },
+    ]) {
+      expect((await lm19(attachedAnswering(answer))).status, JSON.stringify(answer)).toBe("fail");
+    }
+  });
+
+  it("runs in step A, after LM0 and the disk pass's first check, and native-check.mjs decides it on Windows and skips it elsewhere with its reason", () => {
+    const nativeCheck = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "native-check.mjs"), "utf8");
+    expect(LOCAL_CHECKS.lm19!.step).toBe("A");
+    expect(LOCAL_CHECKS.lm19!.name).toMatch(/^LM19 \(F1\): /);
+    expect(localChecksOf("A")).toEqual([LOCAL_CHECKS.lm0!.name, LOCAL_CHECKS.diskOn!.name, LOCAL_CHECKS.lm19!.name]);
+    expect(nativeCheck).toMatch(/if \(!windows\) skip\(LOCAL_CHECKS\.lm19\.name, /);
+    expect(nativeCheck).toContain("decide(LOCAL_CHECKS.lm19.name, await lm19(lm19Context));");
+    expect(nativeCheck.indexOf("LOCAL_CHECKS.lm19.name")).toBeGreaterThan(nativeCheck.indexOf("record(LOCAL_CHECKS.diskOn.name, "));
+  });
+
+  it("launches elsewhere with WEBVIEW2_USER_DATA_FOLDER over the attach start's environment, and finds its DevTools port under that folder's EBWebView", () => {
+    const nativeCheck = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "native-check.mjs"), "utf8");
+    const start = nativeCheck.slice(nativeCheck.indexOf("startElsewhere: async () => {"), nativeCheck.indexOf("\n    },\n", nativeCheck.indexOf("startElsewhere: async () => {")));
+    expect(start).toContain('withVariable(attachEnvironment(process.env, refusingProxy), "WEBVIEW2_USER_DATA_FOLDER", elsewhere)');
+    expect(start).toContain("waitForPort({ where: () => ({ folder: join(elsewhere, BROWSER_FOLDER), from: \"top-level\" }), previous: null, gone: () => child.exitCode !== null })");
+    expect(start).toContain('wd("POST", "/session", attachCapabilities(found.port), ATTACH_WITHIN)');
+  });
+});
+
+describe("LM0's harness in native-check.mjs", () => {
+  it("signs in with an attempt id, as 8k's sign_in takes, and reads signed in from the record's state", () => {
+    const nativeCheck = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "native-check.mjs"), "utf8");
+    const harness = nativeCheck.slice(nativeCheck.indexOf("signInRefused: async () => {"), nativeCheck.indexOf("requests: () => local.requests(),"));
+    expect(harness).toMatch(/invoke\("sign_in", \{ attempt: randomUUID\(\), username: members\.normal\.username, password: /);
+    expect(harness).toContain('after.value.state === "live"');
+    expect(harness).not.toContain("signedIn ?? null");
   });
 });

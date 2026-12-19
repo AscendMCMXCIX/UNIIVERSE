@@ -23,6 +23,42 @@ export declare function shellOf(mode: Mode, options: { root: string; windows: bo
 export declare function copyNames(root: string): { copy: string; seal: string };
 export declare function ownCopy(mode: Mode, names: { copy: string; seal: string }, roots: readonly string[], createdBy: unknown): boolean;
 export declare function diskStoreWithoutOpfs(start: { windows: boolean; launched: { stop: string | null; title?: string | null } | null; launchedWith: string }): { outcome: "fail" | "skip"; detail: string };
+/** A start's outcome, as the release mode reads a document of the release build. */
+export interface StartOutcome {
+  path: string;
+  heading: string | null;
+  alert: string | null;
+  stop: string | null;
+  failed: boolean;
+}
+/** The origin-private file system's root, read outside the app: its names, or null and why not. */
+export interface RootRead {
+  names: string[] | null;
+  why: string | null;
+}
+export declare const NO_OPFS: string;
+export declare function showsSignIn(outcome: StartOutcome | null): boolean;
+export declare function copyFound(root: RootRead): "none" | "kept" | "unsupported" | "unread";
+export declare function signedOutStart(seen: { windows: boolean; outcome: StartOutcome | null; reach: string | null; appScripts: number; workers: number; root: RootRead }): boolean;
+/** sign_in's answer for a sign-in the shell keeps. */
+export declare const SIGNED_IN_REPLY: Readonly<{ status: 200; body: Readonly<{ ok: true }>; restarting: false }>;
+/** A request the synthetic server saw, by what it carried: whether its body held what was typed, never the body. */
+export interface SeenRequest {
+  method: string;
+  path: string;
+  userAgent: string | null;
+  authorization: string | null;
+  fetchedAs: string[];
+  typed: boolean;
+}
+/** Phase 8's N2 (formSignIn): what failed, each in words; none when it passes. */
+export declare function formSignInProblems(seen: {
+  version: string;
+  refusedText: string;
+  wrong: { requests: SeenRequest[]; alert: string | null; stayed: boolean; path: string | null; state: string | null };
+  right: { requests: SeenRequest[]; landed: string | null; next: string; reply: unknown; quiet: boolean; state: string | null; member: boolean; tokenIn: string[] };
+}): string[];
+export declare function connectionNeededStart(seen: { signedIn: number | null; claimed: boolean; closed: number; screen: string | null; memberTexts: number | null; state: string | null }): boolean;
 export declare const CHECKS: Readonly<Record<string, Readonly<Check>>>;
 export declare const CHECK: Readonly<Record<string, string>>;
 export declare function runsIn(check: Readonly<Check>, mode: Mode): boolean;

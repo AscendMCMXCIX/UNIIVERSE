@@ -3,17 +3,23 @@ import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { Db } from "@/server/db/types";
 import { addressReads, codeNames, pageReads, valueImports } from "../../build/source-scan.ts";
 
 /*
-  The release build's start inputs (start-inputs.ts), which src/platform/start.ts runs on: the local
-  copy, on disk, in the release build's database worker, with nobody signed in and nothing known of
-  the server. The test flavor swaps them for src/testing/start-inputs.ts (vite.config.ts), so the
+  The release build's start inputs (start-inputs.ts), which src/platform/start.ts runs on: native's
+  session status and sign-out (8s), and the local copy in the release build's database worker. The
+  test flavor swaps them for src/testing/start-inputs.ts (vite.config.ts), so the
   release build holds no demo database, no memory store, no address parameter, no test migration and
   no test hook. The release start runs for real in start-address.test.ts; the release flavor itself
   is tested in e2e/release.spec.ts.
 */
+
+/** What the inputs ask of the shell's commands (native.ts), stood in for. */
+const native = vi.hoisted(() => ({ calls: [] as unknown[][] }));
+vi.mock("./native", () => ({
+  sessionStatus: async (options: unknown) => (native.calls.push(["sessionStatus", options]), { state: "none", server: "https://server.invalid", updates: false }),
+  signOut: async () => (native.calls.push(["signOut"]), { restarting: false }),
+}));
 
 const { startInputs } = await import("./start-inputs");
 
@@ -48,16 +54,16 @@ describe("the release build's start inputs", () => {
     expect(started[0]?.options).toStrictEqual({ type: "module", name: "uniiverse-db" });
   });
 
-  it("sign nobody in", async () => {
-    expect(await startInputs.session({} as Db)).toBeNull();
+  it("ask native for the status, with the check only when the start asks for it, and sign out through native: nothing else decides who is signed in", async () => {
+    native.calls.length = 0;
+    expect(await startInputs.sessionStatus({ refresh: false })).toEqual({ state: "none", server: "https://server.invalid", updates: false });
+    await startInputs.sessionStatus({ refresh: true });
+    expect(await startInputs.signOut()).toEqual({ restarting: false });
+    expect(native.calls).toEqual([["sessionStatus", { refresh: false }], ["sessionStatus", { refresh: true }], ["signOut"]]);
   });
 
-  it("know nothing the server has said", () => {
-    expect(startInputs.serverFacts()).toBeNull();
-  });
-
-  it("set no hook: neither opened nor started is there", () => {
-    expect(Object.keys(startInputs).sort()).toEqual(["copy", "serverFacts", "session"]);
+  it("set no hook and give no session of their own: neither opened, started nor session is there", () => {
+    expect(Object.keys(startInputs).sort()).toEqual(["copy", "sessionStatus", "signOut"]);
   });
 });
 
@@ -66,8 +72,15 @@ describe("the start's own source", () => {
     expect(pageReads(read(file))).toEqual([]);
   });
 
-  it("the release inputs load nothing when they run: not PGlite on this thread, not db-prepare; the start opens the copy (copy-window.ts)", () => {
-    expect(valueImports(read("start-inputs.ts"))).toEqual([]);
+  it("the release inputs load only what they need when they run: not PGlite on this thread, not db-prepare; the start opens the copy (copy-window.ts)", () => {
+    /** The modules the release inputs may load (8s), each with its reason. */
+    const allowed: Record<string, string> = {
+      "./native": "the shell's own commands: the session status, with the check, and Sign out on this PC",
+      "./local-db": "the copy's worker, for inputs that open the database themselves (desktop-session.md §3.7); this build's start opens it in start.ts instead",
+    };
+    const imports = valueImports(read("start-inputs.ts"));
+    expect(imports.filter((specifier) => !(specifier in allowed))).toEqual([]);
+    expect(imports).toEqual(["./native"]);
   });
 
   it("the start takes its inputs from ./start-inputs, the module the test flavor swaps", () => {

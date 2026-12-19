@@ -23,7 +23,8 @@
   - the page cannot leave the app's origin: an https address it goes to, or opens in a new window,
     opens in the system browser instead and no window opens; every other scheme and address is
     refused; the system browser opens five addresses in ten seconds at most, and the same address
-    once a second (src-tauri/src/links.rs);
+    once a second (src-tauri/src/links.rs); nor can it go to the website's server routes on its own
+    origin, /api and below, which Tauri would answer with index.html (phase 8's N8, its script half);
   - a second launch with the same data folder exits with 0 and leaves the first instance running,
     and one made while the first instance exits carries on in its place (src-tauri/src/instance.rs);
   - the window opens where its saved state puts it, at least at its minimum size, centred when that
@@ -68,9 +69,13 @@
     Linux where installed, Get-Clipboard on Windows);
   - release mode: the release build has none of the test flavor's hooks, at launch or at an address
     that asks for them, its address parameters (?as=, ?store=, ?riot=) change nothing, and it holds
-    no demo image and asks for none; its start opens its own local copy (uniiverse-copy, its seal
-    saying it was made empty) with nobody signed in, or, where the web view has no OPFS, shows the
-    start screen's unsupported stop screen;
+    no demo image and asks for none; signed out, its start opens no copy (phase 8's N1, 8s): "/"
+    goes to /login and its sign-in form, the page's private file system is refused, no database
+    worker loads, and the origin's private file system, read outside the app, holds nothing; and
+    typed into its own sign-in form through WebDriver (phase 8's N2, 8t), a wrong password shows the
+    server's text and stores nothing, and the right one makes one sign-in request, sent by the native
+    client, then loads the page it was asked for, with no token in a command's answer or anywhere
+    the page can read;
   - test mode: the test build has the test flavor's four hooks, starts on its disk store in a copy of
     its own where the web view has OPFS (made from the demo image, as its seal says), or, where it has
     none, shows the start screen's unsupported stop screen, and renders the member's Team Hub on the
@@ -243,9 +248,12 @@ import {
   BROWSER_FOLDER,
   browserOf,
   cdpEvaluate,
+  claimedState,
   describeFolder,
   folderInUse,
+  ownerTag,
   PORT_FILE,
+  readText,
   retryUntil,
   sameWindowsFolder,
   waitForPort,
@@ -281,6 +289,7 @@ import {
   gateReading,
   LAUNCH_TEMP,
   lm0,
+  lm19,
   LOCAL_CHECKS,
   localChecksOf,
   localStep,
@@ -290,7 +299,7 @@ import {
   reset as resetMachine,
   serverMode,
 } from "./native-check-local.mjs";
-import { buildMode, CHECK, CHECKS, copyNames, diskStoreWithoutOpfs, ownCopy, refusalLayer, requestKind, runsIn, shellOf, undecided, userAgentOf, userAgentProblems } from "./native-check-modes.mjs";
+import { buildMode, CHECK, CHECKS, connectionNeededStart, copyFound, copyNames, diskStoreWithoutOpfs, formSignInProblems, NO_OPFS, ownCopy, refusalLayer, requestKind, runsIn, shellOf, showsSignIn, signedOutStart, undecided, userAgentOf, userAgentProblems } from "./native-check-modes.mjs";
 import { buildWin32Tool, centreOn, defaultPlacement, describeEnd, endProcessTree, fitOn, identity, normalOnScreen, outerRect, placedFromWin32, primaryMonitor, processTree, runWin32Tool, webViewDataFolders } from "./native-check-win32.mjs";
 import { describeHandOff, judgeFirstAppearance, noteLook, notSeenYet, onInterrupt, pageStayed, putBack, setAside } from "./native-check-window.mjs";
 
@@ -888,13 +897,24 @@ const lastToken = () => issued.at(-1) ?? null;
 /** A session's lifetime as the server grants it (the shell takes at most 24 h and 5 min). */
 const SESSION_LIFETIME = 24 * 60 * 60 * 1000;
 /**
+ * The synthetic member's session as the web's Session, which the real server's sign-in and refresh
+ * carry (server.md §3.9) and the page reads strictly (src/platform/session-snapshot.ts). The other
+ * checks' sign-ins carry the synthetic snapshot below, which the page does not read: a signed-in
+ * start or reload there stops at the start's row 8 (updateNeeded) before its check, so the image
+ * checks, which count every request the server sees after their reload, meet no start of the app's.
+ * N14 signs in with this one (webSnapshot), so that its start goes on to the check.
+ */
+const webSession = () => ({ userId: MEMBER, role: "player", label: "Check User", playerId: null, username: USER.username, hasPassword: true, mustChangePassword: false, setupComplete: true });
+/** While set, a sign-in's or a refresh's grant carries webSession (N14). */
+let webSnapshot = false;
+/**
  * A sign-in's or a refresh's grant, as the server sends it (server.md §3.9, §3.10): the session's
  * snapshot, the facts and the times in milliseconds since the epoch (K5).
  */
 const grant = () => {
   const now = Date.now();
   return {
-    session: { userId: MEMBER, username: USER.username, label: "Check User", role: "member" },
+    session: webSnapshot ? webSession() : { userId: MEMBER, username: USER.username, label: "Check User", role: "member" },
     facts: { riotConfigured: false, publicRiotData: false, timeZone: "UTC", defaultRiotPlatform: "EUW1", changeLogRetentionDays: 30 },
     serverTime: now,
     expiresAt: now + SESSION_LIFETIME,
@@ -1005,6 +1025,17 @@ const mock = createServer(async (req, res) => {
     }
   }
   return send(404, { ok: false, error: "not-found" });
+});
+/**
+ * While set, the server is absent (phase 8's N14): every connection to it is closed as it is made,
+ * before a request is read, as a server that is down would leave it; each one counted.
+ */
+let serverAbsent = false;
+let closedWhileAbsent = 0;
+mock.on("connection", (socket) => {
+  if (!serverAbsent) return;
+  closedWhileAbsent += 1;
+  socket.destroy();
 });
 /** The requests the server saw since `from` (an index into `seen`): how many, then each one's method, path and what a browser said it was for. Only the check's own synthetic paths reach it, never a token or a password. */
 const sawSince = (from) => {
@@ -1234,7 +1265,8 @@ async function wd(method, path, body, ms = 90_000) {
  * On Windows the launch is the check's own and the session attaches to it (K8; startAttachedSession).
  */
 const SESSION_STARTS_WITHIN = 180_000;
-const startSession = () => (windows ? startAttachedSession() : wd("POST", "/session", { capabilities: { alwaysMatch: { "tauri:options": { application: app } } } }, SESSION_STARTS_WITHIN));
+const startSession = ({ keepProfile = false } = {}) =>
+  windows ? startAttachedSession({ keepProfile }) : wd("POST", "/session", { capabilities: { alwaysMatch: { "tauri:options": { application: app } } } }, SESSION_STARTS_WITHIN);
 /** `promise`'s value, or `fallback` once `ms` have passed (the promise is then left to settle unread). */
 function within(promise, ms, fallback) {
   let timer;
@@ -1375,7 +1407,7 @@ async function signOutAtEnd() {
  * (endAttached); any other process of the build under test still running is ended too, and the web
  * view profile the session ran on is removed.
  */
-async function endSession() {
+async function endSession({ keepProfile = false } = {}) {
   if (!session) return true;
   if (windows) {
     // The app's every launch shares one instance lock there: the next launch must not find it held.
@@ -1386,7 +1418,8 @@ async function endSession() {
     const closed = launch?.root ? await endAttached(launch.root) : { clean: true, said: "" };
     if (!closed.clean) info(`a session's app did not end as a member ends it: ${closed.said}`);
     const rest = await endAppsOnWindows(await appProcessesOnWindows().catch(() => []), "the build under test, still running once its session ended");
-    removeProfile("once its session ended");
+    // Kept only for a relaunch on the same web folder (N14), whose session removes it as it ends.
+    if (!keepProfile) removeProfile("once its session ended");
     return closed.clean && rest;
   }
   const pid = youngestApp();
@@ -1474,8 +1507,8 @@ function removeProfile(when) {
  * tauri-driver attaches a session to it (attachCapabilities). tauri-driver's answer to POST
  * /session. When the session does not start, the launch is ended and the error thrown.
  */
-async function startAttachedSession() {
-  removeProfile("before an attached start");
+async function startAttachedSession({ keepProfile = false } = {}) {
+  if (!keepProfile) removeProfile("before an attached start");
   const launch = await startAttached();
   attachedLaunch = launch;
   try {
@@ -1862,9 +1895,10 @@ async function runLocalMode() {
         sleep,
       }),
     signInRefused: async () => {
-      const answer = await invoke("sign_in", { username: members.normal.username, password: `wrong-${randomBytes(12).toString("hex")}` });
+      // Each sign-in names its attempt (8k, K11), and the status names the record's state: signed in is a live record.
+      const answer = await invoke("sign_in", { attempt: randomUUID(), username: members.normal.username, password: `wrong-${randomBytes(12).toString("hex")}` });
       const after = await invoke("session_status");
-      return { status: answer.ok && answer.value ? (answer.value.status ?? null) : null, signedIn: after.ok && after.value ? (after.value.signedIn ?? null) : null };
+      return { status: answer.ok && answer.value ? (answer.value.status ?? null) : null, signedIn: after.ok && after.value && typeof after.value.state === "string" ? after.value.state === "live" : null };
     },
     requests: () => local.requests(),
     plant: async () => {
@@ -1878,6 +1912,52 @@ async function runLocalMode() {
     },
     end: async () => {
       await endSession();
+    },
+  };
+  /** LM19's own web view folder (WEBVIEW2_USER_DATA_FOLDER), in the run's folder, removed as its launch ends. */
+  const elsewhere = join(scratch, "lm19-web-view");
+  /** LM19's harness (native-check-local.mjs, Lm19Context), on Windows. */
+  const lm19Context = {
+    reset: context.reset,
+    // As startAttached launches, with WEBVIEW2_USER_DATA_FOLDER added: WebView2 then keeps its profile, and its DevTools port file, in EBWebView under that folder.
+    startElsewhere: async () => {
+      rmSync(elsewhere, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+      mkdirSync(elsewhere, { recursive: true });
+      const env = withVariable(attachEnvironment(process.env, refusingProxy), "WEBVIEW2_USER_DATA_FOLDER", elsewhere);
+      const child = spawn(app, [], { env: launchTemp ? withVariable(withVariable(env, "TEMP", launchTemp), "TMP", launchTemp) : env, stdio: "ignore" });
+      child.on("error", () => {});
+      const root = child.pid === undefined ? null : await identifiedOnWindows(child.pid);
+      attachedLaunch = { child, root };
+      if (!root) return { attached: false, why: "the app did not start" };
+      const found = await waitForPort({ where: () => ({ folder: join(elsewhere, BROWSER_FOLDER), from: "top-level" }), previous: null, gone: () => child.exitCode !== null });
+      if (!found.ok) return { attached: false, why: attachError(found.why) };
+      session = (await wd("POST", "/session", attachCapabilities(found.port), ATTACH_WITHIN)).sessionId;
+      await wd("POST", `/session/${session}/timeouts`, { script: 30000 });
+      await until("the page", async () => (await inPage("return document.readyState === 'complete' && typeof window.__TAURI_INTERNALS__ === 'object';")).value, 60_000);
+      return { attached: true, why: null };
+    },
+    start: context.start,
+    ownFolder: () => {
+      const found = folderInUse(localDataFolder);
+      return found.folder !== null && found.from === "web-folder.json" && existsSync(found.folder);
+    },
+    // The sign-in's error comes back by its kind (inPage's own catch says the message alone); the password is passed apart from the script, never printed.
+    signIn: async () => {
+      const answer = await inPage(
+        `try { const reply = await window.__TAURI_INTERNALS__.invoke("sign_in", arguments[0]); return { status: typeof reply?.status === "number" ? reply.status : null, kind: null }; }
+        catch (error) { return { status: null, kind: error && typeof error === "object" && typeof error.kind === "string" ? error.kind : "unknown" }; }`,
+        [{ attempt: randomUUID(), username: members.normal.username, password: members.normal.password }],
+      );
+      return answer.ok && answer.value ? answer.value : { status: null, kind: null };
+    },
+    requests: () => local.requests(),
+    end: async () => {
+      await ops.endProcesses();
+      try {
+        rmSync(elsewhere, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+      } catch (error) {
+        info(`LM19's own web view folder was not removed (${fileError(error)})`);
+      }
     },
   };
   /** A local check's outcome, as record and skip take it. */
@@ -1922,6 +2002,15 @@ async function runLocalMode() {
         // Once LM0's last reset has ended the app: its folder and TEMP as its launches had them.
         const verdict = diskOnVerdict(readGate(diskPass.temp));
         record(LOCAL_CHECKS.diskOn.name, verdict.pass, verdict.detail);
+      }
+      // LM19 (F1, 8o): a launch whose web view runs elsewhere, then one on the app's own folder.
+      if (!windows) skip(LOCAL_CHECKS.lm19.name, "WEBVIEW2_USER_DATA_FOLDER and the folder check are WebView2's (ICoreWebView2Environment7's UserDataFolder): elsewhere the shell's check answers its own folder, and WebKitGTK reads no such variable");
+      else {
+        try {
+          decide(LOCAL_CHECKS.lm19.name, await lm19(lm19Context));
+        } catch (error) {
+          failUndecided([LOCAL_CHECKS.lm19.name], error);
+        }
       }
     } else {
       const first = await context.reset();
@@ -2197,6 +2286,41 @@ try {
     const window = appWindow(sessionApp);
     return window ? { shown: window.viewable, title: window.title } : null;
   };
+  /**
+   * The start's outcome in the window's document, held for a second with the page's title: a page
+   * with its heading, a stop screen, the router's alert or the start's failure; null if none came
+   * within 30 s. Since 8s the start renders the router only once native's status answered
+   * (src/platform/start.ts), and the router then sets the page's title (src/router/metadata.ts), so
+   * a check that sets the title comes after it. `first`: the outcome was there at the first look.
+   */
+  const startSettled = async () => {
+    let last = null;
+    let since = 0;
+    let first = null;
+    const outcome = await until(
+      "the start's outcome",
+      async () => {
+        const now =
+          (
+            await inPage(`const stop = document.querySelector('[data-testid="start-stop"]')?.getAttribute("data-reason") ?? null;
+              const heading = document.querySelector("h1")?.textContent.trim() || null;
+              const alert = document.querySelector('[role="alert"]')?.textContent.trim() ?? null;
+              const failed = document.body.innerText.trim().startsWith("UNIIVERSE could not start");
+              return failed || stop !== null || heading !== null || alert !== null ? { path: location.pathname, failed, stop, heading, alert, title: document.title } : null;`)
+          ).value ?? null;
+        if (first === null) first = now !== null;
+        const key = JSON.stringify(now);
+        if (key !== last) {
+          last = key;
+          since = Date.now();
+          return null;
+        }
+        return now !== null && Date.now() - since >= 1000 ? now : null;
+      },
+      30_000,
+    ).catch(() => null);
+    return { outcome, first: first === true };
+  };
   const titleName = CHECK.title;
   if (runs("title")) {
     if (windows && !win32.tool) record(titleName, false, noWin32);
@@ -2206,6 +2330,9 @@ try {
       try {
         // The window is read once it is shown (by the fallback at the latest), so this checks the title alone.
         await until("the app's window", async () => (await sessionWindow())?.shown, 10000);
+        // The page sets its own title when its router renders, at the end of its start (8s): the
+        // check's titles come after that, or the router's would replace the first of them.
+        const start = await startSettled();
         const titles = ["Native check: one page title", "Native check: another page title"];
         const seenTitles = [];
         for (const title of titles) {
@@ -2216,7 +2343,8 @@ try {
         record(
           titleName,
           seenTitles.every((seen, i) => seen.page === titles[i] && seen.native === "UNIIVERSE"),
-          seenTitles.map((seen) => `page "${seen.page}", window "${seen.native}"`).join("; "),
+          `the start's outcome ${start.outcome ? `at ${start.outcome.path}, ${start.first ? "there at the check's first look" : "after the check began"}` : "not within 30 s"}; ` +
+            seenTitles.map((seen) => `page "${seen.page}", window "${seen.native}"`).join("; "),
         );
       } catch (error) {
         if (!windows) throw error;
@@ -2414,8 +2542,9 @@ try {
   // ---- Navigation and new windows: the shell's policy (src-tauri/src/links.rs) ----
   // The page has stayed while the window holds the same document, which the check marks
   // (native-check-window.mjs, pageStayed): not while its address is the same, since the app's own
-  // router moves the address within the document (the release build's start sends "/" to /public,
-  // on Windows at times while these checks run: Desktop run 48705294799).
+  // router moves the address within the document (the release build's start sends "/" to /login
+  // while signed out, 8s, and before 8s sent it to /public, on Windows at times while these checks
+  // run: Desktop run 48705294799).
   /** Gives the page's document a mark of its own: a new document, at any address, has none. */
   const markDocument = async () => {
     const mark = randomUUID();
@@ -2488,6 +2617,34 @@ try {
       refusedName,
       left.length === 0 && added.length === 0 && seen.length === requests,
       `the page stayed for ${refused.length - left.length} of ${refused.length}${left.length ? ` (it left for ${left.join(", ")})` : ""}; ${describeHandOff(opener, added.length)}; ${sawSince(requests)}`,
+    );
+  }
+
+  // ---- Phase 8's N8, its script half: the website's server routes on the app's own origin ----
+  // Tauri answers a path the bundle does not hold with index.html, so a script's location.href to
+  // /api/auth/logout would load the app there. The shell refuses the app's origin at /api and below
+  // (src-tauri/src/links.rs, classify), and on Windows also answers their document requests itself;
+  // the page stays, and nothing reaches the server. A sign-out form's POST that escaped the page's
+  // handler is N8's other half, with the page's sign-out.
+  if (runs("apiNavigation")) {
+    const routes = ["/api/auth/logout", "/api", "/api/desktop/session?x=1#y"];
+    const mark = openedAddresses().length;
+    const requests = seen.length;
+    const left = [];
+    for (const route of routes) {
+      await inPage(`location.href = ${JSON.stringify(route)};`);
+      await sleep(600);
+      if (!stayed(await where().catch(() => null))) {
+        left.push(route);
+        await backHome();
+      }
+    }
+    await sleep(400);
+    const added = openedAddresses().slice(mark);
+    record(
+      CHECK.apiNavigation,
+      left.length === 0 && added.length === 0 && seen.length === requests,
+      `the page stayed for ${routes.length - left.length} of ${routes.length}${left.length ? ` (it left for ${left.join(", ")})` : ""}; ${opener ? `the opener was asked ${added.length} time(s)` : "the app's own origin is never one the shell hands to the system browser"}; ${sawSince(requests)}`,
     );
   }
 
@@ -3309,7 +3466,8 @@ try {
   /**
    * Where the app's start has come to in the window's document: the start screen's stop screen
    * (src/platform/start-screen.tsx: its reason, data-reason, and its title), the start's failure in
-   * place of the page, a page with its heading, or the router's alert; with the test flavor's hooks
+   * place of the page, a page with its heading (a session screen's with its kind, data-kind: 8s), or
+   * the router's alert; with the test flavor's hooks
    * the window holds and the paths the document's resource timings list. Null while it is still
    * starting.
    */
@@ -3319,18 +3477,18 @@ try {
         return { path: location.pathname, failed: text.startsWith("UNIIVERSE could not start"), text: text.slice(0, 160),
           stop: stop?.getAttribute("data-reason") ?? null, title: stop?.querySelector("h1")?.textContent.trim() ?? null,
           heading: document.querySelector("h1")?.textContent.trim() || null, alert: document.querySelector('[role="alert"]')?.textContent.trim() ?? null,
+          session: document.querySelector('[data-testid="start-session"]')?.getAttribute("data-kind") ?? null,
           hooks: ${JSON.stringify(hookNames)}.filter((name) => name in window),
           resources: performance.getEntriesByType("resource").map((entry) => { try { return new URL(entry.name).pathname; } catch { return entry.name; } }) };`)
     ).value;
     return now && (now.failed || now.stop !== null || now.alert !== null || now.heading !== null) ? now : null;
   };
-  /** Opens `address` of the app's origin in the session's window, a new document where the app starts again, and waits for an outcome held for a second. */
-  const openedAt = async (address) => {
-    await wd("POST", `/session/${session}/url`, { url: `${page.origin}${address}` });
+  /** Waits for the start's outcome in the window's document, held for a second; null after 60 s. */
+  const settled = (what) => {
     let last = null;
     let since = 0;
     return until(
-      `the start's outcome at ${address}`,
+      `the start's outcome ${what}`,
       async () => {
         const now = await startState();
         const key = now && JSON.stringify([now.path, now.failed, now.stop, now.heading, now.alert]);
@@ -3344,9 +3502,14 @@ try {
       60000,
     ).catch(() => null);
   };
+  /** Opens `address` of the app's origin in the session's window, a new document where the app starts again, and waits for an outcome held for a second. */
+  const openedAt = async (address) => {
+    await wd("POST", `/session/${session}/url`, { url: `${page.origin}${address}` });
+    return settled(`at ${address}`);
+  };
   const describeOutcome = (seen) =>
     seen
-      ? `at ${seen.path}: ${seen.stop !== null ? `the start screen's ${seen.stop} stop screen, "${seen.title}"` : seen.failed ? seen.text : seen.alert !== null ? `alert "${seen.alert}"` : `heading "${seen.heading}"`}`
+      ? `at ${seen.path}: ${seen.stop !== null ? `the start screen's ${seen.stop} stop screen, "${seen.title}"` : seen.failed ? seen.text : seen.alert !== null ? `alert "${seen.alert}"` : seen.session !== null ? `the ${seen.session} screen, "${seen.heading}"` : `heading "${seen.heading}"`}`
       : "no start failure, stop screen, alert or page within 60 s";
   /** An outcome as the address-parameter check compares two: what came, and where. */
   const endedWith = (seen) =>
@@ -3355,59 +3518,87 @@ try {
       : `${seen.stop !== null ? `the ${seen.stop} stop screen` : seen.failed ? "the start stopped" : seen.alert !== null ? `the alert "${seen.alert}"` : `"${seen.heading}"`} at ${seen.path}`;
   if (mode === "release") {
     // The release shell embeds the release build (vite.config.ts's release flavor): no test hooks,
-    // the local copy, nobody signed in (src/platform/start-inputs.ts). Without OPFS (WebKitGTK) its
-    // start shows the start screen's unsupported stop screen (src/platform/start-screen.tsx), rather
-    // than an empty window or a bare failure; with OPFS it opens the empty copy, and "/" goes to
-    // /public, which shows the router's alert until the first sync, as e2e/release.spec.ts holds in
-    // Chromium. WebView2 has an origin-private file system, so on Windows the start must open the
-    // copy on it: a WebView2 without one fails there. The test flavor's address parameters (?as=,
-    // ?store=, ?riot=) are not the release build's, so /team ends where
+    // and the session's status from native (src/platform/start-inputs.ts, 8s). The run's session was
+    // signed out above, so a start opens no copy: "/" goes to /login, whose sign-in form shows with no
+    // alert, stop screen or failure (phase 8's N1, signedOutStart; e2e/release.spec.ts holds the
+    // same in Chromium). Native's status names no copy mode yet (8ab), so every start of it is a
+    // Memory start: the page's private file system is refused (src/platform/opfs-guard.ts), no
+    // database worker loads (WebView2's resource timings list the app's own loads; WebKitGTK's list
+    // none of the tauri: scheme's), and the origin's private file system, read from a document of the
+    // origin that runs none of the app's script (the build's stylesheet, opened as a document), holds
+    // nothing, after the start at / and again after /team's two. The test flavor's address
+    // parameters (?as=, ?store=, ?riot=) are not the release build's, so /team ends where
     // /team?as=member&store=memory&riot=on does; and the release shell holds no demo image, nor does
     // any document of it ask for one.
-    const launched = await until(
-      "the start's outcome",
-      async () => {
-        const now = await startState();
-        return now && (now.failed || now.stop !== null || now.alert !== null) ? now : null;
-      },
-      60000,
-    ).catch(() => null);
-    const roots = page.opfs ? await originPrivateRoot() : null;
-    const madeBy = page.opfs ? await sealMadeBy() : null;
-    if (page.opfs) record(CHECK.start, launched?.path === "/public" && launched.alert === "Something went wrong while opening this page.", describeOutcome(launched));
-    else if (windows) record(CHECK.start, false, `this WebView2 offers no origin-private file system, which the app's local copy needs (${describeOutcome(launched)})`);
-    else {
-      record(CHECK.start, launched?.stop === "unsupported", `without OPFS the start shows the start screen's unsupported stop screen, rather than an empty window or a bare failure: ${describeOutcome(launched)}`);
-      if (launched?.stop) info(`the start screen reads: "${launched.title}"`);
-    }
+    const launched = await openedAt("/");
+    /** What the page's own call to the private file system meets: "reachable", or the error's name. */
+    const reach = (await inPage(`try { await navigator.storage.getDirectory(); return "reachable"; } catch (error) { return error?.name ?? "error"; }`).catch(() => null))?.value ?? null;
+    const stylesheet = (await inPage(`return document.querySelector('link[rel="stylesheet"][href^="/assets/"]')?.getAttribute("href") ?? null;`).catch(() => null))?.value ?? null;
+    /**
+     * The origin-private file system's root, read in the build's stylesheet opened as a document: the
+     * origin's, where none of the app's script runs, so no start hides it. Its names, or null and why
+     * they were not read (NO_OPFS where the web view offers none). The window is left there.
+     */
+    const rootOutside = async () => {
+      if (stylesheet === null) return { names: null, why: "the page names no stylesheet of the build" };
+      try {
+        await wd("POST", `/session/${session}/url`, { url: `${page.origin}${stylesheet}` });
+        await until("the stylesheet as a document", async () => (await inPage("return document.readyState === 'complete' ? location.pathname : null;")).value === stylesheet, 30_000);
+        const read = await inPage(`if (typeof navigator.storage?.getDirectory !== "function") return { opfs: false };
+          const root = await navigator.storage.getDirectory(); const names = []; for await (const name of root.keys()) names.push(name); return { opfs: true, names: names.sort() };`);
+        if (!read.ok) return { names: null, why: `the root could not be read there (${read.error})` };
+        return read.value.opfs ? { names: read.value.names, why: null } : { names: null, why: NO_OPFS };
+      } catch (error) {
+        return { names: null, why: `the stylesheet did not open as a document (${error instanceof Error ? error.message : error})` };
+      }
+    };
+    const rootSaid = (root) => (root.names === null ? `not read: ${root.why}` : root.names.length ? `holds ${root.names.join(", ")}` : "holds nothing");
+    const afterLaunch = await rootOutside();
     const asking = "/team?as=member&store=memory&riot=on";
     const plain = await openedAt("/team");
     const asked = await openedAt(asking);
-    record(CHECK.addressParameters, plain !== null && asked !== null && endedWith(plain) === endedWith(asked), `/team: ${describeOutcome(plain)}; ${asking}: ${describeOutcome(asked)}`);
     const documents = [
       ["/", launched],
       ["/team", plain],
       [asking, asked],
     ];
-    record(
-      CHECK.noHooks,
-      documents.every(([, seen]) => seen !== null && seen.hooks.length === 0),
-      documents.map(([address, seen]) => `${address}: ${seen === null ? "not read" : seen.hooks.length ? seen.hooks.join(", ") : `none of ${hookNames.length}`}`).join("; "),
-    );
     // The resource timings of each document: the demo image, which only the test flavor fetches, and
     // source maps, which no release build ships; and the app's own scripts, which show that the
     // timings list the app's own loads. WebView2's do; WebKitGTK's list none of the tauri: scheme's
     // (only the document's navigation), so on Linux the timings cannot show what the app asked for,
     // and e2e/release.spec.ts holds that in Chromium. On both, the shell's own folder must hold no demo
     // image: its address then gets the app's page (Tauri's fallback for an asset it does not have),
-    // where the test shell's gets the image itself. The probe comes after the timings were read.
-    const unwanted = documents.flatMap(([address, seen]) => (seen?.resources ?? []).filter((path) => path.endsWith("/demo-db.tar.gz") || path.endsWith(".map")).map((path) => `${address}: ${path}`));
-    const scriptsSeen = documents.map(([address, seen]) => [address, seen === null ? null : seen.resources.filter((path) => /^\/assets\/[^/]+\.js$/.test(path)).length]);
-    const timingsListLoads = scriptsSeen.every(([, count]) => count !== null && count > 0);
+    // where the test shell's gets the image itself. The probe comes after the timings were read, in
+    // the last document.
     const held = (
       await inPage(`const response = await fetch("/demo-db.tar.gz"); const bytes = new Uint8Array(await response.arrayBuffer());
         return { status: response.status, type: response.headers.get("content-type"), bytes: bytes.length, gzip: bytes[0] === 0x1f && bytes[1] === 0x8b };`).catch(() => null)
     )?.value ?? null;
+    const afterTeam = await rootOutside();
+    // Back in the app's own document for the checks after these.
+    await backHome().catch(() => {});
+
+    const scriptsAt = (seen) => (seen?.resources ?? []).filter((path) => /^\/assets\/[^/]+\.js$/.test(path)).length;
+    const workersAt = (seen) => (seen?.resources ?? []).filter((path) => /^\/assets\/db\.worker-[^/]+\.js$/.test(path)).length;
+    record(
+      CHECK.start,
+      signedOutStart({ windows, outcome: launched, reach, appScripts: scriptsAt(launched), workers: workersAt(launched), root: afterLaunch }),
+      [
+        `/: ${describeOutcome(launched)}`,
+        `the page's call to the private file system: ${reach === null ? "not read" : reach === "reachable" ? "answered" : `refused (${reach})`}`,
+        windows ? `its resource timings list ${scriptsAt(launched)} of the app's scripts and ${workersAt(launched)} database worker(s)` : "WebKitGTK's resource timings list none of the app's own (tauri:) loads",
+        `the origin-private file system, read outside the app: ${rootSaid(afterLaunch)}`,
+      ].join("; "),
+    );
+    record(CHECK.addressParameters, plain !== null && asked !== null && endedWith(plain) === endedWith(asked), `/team: ${describeOutcome(plain)}; ${asking}: ${describeOutcome(asked)}`);
+    record(
+      CHECK.noHooks,
+      documents.every(([, seen]) => seen !== null && seen.hooks.length === 0),
+      documents.map(([address, seen]) => `${address}: ${seen === null ? "not read" : seen.hooks.length ? seen.hooks.join(", ") : `none of ${hookNames.length}`}`).join("; "),
+    );
+    const unwanted = documents.flatMap(([address, seen]) => (seen?.resources ?? []).filter((path) => path.endsWith("/demo-db.tar.gz") || path.endsWith(".map")).map((path) => `${address}: ${path}`));
+    const scriptsSeen = documents.map(([address, seen]) => [address, seen === null ? null : scriptsAt(seen)]);
+    const timingsListLoads = scriptsSeen.every(([, count]) => count !== null && count > 0);
     record(
       CHECK.noDemoImage,
       unwanted.length === 0 && (timingsListLoads || !windows) && held !== null && !held.gzip,
@@ -3419,16 +3610,220 @@ try {
         `the shell's /demo-db.tar.gz: ${held === null ? "not read" : held.gzip ? `a gzip image of ${held.bytes} bytes` : `no image (${held.status}, ${held.type ?? "no type"}, ${held.bytes} bytes)`}`,
       ].join("; "),
     );
-    if (page.opfs) {
-      // Both flavors keep their copy under the same names, each in its own shell's profile: the seal
-      // says whose it is (ownCopy), as e2e/release.spec.ts holds in Chromium.
+    // Signed out, the release build keeps no copy (8s), whatever the address asks: both flavors keep
+    // theirs under the same names, each in its own shell's profile; the test shell's is held in test
+    // mode (diskStore), and the release build's, made empty and sealed with the account, by
+    // e2e/release.spec.ts in Chromium and by the local mode's disk pass (LM3).
+    const kept = copyFound(afterTeam);
+    const teamSaid = `/team: ${describeOutcome(plain)}; ${asking}: ${describeOutcome(asked)}; the origin-private file system, read outside the app after them: ${rootSaid(afterTeam)}`;
+    if (kept === "unsupported" && !windows) skip(CHECK.copy, `WebKitGTK has no origin-private file system, so no copy could be kept (${teamSaid}); held on Windows, and by e2e/release.spec.ts in Chromium`);
+    else record(CHECK.copy, kept === "none" && showsSignIn(plain) && showsSignIn(asked), teamSaid);
+
+    // ---- Phase 8's N2: sign-ins typed into the release build's own form (8t) ----
+    // The page signs in through the shell's sign_in (src/platform/sign-in.ts), from the web's own
+    // form, typed into through WebDriver as a person types: a wrong password first, then the run's.
+    // The page makes each submit's attempt id with crypto.randomUUID, which the check sets in the
+    // page before each submit; asked again with the right one's id, the shell gives the outcome the
+    // page got, with no request (K11). That is the command's answer as the page had it, read without
+    // wrapping the shell's invoke, which Tauri defines unwritable. The run's member has the synthetic
+    // server's snapshot, which the start cannot read (K16), so the new document shows the update
+    // screen (row 8): where the page went is checked, not what the start then decided. The session
+    // is signed out at the end through the shell's own command, so the checks after these start
+    // signed out, as before.
+    const NEXT = "/privacy";
+    /** The synthetic server's text for a wrong password (its POST /api/desktop/session). */
+    const REFUSED_TEXT = "Wrong username or password.";
+    /** An error's message for the tally, with the run's password and tokens taken out. */
+    const hidden = (error) => issued.reduce((text, token) => text.replaceAll(token, "[a token]"), String(error instanceof Error ? error.message : error).replaceAll(USER.password, "[the run's password]"));
+    try {
+      const shown = await openedAt(`/login?next=${encodeURIComponent(NEXT)}`);
+      if (!showsSignIn(shown)) throw new Error(`the sign-in form did not show (${describeOutcome(shown)})`);
+      const formDocument = await markDocument();
+      /** Clears the field and types `text` into it, key by key. */
+      const typeInto = async (selector, text) => {
+        const field = await wd("POST", `/session/${session}/element`, { using: "css selector", value: selector });
+        await wd("POST", `/session/${session}/element/${field[ELEMENT]}/clear`, {});
+        await wd("POST", `/session/${session}/element/${field[ELEMENT]}/value`, { text });
+      };
+      /** Types the run's username and `password` and clicks the form's own button; the page's attempt id is `attempt`. */
+      const submit = async (password, attempt) => {
+        const set = await inPage(`crypto.randomUUID = () => ${JSON.stringify(attempt)}; return crypto.randomUUID() === ${JSON.stringify(attempt)};`);
+        if (set.value !== true) throw new Error(`the page's crypto.randomUUID could not be set (${set.ok ? "it gave another id" : set.error})`);
+        await typeInto("#username", USER.username);
+        await typeInto("#password", password);
+        const button = await wd("POST", `/session/${session}/element`, { using: "css selector", value: '[data-testid="login-form"] button[type="submit"]' });
+        await wd("POST", `/session/${session}/element/${button[ELEMENT]}/click`, {});
+      };
+      /** A request the server saw, by what it carried: whether its body held the run's username and `password`, never the body. */
+      const carried = (password) => (request) => {
+        let body = null;
+        try {
+          body = JSON.parse(request.body || "null");
+        } catch {
+          // Not JSON: it carried neither.
+        }
+        return {
+          method: request.method,
+          path: request.path,
+          userAgent: request.userAgent,
+          authorization: request.authorization,
+          fetchedAs: request.fetchedAs,
+          typed: body?.username === USER.username && body?.password === password,
+        };
+      };
+
+      // A wrong password: the server's text in the form's alert, the page as it was, nothing stored.
+      const wrongPassword = `not-${USER.password}`;
+      let from = seen.length;
+      await submit(wrongPassword, randomUUID());
+      const alert = await until("the form's alert", async () => (await inPage(`return document.querySelector('[data-testid="login-error"]')?.textContent.trim() || null;`)).value, 30_000).catch(() => null);
+      const afterWrong = await where().catch(() => null);
+      const wrong = {
+        requests: seen.slice(from).map(carried(wrongPassword)),
+        alert,
+        stayed: afterWrong?.document === formDocument,
+        path: afterWrong?.path ?? null,
+        state: (await status().catch(() => null))?.state ?? null,
+      };
+
+      // The run's password: one request from the native client, then the page it was asked for.
+      const attempt = randomUUID();
+      from = seen.length;
+      await submit(USER.password, attempt);
+      const landed = await until(
+        "the document the sign-in loads",
+        async () => {
+          const at = await where();
+          return at && at.document === null ? at : null;
+        },
+        60_000,
+      ).catch(() => null);
+      const outcome = landed === null ? null : await settled("after the typed sign-in");
+      const requests = seen.slice(from).map(carried(USER.password));
+      // The page's own attempt, asked again: the shell's outcome for it, and no sign-in request (K11).
+      const askedFrom = seen.length;
+      const again = await invoke("sign_in", { attempt, username: USER.username, password: "" });
+      const quiet = !seen.slice(askedFrom).some((request) => requestKind(request) === "sign_in");
+      const afterSignIn = await status().catch(() => null);
+      const readable =
+        (
+          await inPage(`return { cookies: document.cookie, local: JSON.stringify({ ...localStorage }), session: JSON.stringify({ ...sessionStorage }),
+            address: location.href, document: document.documentElement.outerHTML };`)
+        ).value ?? null;
+      const places = [
+        ["the sign-in's answer", again],
+        ["the session's status", afterSignIn],
+        ["the page's cookies", readable?.cookies],
+        ["its local storage", readable?.local],
+        ["its session storage", readable?.session],
+        ["its address", readable?.address],
+        ["its document", readable?.document],
+      ];
+      const problems = formSignInProblems({
+        version,
+        refusedText: REFUSED_TEXT,
+        wrong,
+        right: {
+          requests,
+          landed: landed?.path ?? null,
+          next: NEXT,
+          reply: again.ok ? again.value : null,
+          quiet,
+          state: afterSignIn?.state ?? null,
+          member: afterSignIn?.userId === MEMBER,
+          tokenIn: places.filter(([, value]) => holdsToken(value)).map(([where]) => where),
+        },
+      });
+      if (readable === null) problems.push("the page's cookies, storage, address and document could not be read");
       record(
-        CHECK.copy,
-        roots !== null && ownCopy("release", names, roots, madeBy) && plain?.path === "/login" && plain.heading === "Sign in",
-        `the origin-private file system holds ${roots?.length ? roots.join(", ") : "nothing"}; its seal says the copy was made ${madeBy === null ? "(no seal read)" : `"${madeBy}"`}; /team: ${describeOutcome(plain)}`,
+        CHECK.formSignIn,
+        problems.length === 0,
+        problems.length
+          ? problems.join("; ")
+          : `a wrong password: 1 sign-in request, the server's text in the form's alert, the page kept, nothing stored; the run's: 1 sign-in request from the native client with what was typed, then ${describeOutcome(outcome)}; the shell gave the attempt's outcome again with no request; no token in the ${places.length} places read`,
       );
-    } else if (windows) record(CHECK.copy, false, "this WebView2 offers no origin-private file system, which the app's local copy needs");
-    else skip(CHECK.copy, `WebKitGTK has no origin-private file system, so the release build's start stops before it opens a copy (above); the copy's name is held on Windows, and by e2e/release.spec.ts in Chromium`);
+    } catch (error) {
+      failUndecided([CHECK.formSignIn], new Error(hidden(error)));
+    } finally {
+      // Signed out again for the checks after these (the shell sends the end in the background).
+      await invoke("sign_out").catch(() => {});
+      await backHome().catch(() => {});
+    }
+    // ---- Phase 8's N14 (8o; ADR 0022 decision 1): a live record's start with the server absent ----
+    // Signed in, the app ends without a sign-out (on Windows its web view profile kept), and the check
+    // claims its web folder for the member as 8p's sign-in will write the claim (claimedState: until 8p
+    // a sign-in claims nothing, and the next start then ends the record, the start's table's row 7).
+    // With every connection to the server closed as it is made, the next launch on the same folder
+    // keeps the record (row 8) and its early check meets no server: the page shows connectionNeeded,
+    // its document holding none of the member's username, label and id (counted in the check, never
+    // printed), and native's record is still live. Then the server is back and the session signed out.
+    // Passed on Windows in Desktop runs 50486773444 and 50491256595 (19 Dec 2026, at b9db218 and 92a96e5).
+    try {
+      let signedIn = null;
+      webSnapshot = true;
+      try {
+        signedIn = await signIn();
+      } finally {
+        webSnapshot = false;
+      }
+      const token = lastToken();
+      const exited = await endSession({ keepProfile: true });
+      const stateFile = join(localDataFolder, WEB_FOLDER_STATE);
+      const fresh = readText(stateFile);
+      const claim = fresh === null ? null : claimedState(fresh, ownerTag(MEMBER));
+      if (claim !== null) writeFileSync(stateFile, claim);
+      const closedBefore = closedWhileAbsent;
+      let shown = null;
+      let memberTexts = null;
+      let native = null;
+      serverAbsent = true;
+      try {
+        session = (await startSession({ keepProfile: true })).sessionId;
+        await wd("POST", `/session/${session}/timeouts`, { script: 30000 });
+        await pageReady();
+        shown = await until(
+          "the start's session screen",
+          async () => (await inPage(`const screen = document.querySelector('[data-testid="start-session"]'); return screen ? { kind: screen.getAttribute("data-kind"), reason: screen.getAttribute("data-reason") } : null;`)).value,
+          30_000,
+        ).catch(() => null);
+        const html = (await inPage("return document.documentElement.outerHTML;")).value;
+        const { username, label } = grant().session;
+        memberTexts = typeof html === "string" ? [username, label, MEMBER].filter((text) => html.includes(text)).length : null;
+        native = await invoke("session_status");
+      } finally {
+        serverAbsent = false;
+      }
+      const closed = closedWhileAbsent - closedBefore;
+      const signedOut = await invoke("sign_out");
+      await until("N14's session's end at the server", () => !liveTokens.has(token), 10_000).catch(() => null);
+      sessionApp = windows ? await youngestAppOnWindows().catch(() => null) : youngestApp();
+      webViewFolders = null;
+      const state = native?.ok ? (native.value?.state ?? null) : null;
+      record(
+        CHECK.connectionNeeded,
+        connectionNeededStart({ signedIn: signedIn.ok ? (signedIn.value?.status ?? null) : null, claimed: claim !== null, closed, screen: shown?.kind ?? null, memberTexts, state }),
+        [
+          `sign-in ${signedIn.ok ? signedIn.value?.status : `failed (${signedIn.kind ?? "no kind"})`}; the app ${exited ? "exited" : "still ran"} once its session ended, with no sign-out`,
+          `web-folder.json ${fresh === null ? "was not there" : claim === null ? "did not read as a fresh folder's state" : "claimed for the member, as 8p's sign-in will"}`,
+          `with the server absent ${closed} connection(s) to it closed`,
+          `the page showed ${shown ? `the ${shown.kind} screen${shown.reason ? ` (${shown.reason})` : ""}` : "no session screen within 30 s"}, its document holding ${memberTexts === null ? "(not read)" : memberTexts} of the member's 3 texts`,
+          `native's record then ${state ?? (native?.ok === false ? `unread (${native.kind ?? "no kind"})` : "unread")}`,
+          `then, the server back, sign-out ${signedOut.ok ? "answered" : `failed (${signedOut.kind ?? "no kind"})`} and the server ${liveTokens.has(token) ? "still held" : "no longer held"} the session`,
+        ].join("; "),
+      );
+    } catch (error) {
+      serverAbsent = false;
+      failUndecided([CHECK.connectionNeeded], error);
+      // The checks after it need a session: a new one, on a profile of its own.
+      if (!session) {
+        session = (await startSession()).sessionId;
+        await wd("POST", `/session/${session}/timeouts`, { script: 30000 });
+        await pageReady();
+      }
+      await invoke("sign_out").catch(() => {});
+      sessionApp = windows ? await youngestAppOnWindows().catch(() => null) : youngestApp();
+      webViewFolders = null;
+    }
   } else {
     // The test shell embeds the test flavor (src/testing/start-inputs.ts): the web app's synthetic
     // demo database, ?as= and ?store=memory, and the hooks the checks read. At launch its start makes

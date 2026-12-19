@@ -9,6 +9,15 @@
 import type * as Web from "../../../../src/lib/website-address";
 import type * as Self from "./website-address";
 
+/*
+  Declared here as well as in build-constants.d.ts, as src/lib/fallback-name.ts declares its own:
+  the root's type-check reaches this module without the desktop's declarations (the desktop's action
+  client, which tests/db/desktop-action-client.test.ts imports, does sign-ins through sign-in.ts,
+  whose document loads name the website through the session gate). The build's define writes the
+  value in either way (vite.config.ts).
+*/
+declare const __UNIIVERSE_SERVER_ORIGIN__: string;
+
 export function websiteAddress(): string {
   return __UNIIVERSE_SERVER_ORIGIN__;
 }

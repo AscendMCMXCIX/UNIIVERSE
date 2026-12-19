@@ -125,17 +125,164 @@ export function ownCopy(mode, names, roots, createdBy) {
 /**
  * The test build's disk store where the web view has no origin-private file system. WebView2 has
  * one, which the app's local copy needs: on Windows the check fails. WebKitGTK has none, so there the
- * test build's start at launch must show the start screen's unsupported stop screen, as the release
- * build's must (CHECK.start); only then is the disk store skipped, and held on Windows. Any other
- * outcome fails it (another stop screen, a bare failure, a page, or none within 60 s), so a test
- * shell whose start goes wrong there fails its mode, as the release shell's does.
+ * test build's start at launch must show the start screen's unsupported stop screen; only then is the
+ * disk store skipped, and held on Windows. Any other outcome fails it (another stop screen, a bare
+ * failure, a page, or none within 60 s), so a test shell whose start goes wrong there fails its mode.
  * @param {{ windows: boolean, launched: { stop: string | null, title?: string | null } | null, launchedWith: string }} start what the start at launch showed, as the check read it (null for no outcome within 60 s), and that outcome in words
  * @returns {{ outcome: "fail" | "skip", detail: string }}
  */
 export function diskStoreWithoutOpfs({ windows, launched, launchedWith }) {
   if (windows) return { outcome: "fail", detail: `this WebView2 offers no origin-private file system (${launchedWith})` };
   if (launched?.stop === "unsupported") return { outcome: "skip", detail: `WebKitGTK has no origin-private file system, so the start at launch shows the start screen's unsupported stop screen ("${launched.title}"); the disk store is held on Windows` };
-  return { outcome: "fail", detail: `without an origin-private file system the test build's start must show the start screen's unsupported stop screen, as the release build's does: ${launchedWith}` };
+  return { outcome: "fail", detail: `without an origin-private file system the test build's start must show the start screen's unsupported stop screen: ${launchedWith}` };
+}
+
+/** Why the release mode did not read the origin-private file system's root: the web view offers none (WebKitGTK). */
+export const NO_OPFS = "the web view offers no origin-private file system";
+
+/**
+ * Whether a document of the release build shows the sign-in form, as the check's startState reads
+ * it: at /login, its heading "Sign in" (src/app/login/login-card.tsx), with no alert, stop screen or
+ * start failure.
+ * @param {{ path: string, heading: string | null, alert: string | null, stop: string | null, failed: boolean } | null} outcome
+ * @returns {boolean}
+ */
+export function showsSignIn(outcome) {
+  return outcome !== null && outcome.path === "/login" && outcome.heading === "Sign in" && outcome.alert === null && outcome.stop === null && !outcome.failed;
+}
+
+/**
+ * What the origin-private file system's root, read outside the app (release mode, 8s), says of a
+ * copy: "none" when it holds nothing, "kept" when it holds anything (the copy, its seal, the control
+ * check's directory or any other entry), "unsupported" where the web view offers none (WebKitGTK; a
+ * fault on Windows, where WebView2 has one and the copy needs it), and "unread" when it was not read
+ * for any other reason.
+ * @param {{ names: string[] | null, why: string | null }} root its names, or null and why not
+ * @returns {"none" | "kept" | "unsupported" | "unread"}
+ */
+export function copyFound(root) {
+  if (root.names !== null) return root.names.length === 0 ? "none" : "kept";
+  return root.why === NO_OPFS ? "unsupported" : "unread";
+}
+
+/**
+ * Phase 8's N1 (CHECK.start, 8s): the release build's start with nobody signed in. "/" goes to
+ * /login, whose sign-in form shows (showsSignIn); the page's own call to the private file system is
+ * refused (native's status names no copy mode until 8ab, so every start is a Memory start, whose
+ * guard throws NotAllowedError: src/platform/opfs-guard.ts); no database worker loads; and the
+ * origin's private file system, read outside the app, holds nothing (copyFound). WebView2 lists the
+ * app's own loads in the document's resource timings and has an origin-private file system, so on
+ * Windows the refusal must be the guard's, the timings must list the app's scripts and no worker,
+ * and the root must be read and empty. WebKitGTK lists none of the tauri: scheme's loads and offers
+ * no origin-private file system, so there the page's call fails one way or the other, and a root it
+ * does not offer is not read.
+ * @param {{ windows: boolean, outcome: Parameters<typeof showsSignIn>[0], reach: string | null, appScripts: number, workers: number, root: { names: string[] | null, why: string | null } }} seen
+ *   what the start at / showed; what the page's call to the private file system met ("reachable", or
+ *   the error's name; null if not read); how many of the app's scripts and database workers the
+ *   document's resource timings list; and the root read outside the app
+ * @returns {boolean}
+ */
+export function signedOutStart({ windows, outcome, reach, appScripts, workers, root }) {
+  const found = copyFound(root);
+  return (
+    showsSignIn(outcome) &&
+    (windows ? reach === "NotAllowedError" : reach !== null && reach !== "reachable") &&
+    workers === 0 &&
+    (!windows || appScripts > 0) &&
+    (found === "none" || (!windows && found === "unsupported"))
+  );
+}
+
+/** sign_in's answer for a sign-in the shell keeps (src-tauri/src/commands.rs, sign_in_once): `{ok: true}` and nothing else, never the token. */
+export const SIGNED_IN_REPLY = Object.freeze({ status: 200, body: Object.freeze({ ok: true }), restarting: false });
+
+/**
+ * Whether `reply` is SIGNED_IN_REPLY: those fields, those values, and nothing more.
+ * @param {unknown} reply
+ */
+function signedInReply(reply) {
+  if (typeof reply !== "object" || reply === null) return false;
+  const fields = /** @type {Record<string, unknown>} */ (reply);
+  const body = fields.body;
+  return (
+    Object.keys(fields).sort().join() === "body,restarting,status" &&
+    fields.status === 200 &&
+    fields.restarting === false &&
+    typeof body === "object" &&
+    body !== null &&
+    Object.keys(body).join() === "ok" &&
+    /** @type {{ ok?: unknown }} */ (body).ok === true
+  );
+}
+
+/**
+ * @typedef {{ method: string, path: string, userAgent: string | null, authorization: string | null, fetchedAs: string[], typed: boolean }} SeenRequest
+ *   a request the synthetic server saw, by what it carried: whether its body held the username and
+ *   the password typed at that submit (`typed`), never the values themselves
+ */
+
+/**
+ * Phase 8's N2 (CHECK.formSignIn, 8t): sign-ins typed into the release build's own form, in the
+ * release shell, through WebDriver. First a wrong password: one sign-in request, the form's alert
+ * shows the server's own text (refusedText), the page keeps its document at /login, and nothing is
+ * stored (the status is none). Then the right one: one sign-in request, sent by the native client
+ * (the shell's User-Agent, no Authorization, none of a browser's Fetch Metadata) with what was typed;
+ * the page loads `next` as a new document; the shell gives the attempt's outcome again with no
+ * request (K11), and it is SIGNED_IN_REPLY; the status is the member's live session; and no token
+ * the server gave is in a command's answer or anywhere the page can read (tokenIn names where one was
+ * found). What failed, each in words, with counts, codes and the page's own texts: never a username,
+ * a password or a token. None when N2 passes.
+ * @param {{
+ *   version: string,
+ *   refusedText: string,
+ *   wrong: { requests: SeenRequest[], alert: string | null, stayed: boolean, path: string | null, state: string | null },
+ *   right: { requests: SeenRequest[], landed: string | null, next: string, reply: unknown, quiet: boolean, state: string | null, member: boolean, tokenIn: string[] },
+ * }} seen
+ * @returns {string[]}
+ */
+export function formSignInProblems({ version, refusedText, wrong, right }) {
+  const problems = [];
+  /** @param {SeenRequest[]} requests */
+  const signIns = (requests) => requests.filter((request) => requestKind(request) === "sign_in");
+  const wrongSent = signIns(wrong.requests);
+  if (wrongSent.length !== 1) problems.push(`the wrong password made ${wrongSent.length} sign-in requests, not 1`);
+  if (wrong.alert !== refusedText) problems.push(wrong.alert === null ? "the wrong password showed no alert" : `the wrong password showed "${wrong.alert.slice(0, 120)}", not the server's text`);
+  if (!wrong.stayed || wrong.path !== "/login") problems.push(`after the wrong password the page ${wrong.stayed ? "kept its document" : "left its document"}, at ${wrong.path ?? "no path read"}`);
+  if (wrong.state !== "none") problems.push(`after the wrong password the session's state was ${wrong.state ?? "not read"}, not none`);
+  const sent = signIns(right.requests);
+  if (sent.length !== 1) problems.push(`the sign-in made ${sent.length} sign-in requests, not 1`);
+  for (const request of sent) {
+    const marks = [
+      ...(request.userAgent === userAgentOf(version) ? [] : [request.userAgent === null ? "no User-Agent" : "another User-Agent"]),
+      ...(request.authorization === null ? [] : ["an Authorization header"]),
+      ...(request.fetchedAs.length ? [`a browser's marks (${request.fetchedAs.join(", ")})`] : []),
+      ...(request.typed ? [] : ["a body without what was typed"]),
+    ];
+    if (marks.length) problems.push(`the sign-in request carried ${marks.join(", ")}`);
+  }
+  if (right.landed !== right.next) problems.push(`after the sign-in the page ${right.landed === null ? "loaded no new document" : `loaded ${right.landed}`}, not ${right.next}`);
+  if (!signedInReply(right.reply)) problems.push("the shell's outcome for the page's attempt was not the sign-in's 200 with {ok: true}, and nothing else");
+  if (!right.quiet) problems.push("asking the shell for the attempt's outcome again sent a request (K11)");
+  if (right.state !== "live" || !right.member) problems.push(`after the sign-in the session's state was ${right.state ?? "not read"}${right.state === "live" && !right.member ? ", not the member's" : ""}`);
+  if (right.tokenIn.length) problems.push(`a token the server gave was in ${right.tokenIn.join(", ")}`);
+  return problems;
+}
+
+/**
+ * Phase 8's N14 (CHECK.connectionNeeded; 8o, ADR 0022 decision 1): signed in, the app ended without
+ * a sign-out and its web folder claimed for the member, the next start, with the server absent,
+ * keeps the record (the start's row 8) and sends its early check, which meets no server; the page
+ * shows connectionNeeded, its document holding nothing of the member; and native's record is still
+ * live.
+ * @param {{ signedIn: number | null, claimed: boolean, closed: number, screen: string | null, memberTexts: number | null, state: string | null }} seen
+ *   the sign-in's status; whether the check claimed the folder (web-folder.json read as a fresh
+ *   folder's state); how many connections the absent server closed; the session screen the page
+ *   showed (data-kind); how many of the member's texts the document held (null when not read);
+ *   native's state for the record then
+ * @returns {boolean}
+ */
+export function connectionNeededStart({ signedIn, claimed, closed, screen, memberTexts, state }) {
+  return signedIn === 200 && claimed && closed > 0 && screen === "connectionNeeded" && memberTexts === 0 && state === "live";
 }
 
 /**
@@ -166,6 +313,11 @@ export const CHECKS = Object.freeze({
   // Navigation and new windows: release mode.
   external: { name: "an https address the page goes to opens in the system browser instead, and the page stays", mode: "release", hooks: false },
   refused: { name: "the page cannot go to another scheme, Tauri's own addresses, an http address, an IP address or a local name", mode: "release", hooks: false },
+  apiNavigation: {
+    name: "the page cannot go to the website's server routes on the app's own origin (location.href = \"/api/auth/logout\", /api and below): it stays, and nothing is sent (phase 8's N8, its script half)",
+    mode: "release",
+    hooks: false,
+  },
   newWindow: { name: "a link that asks for a new window opens its https address in the system browser, and no window opens", mode: "release", hooks: false },
   // Native commands and server calls: both modes.
   granted: { name: "a granted command answers (session_status)", mode: "both", hooks: false },
@@ -220,10 +372,24 @@ export const CHECKS = Object.freeze({
   userAgent: { name: "every request the server receives carries the shell's User-Agent, UNIIVERSE-Desktop/<the package's version>: sign-in, server calls and sign-out", mode: "both", hooks: false },
   // The release build in the shell: release mode.
   noHooks: { name: "the release build has none of the test flavor's hooks, at launch or at an address that asks for them", mode: "release", hooks: false },
-  start: { name: "the release build's start opens the empty copy with nobody signed in (/ goes to /public, whose alert shows until the first sync), or stops with its reason without OPFS", mode: "release", hooks: false },
+  start: {
+    name: "signed out, the release build's start opens no copy: / goes to /login and shows the sign-in form, with no alert, stop screen or failure; the page's private file system is refused, no database worker loads, and the origin's private file system holds nothing (phase 8's N1)",
+    mode: "release",
+    hooks: false,
+  },
   addressParameters: { name: "the address parameters change nothing: /team?as=member&store=memory&riot=on ends where /team does", mode: "release", hooks: false },
   noDemoImage: { name: "the release build holds no demo image and asks for none, nor for a source map", mode: "release", hooks: false },
-  copy: { name: "the release build's copy is its own: OPFS holds uniiverse-copy and its seal, made empty and never from the test flavor's image, and /team asks for a sign-in", mode: "release", hooks: false },
+  copy: { name: "signed out, the release build keeps no copy: /team and its address-parameter twin ask for a sign-in, and after their starts the origin's private file system still holds nothing", mode: "release", hooks: false },
+  formSignIn: {
+    name: "typed into the release build's own sign-in form, a wrong password shows the server's text and stores nothing, and the right one makes one POST /api/desktop/session with the shell's User-Agent and no bearer, then loads the page it was asked for; the token is in no command's answer, nor in the page's storage, cookies, address or document (phase 8's N2)",
+    mode: "release",
+    hooks: false,
+  },
+  connectionNeeded: {
+    name: "with the server absent, the start of a live record the start keeps (its folder claimed for the member) shows connectionNeeded, with nothing of the member in the document, and the record stays live (phase 8's N14)",
+    mode: "release",
+    hooks: false,
+  },
   // The test build in the shell: test mode, with the hooks.
   hooks: { name: "the test build has the test flavor's four hooks, well formed once its first page renders", mode: "test", hooks: true },
   diskStore: { name: "the test build starts on its disk store at launch, in a copy of its own, made from the demo image as its seal says", mode: "test", hooks: true },

@@ -19,11 +19,16 @@
       initdb, with PGlite's defaults or ?settings=lean (lever 1), filled with the synthetic data at
       production's volume that its driver hands the page (scripts/memory-prototype.mjs), and signed
       in as the member that data was served to;
+    - the session status (8s): a stand-in shell's, live for the demo account, with the copy on the
+      disk (copy "disk"), or in memory for ?store=memory, and the check always answered. The
+      encryption notice is taken as shown, so a start opens the copy at once, unless ?notice=show;
+      sign-out does nothing here (the release build's start calls native's);
     - who is signed in: ?as=<username>, the local owner by default; ?as=member is the web demo's
-      member (src/server/auth/demo-viewer.ts);
+      member (src/server/auth/demo-viewer.ts), read from the copy (the session hook);
     - what the server says: ?riot=on stands for a server that holds a Riot API key, and
-      ?zone=<name> for one whose pages write dates in that time zone; both are read as the server's
-      own answer is (readServerFacts), so a zone in no zone's shape is dropped;
+      ?zone=<name> for one whose pages write dates in that time zone; both come with the status, and
+      the start reads them as the server's own answer is (start-status.ts, readServerFacts), so a zone
+      in no zone's shape is dropped;
     - the hooks that the browser tests, the native check and the performance checks read:
       __desktopPrototype (with ?prototype= only: the prototype's times, its feed, pulls and
       readings), __desktopDb (the database client, once open), __desktopBoot (once the first page is rendered:
@@ -43,7 +48,7 @@ import { players, users } from "@/server/db/schema";
 import type { Db } from "@/server/db/types";
 import type { CopyMeta, OpenedDatabase } from "../platform/copy-lifecycle";
 import { CopyOpenError, dbFailure, dbReady, type DbStage } from "../platform/db-messages";
-import { readServerFacts } from "../platform/server-facts";
+import { NOTICE_KEY } from "../platform/web-folder";
 import type * as Release from "../platform/start-inputs";
 import type { StartInputs } from "../platform/start-inputs";
 import { navTimings } from "../router/app";
@@ -115,6 +120,24 @@ async function demoMember(db: Db): Promise<Session | null> {
     : null;
 }
 
+/*
+  The stand-in status (8s): a live record for one demo account, whatever ?as= asks, so the demo
+  copy's seal names the same account at every start; checked at once, as a server that answers
+  would. Its copy mode is the disk, as native's is on a PC whose drive is confirmed encrypted, and
+  memory with ?store=memory. The session the pages see is ?as='s (session below), once the copy is
+  open. ?zone= and ?riot=on stand for the server's facts, read as the server's own are.
+*/
+export const DEMO_ACCOUNT = "00000000-0000-4000-8000-00000000de30";
+const DEMO_SNAPSHOT: Session = { userId: DEMO_ACCOUNT, role: "owner", label: "Demo", playerId: null, username: null, hasPassword: true, mustChangePassword: false, setupComplete: true };
+
+/** The facts the stand-in server gives: none unless ?riot=on or ?zone= asks. */
+function demoFacts(): Record<string, unknown> | undefined {
+  const riot = param("riot") === "on";
+  const zone = param("zone");
+  if (!riot && zone === null) return undefined;
+  return { riotConfigured: riot, publicRiotData: false, ...(zone === null ? {} : { timeZone: zone }) };
+}
+
 export const startInputs: StartInputs = {
   copy() {
     const way = prototypeWay(param("prototype"));
@@ -129,6 +152,31 @@ export const startInputs: StartInputs = {
     return { release: false, startWorker, ...image, ...(migrations ? { migrations } : {}), ...(param("store") === "memory" ? { store: "memory" as const } : {}), openMemory };
   },
 
+  async sessionStatus({ refresh }) {
+    const memory = param("store") === "memory";
+    // The encryption notice (row 13) was shown in this web folder, as on a PC the member uses
+    // already: the browser tests start from fresh profiles. ?notice=show leaves it to be shown.
+    // Memory shows no notice and keeps nothing in the folder, so nothing is written for it.
+    if (!memory && param("notice") !== "show") localStorage.setItem(NOTICE_KEY, "shown");
+    const facts = demoFacts();
+    const now = Date.now();
+    return {
+      server: "",
+      updates: false,
+      state: "live",
+      userId: DEMO_ACCOUNT,
+      signedInAt: now,
+      expiresAt: now + 30 * 24 * 60 * 60 * 1000,
+      snapshot: DEMO_SNAPSHOT,
+      ...(facts ? { facts } : {}),
+      copy: memory ? "memory" : "disk",
+      ...(refresh ? { refreshed: true } : {}),
+    };
+  },
+
+  // Nothing to forget: the stand-in status keeps its record.
+  signOut: async () => ({ restarting: false }),
+
   async session(db) {
     if (prototype) return prototypeMember(db);
     const as = param("as") ?? "local-owner";
@@ -137,15 +185,6 @@ export const startInputs: StartInputs = {
     const row = await findUserByUsername(db, as);
     const user = row ? await getUser(db, row.id) : null;
     return user && user.isActive ? sessionFromUser(user) : null;
-  },
-
-  // The prototype has no server; ?riot=on stands for one that holds a Riot API key, and ?zone= for
-  // the time zone its pages use. Neither: the server has not said.
-  serverFacts() {
-    const riot = param("riot") === "on";
-    const zone = param("zone");
-    if (!riot && zone === null) return null;
-    return readServerFacts({ riotConfigured: riot, publicRiotData: false, ...(zone === null ? {} : { timeZone: zone }) });
   },
 
   opened(client) {

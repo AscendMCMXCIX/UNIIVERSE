@@ -11,9 +11,10 @@ import type { DbHandle } from "@/server/db/create";
   production error with the digest the server logged; and a session that is over ends on the device.
 
   The stand-in does what the shell does (apps/desktop/src-tauri/src/server.rs): it sends the body as
-  JSON with the stored token as a bearer header, forgets the token on a 401, and passes the answer's
-  JSON back (null when there is none). The shell's own checks of paths, methods and redirects are
-  tested in its Rust tests and the native check.
+  JSON with the stored token as a bearer header, forgets the token on a 401 for the token it still
+  holds, and passes the answer's JSON back (null when there is none) with `ended`, true for that 401
+  alone. The shell's own checks of paths, methods and redirects are tested in its Rust tests and the
+  native check.
 */
 
 const state = vi.hoisted(() => ({
@@ -64,10 +65,14 @@ const shell = {
   async invoke(command: string, args: { method: string; path: string; body?: unknown }) {
     if (command !== "server_request") throw `Command ${command} not allowed by ACL`;
     if (!shell.token) throw { kind: "signedOut", message: "not signed in" };
-    const authorization = `Bearer ${shell.token}`;
+    const sentWith = shell.token;
+    const authorization = `Bearer ${sentWith}`;
     shell.sent.push({ method: args.method, path: args.path, authorization });
     const response = await POST(new Request(`http://localhost${args.path}`, { method: args.method, headers: { authorization, "content-type": "application/json" }, body: JSON.stringify(args.body) }));
-    if (response.status === 401) shell.token = null;
+    // As the shell does (src-tauri/src/commands.rs, PageReply): a 401 for the token it still holds
+    // ends that session, and the reply says so (`ended`, K3); the page acts on `ended` alone.
+    const ended = response.status === 401 && shell.token === sentWith;
+    if (ended) shell.token = null;
     const text = await response.text();
     let body: unknown = null;
     try {
@@ -77,7 +82,7 @@ const shell = {
     }
     shell.statuses.push(response.status);
     shell.bodies.push(body);
-    return { status: response.status, body };
+    return { status: response.status, body, ended };
   },
 };
 

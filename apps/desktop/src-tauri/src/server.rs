@@ -14,6 +14,12 @@
 //!     (`/api/branding/...`) and public lineup pictures (`/api/public/...`). No header of the web
 //!     view's request is copied upstream (server.md §3.16.6);
 //!   - names a session to the image scheme only by a hash of its token (`image_session`);
+//!   - goes through the system's proxy (reqwest's system-proxy: the environment's ALL_PROXY,
+//!     HTTP_PROXY, HTTPS_PROXY and NO_PROXY, and on Windows the current user's Internet Settings
+//!     where the environment names none; tests/proxy.rs, tests/proxy_windows.rs), never for a
+//!     loopback origin, which a proxy cannot reach (desktop-session §3.5). Neither PAC nor WPAD is
+//!     used, and a per-protocol Windows value (`http=…;https=…`) does not parse, so it leaves the
+//!     request direct;
 //!   - gives each request its own time limit (`Timeouts`), follows no redirects and accepts
 //!     answers up to a size limit;
 //!   - tells "nothing was sent" (no connection) apart from "sent, but no answer came back" (the
@@ -159,16 +165,21 @@ fn send_error(error: reqwest::Error) -> Error {
     }
 }
 
-/// The server this build talks to: https, or http on a loopback address for development. An origin
-/// only: no path, query, fragment or credentials.
-pub fn parse_origin(value: &str) -> Result<Url> {
-    let url = Url::parse(value).map_err(|_| Error::Origin(value.into()))?;
-    let loopback = match url.host() {
+/// Whether `url`'s host is this PC's own loopback: `localhost`, 127.0.0.0/8 or ::1.
+fn is_loopback(url: &Url) -> bool {
+    match url.host() {
         Some(Host::Domain(name)) => name == "localhost",
         Some(Host::Ipv4(ip)) => ip.is_loopback(),
         Some(Host::Ipv6(ip)) => ip.is_loopback(),
         None => false,
-    };
+    }
+}
+
+/// The server this build talks to: https, or http on a loopback address for development. An origin
+/// only: no path, query, fragment or credentials.
+pub fn parse_origin(value: &str) -> Result<Url> {
+    let url = Url::parse(value).map_err(|_| Error::Origin(value.into()))?;
+    let loopback = is_loopback(&url);
     let bare = url.path() == "/"
         && url.query().is_none()
         && url.fragment().is_none()
@@ -241,17 +252,23 @@ impl ServerClient {
     /// A client for the build's server. `version` is the app's own version, which every request
     /// names in its User-Agent (`UNIIVERSE-Desktop/<version>`): the shell passes its package
     /// version, read from apps/desktop/package.json through tauri.conf.json, so the server sees the
-    /// version the build was made from. `timeouts` are each request's limits.
+    /// version the build was made from. `timeouts` are each request's limits. The system's proxy
+    /// is read here, as the client is built (the app builds one as it starts, so a change to the
+    /// proxy takes effect at its next start). A loopback origin has none, whatever the environment
+    /// or Windows' settings name: a proxy cannot reach this PC's loopback, and hyper-util exempts
+    /// no loopback address of its own.
     pub fn new(origin: Url, version: &str, timeouts: Timeouts) -> Result<Self> {
         install_crypto_provider();
-        let http = reqwest::Client::builder()
+        let mut builder = reqwest::Client::builder()
             .redirect(Policy::none())
             .connect_timeout(timeouts.connect)
             .timeout(REQUEST_TIMEOUT)
             .https_only(origin.scheme() == "https")
-            .user_agent(format!("UNIIVERSE-Desktop/{version}"))
-            .build()
-            .map_err(|_| Error::Unreachable)?;
+            .user_agent(format!("UNIIVERSE-Desktop/{version}"));
+        if is_loopback(&origin) {
+            builder = builder.no_proxy();
+        }
+        let http = builder.build().map_err(|_| Error::Unreachable)?;
         Ok(Self {
             origin,
             http,

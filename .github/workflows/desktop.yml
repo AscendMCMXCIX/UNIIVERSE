@@ -8,7 +8,9 @@
 #   against the WebKitGTK libraries the shell links.
 # - Windows (windows-2025): the same unit tests, so the build's path rules and their fixture builds
 #   run on Windows' own paths; the specs; clippy and cargo test with MSVC (Credential Manager is the
-#   real one); the shell built with MSVC (tauri build --no-bundle, which runs the desktop build and
+#   real one); the server client's proxy from Windows' own settings (tests/proxy_windows.rs, which
+#   changes the current user's proxy settings for a moment; they are put back after it whatever
+#   happens); the shell built with MSVC (tauri build --no-bundle, which runs the desktop build and
 #   its end-of-build checks); then the native check (apps/desktop/scripts/native-check.mjs) in both
 #   of its modes, each inside its shell's WebDriver build: the test shell's (--build test:
 #   src-tauri/tauri.test.conf.json's identifier and the test flavor), then the release shell's,
@@ -379,6 +381,68 @@ jobs:
         if: ${{ !cancelled() && steps.typecheck.outcome == 'success' }}
         working-directory: apps/desktop/src-tauri
         run: cargo test --locked
+      # The system proxy from Windows' own settings (desktop-session §3.5): where the environment names
+      # no proxy, the server client takes the one the current user's Internet Settings name
+      # (ProxyEnable, ProxyServer, ProxyOverride under HKCU), and goes direct for a per-protocol value,
+      # which it does not read. tests/proxy_windows.rs changes those three values for a moment, so its
+      # tests are ignored and refuse to run unless UNIIVERSE_REGISTRY_PROXY_TEST is 1, as in this step
+      # alone. They put the values back as they end; this step saves them first, and the next puts
+      # back what it saved whatever happened. Right after the shell's tests, whose build it reuses, and
+      # before any step that reaches the network. It prints counts, never a value.
+      - id: registry-proxy
+        name: The system proxy from Windows' settings (registry proxy tests)
+        if: ${{ !cancelled() && steps.typecheck.outcome == 'success' }}
+        timeout-minutes: 10
+        working-directory: apps/desktop/src-tauri
+        shell: pwsh
+        env:
+          UNIIVERSE_REGISTRY_PROXY_TEST: "1"
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $key = Get-Item -LiteralPath 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Settings'
+          $names = $key.GetValueNames()
+          $saved = foreach ($name in 'ProxyEnable', 'ProxyServer', 'ProxyOverride') {
+            $present = $names -contains $name
+            $kind = if ($present) { [string]$key.GetValueKind($name) } else { '' }
+            if ($present -and $kind -notin 'DWord', 'String', 'ExpandString') { throw "$name is a $kind value: only DWord and string values are saved." }
+            $data = if ($present) { $key.GetValue($name, $null, 'DoNotExpandEnvironmentNames') } else { $null }
+            [pscustomobject]@{ Name = $name; Present = $present; Kind = $kind; Data = $data }
+          }
+          ConvertTo-Json -InputObject @($saved) | Set-Content -LiteralPath (Join-Path $env:RUNNER_TEMP 'internet-settings.json') -Encoding utf8
+          Write-Host "The proxy settings saved: $(@($saved | Where-Object Present).Count) of 3 values present."
+          cargo test --locked --test proxy_windows -- --ignored
+          if ($LASTEXITCODE -ne 0) { throw "The registry proxy tests failed ($LASTEXITCODE)." }
+      # What the step before saved, put back whatever happened (a failure, a time limit, a cancelled
+      # run): each value as it was, or removed where it was absent; then read back and compared.
+      - id: registry-proxy-restore
+        name: The proxy settings, put back as they were
+        if: always()
+        timeout-minutes: 2
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $file = Join-Path $env:RUNNER_TEMP 'internet-settings.json'
+          if (-not (Test-Path -LiteralPath $file)) { Write-Host 'Nothing was saved, so nothing was changed.'; exit 0 }
+          $path = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Settings'
+          $saved = @(Get-Content -LiteralPath $file -Raw | ConvertFrom-Json)
+          if ($saved.Count -ne 3) { throw "The saved proxy settings hold $($saved.Count) values, not 3." }
+          foreach ($value in $saved) {
+            if ($value.Present) { New-ItemProperty -LiteralPath $path -Name $value.Name -PropertyType $value.Kind -Value $value.Data -Force | Out-Null }
+            else { Remove-ItemProperty -LiteralPath $path -Name $value.Name -ErrorAction SilentlyContinue }
+          }
+          $key = Get-Item -LiteralPath $path
+          $names = $key.GetValueNames()
+          $wrong = 0
+          foreach ($value in $saved) {
+            $present = $names -contains $value.Name
+            if ($present -ne $value.Present) { $wrong++; continue }
+            if (-not $present) { continue }
+            $kind = [string]$key.GetValueKind($value.Name)
+            $data = [string]$key.GetValue($value.Name, $null, 'DoNotExpandEnvironmentNames')
+            if ($kind -ne $value.Kind -or $data -ne [string]$value.Data) { $wrong++ }
+          }
+          if ($wrong -gt 0) { throw "$wrong of 3 proxy settings are not as they were." }
+          Write-Host 'The proxy settings are as they were before the tests.'
       # The demo database image (synthetic data) that the specs and the shell's build both serve.
       - id: demo
         name: Demo database image
@@ -550,11 +614,16 @@ jobs:
         run: pnpm build
       # The server check against next start on that PostgreSQL, through the harness: the harness's own
       # checks (the database migrated as this checkout's migrations, compared by idx and hash; the four
-      # synthetic members; the recording proxy; a restart; what the server printed; the processes
-      # ended and the database dropped) and SC1, phase 7's server checks (the action call through the
-      # website's proxy, the members' pictures, the 426 for an outdated app), each check's requests from
-      # an address of its own in 198.51.100.0/24, the throttle checks last (P8-ATK-6). Its database
-      # URL is the image's documented account on loopback, not a secret.
+      # synthetic members; the recording proxy; a restart; the processes ended and the database
+      # dropped), SC1, phase 7's server checks (the action call through the website's proxy, the
+      # members' pictures, the 426 for an outdated app), SC2-SC5 (0077; the two kinds of token;
+      # browsers refused, on the session's paths too; "Sign out of other devices"), SC6-SC9 (the
+      # desktop's sign-in, its refusals, the refresh, the sign-out), SC10 and SC11 (a password change
+      # through the action call keeps its session and ends the others; a deactivation between two
+      # calls, through SQL and by an administrator), then SC13 and SC14, the sign-in's throttle and
+      # the password-change limit, last, and SC12 on everything the server printed. Each check's
+      # requests come from an address of its own in 198.51.100.0/24 (P8-ATK-6). Its database URL is
+      # the image's documented account on loopback, not a secret.
       - id: server-check
         name: "Server check (next start on the image's PostgreSQL 17, by hand only)"
         if: ${{ !cancelled() && env.LOCAL_SERVER == 'true' && steps.postgres.outcome == 'success' && steps.web-build.outcome == 'success' }}

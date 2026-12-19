@@ -27,7 +27,7 @@ use std::future::Future;
 use std::path::PathBuf;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::Serialize;
@@ -38,6 +38,7 @@ use tauri_plugin_updater::Update;
 use crate::error::{Error, Result};
 use crate::images::Images;
 use crate::instance::InstanceLock;
+use crate::protection::{Reading, Reason};
 use crate::server::{image_session, ServerClient, Upstream};
 use crate::session::{
     self, device_expiry, reduce_facts, retention_days, Facts, Found, Keep, Live, Moved, Sessions,
@@ -45,6 +46,7 @@ use crate::session::{
     MAX_LIFETIME_MS,
 };
 use crate::updates::{self, UpdateInfo};
+use crate::web_folder::{owner_tag, FolderCheck, FolderState, Holder, Mode};
 use crate::window_state;
 
 /// The longest username a sign-in sends, in bytes; a longer one is refused and nothing is sent.
@@ -56,6 +58,9 @@ pub const MAX_PASSWORD_BYTES: usize = 1_024;
 pub const EMPTY_TRASH_LIMIT: Duration = Duration::from_secs(5);
 /// The most characters of a refused sign-in's code or text the page gets.
 pub const REFUSAL_TEXT_CHARS: usize = 300;
+/// How long `sign_in` and `session_status` wait for the folder check's result (local-protection
+/// §3.3): with none by then, the folder is unknown.
+pub const FOLDER_CHECK_LIMIT: Duration = Duration::from_secs(5);
 
 /// The shell's clocks: the device's time in milliseconds since the epoch, which the session
 /// record's rules read (src/session.rs), and a steady clock for the end check's gaps, which a
@@ -223,6 +228,54 @@ impl EndChecks {
     }
 }
 
+/// The drive's protection as this process read it (K17; encryption-gate.md §2.4, §3.11): the mode
+/// the start decided, which never changes within a process, and the latest reading with the steady
+/// time it was recorded. 8ab adds the rest.
+#[derive(Default)]
+pub struct ProtectionState {
+    mode: OnceLock<Mode>,
+    latest: Mutex<Option<(Reading, Duration)>>,
+}
+
+impl ProtectionState {
+    /// Sets the mode: the first one set stays. Whether this call set it.
+    pub fn set_mode(&self, mode: Mode) -> bool {
+        self.mode.set(mode).is_ok()
+    }
+
+    /// The mode: Memory until the start has set it.
+    pub fn mode(&self) -> Mode {
+        self.mode.get().copied().unwrap_or(Mode::Memory)
+    }
+
+    /// The latest reading, with the steady time it was recorded.
+    pub fn latest(&self) -> Option<(Reading, Duration)> {
+        lock(&self.latest).clone()
+    }
+
+    fn record(&self, reading: Reading, at: Duration) {
+        *lock(&self.latest) = Some((reading, at));
+    }
+
+    /// The status's `reason` and `drive`: none and none when the latest reading confirms; its
+    /// reason (unknown without one) and drive letter otherwise; unknown with no reading.
+    fn reason_and_drive(&self) -> (Option<&'static str>, Option<String>) {
+        match self.latest() {
+            Some((reading, _)) if reading.decision.confirmed => (None, None),
+            Some((reading, _)) => (
+                Some(
+                    reading
+                        .decision
+                        .reason
+                        .map_or(Reason::Unknown.name(), Reason::name),
+                ),
+                reading.decision.drive.map(|drive| drive.to_string()),
+            ),
+            None => (Some(Reason::Unknown.name()), None),
+        }
+    }
+}
+
 /// The native side's state: the server client and the session record (each an error when this
 /// build's server address, or the credential store, is unusable), the update found and its
 /// generation, and the sign-in's, the refresh's, the pending end's and the end check's state.
@@ -242,6 +295,15 @@ pub struct Shell {
     ends: tokio::sync::Mutex<()>,
     checks: EndChecks,
     clock: Clock,
+    /// The folder check's result (8o; local-protection §3.3): set after the window is built, or
+    /// by a start that fell back or could not end the record.
+    pub data_folder: Arc<FolderCheck>,
+    /// The drive's protection: the mode and the latest reading (8o; K17).
+    pub protection: ProtectionState,
+    /// The state file is a later build's (the start's row 2): the status answers `newer`.
+    newer_state: AtomicBool,
+    /// The early check's answer, until the first `session_status` with `refresh` takes it (K6).
+    early: Mutex<Option<tokio::sync::oneshot::Receiver<Refreshed>>>,
 }
 
 impl Shell {
@@ -261,7 +323,21 @@ impl Shell {
             ends: tokio::sync::Mutex::new(()),
             checks: EndChecks::default(),
             clock,
+            data_folder: Arc::default(),
+            protection: ProtectionState::default(),
+            newer_state: AtomicBool::new(false),
+            early: Mutex::new(None),
         }
+    }
+
+    /// The start found a later build's state file (row 2): from now on the status answers `newer`.
+    pub fn mark_newer_state(&self) {
+        self.newer_state.store(true, Ordering::SeqCst);
+    }
+
+    /// Keeps `reading` as the latest, with the steady time now.
+    pub fn record_reading(&self, reading: Reading) {
+        self.protection.record(reading, self.clock.steady());
     }
 
     fn server(&self) -> Result<&ServerClient> {
@@ -371,6 +447,11 @@ pub enum SessionState {
         user_id: String,
         ended_at: i64,
     },
+    /// A live or ended record that this process does not use: the web view's folder is not the
+    /// one the start chose, or that could not be told (8o). Nothing of the record is shown.
+    Blocked {
+        reason: Block,
+    },
     #[serde(rename_all = "camelCase")]
     Live {
         user_id: String,
@@ -388,6 +469,14 @@ pub enum SessionState {
     },
 }
 
+/// Why a record is blocked.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Block {
+    /// The folder check did not give `Own` (local-protection §3.3).
+    DataFolder,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct SessionStatus {
     #[serde(flatten)]
@@ -396,6 +485,14 @@ pub struct SessionStatus {
     pub server: String,
     /// Whether this build checks for updates.
     pub updates: bool,
+    /// The copy's mode (K17): "disk" or "memory", as the start decided it.
+    pub copy: Mode,
+    /// Why the latest reading of the drive's protection did not confirm it: null when it did.
+    /// Left out of a `blocked` status, whose own `reason` names the block.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<Option<&'static str>>,
+    /// The drive letter the reason concerns, such as "D"; null when none.
+    pub drive: Option<String>,
 }
 
 /// A sign-in's answer for the page: `{ok: true}` after a 200, otherwise the server's refusal,
@@ -500,9 +597,11 @@ fn refusal_body(body: &Value) -> Value {
     Value::Object(out)
 }
 
-/// A change of the session: a new update generation, no update, and the members' pictures moved
-/// to match (`live_key`, the new live session's key, keeps its folder alone; None keeps none).
+/// A change of the session: no early check, a new update generation, no update, and the members'
+/// pictures moved to match (`live_key`, the new live session's key, keeps its folder alone; None keeps none).
 async fn session_changed<H: Host>(host: &H, live_key: Option<String>) {
+    // The early check was the previous session's: the next check sends anew.
+    lock(&host.shell().early).take();
     host.shell().pending_update().changed();
     let images = host.images();
     match live_key {
@@ -625,11 +724,22 @@ async fn refresh<H: Host>(host: &H, server: &ServerClient, sessions: &Sessions) 
 
 /// `session_status`: the record as the page may see it, after the clock's rules. The first call in
 /// a process reconciles the members' pictures; a record that left live since changes the session;
-/// with `refresh` and a live record, the server is asked first.
+/// with `refresh` and a live record, the server is asked first, or the early check is joined.
+///
+/// The start's facts come first (8o): after a later build's state file (row 2) the answer is
+/// `newer`, whatever the record; a live or ended record is `blocked` unless the folder check gave
+/// `Own`, waited for up to `FOLDER_CHECK_LIMIT`, and nothing is sent for it. With no record there is
+/// no wait: the answer stays `none`.
 pub async fn status<H: Host>(host: &H, refresh_first: bool) -> Result<SessionStatus> {
     let shell = host.shell();
     let server = shell.server()?;
     let sessions = shell.sessions(host.instance_held())?;
+    // The early check goes to the first status that asks for the check, whatever it finds (K6).
+    let early = if refresh_first {
+        lock(&shell.early).take()
+    } else {
+        None
+    };
     let mut loaded = sessions.load(shell.clock.now()).await?;
     if !shell.reconciled.swap(true, Ordering::SeqCst) {
         reconcile(host, sessions).await;
@@ -637,15 +747,28 @@ pub async fn status<H: Host>(host: &H, refresh_first: bool) -> Result<SessionSta
     if loaded.left_live {
         session_changed(host, None).await;
     }
+    let newer = shell.newer_state.load(Ordering::SeqCst);
+    let blocked = !newer
+        && matches!(loaded.found, Found::Live(_) | Found::Ended(_))
+        && shell.data_folder.wait(FOLDER_CHECK_LIMIT).await != FolderState::Own;
     let mut refreshed = None;
-    if refresh_first && matches!(loaded.found, Found::Live(_)) {
-        refreshed = Some(refresh(host, server, sessions).await);
+    if refresh_first && !newer && !blocked && matches!(loaded.found, Found::Live(_)) {
+        let done = match early {
+            // The sender is gone only if its task was: no answer came.
+            Some(answer) => answer.await.unwrap_or(Refreshed::NotUpdated),
+            None => refresh(host, server, sessions).await,
+        };
+        refreshed = Some(done);
         loaded = sessions.load(shell.clock.now()).await?;
         if loaded.left_live {
             session_changed(host, None).await;
         }
     }
     let session = match loaded.found {
+        _ if newer => SessionState::Newer,
+        _ if blocked => SessionState::Blocked {
+            reason: Block::DataFolder,
+        },
         Found::None => SessionState::None,
         Found::Newer => SessionState::Newer,
         Found::Ended(ended) => SessionState::Ended {
@@ -664,11 +787,72 @@ pub async fn status<H: Host>(host: &H, refresh_first: bool) -> Result<SessionSta
                 .map(|_| true),
         },
     };
+    let (reason, drive) = shell.protection.reason_and_drive();
     Ok(SessionStatus {
+        reason: (!matches!(session, SessionState::Blocked { .. })).then_some(reason),
         session,
         server: server.origin().origin().ascii_serialization(),
         updates: host.updates(),
+        copy: shell.protection.mode(),
+        drive,
     })
+}
+
+/// The early check (K6; ADR 0022, decision 1): the refresh, sent by the start before the window
+/// exists when it keeps a live record (row 8). The first `session_status` with `refresh` joins it
+/// rather than sending its own; a change of the session drops it.
+pub fn start_early_check<H: Host>(host: &H) {
+    let (sender, answer) = tokio::sync::oneshot::channel();
+    *lock(&host.shell().early) = Some(answer);
+    let app = host.clone();
+    host.spawn(Box::pin(async move {
+        let shell = app.shell();
+        let done = match (shell.server(), shell.sessions(app.instance_held())) {
+            (Ok(server), Ok(sessions)) => refresh(&app, server, sessions).await,
+            _ => Refreshed::NotUpdated,
+        };
+        // Nobody waits once a status took it, or a change of the session dropped it.
+        let _ = sender.send(done);
+    }));
+}
+
+/// The record as the start reads it (8o), in a process that holds the instance lock:
+/// `Sessions::load` at the device's time. Unreadable when it cannot be read here.
+pub async fn start_holder<H: Host>(host: &H) -> Holder {
+    let shell = host.shell();
+    let Ok(sessions) = shell.sessions(host.instance_held()) else {
+        return Holder::StoreError;
+    };
+    match sessions.load(shell.clock.now()).await {
+        Ok(loaded) => match loaded.found {
+            Found::None => Holder::None,
+            Found::Newer => Holder::Newer,
+            Found::Live(live) => Holder::Member {
+                tag: owner_tag(&live.user_id),
+                live: true,
+            },
+            Found::Ended(ended) => Holder::Member {
+                tag: owner_tag(&ended.user_id),
+                live: false,
+            },
+        },
+        Err(_) => Holder::StoreError,
+    }
+}
+
+/// The start's end of the record (rows 5, 7 and 9): `take_to_pending`, so that a live token, or
+/// one an ended record kept, goes to the pending end, sent after the window. When it fails, no end
+/// check runs in this process (K3). Whether the record was ended.
+pub async fn start_end_record<H: Host>(host: &H) -> bool {
+    let shell = host.shell();
+    let ended = match shell.sessions(host.instance_held()) {
+        Ok(sessions) => sessions.take_to_pending(shell.clock.now()).await.is_ok(),
+        Err(_) => false,
+    };
+    if !ended {
+        shell.stop_end_checks();
+    }
+    ended
 }
 
 /// One sign-in request and what follows from its answer.
@@ -746,7 +930,8 @@ async fn sign_in_once<H: Host>(
 }
 
 /// `sign_in`: the attempt id must be a UUID, the username at most `MAX_USERNAME_BYTES` and the
-/// password at most `MAX_PASSWORD_BYTES`; otherwise nothing is sent. One sign-in runs at a time,
+/// password at most `MAX_PASSWORD_BYTES`, and the folder check must give `Own` (waited for up to
+/// `FOLDER_CHECK_LIMIT`; `dataFolder` otherwise); otherwise nothing is sent. One sign-in runs at a time,
 /// and an attempt id sent again gets the first one's outcome with no request (K11). The pending
 /// end goes first, for at most its limit (K2). A sign-in that does not succeed changes nothing
 /// itself; with an ended record's token held, it starts one end check (K3).
@@ -767,6 +952,10 @@ pub async fn sign_in_attempt<H: Host>(
     }
     if password.len() > MAX_PASSWORD_BYTES {
         return Err(Error::TooLong("password", MAX_PASSWORD_BYTES));
+    }
+    // Never into a folder that is not the start's own (8o): nothing is sent.
+    if shell.data_folder.wait(FOLDER_CHECK_LIMIT).await != FolderState::Own {
+        return Err(Error::DataFolder);
     }
     let _one = shell.sign_in_lock.lock().await;
     if let Some(outcome) = shell.cached_attempt(attempt) {
@@ -1072,6 +1261,9 @@ mod tests {
             },
             server: "https://uniiverse.example".into(),
             updates: false,
+            copy: Mode::Disk,
+            reason: Some(None),
+            drive: None,
         };
         assert_eq!(
             serde_json::to_value(&status).unwrap(),
@@ -1084,7 +1276,10 @@ mod tests {
                 "facts": {},
                 "outdated": true,
                 "server": "https://uniiverse.example",
-                "updates": false
+                "updates": false,
+                "copy": "disk",
+                "reason": null,
+                "drive": null
             })
         );
         let ended = SessionStatus {
@@ -1094,19 +1289,51 @@ mod tests {
             },
             server: "s".into(),
             updates: true,
+            copy: Mode::Memory,
+            reason: Some(Some("off")),
+            drive: Some("D".into()),
         };
         assert_eq!(
             serde_json::to_value(&ended).unwrap(),
-            json!({ "state": "ended", "userId": "u", "endedAt": 3, "server": "s", "updates": true })
+            json!({
+                "state": "ended", "userId": "u", "endedAt": 3, "server": "s", "updates": true,
+                "copy": "memory", "reason": "off", "drive": "D"
+            })
         );
         let none = SessionStatus {
             session: SessionState::None,
             server: "s".into(),
             updates: false,
+            copy: Mode::Memory,
+            reason: Some(Some("unknown")),
+            drive: None,
         };
         assert_eq!(
             serde_json::to_value(&none).unwrap(),
-            json!({ "state": "none", "server": "s", "updates": false })
+            json!({
+                "state": "none", "server": "s", "updates": false, "copy": "memory",
+                "reason": "unknown", "drive": null
+            })
+        );
+        // A blocked record: its own reason alone, and nothing of the record.
+        let blocked = SessionStatus {
+            session: SessionState::Blocked {
+                reason: Block::DataFolder,
+            },
+            server: "s".into(),
+            updates: false,
+            copy: Mode::Memory,
+            reason: None,
+            drive: Some("C".into()),
+        };
+        let text = serde_json::to_string(&blocked).unwrap();
+        assert_eq!(text.matches("\"reason\"").count(), 1, "{text}");
+        assert_eq!(
+            serde_json::from_str::<Value>(&text).unwrap(),
+            json!({
+                "state": "blocked", "reason": "dataFolder", "server": "s", "updates": false,
+                "copy": "memory", "drive": "C"
+            })
         );
     }
 }
