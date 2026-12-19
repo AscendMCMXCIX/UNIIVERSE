@@ -149,10 +149,10 @@ function linuxAppMemory(/** @type {number} */ browserPid) {
 const CIM = [
   "$ErrorActionPreference = 'Stop'",
   "$p = @(Get-CimInstance Win32_Process | ForEach-Object { [pscustomobject]@{ ProcessId = [int]$_.ProcessId; ParentProcessId = [int]$_.ParentProcessId; Created = $(if ($_.CreationDate) { [string]$_.CreationDate.ToFileTimeUtc() } else { $null }); Name = [string]$_.Name; CommandLine = [string]$_.CommandLine } })",
-  "$w = @(Get-CimInstance Win32_PerfRawData_PerfProc_Process | ForEach-Object { [pscustomobject]@{ IDProcess = [int]$_.IDProcess; WorkingSetPrivate = [string]$_.WorkingSetPrivate } })",
+  "$w = @(Get-CimInstance Win32_PerfRawData_PerfProc_Process | ForEach-Object { [pscustomobject]@{ IDProcess = [int]$_.IDProcess; WorkingSetPrivate = [string]$_.WorkingSetPrivate; PrivateBytes = [string]$_.PrivateBytes } })",
   "[pscustomobject]@{ processes = $p; perf = $w } | ConvertTo-Json -Compress -Depth 3",
 ].join("\n");
-/** The shell and WebView2's processes on Windows: their private working sets, summed over the shell's tree. */
+/** The shell and WebView2's processes on Windows: their private working sets and their private bytes (committed), summed over the shell's tree. */
 function shellAppMemory(/** @type {number} */ shellPid) {
   const read = spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", CIM], { encoding: "utf8", maxBuffer: 64 * 1048576, timeout: 120_000 });
   if (read.status !== 0) return null;
@@ -164,15 +164,25 @@ function shellAppMemory(/** @type {number} */ shellPid) {
 
 // ---- A start: a browser or a shell of its own, the prototype's page, its data, its first page ------
 /**
- * @typedef {{ page: import("@playwright/test").Page, appMemory: () => { processes: number, bytes: number, unread: number, kinds: Record<string, number> } | null, close: () => Promise<void>, foreign: () => Record<string, number> }} Running
+ * @typedef {{ page: import("@playwright/test").Page, appMemory: () => { processes: number, bytes: number, committed?: number | null, unread: number, kinds: Record<string, number> } | null, close: () => Promise<void>, foreign: () => Record<string, number>, images: () => number }} Running
  */
-/** The page's requests to hosts other than this machine's and the app's own: a count by host (an upstream's name, never an address of the data). */
+/**
+ * The app's image scheme (src/platform/image-src.ts): the shell serves it in WebView2, and a plain
+ * browser has nothing behind it. Counted apart from the other hosts.
+ */
+const IMAGE_SCHEME = /^(?:https?:\/\/imagecache\.localhost[:/]|imagecache:)/;
+/** The page's requests to hosts other than this machine's and the app's own: a count by host (an upstream's name, never an address of the data), and the image scheme's apart. */
 function foreignCounter(/** @type {RegExp} */ local) {
   /** @type {Record<string, number>} */
   const hosts = {};
+  let images = 0;
   return {
     see(/** @type {string} */ url) {
       if (local.test(url)) return;
+      if (IMAGE_SCHEME.test(url)) {
+        images++;
+        return;
+      }
       let host = "?";
       try {
         host = new URL(url).hostname;
@@ -182,6 +192,7 @@ function foreignCounter(/** @type {RegExp} */ local) {
       hosts[host] = (hosts[host] ?? 0) + 1;
     },
     count: () => ({ ...hosts }),
+    images: () => images,
   };
 }
 let preview = null;
@@ -199,7 +210,12 @@ async function startPreview() {
   base = `http://127.0.0.1:${port}`;
   const vite = join(root, "node_modules", "vite", "bin", "vite.js");
   preview = spawn(process.execPath, [vite, "preview", "--mode", "desktop-test", "--host", "127.0.0.1", "--port", String(port), "--strictPort"], { cwd: root, stdio: "ignore" });
+  /** @type {number | null} */
+  let exited = null;
+  preview.once("exit", (code) => (exited = code ?? -1));
   for (let i = 0; i < 120; i++) {
+    // Vite runs one preview of a project at a time, and refuses a second.
+    if (exited !== null) throw new Stopped(`vite preview exited (code ${exited}) before it answered: is another preview of this project running?`);
     const up = await fetch(`${base}/`).then(
       (r) => r.ok,
       () => false,
@@ -227,7 +243,7 @@ async function launchChromium() {
     await browser.close().catch(() => {});
     await server.close();
   };
-  return { page, appMemory: () => (pid ? linuxAppMemory(pid) : null), close, foreign: foreign.count };
+  return { page, appMemory: () => (pid ? linuxAppMemory(pid) : null), close, foreign: foreign.count, images: foreign.images };
 }
 /** @returns {Promise<Running>} */
 async function launchShell() {
@@ -264,7 +280,7 @@ async function launchShell() {
   }
   const foreign = foreignCounter(/^(?:https?:\/\/(?:tauri\.localhost|127\.0\.0\.1|ipc\.localhost)[:/]|tauri:|ipc:|data:|blob:)/);
   page.on("request", (request) => foreign.see(request.url()));
-  return { page, appMemory: () => shellAppMemory(/** @type {number} */ (shell.pid)), close, foreign: foreign.count };
+  return { page, appMemory: () => shellAppMemory(/** @type {number} */ (shell.pid)), close, foreign: foreign.count, images: foreign.images };
 }
 const launch = () => (target === "shell" ? launchShell() : launchChromium());
 
@@ -393,7 +409,7 @@ try {
       page.on("pageerror", () => pageErrors++);
       const samples = [];
       const afterLoad = await reading(running);
-      samples.push({ minute: 0, app: afterLoad.app?.bytes ?? null, pglite: afterLoad.pgliteBytes, heap: afterLoad.jsHeap?.used ?? null });
+      samples.push({ minute: 0, app: afterLoad.app?.bytes ?? null, committed: afterLoad.app?.committed ?? null, pglite: afterLoad.pgliteBytes, heap: afterLoad.jsHeap?.used ?? null });
       const began = Date.now();
       let navigations = 0;
       let stalled = 0;
@@ -411,7 +427,7 @@ try {
           const applied = await page.evaluate((text) => /** @type {any} */ (window).__desktopPrototype.pull(text), pullTexts[pulls.length]);
           pulls.push(applied);
           const now = await reading(running);
-          samples.push({ minute: Math.round((Date.now() - began) / 60_000), app: now.app?.bytes ?? null, pglite: now.pgliteBytes, heap: now.jsHeap?.used ?? null });
+          samples.push({ minute: Math.round((Date.now() - began) / 60_000), app: now.app?.bytes ?? null, committed: now.app?.committed ?? null, pglite: now.pgliteBytes, heap: now.jsHeap?.used ?? null });
           continue;
         }
         const href = ROUTE[step % ROUTE.length];
@@ -434,8 +450,8 @@ try {
         await sleep(DWELL_MS);
       }
       const afterHour = await reading(running);
-      samples.push({ minute: Math.round((Date.now() - began) / 60_000), app: afterHour.app?.bytes ?? null, pglite: afterHour.pgliteBytes, heap: afterHour.jsHeap?.used ?? null });
-      results.hour = { afterLoad, afterHour, samples, navigations, stalled, unsettled: Object.fromEntries(unsettled), pageErrors, pulls, foreignRequests: running.foreign() };
+      samples.push({ minute: Math.round((Date.now() - began) / 60_000), app: afterHour.app?.bytes ?? null, committed: afterHour.app?.committed ?? null, pglite: afterHour.pgliteBytes, heap: afterHour.jsHeap?.used ?? null });
+      results.hour = { afterLoad, afterHour, samples, navigations, stalled, unsettled: Object.fromEntries(unsettled), pageErrors, pulls, foreignRequests: running.foreign(), imageRequests: running.images() };
       if (pulls.length < pullsDue) failed = true;
       say(`## ${MINUTES} minute(s) of use: ${navigations} navigations (${stalled} did not arrive and settle within 20 s), ${pulls.length} pulls applied, ${pageErrors} page errors`);
       for (const [when, r] of /** @type {const} */ ([
@@ -444,6 +460,8 @@ try {
       ])) {
         say(`### ${when}`);
         say(`- ${figure("the whole app's memory", r.app?.bytes ?? null, "MB")} over ${r.app?.processes ?? 0} processes (${r.app?.unread ?? 0} unread); target 400 MB: ${r.app ? (r.app.bytes <= MEMORY_TARGET ? "met" : "missed") : "not read"}`);
+        // Windows trims a working set; what the processes have committed stays (shellAppMemory).
+        if (r.app && r.app.committed !== undefined) say(`- ${figure("the whole app's private bytes (committed)", r.app.committed, "MB")}; against 400 MB: ${typeof r.app.committed === "number" ? (r.app.committed <= MEMORY_TARGET ? "met" : "missed") : "not read"}`);
         if (r.app) say(`- by kind: ${Object.entries(r.app.kinds).sort((a, b) => b[1] - a[1]).map(([kind, bytes]) => `${kind} ${(bytes / 1048576).toFixed(1)} MB`).join(", ")}`);
         say(`- ${figure("PGlite's memory (its heap and its files: the worker's share)", r.pgliteBytes, "MB")}; heap ${(r.wasmBytes / 1048576).toFixed(1)} MB`);
         say(`- ${figure("the memory file system", r.fs.bytes, "MB")} in ${r.fs.files} files (${(r.fs.allocated / 1048576).toFixed(1)} MB taken; pg_wal ${(r.fs.walBytes / 1048576).toFixed(1)} MB, base ${(r.fs.baseBytes / 1048576).toFixed(1)} MB)`);
@@ -453,10 +471,15 @@ try {
       }
       const app = summary(samples.map((s) => s.app).filter((v) => v !== null));
       if (app) say(`- ${figure("the whole app's memory, most over the hour", app.max, "MB")} (${app.n} readings, median ${(app.median / 1048576).toFixed(1)} MB)`);
+      const committed = summary(samples.map((s) => s.committed).filter((v) => typeof v === "number"));
+      if (committed) say(`- ${figure("the whole app's private bytes (committed), most over the hour", committed.max, "MB")} (${committed.n} readings, median ${(committed.median / 1048576).toFixed(1)} MB)`);
       const pullMs = summary(pulls.map((p) => p.ms));
       if (pullMs) say(`- ${figure("a pull applied, median", pullMs.median, "ms")}; max ${Math.round(pullMs.max)} ms`);
       const hosts = Object.entries(running.foreign()).sort((a, b) => b[1] - a[1]);
-      say(`- the page's requests to other hosts: ${hosts.reduce((n, [, count]) => n + count, 0)}${hosts.length ? ` (${hosts.map(([host, count]) => `${host} ${count}`).join(", ")})` : ""}; the app's own https requests refused: ${refused}`);
+      say(
+        `- the page's requests to other hosts: ${hosts.reduce((n, [, count]) => n + count, 0)}${hosts.length ? ` (${hosts.map(([host, count]) => `${host} ${count}`).join(", ")})` : ""}; ` +
+          `to the app's image scheme: ${running.images()} (${target === "shell" ? "the shell's" : "nothing behind it in a plain browser"}); the app's own https requests refused: ${refused}`,
+      );
       if (unsettled.size) say(`- pages that did not arrive and settle within 20 s at least once: ${[...unsettled.entries()].map(([href, n]) => `${href} ${n}`).join(", ")}`);
     } catch (error) {
       failed = true;

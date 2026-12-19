@@ -131,9 +131,12 @@ export function linuxTree(stats, root) {
  * of Win32_PerfRawData_PerfProc_Process (IDProcess, WorkingSetPrivate); the tree follows parents by id
  * and creation time (native-check-win32.mjs, processTree), as Windows reuses ids. `unread` counts the
  * tree's processes the counters did not list (started after their reading); `kinds` sums the bytes by
- * each process's Kind (processKind), where the reading gives one.
+ * each process's Kind (processKind), where the reading gives one. `committed` sums their private
+ * bytes (PrivateBytes, the memory each has committed), which Windows does not take back when it trims
+ * a working set: run 50466646710's renderer kept 191 MB of PGlite's heap while its private working set
+ * fell to 207 MB within the hour. It is null when a process of the tree was read without it.
  * @param {readonly { ProcessId: number, ParentProcessId: number, Created: string | null, Kind?: string }[]} processes
- * @param {readonly { IDProcess: number, WorkingSetPrivate: number | string }[]} perf
+ * @param {readonly { IDProcess: number, WorkingSetPrivate: number | string, PrivateBytes?: number | string }[]} perf
  * @param {number} shell the shell's process id
  */
 export function windowsAppMemory(processes, perf, shell) {
@@ -141,11 +144,14 @@ export function windowsAppMemory(processes, perf, shell) {
   const own = snapshot.find((p) => p.pid === shell && p.created !== null);
   /** @type {Record<string, number>} */
   const kinds = {};
-  if (!own) return { processes: 0, bytes: 0, unread: 0, kinds };
+  if (!own) return { processes: 0, bytes: 0, committed: null, unread: 0, kinds };
   const tree = processTree(snapshot, [{ pid: shell, created: own.created }]);
   const sets = new Map(perf.map((p) => [p.IDProcess, Number(p.WorkingSetPrivate)]));
+  const privates = new Map(perf.map((p) => [p.IDProcess, p.PrivateBytes === undefined || p.PrivateBytes === null || p.PrivateBytes === "" ? NaN : Number(p.PrivateBytes)]));
   const kindOf = new Map(processes.map((p) => [p.ProcessId, p.Kind ?? "process"]));
   let bytes = 0;
+  /** @type {number | null} */
+  let committed = 0;
   let unread = 0;
   for (const process of tree) {
     const set = sets.get(process.pid);
@@ -154,7 +160,9 @@ export function windowsAppMemory(processes, perf, shell) {
       bytes += set;
       const kind = kindOf.get(process.pid) ?? "process";
       kinds[kind] = (kinds[kind] ?? 0) + set;
+      const privateBytes = privates.get(process.pid) ?? NaN;
+      committed = committed !== null && Number.isFinite(privateBytes) ? committed + privateBytes : null;
     }
   }
-  return { processes: tree.length, bytes, unread, kinds };
+  return { processes: tree.length, bytes, committed: tree.length - unread > 0 ? committed : null, unread, kinds };
 }

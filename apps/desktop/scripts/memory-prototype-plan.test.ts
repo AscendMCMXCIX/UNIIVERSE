@@ -102,8 +102,22 @@ describe("the whole app's memory", () => {
       { IDProcess: 700, WorkingSetPrivate: 999999999 },
       { IDProcess: 800, WorkingSetPrivate: 999999999 },
     ];
-    expect(windowsAppMemory(processes, perf, 500)).toEqual({ processes: 3, bytes: 10485760 + 52428800, unread: 1, kinds: { "uniiverse-test.exe": 10485760, browser: 52428800 } });
-    expect(windowsAppMemory(processes, perf, 999)).toEqual({ processes: 0, bytes: 0, unread: 0, kinds: {} });
+    expect(windowsAppMemory(processes, perf, 500)).toEqual({ processes: 3, bytes: 10485760 + 52428800, committed: null, unread: 1, kinds: { "uniiverse-test.exe": 10485760, browser: 52428800 } });
+    expect(windowsAppMemory(processes, perf, 999)).toEqual({ processes: 0, bytes: 0, committed: null, unread: 0, kinds: {} });
+  });
+
+  it("on Windows: also the private bytes the tree has committed, which a working set Windows trimmed leaves out", () => {
+    const processes = [
+      { ProcessId: 500, ParentProcessId: 4, Created: "1000", Kind: "uniiverse-test.exe" },
+      { ProcessId: 600, ParentProcessId: 500, Created: "1100", Kind: "renderer" },
+    ];
+    const perf = [
+      { IDProcess: 500, WorkingSetPrivate: "1048576", PrivateBytes: "4194304" },
+      { IDProcess: 600, WorkingSetPrivate: 2097152, PrivateBytes: 8388608 },
+    ];
+    expect(windowsAppMemory(processes, perf, 500)).toMatchObject({ processes: 2, bytes: 3145728, committed: 12582912, unread: 0 });
+    // A process read without the counter: the tree's committed bytes are not read, never a part of them.
+    expect(windowsAppMemory(processes, [perf[0]!, { IDProcess: 600, WorkingSetPrivate: 2097152 }], 500)).toMatchObject({ bytes: 3145728, committed: null });
   });
 
   it("names each process by its kind, never by more of its command line", () => {

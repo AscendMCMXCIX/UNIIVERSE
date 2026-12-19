@@ -22,6 +22,6 @@ export declare function processKind(commandLine: string | null | undefined, name
 export declare function linuxTree(stats: readonly { pid: number; ppid: number }[], root: number): number[];
 export declare function windowsAppMemory(
   processes: readonly { ProcessId: number; ParentProcessId: number; Created: string | null; Kind?: string }[],
-  perf: readonly { IDProcess: number; WorkingSetPrivate: number | string }[],
+  perf: readonly { IDProcess: number; WorkingSetPrivate: number | string; PrivateBytes?: number | string }[],
   shell: number,
-): { processes: number; bytes: number; unread: number; kinds: Record<string, number> };
+): { processes: number; bytes: number; committed: number | null; unread: number; kinds: Record<string, number> };
