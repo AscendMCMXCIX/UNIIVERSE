@@ -324,7 +324,7 @@ function fakeSqlWithBegin(rows: (text: string) => Array<Record<string, unknown>>
 }
 
 describe("the certification window's close by SQL (8w; 8z's Switch off now)", () => {
-  const LOCK = "SELECT id, is_active AS active FROM users WHERE certification = true FOR UPDATE";
+  const LOCK = "SELECT id, is_active AS active FROM users WHERE certification = true FOR NO KEY UPDATE";
   const WINDOWS = "SELECT count(*)::int AS n FROM certification_windows WHERE user_id = $";
   const ENDED = [
     "WITH gone AS ( DELETE FROM sessions WHERE user_id = $ RETURNING token_hash, user_id, client, created_at, expires_at ),",
@@ -442,6 +442,56 @@ describe("the recording proxy", () => {
       expect(records).toHaveLength(2);
     } finally {
       await again.close();
+    }
+  });
+
+  it("outlives a client that closes its connection before the server answers (LM15's interrupted sign-outs): the server's late answer goes nowhere, nothing is thrown, and the next request goes through", async () => {
+    // A server that answers /held only once released, after the client has gone, and writes its answer
+    // even then: it reaches no one (that the proxy ends the server's side is the next test's).
+    let release = () => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    let arrived = () => {};
+    const reached = new Promise<void>((resolve) => (arrived = resolve));
+    const slow = createServer((req, res) => {
+      req.resume();
+      req.on("end", () => {
+        const answer = () => {
+          res.writeHead(200, { "Content-Type": "text/plain" });
+          res.end(req.url === "/held" ? "late" : "on time");
+        };
+        if (req.url !== "/held") return answer();
+        arrived();
+        void held.then(answer);
+      });
+    });
+    await new Promise<void>((resolve) => slow.listen(0, "127.0.0.1", resolve));
+    const slowPort = (slow.address() as AddressInfo).port;
+    const proxy = await startRecordingProxy({ host: "127.0.0.1", port: 0, upstream: { host: "127.0.0.1", port: slowPort } });
+    const thrown: unknown[] = [];
+    const caught = (error: unknown) => thrown.push(error);
+    process.on("uncaughtException", caught);
+    try {
+      // The whole request sent, then the client gone before the answer, as an app ended mid-request is.
+      const client = httpRequest({ host: "127.0.0.1", port: proxy.port, method: "POST", path: "/held", agent: false });
+      client.on("error", () => undefined);
+      client.end("x");
+      await reached;
+      client.destroy();
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      release();
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      expect(thrown.map((error) => (error instanceof Error ? error.message : String(error)))).toEqual([]);
+      const next = await send(proxy.port, "GET", "/after", ["Host", `127.0.0.1:${proxy.port}`]);
+      expect(next).toMatchObject({ status: 200, body: "on time" });
+      // /held has no status: no answer came back before the client left.
+      expect(proxy.requests().map((r) => [r.method, r.path, r.status])).toEqual([
+        ["POST", "/held", null],
+        ["GET", "/after", 200],
+      ]);
+    } finally {
+      process.off("uncaughtException", caught);
+      await proxy.close();
+      await new Promise<void>((resolve) => slow.close(() => resolve()));
     }
   });
 

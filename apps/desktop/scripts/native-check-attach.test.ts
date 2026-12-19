@@ -17,6 +17,7 @@ import {
   attachCapabilities,
   attachEnvironment,
   browserOf,
+  cdpCrashPage,
   cdpEvaluate,
   claimedState,
   describeFolder,
@@ -263,6 +264,8 @@ interface Behaviour {
   listHangs?: boolean;
   /** Whether /json/version never answers. */
   versionHangs?: boolean;
+  /** Whether the page's socket goes once it has this message (a renderer that crashed). */
+  dies?: (message: { id: number; method: string; params: unknown }) => boolean;
 }
 const servers: Server[] = [];
 afterEach(async () => {
@@ -344,6 +347,7 @@ async function devtools(behaviour: Behaviour = {}): Promise<Endpoint> {
         const message = JSON.parse(text);
         endpoint.sent.push(message);
         for (const reply of behaviour.answer?.(message) ?? []) socket.write(frame(typeof reply === "string" ? reply : JSON.stringify(reply)));
+        if (behaviour.dies?.(message)) socket.destroy();
       }
     });
     socket.on("error", () => {});
@@ -571,6 +575,49 @@ describe("the fallback: the DevTools protocol over Node's own WebSocket", () => 
   });
 });
 
+describe("a renderer crash over the DevTools protocol (LM24)", () => {
+  const enabled = (message: { id: number; method: string }) => (message.method === "Inspector.enable" ? [{ id: message.id, result: {} }] : []);
+
+  it("enables the Inspector domain, sends Page.crash, and has crashed once Inspector.targetCrashed comes; its socket is closed", async () => {
+    const endpoint = await devtools({ answer: (message) => (message.method === "Page.crash" ? [{ method: "Inspector.targetCrashed", params: {} }] : enabled(message)) });
+    expect(await cdpCrashPage(endpoint.port, { origin: ORIGIN })).toEqual({ crashed: true, why: null });
+    expect(endpoint.sent).toEqual([
+      { id: 1, method: "Inspector.enable" },
+      { id: 2, method: "Page.crash" },
+    ]);
+    expect(endpoint.upgrades[0]).not.toHaveProperty("origin");
+    await expect.poll(() => endpoint.closed, { timeout: 2000 }).toBe(1);
+  });
+
+  it("has crashed when the page's socket goes after Page.crash, and not when it goes before", async () => {
+    const after = await devtools({ answer: enabled, dies: (message) => message.method === "Page.crash" });
+    expect(await cdpCrashPage(after.port, { origin: ORIGIN })).toEqual({ crashed: true, why: null });
+    const before = await devtools({ dies: (message) => message.method === "Inspector.enable" });
+    const early = await cdpCrashPage(before.port, { origin: ORIGIN });
+    expect(early.crashed).toBe(false);
+    expect(early.why).toMatch(/^the DevTools socket (closed before Page\.crash|failed)$/);
+  });
+
+  it("has not crashed when the protocol refuses Page.crash, or the page still answers at its deadline", async () => {
+    const refused = await devtools({ answer: (message) => (message.method === "Page.crash" ? [{ id: message.id, error: { code: -32601, message: "'Page.crash' wasn't found" } }] : enabled(message)) });
+    expect(await cdpCrashPage(refused.port, { origin: ORIGIN })).toEqual({ crashed: false, why: "Page.crash: 'Page.crash' wasn't found" });
+    const alive = await devtools({ answer: enabled });
+    const from = Date.now();
+    expect(await cdpCrashPage(alive.port, { origin: ORIGIN, within: 400 })).toEqual({ crashed: false, why: "the page did not crash within 0.4 s of Page.crash" });
+    expect(Date.now() - from).toBeLessThan(2000);
+    await expect.poll(() => alive.closed, { timeout: 2000 }).toBe(1);
+  });
+
+  it("opens no socket when no page of the app's origin is listed, and never throws", async () => {
+    const endpoint = await devtools({ list: (port) => [{ id: "P1", type: "page", url: "https://example.com/", webSocketDebuggerUrl: `ws://127.0.0.1:${port}/devtools/page/P1` }] });
+    expect(await cdpCrashPage(endpoint.port, { origin: ORIGIN })).toEqual({ crashed: false, why: "no page of the app's origin among the DevTools targets" });
+    expect(endpoint.upgrades).toEqual([]);
+    const hangs = await devtools({ listHangs: true });
+    expect(await cdpCrashPage(hangs.port, { origin: ORIGIN, within: 300 })).toEqual({ crashed: false, why: "no answer from /json/list in 0.3 s" });
+    await hangs.close();
+  });
+});
+
 describe("a step retried until it answers as expected", () => {
   it("answers with the first accepted value", async () => {
     let calls = 0;
@@ -648,9 +695,12 @@ describe("F0 in native-check.mjs", () => {
 
   it("starts the WebDriver build itself, with no WEBVIEW2_* variable and the run's refusing proxy, never through tauri-driver's launch", () => {
     const start = between("async function startAttached(", "\n}\n");
+    expect(start.startsWith("async function startAttached({ variables = {} } = {}) {")).toBe(true);
     expect(start).toContain("const env = attachEnvironment(process.env, refusingProxy);");
     // The disk pass (K18) puts TEMP and TMP on its volume's drive, and changes nothing else.
-    expect(start).toContain('spawn(app, [], { env: launchTemp ? withVariable(withVariable(env, "TEMP", launchTemp), "TMP", launchTemp) : env, stdio: "ignore" })');
+    expect(start).toContain('const temp = launchTemp ? withVariable(withVariable(env, "TEMP", launchTemp), "TMP", launchTemp) : env;');
+    // A row's own variables (8ab: LM23's WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS, which the shell must remove; LM28's TEMP and TMP) go over the rest, none by default.
+    expect(start).toContain('spawn(app, [], { env: Object.entries(variables).reduce((all, [name, value]) => withVariable(all, name, value), temp), stdio: "ignore" })');
     expect(start.match(/\bspawn\(/g)).toHaveLength(1);
     expect(start).not.toMatch(/WEBVIEW2_|launchEnvironment|tauri:options/);
     // Only local mode's disk pass sets launchTemp, from the state file of the volume it mounted.

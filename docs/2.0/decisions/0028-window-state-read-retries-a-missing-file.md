@@ -1,6 +1,7 @@
 # ADR 0028: the window state's read tries a missing file again too
 
 - **Status:** Accepted, 19 Dec 2026 (phase 8, a side fix from the Windows runner). It amends [ADR 0016](0016-window-and-shell.md), which says so at the top. One rule of ADR 0016's evidence changes: the read's retry (`14ebb81`), where "a read that fails with any error but a missing file is now tried again".
+- **Corrected by [ADR 0029](0029-window-state-race-test-bounds-a-rare-windows-absence.md)** (19 Dec 2026): one sentence of the Consequences, on the race test failing when one absence of the file outlasts the 37 ms, and the Evidence line "The race test is unchanged". On Windows the race test now allows such a miss in one read in 10,000. The decision does not change.
 - **Risk:** medium under [ADR 0020](0020-risk-scaled-review-and-merge-approval.md), as part of the app shell. Its one independent review, on pull request #409, settled it: two of its findings were fixed and one was left as a note (Evidence).
 
 ## Context

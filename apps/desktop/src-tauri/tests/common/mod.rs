@@ -9,7 +9,7 @@
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
@@ -26,6 +26,8 @@ pub struct Recorded {
     /// Every header line, its name in lower case, in the order sent.
     pub headers: Vec<(String, String)>,
     pub body: String,
+    /// When the request's head had reached the server.
+    pub arrived: Instant,
 }
 
 impl Recorded {
@@ -258,6 +260,7 @@ async fn read_request(socket: &mut TcpStream) -> Option<Recorded> {
         }
     };
     let head_end = head_end?;
+    let arrived = Instant::now();
     let head = String::from_utf8_lossy(&buffer[..head_end]).to_string();
     let headers: Vec<(String, String)> = head
         .lines()
@@ -291,6 +294,7 @@ async fn read_request(socket: &mut TcpStream) -> Option<Recorded> {
         user_agent: header("user-agent"),
         headers: headers.clone(),
         body: String::from_utf8_lossy(&buffer[head_end..]).to_string(),
+        arrived,
     })
 }
 

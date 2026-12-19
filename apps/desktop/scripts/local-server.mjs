@@ -522,17 +522,18 @@ export async function createSyntheticMember(sql, { kind = "normal" } = {}) {
 /**
  * Closes the certification account's window by SQL, as 8z's "Switch off now" does
  * (closeCertificationWindow, reason owner), in one transaction: the account's row locked first (FOR
- * UPDATE, the order every path that ends an account's sessions takes); nothing changes when there is no
- * account, or it is off already (no window, inactive); else the account inactive, every session of it
- * deleted with each desktop one noted with the account's id and the end of its 24 hours (sessions.ts,
- * deleteNoting), so its PCs are told account-ended, and the window's row deleted, its password's hash
- * with it. No activity-log row, as at its making. Returns whether it closed, and how many sessions ended.
+ * NO KEY UPDATE, the lock and the order every path that ends an account's sessions takes: RV-S3-C2);
+ * nothing changes when there is no account, or it is off already (no window, inactive); else the
+ * account inactive, every session of it deleted with each desktop one noted with the account's id and
+ * the end of its 24 hours (sessions.ts, deleteNoting), so its PCs are told account-ended, and the
+ * window's row deleted, its password's hash with it. No activity-log row, as at its making. Returns
+ * whether it closed, and how many sessions ended.
  * @param {((strings: TemplateStringsArray, ...values: unknown[]) => Promise<Array<Record<string, any>>>) & { begin: <T>(work: (tx: (strings: TemplateStringsArray, ...values: unknown[]) => Promise<Array<Record<string, any>>>) => Promise<T>) => Promise<T> }} sql
  * @returns {Promise<{ closed: boolean, ended: number }>}
  */
 export async function closeSyntheticWindow(sql) {
   return sql.begin(async (tx) => {
-    const [account] = await tx`SELECT id, is_active AS active FROM users WHERE certification = true FOR UPDATE`;
+    const [account] = await tx`SELECT id, is_active AS active FROM users WHERE certification = true FOR NO KEY UPDATE`;
     if (!account) return { closed: false, ended: 0 };
     const [{ n: windows }] = await tx`SELECT count(*)::int AS n FROM certification_windows WHERE user_id = ${account.id}`;
     if (!windows && !account.active) return { closed: false, ended: 0 };

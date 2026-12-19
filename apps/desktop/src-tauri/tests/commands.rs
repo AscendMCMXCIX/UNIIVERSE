@@ -32,15 +32,15 @@ use uniiverse_desktop::commands::{
 use uniiverse_desktop::error::Error;
 use uniiverse_desktop::images::Images;
 use uniiverse_desktop::protection::{Decision, Reading, Reason, Residual, ResidualKind};
-use uniiverse_desktop::secure::SessionStore;
+use uniiverse_desktop::secure::{platform_session_store, SessionStore};
 use uniiverse_desktop::server::{image_session, parse_origin, ServerClient, Timeouts};
 use uniiverse_desktop::session::{
-    decode, encode, reduce_facts, Decoded, Facts, Found, Live, Record, Sessions, Token,
-    DEFAULT_RETENTION_DAYS, MAX_LIFETIME_MS,
+    decode, encode, reduce_facts, Decoded, Facts, Found, Live, Record, Sessions, Token, DAY_MS,
+    DEFAULT_RETENTION_DAYS, HIDDEN_COPY_MAX_DAYS, MAX_LIFETIME_MS,
 };
 use uniiverse_desktop::web_folder::{
     self, carry_out, new_folder_id, owner_tag, plan_start, FolderId, FolderState, Holder, Mode,
-    Notice, OwnerTag, Plan, Read, StartSteps, State, FORMAT, WEB_ROOT,
+    Notice, Outcome, OwnerTag, Plan, Read, StartSteps, State, Why, FORMAT, WEB_ROOT,
 };
 use uniiverse_desktop::webview_env::{inprivate_verdict, Guard, InPrivate};
 
@@ -232,8 +232,9 @@ struct Harness {
     steady: Arc<AtomicU64>,
     /// The session's credentials, as the shell's own thread sees them.
     credentials: SessionStore,
-    /// The credential store, which outlives a process, and what it refuses.
-    store: Arc<CredentialStore>,
+    /// The credential store, which outlives a process (each process opens its credentials there),
+    /// and what it refuses.
+    open: Open,
     refusals: Arc<Refusals>,
     /// The app's local data folder, which holds `web-folder.json` and the web folders.
     folder: Arc<tempfile::TempDir>,
@@ -275,7 +276,11 @@ fn spaced() -> Timeouts {
 /// Asserts that `what`, sent after `started`, gave up at `limit`: no sooner (less 50 ms for the
 /// timer's grain), and less than 400 ms after it, short of every other limit of `spaced`.
 fn gave_up_at(what: &str, started: Instant, limit: Duration) {
-    let took = started.elapsed();
+    took_its_limit(what, started.elapsed(), limit);
+}
+
+/// Asserts that `what` took `took` for its `limit`, within `gave_up_at`'s window.
+fn took_its_limit(what: &str, took: Duration, limit: Duration) {
     let window =
         limit.saturating_sub(Duration::from_millis(50))..limit + Duration::from_millis(400);
     assert!(
@@ -305,23 +310,52 @@ async fn harness_of(
     folder: Option<FolderState>,
     protection: Option<Result<(), Guard>>,
 ) -> Harness {
+    harness_in(Stored::Mock, timeouts, folder, protection).await
+}
+
+/// Opens the session's credentials, as each process does at its start.
+type Open = Arc<dyn Fn() -> SessionStore + Send + Sync>;
+
+/// Where a harness keeps the session's credentials.
+enum Stored {
+    /// The mock, behind what the test makes it refuse (`Refusals`).
+    Mock,
+    /// The platform's own store, as the app keeps them (`platform_session_store`; on Windows,
+    /// Credential Manager, Local), for the server at a host no other test or run uses. Nothing is
+    /// refused there.
+    Platform(String),
+}
+
+async fn harness_in(
+    stored: Stored,
+    timeouts: Timeouts,
+    folder: Option<FolderState>,
+    protection: Option<Result<(), Guard>>,
+) -> Harness {
     let script = Arc::new(Script::default());
     let route = script.clone();
     let server = serve_fn(Arc::new(move |request: &Recorded| route.answer(request))).await;
     let refusals = Arc::new(Refusals::default());
-    let store: Arc<CredentialStore> = Arc::new(RefusingStore {
-        inner: keyring_core::mock::Store::new().unwrap(),
-        refusals: refusals.clone(),
-    });
-    let authority = server.origin.trim_start_matches("http://").to_owned();
-    let credentials = SessionStore::new(store.clone(), IDENTIFIER, &authority);
+    let open: Open = match stored {
+        Stored::Mock => {
+            let store: Arc<CredentialStore> = Arc::new(RefusingStore {
+                inner: keyring_core::mock::Store::new().unwrap(),
+                refusals: refusals.clone(),
+            });
+            let authority = server.origin.trim_start_matches("http://").to_owned();
+            Arc::new(move || SessionStore::new(store.clone(), IDENTIFIER, &authority))
+        }
+        Stored::Platform(host) => {
+            Arc::new(move || platform_session_store(IDENTIFIER, &host).unwrap())
+        }
+    };
     let parts = Parts {
         server,
         script,
         wall: Arc::new(AtomicI64::new(T0)),
         steady: Arc::new(AtomicU64::new(0)),
-        credentials,
-        store,
+        credentials: open(),
+        open,
         refusals,
         cache: Arc::new(tempfile::tempdir().unwrap()),
         folder: Arc::new(tempfile::tempdir().unwrap()),
@@ -345,7 +379,7 @@ struct Parts {
     wall: Arc<AtomicI64>,
     steady: Arc<AtomicU64>,
     credentials: SessionStore,
-    store: Arc<CredentialStore>,
+    open: Open,
     refusals: Arc<Refusals>,
     cache: Arc<tempfile::TempDir>,
     folder: Arc<tempfile::TempDir>,
@@ -412,12 +446,7 @@ impl Harness {
     /// then what it did given to the commands (`Shell::after_start`). The folder check and the work
     /// after the window are the caller's.
     async fn process(parts: Parts, mode: Mode, early: Early) -> Harness {
-        let authority = parts.server.origin.trim_start_matches("http://").to_owned();
-        let sessions = Sessions::start(SessionStore::new(
-            parts.store.clone(),
-            IDENTIFIER,
-            &authority,
-        ));
+        let sessions = Sessions::start((parts.open)());
         let client = ServerClient::new(
             parse_origin(&parts.server.origin).unwrap(),
             VERSION,
@@ -479,7 +508,7 @@ impl Harness {
             wall: parts.wall,
             steady: parts.steady,
             credentials: parts.credentials,
-            store: parts.store,
+            open: parts.open,
             refusals: parts.refusals,
             folder: parts.folder,
             timeouts: parts.timeouts,
@@ -510,7 +539,7 @@ impl Harness {
             wall: self.wall,
             steady: self.steady,
             credentials: self.credentials,
-            store: self.store,
+            open: self.open,
             refusals: self.refusals,
             cache: self.app.0.cache.clone(),
             folder: self.folder,
@@ -725,6 +754,16 @@ impl Harness {
 
     fn sign_ins(&self) -> usize {
         self.sent("POST", "/api/desktop/session").len()
+    }
+
+    /// When the first sign-in reached the server.
+    fn sign_in_arrived(&self) -> Instant {
+        self.server
+            .recorded()
+            .into_iter()
+            .find(|r| r.method == "POST" && r.path == "/api/desktop/session")
+            .expect("a sign-in")
+            .arrived
     }
 
     fn checks(&self) -> Vec<Option<String>> {
@@ -1035,6 +1074,15 @@ fn ends_before_the_sign_in(h: &Harness) -> usize {
         .count()
 }
 
+/// Asserts that the pending end before a sign-in sent at `started` gave up at the end's `limit`,
+/// timed to the sign-in's arrival at the server. The sign-in's own work after its answer is not
+/// the end's: since 8p it claims the folder and writes its state, which took the whole sign-in
+/// past the window on Windows (Desktop run 50540969986: 1.34 s and 1.39 s, the window's end 1.3 s).
+fn pending_end_gave_up(h: &Harness, started: Instant, limit: Duration) {
+    let waited = h.sign_in_arrived().duration_since(started);
+    took_its_limit("the pending end before the sign-in", waited, limit);
+}
+
 #[tokio::test]
 async fn rc4_a_sign_in_waits_for_the_pending_end_no_longer_than_its_limit() {
     // RV-N1-2. The pending end goes before a sign-in for at most the end's own limit (PLAN-phase8.md
@@ -1045,7 +1093,7 @@ async fn rc4_a_sign_in_waits_for_the_pending_end_no_longer_than_its_limit() {
     four_stalled_ends(&h).await;
     let started = Instant::now();
     let reply = h.sign_in(1).await.unwrap();
-    gave_up_at("the pending end before the sign-in", started, limits.end);
+    pending_end_gave_up(&h, started, limits.end);
     assert_eq!(reply.status, 200);
     // The first end, and a second only when its own limit ran out with the bound.
     let before = ends_before_the_sign_in(&h);
@@ -1069,7 +1117,7 @@ async fn rc4_a_sign_in_waits_for_a_running_pending_end_no_longer_than_its_limit(
     wait_until(|| !h.ends().is_empty()).await;
     let started = Instant::now();
     let reply = h.sign_in(1).await.unwrap();
-    gave_up_at("the pending end before the sign-in", started, limits.end);
+    pending_end_gave_up(&h, started, limits.end);
     assert_eq!(reply.status, 200);
     let before = ends_before_the_sign_in(&h);
     assert!(before < 4, "{before} ends before the sign-in");
@@ -3100,6 +3148,222 @@ async fn commit_stress() {
         invariant(&h, seed).await;
     }
     assert!(restarted > 0, "the rounds changed identities");
+}
+
+// ---- 8q: D4 #4, the age limit for a hidden copy (local-protection §3.12; PLAN-phase8.md K4) -------
+
+const DAY: i64 = DAY_MS;
+const MINUTE: i64 = 60_000;
+
+/// A host no other test or run uses, for credentials in the platform's store.
+fn unique_host(label: &str) -> String {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .subsec_nanos();
+    format!("{label}-{}-{nanos}.invalid", std::process::id())
+}
+
+/// Deletes the session's credentials for a host in the platform's store when it is dropped, so a
+/// test that fails leaves nothing behind either.
+struct Forget(String);
+
+impl Drop for Forget {
+    fn drop(&mut self) {
+        if let Ok(store) = platform_session_store(IDENTIFIER, &self.0) {
+            let _ = store.record.delete();
+            let _ = store.pending.delete();
+        }
+    }
+}
+
+/// A harness whose credentials are in the platform's store, as the app keeps them, under a host
+/// of their own, deleted when the guard is dropped.
+async fn platform_harness(label: &str) -> (Harness, Forget) {
+    let host = unique_host(label);
+    let forget = Forget(host.clone());
+    let stored = Stored::Platform(host);
+    let h = harness_in(stored, quick(), Some(FolderState::Own), Some(Ok(()))).await;
+    (h, forget)
+}
+
+/// A sign-in's 200 for USER with `token(n)`, its facts carrying `retention` days, or none.
+fn granted_keeping(n: usize, retention: Option<u32>) -> Answer {
+    let mut answer = granted(&token(n), USER);
+    let facts = answer["facts"].as_object_mut().unwrap();
+    match retention {
+        Some(days) => facts.insert("changeLogRetentionDays".into(), json!(days)),
+        None => facts.remove("changeLogRetentionDays"),
+    };
+    json_answer(200, answer)
+}
+
+/// D4 #4 at the start, for a session the server granted with `retention` days in its facts (none:
+/// `DEFAULT_RETENTION_DAYS`), which the record stores as `stored`. Hidden from its expiry, the copy
+/// is kept at 29 days of hidden time (row 8); at 31, `load` deletes the record and row 10 condemns
+/// the member's folder before the window exists: a new folder with no owner, the old one swept, the
+/// members' pictures out, and the record's token gone with it (desktop-session.md R2).
+async fn stale_record_condemns_folder_in(h: Harness, retention: Option<u32>, stored: u32) {
+    Script::queue(&h.script.sign_in, granted_keeping(1, retention));
+    h.sign_in(1).await.unwrap();
+    h.app.settle().await;
+    h.picture_on_disk(&token(1));
+    let claimed = h.state();
+    assert_eq!(
+        claimed.owner,
+        owned_by(USER),
+        "the sign-in claimed the folder"
+    );
+    let Some(Record::Live(live)) = h.record() else {
+        panic!("not live");
+    };
+    assert_eq!(live.retention_days, stored);
+    let expired = live.expires_at;
+
+    // 29 days hidden: kept, hidden (row 8); the start's end check sends the kept token.
+    h.advance(expired - h.now() + 29 * DAY);
+    let h = h.next_process().await;
+    h.app.settle().await;
+    assert_eq!((h.plan.row, h.plan.outcome), (8, Outcome::Kept), "{stored}");
+    assert_eq!(h.state(), claimed, "{stored}");
+    assert_eq!(
+        h.web_folders(),
+        vec![claimed.folder.as_str().to_owned()],
+        "{stored}"
+    );
+    let hidden = SessionState::Ended {
+        user_id: USER.into(),
+        ended_at: expired,
+    };
+    assert_eq!(h.status().await, hidden, "{stored}");
+    assert_eq!(h.checks(), vec![bearer(1)], "{stored}");
+
+    // 31 days hidden: the record is deleted, then the folder condemned. (The ended session's first
+    // status took its pictures out, P8D-09; one is put back, for the start to take out.)
+    h.picture_on_disk(&token(1));
+    h.advance(2 * DAY);
+    let h = h.next_process().await;
+    h.app.settle().await;
+    assert_eq!(
+        (h.plan.row, h.plan.outcome),
+        (10, Outcome::Condemned(Why::NoRecord)),
+        "{stored}"
+    );
+    assert!(h.record().is_none(), "{stored}");
+    let state = h.state();
+    assert_eq!(
+        (state.owner.clone(), state.notice),
+        (None, None),
+        "{stored}"
+    );
+    assert_ne!(state.folder, claimed.folder, "{stored}: a new folder");
+    assert_eq!(
+        h.web_folders(),
+        vec![state.folder.as_str().to_owned()],
+        "{stored}: the old folder swept"
+    );
+    assert!(h.private_folders().is_empty(), "{stored}");
+    assert_eq!(h.status().await, SessionState::None, "{stored}");
+    // Nothing is left to end or to check: the token went with the record.
+    assert!(h.pending().await.is_empty(), "{stored}");
+    assert!(h.ends().is_empty(), "{stored}");
+    assert_eq!(h.checks(), vec![bearer(1)], "{stored}: no end check");
+    assert!(h.shown().await.get("notice").is_none(), "{stored}");
+}
+
+#[tokio::test]
+async fn stale_record_condemns_folder() {
+    // No retention in the facts (DEFAULT_RETENTION_DAYS); then a stored retention of 365, which the
+    // hidden bound still ends at 30 days (ADR 0022, decision 5). On Windows, in Credential Manager.
+    assert_eq!(
+        HIDDEN_COPY_MAX_DAYS, 30,
+        "29 and 31 days are either side of it"
+    );
+    for (label, retention, stored) in [("stale-default", None, 30), ("stale-365", Some(365), 365)] {
+        if cfg!(windows) {
+            let (h, _forget) = platform_harness(label).await;
+            stale_record_condemns_folder_in(h, retention, stored).await;
+        } else {
+            stale_record_condemns_folder_in(harness().await, retention, stored).await;
+        }
+    }
+}
+
+#[tokio::test]
+#[cfg(target_os = "linux")]
+#[ignore = "needs a session keyring (keyctl session -)"]
+async fn stale_record_condemns_folder_in_the_kernel_keyring() {
+    // The same in Linux's platform store, the kernel keyring:
+    // `keyctl session - cargo test --test commands stale_record -- --include-ignored`.
+    for (label, retention, stored) in [("stale-default", None, 30), ("stale-365", Some(365), 365)] {
+        let (h, _forget) = platform_harness(label).await;
+        stale_record_condemns_folder_in(h, retention, stored).await;
+    }
+}
+
+#[tokio::test]
+async fn clock_fast_at_sign_in_then_corrected() {
+    // P8-CLOCK-CORRECTION-WIPE (local-protection §8): the device's clock reads 60 minutes fast at
+    // the sign-in, and is corrected while the app is closed. The next start ends the session by the
+    // clock rule (desktop-session.md §3.3) and keeps the copy, hidden: nothing is deleted on a time
+    // comparison but hidden time against the hidden bound, so the copy goes only after 30 days of
+    // hidden time, counted from the correction.
+    let h = harness().await;
+    // The device reads T0; the true time is 60 minutes earlier.
+    h.sign_in(1).await.unwrap();
+    h.app.settle().await;
+    h.picture_on_disk(&token(1));
+    let claimed = h.state();
+    assert_eq!(claimed.owner, owned_by(USER));
+
+    // Closed; ten minutes later the clock is corrected, to 50 minutes before the sign-in's time.
+    let corrected = T0 - 50 * MINUTE;
+    h.wall.store(corrected, Ordering::SeqCst);
+    h.steady
+        .fetch_add(u64::try_from(10 * MINUTE).unwrap(), Ordering::SeqCst);
+    let mut h = h.next_process().await;
+    h.app.settle().await;
+    // Hidden: the member's folder kept with the ended record (row 8), its token kept for the end
+    // check, whose 200 changes nothing; nothing ended at the server.
+    let hidden = SessionState::Ended {
+        user_id: USER.into(),
+        ended_at: corrected,
+    };
+    assert_eq!((h.plan.row, h.plan.outcome), (8, Outcome::Kept));
+    assert_eq!(h.state(), claimed);
+    assert_eq!(h.web_folders(), vec![claimed.folder.as_str().to_owned()]);
+    assert_eq!(h.status().await, hidden);
+    assert_eq!(h.checks(), vec![bearer(1)]);
+    assert_eq!(h.ended_token().await, Some(token(1)));
+    assert!(h.ends().is_empty());
+
+    // Past the sign-in's own expiry on the device's clock, then a minute short of 30 days hidden:
+    // still hidden, ended at the correction.
+    for at in [T0 + 25 * HOUR, corrected + 30 * DAY - MINUTE] {
+        h.advance(at - h.now());
+        h = h.next_process().await;
+        h.app.settle().await;
+        assert_eq!((h.plan.row, h.plan.outcome), (8, Outcome::Kept), "{at}");
+        assert_eq!(h.state(), claimed, "{at}");
+        assert_eq!(h.status().await, hidden, "{at}");
+    }
+
+    // 30 days hidden: the record is deleted, and the folder condemned (row 10), the pictures out.
+    h.picture_on_disk(&token(1));
+    h.advance(MINUTE);
+    let h = h.next_process().await;
+    h.app.settle().await;
+    assert_eq!(
+        (h.plan.row, h.plan.outcome),
+        (10, Outcome::Condemned(Why::NoRecord))
+    );
+    assert!(h.record().is_none());
+    let state = h.state();
+    assert_eq!(state.owner, None);
+    assert_ne!(state.folder, claimed.folder);
+    assert_eq!(h.web_folders(), vec![state.folder.as_str().to_owned()]);
+    assert!(h.private_folders().is_empty());
+    assert_eq!(h.status().await, SessionState::None);
 }
 
 // ---- 8ab: memory-only mode in the commands (encryption-gate.md §2.2–§2.5, §3.2, §3.11) --------------

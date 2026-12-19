@@ -364,6 +364,11 @@ import {
 } from "./native-check-modes.mjs";
 import { buildWin32Tool, centreOn, defaultPlacement, describeEnd, endProcessTree, fitOn, identity, normalOnScreen, outerRect, placedFromWin32, primaryMonitor, processTree, runWin32Tool, webViewDataFolders } from "./native-check-win32.mjs";
 import { describeHandOff, judgeFirstAppearance, noteLook, notSeenYet, onInterrupt, pageStayed, putBack, setAside } from "./native-check-window.mjs";
+// 8ab's protection rows and their calibration (lane G): namespaces of their own, beside the lists above.
+import * as nodeFs from "node:fs";
+import { cdpCrashPage } from "./native-check-attach.mjs";
+import * as protection from "./native-check-local.mjs";
+import * as markerScan from "./native-check-scan.mjs";
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const option = (name, fallback) => {
@@ -1355,8 +1360,8 @@ async function wd(method, path, body, ms = 90_000) {
  * On Windows the launch is the check's own and the session attaches to it (K8; startAttachedSession).
  */
 const SESSION_STARTS_WITHIN = 180_000;
-const startSession = ({ keepProfile = false } = {}) =>
-  windows ? startAttachedSession({ keepProfile }) : wd("POST", "/session", { capabilities: { alwaysMatch: { "tauri:options": { application: app } } } }, SESSION_STARTS_WITHIN);
+const startSession = ({ keepProfile = false, variables = {} } = {}) =>
+  windows ? startAttachedSession({ keepProfile, variables }) : wd("POST", "/session", { capabilities: { alwaysMatch: { "tauri:options": { application: app } } } }, SESSION_STARTS_WITHIN);
 /** `promise`'s value, or `fallback` once `ms` have passed (the promise is then left to settle unread). */
 function within(promise, ms, fallback) {
   let timer;
@@ -1615,13 +1620,15 @@ const originOf = (url) => {
  * with no WEBVIEW2_* variable (scripts/native-check-attach.mjs, attachEnvironment), so that its web
  * view runs on the folder the app chose, which msedgedriver's launch mode and the check's other
  * launches move; and HTTPS_PROXY at the run's refusing proxy, as every launch. Never handed the
- * check's output pipes. The launch, with its process named by its id and creation time (null if it
- * never ran).
+ * check's output pipes. A row's own `variables` (8ab) go over the rest (LM23's
+ * WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS, which the shell must remove; LM28's TEMP and TMP). The
+ * launch, with its process named by its id and creation time (null if it never ran).
  */
-async function startAttached() {
+async function startAttached({ variables = {} } = {}) {
   const env = attachEnvironment(process.env, refusingProxy);
   // In the disk pass (K18) its TEMP and TMP are on the mounted volume's drive.
-  const child = spawn(app, [], { env: launchTemp ? withVariable(withVariable(env, "TEMP", launchTemp), "TMP", launchTemp) : env, stdio: "ignore" });
+  const temp = launchTemp ? withVariable(withVariable(env, "TEMP", launchTemp), "TMP", launchTemp) : env;
+  const child = spawn(app, [], { env: Object.entries(variables).reduce((all, [name, value]) => withVariable(all, name, value), temp), stdio: "ignore" });
   child.on("error", () => {});
   const root = child.pid === undefined ? null : await identifiedOnWindows(child.pid);
   return { child, root };
@@ -1668,17 +1675,19 @@ function removeProfile(when) {
  * A session attached to a launch of the check's own (K8, as F0 attaches): the profile the last
  * session left is removed first; the WebDriver build is started with no WEBVIEW2_* variable
  * (startAttached); its DevTools port is awaited under the folder in use (waitForPort), and
- * tauri-driver attaches a session to it (attachCapabilities). tauri-driver's answer to POST
- * /session. When the session does not start, the launch is ended and the error thrown.
+ * tauri-driver attaches a session to it (attachCapabilities); the port is kept on the launch (LM24's
+ * renderer crash). tauri-driver's answer to POST /session. When the session does not start, the
+ * launch is ended and the error thrown.
  */
-async function startAttachedSession({ keepProfile = false } = {}) {
+async function startAttachedSession({ keepProfile = false, variables = {} } = {}) {
   if (!keepProfile) removeProfile("before an attached start");
-  const launch = await startAttached();
+  const launch = await startAttached({ variables });
   attachedLaunch = launch;
   try {
     if (!launch.root) throw new Error("attach mode: the app did not start");
     const found = await waitForPort({ where: () => folderInUse(memberDataFolder), previous: null, gone: () => launch.child.exitCode !== null });
     if (!found.ok) throw new Error(`attach mode: no DevTools port under the folder in use after ${(found.ms / 1000).toFixed(1)} s (${attachError(found.why)})`);
+    launch.port = found.port;
     return await wd("POST", "/session", attachCapabilities(found.port), ATTACH_WITHIN);
   } catch (error) {
     attachedLaunch = null;
@@ -1923,8 +1932,9 @@ const freePort = () =>
 /** The environment of a PowerShell the check starts for the disk pass: PSModulePath left out, which one inherited from pwsh keeps Windows PowerShell from loading its own modules. */
 const powerShellEnvironment = () => Object.fromEntries(Object.entries(process.env).filter(([key]) => key.toUpperCase() !== "PSMODULEPATH"));
 /**
- * One action of scripts/disk-pass.ps1 (RemovePath or AddPath) on the state file: whether it worked,
- * and its note (its last line, which says what it did in counts and booleans).
+ * One action of scripts/disk-pass.ps1 on the state file (RemovePath, AddPath; 8ab's Suspend, Resume,
+ * MountSecond, UnmountSecond): whether it worked, and its note (its last line, which says what it
+ * did in counts and booleans).
  */
 function diskPassAction(action) {
   const result = spawnSync(
@@ -1943,6 +1953,697 @@ function readGate(temp) {
   const result = spawnSync(gateProbe, ["--app", localDataFolder], { encoding: "utf8", timeout: 60_000, windowsHide: true, env: withVariable(withVariable({ ...process.env }, "TEMP", temp), "TMP", temp) });
   const line = (result.stdout ?? "").trim().split(/\r?\n/).pop() ?? "";
   return result.status === 0 ? gateReading(line) : null;
+}
+
+// ---- 8ab: the disk pass's protection rows (LM23-LM28) and their calibration, on Windows ----
+/**
+ * The calibration's build (PLAN-phase8 8w; encryption-gate.md §7.4): once, from a throwaway commit of
+ * lane G's on 2.0/windows-check/p8-calibration-memory (never merged), whose shell reads
+ * protection.CALIBRATION_VARIABLE and protection.CALIBRATION_ARGUMENTS and which sets this to true:
+ * the run then checks the calibration's own rows (protection.calibrationChecksOf) and skips the rest.
+ */
+const CALIBRATION_BUILD = false;
+if (CALIBRATION_BUILD && server === "local" && step) for (const name of protection.calibrationChecksOf(step)) ofThisMode.add(name);
+/** The picture the rows' members are given: a size of its own, so that the one drawn is told from any other. */
+const ROW_PICTURE = Object.freeze({ width: 6, height: 5 });
+/** How long the control waits for the copy's marker in the web folder's files (a writer's close puts it there). */
+const MARK_FOUND_WITHIN = 15_000;
+/** How long after the shell's crash its reports are looked for: Windows Error Reporting writes after the process has gone. */
+const SHELL_REPORTS_AFTER = 10_000;
+/** How long the calibration's wide scan may read, at most (wideScanVerdict fails one that stops unfinished). */
+const WIDE_SCAN_FOR = 8 * 60_000;
+/** The local steps' limit (the Desktop workflow's timeout-minutes, which desktop-workflow.test.ts holds), and what the check keeps for its own end. */
+const LOCAL_STEP_LIMIT = 15 * 60_000;
+const LOCAL_STEP_END = 60_000;
+/**
+ * What each row is expected to take at most in a run that goes as it should: its fixed waits in full,
+ * a wait a good run may still reach at its limit (LM24's dump deletion, up to 2 minutes), and the
+ * rest about doubled, with room to spare. Measured on Windows (each row's time is
+ * printed, and 8w sets the steps' limits from those times): in the lane's run 50538638294, LM28 9 s,
+ * LM23 30 s, LM27 21 s, LM25 24 s, LM26 89 s (65 s of it the stale reading's wait) and LM24 55 s (its
+ * Memory dump gone after 5.1 s of the 2 minutes it may take); in run 50546667108, 8 s, 27 s, 19 s,
+ * 21 s, 85 s and 50 s; in the calibration run 50530357965, LM23 29 s and LM24 56 s. A row is begun only while the step's limit can hold this much of it; one
+ * begun later could be cut by the step's limit, its outcome and the run's tally lost.
+ */
+const ROW_TAKES = Object.freeze({ lm28: 45_000, lm23: 90_000, lm27: 60_000, lm25: 150_000, lm26: 3 * 60_000, lm24: 210_000 });
+/** The encryption notice's screen (src/platform/session-screens.ts) and its Continue. */
+const NOTICE_KIND = "encryptionNotice";
+const NOTICE_BUTTON = '[data-testid="start-continue"]';
+/** The places a renderer's or the shell's crash reports reach outside the web folder: CrashDumps and the two Windows Error Reporting queues, each with the words that name it. */
+const crashReportsAt = () => {
+  const local = process.env.LOCALAPPDATA ?? join(homedir(), "AppData", "Local");
+  return [
+    { path: join(local, "CrashDumps"), place: "CrashDumps" },
+    { path: join(local, "Microsoft", "Windows", "WER"), place: "the account's WER queues" },
+    { path: join(process.env.ProgramData ?? "C:\\ProgramData", "Microsoft", "Windows", "WER"), place: "the machine's WER queues" },
+  ];
+};
+const crashReportPlaces = () => crashReportsAt().map((each) => each.path);
+/**
+ * The regular files under `folder` (never through a link), with a name `named` matches and, with
+ * `since`, last written then or later; none when the folder is not there. A file that went as it
+ * was read is not counted.
+ * @param {string} folder
+ * @param {{ named?: RegExp, since?: number, except?: string | null }} [options]
+ */
+function filesUnder(folder, { named = /./, since = null, except = null } = {}) {
+  let count = 0;
+  const skipped = except === null ? null : except.toLowerCase();
+  const visit = (path) => {
+    if (skipped !== null && path.toLowerCase() === skipped) return;
+    let entries;
+    try {
+      entries = readdirSync(path, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      const full = join(path, entry.name);
+      if (entry.isDirectory()) visit(full);
+      else if (entry.isFile() && named.test(entry.name)) {
+        try {
+          if (since === null || statSync(full).mtimeMs >= since) count += 1;
+        } catch {
+          // It went as it was read.
+        }
+      }
+    }
+  };
+  visit(folder);
+  return count;
+}
+/** Whether a link (or anything) is at `path`, without following it. @param {string} path */
+const linkThere = (path) => {
+  try {
+    nodeFs.lstatSync(path);
+    return true;
+  } catch {
+    return false;
+  }
+};
+/**
+ * 8ab's rows' harness (native-check-local.d.mts, ProtectionContext), on Windows in the disk pass:
+ * attached launches (K8) of the release shell, the page's writes through WebDriver, and the
+ * machine read from outside. `parts` are local mode's own (runLocalMode): its reset, its calls into
+ * the page, its reading of the start's outcome, the local server (its database, its recording, a
+ * new synthetic member) and the disk pass's state; `base` the variables every launch gets (the
+ * calibration's, in its build). The row's markers are made here, random per row (a reset begins
+ * them again), and never printed: what a scan says is counts and names.
+ */
+function protectionHarness({ reset, inPage, invoke, outcomeNow, settledOutcome, localServer, diskPass, base = () => ({}) }) {
+  /** The row's markers, its start, its member and the member's name (the session's marker). */
+  let row = { started: Date.now(), markers: [], member: null, name: null };
+  /** Every marker the run made, for the calibration's wide scan. */
+  const made = [];
+  /** A new marker of the row's, named `name` in what the scans say. @param {string} name */
+  const marker = (name) => {
+    const text = markerScan.newMarker(name);
+    row.markers.push({ name, text });
+    made.push({ name, text });
+    return text;
+  };
+  /** The web folder web-folder.json names now (its id), or null. */
+  const webFolder = () => {
+    const found = folderInUse(memberDataFolder);
+    return found.folder !== null && found.from === "web-folder.json" ? basename(dirname(found.folder)) : null;
+  };
+  /** A web folder's path, under the app's folder. @param {string} id */
+  const webFolderPath = (id) => join(memberDataFolder, WEB_ROOT, id);
+  /** The member's download folders, read once. */
+  let downloads = null;
+  const downloadFolders = () => (downloads ??= windowsDownloadFolders());
+  const documents = () => join(process.env.USERPROFILE ?? homedir(), "Documents");
+  /** The places LM23 reads (its row text's list): the app's folder (every web folder), %APPDATA%\<identifier>, and, written since the row began, %TEMP% and the launches' TEMP, Downloads, CrashDumps, the WER queues and %SystemRoot%\Temp. */
+  const places = () => {
+    const since = row.started;
+    return [
+      { path: memberDataFolder, place: "the app's folder" },
+      ...(process.env.APPDATA ? [{ path: join(process.env.APPDATA, IDENTIFIER), place: "%APPDATA%\\<identifier>" }] : []),
+      { path: tmpdir(), place: "%TEMP%", newerThan: since, except: [scratch] },
+      ...(launchTemp ? [{ path: launchTemp, place: "the launches' TEMP", newerThan: since }] : []),
+      ...downloadFolders().map((path) => ({ path, place: "Downloads", newerThan: since })),
+      ...crashReportsAt().map((each) => ({ ...each, newerThan: since })),
+      { path: join(process.env.SystemRoot ?? "C:\\Windows", "Temp"), place: "%SystemRoot%\\Temp", newerThan: since },
+    ];
+  };
+  /**
+   * A scan's markers found, for Observed and VolumeScan. When something could not be read, each of
+   * the `scanned` places is read again on its own, and those with something unreadable are named
+   * (their words, never their paths), so that a run says where.
+   */
+  const markersOf = (scan, scanned = [], markers = []) => {
+    let said = markerScan.describeScan(scan);
+    if (scan.unreadable > 0 && scanned.length > 0 && markers.length > 0) {
+      const where = scanned.map((place) => [place.place, markerScan.scanForMarkers([place], markers, { caseless: true }).unreadable]).filter(([, count]) => count > 0);
+      if (where.length > 0) said += `; unreadable in ${where.map(([place, count]) => `${place} ${count}`).join(", ")}`;
+    }
+    return { found: Object.values(scan.byMarker).filter((files) => files > 0).length, of: scan.markers, unreadable: scan.unreadable, said };
+  };
+  const pictureFiles = async () => ({ private: filesUnder(privateFolder), tmp: filesUnder(join(cacheFolder, IMAGE_CACHE, "tmp")) });
+  const hasSnapshot = async () => {
+    const read = await win(["has-snapshot", IDENTIFIER, localServer.host()]).catch(() => null);
+    return read !== null && typeof read.hasSnapshot === "boolean" ? read.hasSnapshot : null;
+  };
+  /** Whether a web view process of the app runs with the logging switch: null while the app runs and none of its web view's command lines can be read. */
+  const loggingSwitch = () => {
+    const exe = basename(app).toLowerCase();
+    const lines = webViewCommandLines().filter((line) => line.toLowerCase().includes(exe));
+    if (lines.length === 0) return session === null ? false : null;
+    return lines.some((line) => /--enable-logging\b/i.test(line));
+  };
+  /** Ends the current session as a member ends it, its web view profile kept. */
+  const close = async () => ({ exited: await endSession({ keepProfile: true }).catch(() => false) });
+  /** The app's origin, as the page has it. */
+  const origin = async () => (await inPage("return location.origin;")).value;
+  /** Where a start left the window, as the rows read it. */
+  const openedOf = (outcome) => (outcome === null ? null : { path: outcome.path, screen: outcome.screen, opened: protection.appOpened(outcome) });
+  /** The .dmp files under the app's folder; with `web`, those inside that web folder, or outside it. */
+  const dumpsIn = (folder, since = null) => filesUnder(folder, { named: /\.dmp$/i, since });
+  /** The crash files written since `since` outside the web folder `id`: .dmp in the app's folder, and any in CrashDumps, the WER queues and both TEMPs. */
+  const outsideDumps = (id, since) =>
+    filesUnder(memberDataFolder, { named: /\.dmp$/i, since, except: id === null ? null : webFolderPath(id) }) +
+    [...crashReportPlaces(), tmpdir(), ...(launchTemp ? [launchTemp] : [])].reduce((sum, folder) => sum + filesUnder(folder, { named: /\.(?:dmp|hdmp|mdmp)$/i, since }), 0);
+  /** The member's picture, drawn by the page at a version not drawn before. */
+  const picture = async () => {
+    if (row.member === null) return { loaded: false, ms: null };
+    const drawn = await inPage(
+      `const image = document.createElement("img");
+      image.alt = "";
+      image.style.cssText = "position:fixed;left:0;top:0;width:8px;height:8px;opacity:0;pointer-events:none";
+      const started = performance.now();
+      const outcome = await new Promise((resolve) => {
+        const timer = setTimeout(() => resolve("none"), 15000);
+        image.addEventListener("load", () => { clearTimeout(timer); resolve("load"); });
+        image.addEventListener("error", () => { clearTimeout(timer); resolve("error"); });
+        image.src = window.__TAURI_INTERNALS__.convertFileSrc("", "imagecache") + "server/api/avatars/" + arguments[0] + "?v=" + arguments[1];
+        document.body.append(image);
+      });
+      const drawn = { outcome, width: image.naturalWidth, height: image.naturalHeight, ms: Math.round(performance.now() - started) };
+      image.remove();
+      return drawn;`,
+      [row.member.id, String(randomInt(1, 2 ** 31))],
+    ).catch(() => null);
+    const value = drawn?.ok ? drawn.value : null;
+    return { loaded: value?.outcome === "load" && value.width === ROW_PICTURE.width && value.height === ROW_PICTURE.height, ms: value?.ms ?? null };
+  };
+  /** OPFS from a document of the origin that runs none of the app's script (the build's stylesheet, opened as a document): "written", or the error's name; null when it could not be tried. The window is taken back to the app's page. */
+  const opfsOutside = async (text) => {
+    const stylesheet = (await inPage(`return document.querySelector('link[rel="stylesheet"][href^="/assets/"]')?.getAttribute("href") ?? null;`).catch(() => null))?.value ?? null;
+    if (stylesheet === null) return null;
+    const at = await origin();
+    try {
+      await wd("POST", `/session/${session}/url`, { url: `${at}${stylesheet}` });
+      await until("the stylesheet as a document", async () => (await inPage("return document.readyState === 'complete' ? location.pathname : null;")).value === stylesheet, 30_000);
+      const tried = await inPage(
+        `try { const root = await navigator.storage.getDirectory(); const handle = await root.getFileHandle("native-check-outside", { create: true });
+          const writer = await handle.createWritable(); await writer.write(arguments[0]); await writer.close(); return "written"; }
+        catch (error) { return error && error.name ? error.name : "error"; }`,
+        [text],
+      );
+      return tried.ok ? tried.value : null;
+    } catch {
+      return null;
+    } finally {
+      await wd("POST", `/session/${session}/url`, { url: `${at}${protection.APP_PAGE}` }).catch(() => {});
+      await settledOutcome();
+    }
+  };
+  return {
+    reset: async () => {
+      const result = await reset();
+      row = { started: Date.now(), markers: [], member: null, name: null };
+      return result;
+    },
+    diskPass: async (action) => (diskPass() === null ? { ok: false, note: "no disk pass" } : diskPassAction(action)),
+    launch: async ({ variables = {}, keep = false } = {}) => {
+      try {
+        if (session) await endSession({ keepProfile: keep });
+        session = (await startSession({ keepProfile: keep, variables: { ...base(), ...variables } })).sessionId;
+        await wd("POST", `/session/${session}/timeouts`, { script: 30000 });
+        await until("the page", async () => (await inPage("return document.readyState === 'complete' && typeof window.__TAURI_INTERNALS__ === 'object';")).value, 60_000);
+        return { attached: true, why: null };
+      } catch (error) {
+        return { attached: false, why: attachError(error) };
+      }
+    },
+    status: async () => {
+      const read = await invoke("session_status").catch(() => null);
+      return read?.ok ? protection.protectionOf(read.value) : null;
+    },
+    waitStatus: async (test, within) => {
+      const started = Date.now();
+      for (;;) {
+        const read = await invoke("session_status").catch(() => null);
+        const now = read?.ok ? protection.protectionOf(read.value) : null;
+        if (now !== null && test(now)) return { status: now, ms: Date.now() - started };
+        if (Date.now() - started >= within) return { status: now, ms: null };
+        await sleep(250);
+      }
+    },
+    // A new member: its display name the row's session marker, a picture of its own; signed in through sign_in, its password passed apart from the script.
+    signIn: async () => {
+      const member = await localServer.member();
+      row.member = member;
+      row.name = marker("name");
+      row.markers.push({ name: "username", text: member.username });
+      const sql = localServer.sql();
+      await sql`UPDATE users SET display_name = ${row.name} WHERE id = ${member.id}`;
+      await sql`UPDATE players SET display_name = ${row.name} WHERE id = ${member.playerId}`;
+      const avatar = png(ROW_PICTURE.width, ROW_PICTURE.height, [randomInt(256), randomInt(256), randomInt(256)]);
+      await sql`INSERT INTO user_avatars (user_id, content_type, data) VALUES (${member.id}, 'image/png', ${avatar})`;
+      const answer = await inPage(
+        `try { const reply = await window.__TAURI_INTERNALS__.invoke("sign_in", arguments[0]); return { status: typeof reply?.status === "number" ? reply.status : null, kind: null }; }
+        catch (error) { return { status: null, kind: error && typeof error === "object" && typeof error.kind === "string" ? error.kind : "unknown" }; }`,
+        [{ attempt: randomUUID(), username: member.username, password: member.password }],
+      ).catch(() => null);
+      return answer?.ok && answer.value ? answer.value : { status: null, kind: null };
+    },
+    openApp: async () => {
+      try {
+        await wd("POST", `/session/${session}/url`, { url: `${await origin()}${protection.APP_PAGE}` });
+        return openedOf(await settledOutcome());
+      } catch {
+        return null;
+      }
+    },
+    continueNotice: async () => {
+      try {
+        const button = (await wd("POST", `/session/${session}/element`, { using: "css selector", value: NOTICE_BUTTON }))[ELEMENT];
+        await wd("POST", `/session/${session}/element/${button}/click`, {});
+        // The notice stays while the copy is made: what follows it is settled on once it has gone.
+        await until("the encryption notice to go", async () => {
+          const now = await outcomeNow();
+          return now !== null && now.screen !== NOTICE_KIND ? now : null;
+        }, 60_000).catch(() => null);
+        return openedOf(await settledOutcome());
+      } catch {
+        return null;
+      }
+    },
+    writeMarkers: async () => {
+      const texts = Object.fromEntries(protection.STORE_MARKERS.map((store) => [store, marker(store)]));
+      const opfs = marker("opfs");
+      const written = await inPage(
+        `const [texts, opfs, name] = arguments;
+        const stores = {};
+        try { localStorage.setItem("native-check", texts.local); stores.local = localStorage.getItem("native-check") === texts.local; } catch { stores.local = false; }
+        try { sessionStorage.setItem("native-check", texts.sessionstore); stores.sessionstore = sessionStorage.getItem("native-check") === texts.sessionstore; } catch { stores.sessionstore = false; }
+        stores.indexed = await new Promise((resolve) => {
+          try {
+            const open = indexedDB.open("native-check", 1);
+            open.onupgradeneeded = () => open.result.createObjectStore("marks");
+            open.onerror = () => resolve(false);
+            open.onsuccess = () => {
+              const db = open.result;
+              const tx = db.transaction("marks", "readwrite");
+              tx.objectStore("marks").put(texts.indexed, "mark");
+              tx.oncomplete = () => { db.close(); resolve(true); };
+              tx.onerror = () => { db.close(); resolve(false); };
+            };
+          } catch { resolve(false); }
+        });
+        try { const cache = await caches.open("native-check"); await cache.put(new Request("/native-check-mark"), new Response(texts.cache)); stores.cache = (await (await cache.match("/native-check-mark"))?.text()) === texts.cache; } catch { stores.cache = false; }
+        let opfsPage;
+        try { const root = await navigator.storage.getDirectory(); const handle = await root.getFileHandle("native-check-page", { create: true });
+          const writer = await handle.createWritable(); await writer.write(opfs); await writer.close(); opfsPage = "written"; }
+        catch (error) { opfsPage = error && error.name ? error.name : "error"; }
+        return { stores, name: name !== null && document.documentElement.outerHTML.includes(name), opfsPage };`,
+        [texts, opfs, row.name],
+      ).catch(() => null);
+      const value = written?.ok ? written.value : null;
+      return {
+        stores: value?.stores ?? Object.fromEntries(protection.STORE_MARKERS.map((store) => [store, false])),
+        name: value?.name === true,
+        opfsPage: value?.opfsPage ?? null,
+        opfsOutside: await opfsOutside(opfs),
+      };
+    },
+    markCopy: async () => {
+      const text = marker("copy");
+      const written = await inPage(
+        `try { const root = await navigator.storage.getDirectory(); const copy = await root.getDirectoryHandle(arguments[0]);
+          const handle = await copy.getFileHandle("native-check-mark", { create: true }); const writer = await handle.createWritable();
+          await writer.write(arguments[1]); await writer.close(); return true; } catch { return false; }`,
+        [copyNames(root).copy, text],
+      ).catch(() => null);
+      if (!(written?.ok && written.value === true)) return { written: false, found: false };
+      const id = webFolder();
+      if (id === null) return { written: true, found: false };
+      const end = Date.now() + MARK_FOUND_WITHIN;
+      for (;;) {
+        const scan = markerScan.scanForMarkers([{ path: webFolderPath(id), place: "the web folder" }], [{ name: "copy", text }], { caseless: true });
+        if ((scan.byMarker.copy ?? 0) > 0) return { written: true, found: true };
+        if (Date.now() >= end) return { written: true, found: false };
+        await sleep(1000);
+      }
+    },
+    copyOnDisk: async ({ page }) => {
+      const id = webFolder();
+      const pass = diskPass();
+      const fileSystem = id !== null && foldersNamed([webFolderPath(id)], "File System", { caseless: true }).found > 0;
+      const onVolume = id !== null && pass !== null && foldersNamed([join(`${pass.letter}:\\`, WEB_ROOT, id)], "File System", { caseless: true }).found > 0;
+      let copy = null;
+      if (page) {
+        const read = await inPage(`try { const root = await navigator.storage.getDirectory(); for await (const name of root.keys()) if (name === arguments[0]) return true; return false; } catch { return null; }`, [copyNames(root).copy]).catch(
+          () => null,
+        );
+        copy = read?.ok && typeof read.value === "boolean" ? read.value : null;
+      }
+      return { fileSystem, copy, onVolume };
+    },
+    picture,
+    pictureFiles,
+    hasSnapshot,
+    // The shell takes only the browser's action away from these keys (IsBrowserAcceleratorKeyEnabled),
+    // so the page still receives them: its keydown events for them are counted (never their text), to
+    // tell keys that reached the web view from keys that never did.
+    keys: async () => {
+      if (!attachedLaunch?.root) return null;
+      await inPage(
+        `window.__nativeCheckKeys = 0; if (!window.__nativeCheckKeysOn) { window.__nativeCheckKeysOn = true; window.addEventListener("keydown", (event) => { const key = String(event.key).toLowerCase(); if (event.ctrlKey && !event.altKey && (key === "s" || key === "p")) window.__nativeCheckKeys += 1; }, true); } return true;`,
+      ).catch(() => null);
+      const sent = await win(["keys", identity(attachedLaunch.root), IDENTIFIER, "ctrl+s", "ctrl+p", "ctrl+shift+s"], { timeout: 60_000 }).catch((error) => {
+        info(`the keys were not sent: ${attachError(error)}`);
+        return null;
+      });
+      if (sent === null) return null;
+      await sleep(500);
+      const page = await inPage(`return typeof window.__nativeCheckKeys === "number" ? window.__nativeCheckKeys : null;`).catch(() => null);
+      return { ...sent, page: page?.ok && typeof page.value === "number" ? page.value : null };
+    },
+    // The shell keeps only editing items (MENU_ITEMS_KEPT): over the page, with nothing editable
+    // focused, the menu is empty, WebView2 shows none and nothing can be read (calibration run
+    // 50530357965). An empty field of the check's own, focused first, gives it its editing items. The
+    // page's contextmenu events are counted, to tell a menu asked for from a key that never arrived:
+    // run 50538638294 read no item with the field focused, and in run 50546667108 the page received
+    // the three keys and the menu's request, and still no item was read. What WebView2 shows of the
+    // filtered menu, if anything, is not read through Active Accessibility here (8w: UI Automation,
+    // or the shell's own count in a build that logs it).
+    menu: async () => {
+      if (!attachedLaunch?.root) return null;
+      const focused = await inPage(
+        `const field = document.createElement("textarea"); field.dataset.nativeCheck = "menu"; field.style.position = "fixed"; field.style.left = "16px"; field.style.top = "16px"; document.body.append(field); window.__nativeCheckMenus = 0; if (!window.__nativeCheckMenusOn) { window.__nativeCheckMenusOn = true; window.addEventListener("contextmenu", () => { window.__nativeCheckMenus += 1; }, true); } field.focus(); return document.activeElement === field;`,
+      ).catch(() => null);
+      if (focused?.value !== true) info("the context menu: no field of the check's own could be focused, so it opens over the page");
+      try {
+        const opened = await win(["menu", identity(attachedLaunch.root), IDENTIFIER, 3000], { timeout: 60_000 }).catch((error) => {
+          info(`the context menu was not opened: ${attachError(error)}`);
+          return null;
+        });
+        if (opened === null) return null;
+        const requested = await inPage(`return typeof window.__nativeCheckMenus === "number" ? window.__nativeCheckMenus > 0 : null;`).catch(() => null);
+        return { ...opened, requested: requested?.ok && typeof requested.value === "boolean" ? requested.value : null };
+      } finally {
+        await inPage(`for (const field of document.querySelectorAll('textarea[data-native-check="menu"]')) field.remove(); return true;`).catch(() => null);
+      }
+    },
+    // web-folder.json claimed for the row's member once its app has ended, as 8p's sign-in will write
+    // the claim (claimedState, N14's way): until 8p a sign-in claims nothing, and the next start then
+    // ends the record and condemns no owned folder (start row 7; run 50538638294). A folder that
+    // already names an owner is the sign-in's, and is left as it is. The owner is never printed.
+    claimFolder: async () => {
+      const file = join(memberDataFolder, WEB_FOLDER_STATE);
+      const text = readText(file);
+      if (text === null || row.member === null) return { planted: false, owned: null };
+      let owned = null;
+      try {
+        const owner = JSON.parse(text)?.owner;
+        owned = typeof owner === "string" ? true : owner === null ? false : null;
+      } catch {
+        owned = null;
+      }
+      if (owned !== false) return { planted: false, owned };
+      const claim = claimedState(text, ownerTag(row.member.id));
+      if (claim === null) return { planted: false, owned: false };
+      writeFileSync(file, claim);
+      return { planted: true, owned: false };
+    },
+    observe: async () => {
+      const scanned = places();
+      const scan = row.markers.length > 0 ? markerScan.scanForMarkers(scanned, row.markers, { caseless: true }) : null;
+      return {
+        markers: scan === null ? { found: 0, of: 0, unreadable: 0, said: "no marker was written, none looked for" } : markersOf(scan, scanned, row.markers),
+        pictures: await pictureFiles(),
+        snapshot: await hasSnapshot(),
+        logs: { files: filesUnder(memberDataFolder, { named: /^(?:chrome_)?debug\.log$/i }), flagged: loggingSwitch() },
+        userFiles: [...downloadFolders(), documents()].reduce((sum, folder) => sum + filesUnder(folder, { since: row.started }), 0),
+        dumps: dumpsIn(memberDataFolder),
+      };
+    },
+    webFolder,
+    folderThere: (folder) => existsSync(webFolderPath(folder)),
+    folderGone: async (folder, within) => {
+      const started = Date.now();
+      while (existsSync(webFolderPath(folder)) && Date.now() - started < within) await sleep(500);
+      return { gone: !existsSync(webFolderPath(folder)), ms: Date.now() - started };
+    },
+    quiet: async (ms) => {
+      const started = Date.now();
+      for (let stretch = 0; stretch < 2; stretch += 1) {
+        const from = localServer.requests().length;
+        const end = Date.now() + ms;
+        let asked = false;
+        while (!asked && Date.now() < end) {
+          await sleep(1000);
+          asked = localServer.requests().length !== from;
+        }
+        if (!asked) return { quiet: true, ms: Date.now() - started };
+      }
+      return { quiet: false, ms: Date.now() - started };
+    },
+    crashPage: async ({ until: wanted, within }) => {
+      const id = webFolder();
+      const port = attachedLaunch?.port ?? null;
+      const started = Date.now();
+      const crash = port === null ? { crashed: false, why: "no DevTools port for the launch" } : await cdpCrashPage(port, { origin: await origin().catch(() => APP_ORIGIN_WINDOWS) });
+      if (!crash.crashed) {
+        info(`a renderer crash was not made: ${crash.why}`);
+        return { crashed: false, appeared: null, gone: null, inside: 0, outside: 0 };
+      }
+      const watched = await protection.watchCrash({ count: () => (id === null ? 0 : dumpsIn(webFolderPath(id))) }, { until: wanted, within });
+      return { crashed: true, appeared: watched.appeared, gone: watched.gone, inside: watched.most, outside: outsideDumps(id, started) };
+    },
+    crashShell: async () => {
+      const launch = attachedLaunch;
+      if (!launch?.root) return { started: false, exited: false, files: 0, marker: false };
+      const started = Date.now();
+      const crash = await win(["crash-thread", identity(launch.root), app], { timeout: 60_000 }).catch(() => null);
+      if (!crash?.started) return { started: false, exited: false, files: 0, marker: false };
+      await sleep(SHELL_REPORTS_AFTER);
+      const files = crashReportPlaces().reduce((sum, folder) => sum + filesUnder(folder, { since: started }), 0);
+      const scan = row.markers.length > 0 ? markerScan.scanForMarkers(crashReportsAt().map((each) => ({ ...each, newerThan: started })), row.markers, { caseless: true }) : null;
+      return { started: true, exited: crash.exited === true, files, marker: scan !== null && Object.values(scan.byMarker).some((count) => count > 0) };
+    },
+    // The copy's marker on the VHDX's files (LM25: found nowhere once the folder was removed).
+    scanVolume: async () => {
+      const pass = diskPass();
+      const copies = row.markers.filter((each) => each.name === "copy");
+      if (pass === null || copies.length === 0) return { found: 0, files: 0, unreadable: 0, said: pass === null ? "no disk pass" : "no copy marker was written" };
+      const volume = `${pass.letter}:\\`;
+      const scanned = [{ path: volume, place: "the VHDX", except: [join(volume, "System Volume Information")] }];
+      const scan = markerScan.scanForMarkers(scanned, copies, { caseless: true });
+      const read = markersOf(scan, scanned, copies);
+      return { found: read.found, files: scan.files, unreadable: scan.unreadable, said: read.said };
+    },
+    gateCase: async (name, phase) => {
+      if (name === "second") return diskPass() === null ? { ok: false, note: "no disk pass" } : diskPassAction(phase === "set" ? "MountSecond" : "UnmountSecond");
+      const folder = name === "junction" ? "C:\\gate-j" : "C:\\gate-t";
+      const link = join(memberDataFolder, IMAGE_CACHE);
+      try {
+        if (phase === "set") {
+          nodeFs.mkdirSync(folder, { recursive: true });
+          if (name === "temp") return { ok: true, note: "TEMP and TMP a folder on drive C", variables: { TEMP: folder, TMP: folder } };
+          nodeFs.symlinkSync(folder, link, "junction");
+          return { ok: true, note: "the image cache a junction to a folder on drive C" };
+        }
+        // The junction itself, never what it points to (a link that is not there is nothing to undo).
+        if (name === "junction" && linkThere(link)) nodeFs.rmdirSync(link);
+        nodeFs.rmSync(folder, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+        return { ok: true, note: "undone" };
+      } catch (error) {
+        return { ok: false, note: fileError(error) };
+      }
+    },
+    close,
+    // The calibration's own reads (the throwaway build's run only).
+    made: () => made,
+    rowMarkers: () => row.markers,
+    places,
+    dumpsInApp: () => dumpsIn(memberDataFolder),
+    outsideDumps: (since) => outsideDumps(webFolder(), since),
+  };
+}
+/** A scan's holders with the account's name taken out of their paths. @param {Record<string, { place: string, path: string }[]>} holders */
+function maskedHolders(holders) {
+  const account = process.env.USERNAME ?? "";
+  const mask = (path) => (account.length >= 3 ? path.replace(new RegExp(account.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "gi"), "%USERNAME%") : path);
+  return Object.fromEntries(Object.entries(holders).map(([name, files]) => [name, files.map((file) => ({ place: file.place, path: mask(file.path) }))]));
+}
+/**
+ * 8ab's rows in local mode B (native-check-local.mjs: LM28, LM23, LM27, LM25, LM26, LM24 in this
+ * order, LM27 after LM23), each from a reset of its own, in the disk pass on Windows. A row is begun
+ * only while the step's limit can hold it (ROW_TAKES); one that cannot is failed as not run, with
+ * why. How long each took is said, for 8w's step limits.
+ */
+async function runProtectionRows(harness, decide, inDiskPass) {
+  const rows = [
+    ["lm28", protection.lm28],
+    ["lm23", protection.lm23],
+    ["lm27", protection.lm27],
+    ["lm25", protection.lm25],
+    ["lm26", protection.lm26],
+    ["lm24", protection.lm24],
+  ];
+  if (!windows || !inDiskPass) {
+    const why = windows ? "no --disk-pass state: disk-pass.ps1 makes the volume, in the Desktop workflow's dispatch-only steps" : "the disk pass is Windows' (a BitLocker volume mounted at the app's folder), in the Desktop workflow's dispatch-only steps";
+    for (const [id] of rows) skip(LOCAL_CHECKS[id].name, why);
+    return;
+  }
+  for (const [id, run] of rows) {
+    const name = LOCAL_CHECKS[id].name;
+    const into = process.uptime() * 1000;
+    if (into + ROW_TAKES[id] > LOCAL_STEP_LIMIT - LOCAL_STEP_END) {
+      record(name, false, `not run: ${(into / 60_000).toFixed(1)} minutes into the step, it may take ${ROW_TAKES[id] / 60_000} more, past the step's ${LOCAL_STEP_LIMIT / 60_000} (8w sets the steps' limits)`);
+      continue;
+    }
+    const began = Date.now();
+    try {
+      decide(name, await run(harness));
+    } catch (error) {
+      failUndecided([name], error);
+    }
+    info(`${id.toUpperCase()} took ${Math.round((Date.now() - began) / 1000)} s`);
+  }
+}
+/**
+ * C1 (the calibration, step A): with everything off (the throwaway build's "off") in Memory, the
+ * access path removed: a member signed in, the page's markers written, a renderer crash whose dump
+ * must stay; the app closed; the dumps counted and the file that held each marker named
+ * (protection.calibrationOffVerdict).
+ */
+async function calibrationOff(harness) {
+  const cleared = await harness.reset();
+  if (!cleared.ok) return { status: "fail", detail: `the reset: ${describeReset(cleared)}` };
+  const seen = { removed: await harness.diskPass("RemovePath"), launched: null, status: null, signedIn: null, written: null, crash: null, closed: null, holders: null, dumps: null };
+  if (!seen.removed.ok) return protection.calibrationOffVerdict(seen);
+  seen.launched = await harness.launch({ variables: { [protection.CALIBRATION_VARIABLE]: "off" } });
+  if (seen.launched.attached) {
+    seen.status = await harness.status();
+    seen.signedIn = await harness.signIn();
+    if (seen.signedIn.status === 200 && (await harness.openApp())?.opened) seen.written = await harness.writeMarkers();
+    seen.crash = await harness.crashPage({ until: "stays", within: protection.CRASH_STAYS_FOR });
+  }
+  seen.closed = await harness.close();
+  seen.dumps = harness.dumpsInApp();
+  if (harness.rowMarkers().length > 0) seen.holders = maskedHolders(markerScan.scanForMarkers(harness.places(), harness.rowMarkers(), { caseless: true, holders: true }).holders ?? {});
+  return protection.calibrationOffVerdict(seen);
+}
+/**
+ * The crash switches (the calibration, step A): each launch with everything off and its switch
+ * (CALIBRATION_ARGUMENTS), a renderer crash, a dump anywhere counted, and whether the app still ran.
+ */
+async function calibrationSwitches(harness) {
+  const seen = [];
+  for (const name of protection.CRASH_SWITCHES) {
+    const each = { name, launched: null, crash: null, dumps: null, alive: null };
+    seen.push(each);
+    const cleared = await harness.reset();
+    if (!cleared.ok) {
+      each.launched = { attached: false, why: `the reset: ${describeReset(cleared)}` };
+      continue;
+    }
+    each.launched = await harness.launch({ variables: { [protection.CALIBRATION_VARIABLE]: "off", [protection.CALIBRATION_ARGUMENTS]: name } });
+    if (each.launched.attached) {
+      const root = attachedLaunch?.root ?? null;
+      each.crash = await harness.crashPage({ until: "stays", within: protection.CRASH_STAYS_FOR });
+      each.dumps = each.crash.crashed ? each.crash.inside + each.crash.outside : null;
+      const running = root === null ? null : await appProcessesOnWindows().catch(() => null);
+      each.alive = running === null ? null : running.some((process) => identity(process) === identity(root));
+    }
+    await harness.close();
+  }
+  return protection.calibrationSwitchesVerdict(seen);
+}
+/**
+ * C2 (the calibration, step B): InPrivate off and its enforcement on (the throwaway build's
+ * "enforce"), in Memory: the start blocked for protection (with no record, none: the block shows at
+ * the sign-in), the sign-in refused as protection, and no sign-in sent
+ * (protection.calibrationEnforcedVerdict). The access path is added back after it.
+ */
+async function calibrationEnforced(harness, requests) {
+  const cleared = await harness.reset();
+  if (!cleared.ok) return { status: "fail", detail: `the reset: ${describeReset(cleared)}` };
+  const seen = { removed: await harness.diskPass("RemovePath"), launched: null, status: null, signedIn: null, sent: 0 };
+  if (!seen.removed.ok) return protection.calibrationEnforcedVerdict(seen);
+  try {
+    seen.launched = await harness.launch({ variables: { [protection.CALIBRATION_VARIABLE]: "enforce" } });
+    if (seen.launched.attached) {
+      seen.status = await harness.status();
+      const from = requests().length;
+      seen.signedIn = await harness.signIn();
+      seen.sent = requests()
+        .slice(from)
+        .filter((request) => request.method === "POST" && request.path === "/api/desktop/session").length;
+    }
+    await harness.close();
+  } finally {
+    await harness.reset();
+    const added = await harness.diskPass("AddPath");
+    if (!added.ok) info(`the access path was not added back after C2: ${added.note}`);
+  }
+  return protection.calibrationEnforcedVerdict(seen);
+}
+/**
+ * The calibration's run, in place of local mode's own checks (CALIBRATION_BUILD; PLAN-phase8 8w,
+ * encryption-gate.md §7.4), on Windows in the disk pass. Step A: C1, the crash switches, the access
+ * path added back, then the wide scan: every file on C: and D: written since the step began
+ * (markers are made after it), but the job's workspace and the local server's database, for every
+ * marker the step made, its holders named. Step B: C2, then LM23 and LM24 with everything on (C3:
+ * the build's "on"), the access path added back between them. Each check is decided, a failed one
+ * with why.
+ */
+async function runCalibration(harness, { decide, inDiskPass, requests, dataDirectory }) {
+  const checks = protection.CALIBRATION_CHECKS;
+  const own = protection.calibrationChecksOf(step);
+  if (!windows || !inDiskPass) {
+    for (const name of own) record(name, false, "the calibration runs on Windows, in the disk pass");
+    return;
+  }
+  const decided = async (name, run) => {
+    try {
+      decide(name, await run());
+    } catch (error) {
+      failUndecided([name], error);
+    }
+  };
+  const stepBegan = Date.now() - process.uptime() * 1000;
+  if (step === "A") {
+    await decided(checks.off.name, () => calibrationOff(harness));
+    await decided(checks.switches.name, () => calibrationSwitches(harness));
+    await harness.reset();
+    const added = await harness.diskPass("AddPath");
+    if (!added.ok) info(`the access path was not added back after the switches: ${added.note}`);
+    await decided(checks.wide.name, async () => {
+      const markers = harness.made();
+      if (markers.length === 0) return { status: "fail", detail: "no marker was made in this step: nothing to look for" };
+      const except = [process.env.GITHUB_WORKSPACE, await dataDirectory()].filter((folder) => typeof folder === "string" && folder.length > 0);
+      const deadline = Math.min(Date.now() + WIDE_SCAN_FOR, stepBegan + LOCAL_STEP_LIMIT - LOCAL_STEP_END);
+      const scan = markerScan.scanForMarkers(
+        ["C:\\", "D:\\"].map((path) => ({ path, place: path.slice(0, 2), newerThan: stepBegan, except })),
+        markers,
+        { caseless: true, holders: true, deadline },
+      );
+      return protection.wideScanVerdict({ files: scan.files, older: scan.older, unreadable: scan.unreadable, unfinished: scan.unfinished, holders: maskedHolders(scan.holders ?? {}) });
+    });
+  } else {
+    await decided(checks.enforced.name, () => calibrationEnforced(harness, requests));
+    await decided(LOCAL_CHECKS.lm23.name, () => protection.lm23(harness));
+    await harness.reset();
+    const added = await harness.diskPass("AddPath");
+    if (!added.ok) info(`the access path was not added back after LM23: ${added.note}`);
+    await decided(LOCAL_CHECKS.lm24.name, () => protection.lm24(harness));
+  }
+  for (const name of own) if (!results.some((r) => r.name === name)) record(name, false, "no outcome: the calibration did not decide it");
 }
 
 /**
@@ -2695,6 +3396,17 @@ async function runLocalMode() {
   };
   /** A local check's outcome, as record and skip take it. */
   const decide = (name, verdict) => (verdict.status === "skip" ? skip(name, verdict.detail) : record(name, verdict.status === "pass", verdict.detail));
+  /** 8ab's rows' harness (protectionHarness): LM23-LM28 in step B, and the calibration in its build. */
+  const harness = protectionHarness({
+    reset: context.reset,
+    inPage,
+    invoke,
+    outcomeNow,
+    settledOutcome,
+    localServer: { sql: () => local.sql, requests: () => local.requests(), member: () => makeMember(local.sql, { kind: "normal" }), host: () => new URL(local.origin).hostname },
+    diskPass: () => diskPass,
+    base: () => (CALIBRATION_BUILD ? { [protection.CALIBRATION_VARIABLE]: "on" } : {}),
+  });
   try {
     const problem = dataFolderProblem(localDataFolder, { windows, localAppData: process.env.LOCALAPPDATA ?? "", identifier: IDENTIFIER, scratch });
     if (problem) throw new Error(problem);
@@ -2725,7 +3437,8 @@ async function runLocalMode() {
       stopDriver();
       await local?.stop().catch(() => {});
     });
-    if (step === "A") {
+    if (CALIBRATION_BUILD) await runCalibration(harness, { decide, inDiskPass: diskPass !== null, requests: () => local.requests(), dataDirectory: async () => (await local.sql`SHOW data_directory`)[0]?.data_directory ?? null });
+    else if (step === "A") {
       try {
         decide(LOCAL_CHECKS.lm0.name, await lm0(context));
       } catch (error) {
@@ -2779,9 +3492,9 @@ async function runLocalMode() {
       const IDENTITY_CHECKS = ["lm13", "lm14", "lm15", "lm16", "lm17", "lm21", "lm21b", "lm21c", "lm22"];
       if (!windows) for (const name of IDENTITY_CHECKS) skip(LOCAL_CHECKS[name].name, "an identity change restarts the app (K2), and only an attached session (K8, WebView2's DevTools port) can follow it into its new process: tauri-driver starts the app here and cannot attach to the one a restart starts; WebKitGTK has no origin-private file system either, so a signed-in start shows its unsupported screen");
       else {
-        // LM16's B, LM21-LM21c's accounts (one each, so that each starts from an active account) and their administrator (is_admin, as the server check's).
-        for (const key of ["second", "lm21", "lm21b", "lm21c", "admin"]) members[key] = await createSyntheticMember(local.sql, { kind: "normal" });
-        await local.sql`UPDATE users SET is_admin = true WHERE id = ${members.admin.id}`;
+        // LM16's B, LM21-LM21c's accounts (one each, so that each starts from an active account) and their administrator (the harness's administrator kind: is_admin, as the server check's).
+        for (const key of ["second", "lm21", "lm21b", "lm21c"]) members[key] = await createSyntheticMember(local.sql, { kind: "normal" });
+        members.admin = await createSyntheticMember(local.sql, { kind: "administrator" });
         info("8p's members: four more normal accounts and an administrator (is_admin), their passwords random per run");
         /**
          * Step B has 15 minutes (desktop.yml's local-b; 8w sets the limits from the times measured): a check
@@ -2815,6 +3528,9 @@ async function runLocalMode() {
         await run("lm22", async () => decide(LOCAL_CHECKS.lm22.name, await lm22(changes)));
       }
     }
+    // 8ab's rows (LM28, LM23, LM27, LM25, LM26, LM24), each from a reset of its own; the calibration's build ran its own checks.
+    if (step === "B" && !CALIBRATION_BUILD) await runProtectionRows(harness, decide, diskPass !== null);
+    if (CALIBRATION_BUILD) for (const name of localChecksOf(step)) if (!results.some((r) => r.name === name)) skip(name, "a calibration run (lane G's throwaway build): only the calibration's checks run");
     for (const name of localChecksOf(step)) if (!results.some((r) => r.name === name)) record(name, false, "no outcome: no branch of the check decided it");
     exitCode = results.length > 0 && results.every((r) => r.status !== "fail") ? 0 : 1;
   } catch (error) {

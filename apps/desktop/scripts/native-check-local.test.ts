@@ -1154,7 +1154,10 @@ describe("8p's identity checks (LM13-LM17, LM21-LM21c), against a model of the s
   it("runs in step B, after the disk pass's second check, in the plan's order, and native-check.mjs skips them off Windows with their reason", () => {
     const nativeCheck = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "native-check.mjs"), "utf8");
     const names = ["lm13", "lm14", "lm15", "lm16", "lm17", "lm21", "lm21b", "lm21c", "lm22"];
-    expect(localChecksOf("B")).toEqual([LOCAL_CHECKS.diskOff!.name, ...names.map((name) => LOCAL_CHECKS[name]!.name)]);
+    // 8ab's protection rows run after them, each from a reset of its own (runProtectionRows): step B's
+    // list is the order the step runs, which the tally's "no outcome" pass and a calibration's skips follow.
+    const protection = ["lm28", "lm23", "lm27", "lm25", "lm26", "lm24"];
+    expect(localChecksOf("B")).toEqual([LOCAL_CHECKS.diskOff!.name, ...[...names, ...protection].map((name) => LOCAL_CHECKS[name]!.name)]);
     let at = nativeCheck.indexOf("record(LOCAL_CHECKS.diskOff.name, ");
     expect(at).toBeGreaterThan(0);
     for (const name of names) {
@@ -1162,6 +1165,7 @@ describe("8p's identity checks (LM13-LM17, LM21-LM21c), against a model of the s
       expect(decided, name).toBeGreaterThan(at);
       at = decided;
     }
+    expect(nativeCheck.indexOf('if (step === "B" && !CALIBRATION_BUILD) await runProtectionRows(harness, decide, diskPass !== null);')).toBeGreaterThan(at);
     expect(nativeCheck).toMatch(/if \(!windows\) for \(const name of IDENTITY_CHECKS\) skip\(LOCAL_CHECKS\[name\]\.name, /);
   });
 
@@ -1264,7 +1268,8 @@ describe("LM22 (8w): the certification account, signed in through the form, refu
   it("is step B's, after LM21c, its harness native-check.mjs's identity harness with the save, the account's row and the close", () => {
     expect(LOCAL_CHECKS.lm22!.step).toBe("B");
     expect(LOCAL_CHECKS.lm22!.name).toMatch(/^LM22 \(8z, 8v\): /);
-    expect(localChecksOf("B").at(-1)).toBe(LOCAL_CHECKS.lm22!.name);
+    // Directly after LM21c, the last of 8p's identity rows; 8ab's protection rows follow it.
+    expect(localChecksOf("B").indexOf(LOCAL_CHECKS.lm22!.name)).toBe(localChecksOf("B").indexOf(LOCAL_CHECKS.lm21c!.name) + 1);
     const nativeCheck = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "native-check.mjs"), "utf8");
     expect(nativeCheck).toContain('const IDENTITY_CHECKS = ["lm13", "lm14", "lm15", "lm16", "lm17", "lm21", "lm21b", "lm21c", "lm22"];');
     expect(nativeCheck).toContain('await run("lm22", async () => decide(LOCAL_CHECKS.lm22.name, await lm22(changes)));');
