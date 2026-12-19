@@ -7,6 +7,7 @@
 
 ADR 0028's Consequences said: "The race test can still fail if one absence of the file outlasts the 37 ms." That has now happened on GitHub's Windows runner:
 - Desktop run 50486773444 missed 1 read of 176,168.
+- Desktop run 50508150298 missed 1 read of 218,430.
 - At `f6d7917`, Desktop run 50540972661 (the pull request's) missed 1 read of 152,926. Its 9 errors were all NotFound (OS error 2), and 8 of them cleared on retry. The run at the same head by hand, 50540969986, failed the same step.
 
 Every save succeeded, no read found half a save, and the file held the latest window after each round. The only failure was the count of reads that found no file. Lane P's run at the same time, with the same Rust code, passed. `cargo test` then stops at the library, so the shell's integration tests do not run on Windows in such a run.
@@ -29,7 +30,7 @@ A read whose every attempt fails, over the 37 ms, is counted apart:
 ## Alternatives
 
 - **A longer retry in the product.** A first start would wait longer for a file that is not there. Nothing documents how long Windows can leave the name empty, so a longer wait would only make the failure rarer, for a race that production does not have.
-- **Leave the test as it was.** The Windows job would fail at random: 2 of about 25 runs since ADR 0028, about one in twelve. Merges need a green run.
+- **Leave the test as it was.** The Windows job would fail at random: 3 of about 45 runs since ADR 0028's retry landed (`b03eff6`), about one in fifteen. Merges need a green run.
 - **A rename by handle with POSIX semantics, written by the app.** std 1.100.1 already renames that way after an access-denied refusal. Neither path is documented as atomic for an open made during the rename (ADR 0028's Context). It would add native code for a test's sake, with no assurance that it ends the absences.
 
 ## Consequences
@@ -43,5 +44,5 @@ A read whose every attempt fails, over the 37 ms, is counted apart:
 ## Evidence
 
 - **Mutant, tested locally on Linux.** A save written in place: the file truncated, then written in two halves, with no temporary file. The test fails with "half a save found in 206493 of 298096 reads". With the save restored, the test passes.
-- **The two Windows failures against the new bound:** 1 of 176,168 reads (17 allowed) and 1 of 152,926 (15 allowed). Both would pass.
+- **The three Windows failures against the new bound:** 1 of 176,168 reads (17 allowed), 1 of 218,430 (21 allowed) and 1 of 152,926 (15 allowed). All three would pass.
 - **Checks:** `cargo fmt --check` and `cargo clippy --all-targets -- -D warnings` pass. The Windows run of the pull request that carries this record shows the race test on Windows.

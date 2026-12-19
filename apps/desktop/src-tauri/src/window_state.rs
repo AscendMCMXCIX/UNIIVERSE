@@ -2185,10 +2185,11 @@ mod tests {
         );
         // A read whose every attempt failed found the file's name empty, or refused, for longer
         // than the 37 ms it waits (ADR 0028). Where a rename replaces the file in one step, as on
-        // Linux, never. On Windows one absence can outlast the 37 ms: Desktop runs 50486773444 and
-        // 50540972661 each missed 1 read (of 176,168 and of 152,926), where NotFound not tried
-        // again missed 5,015 of 202,251 (run 50456332747). Production never reads beside a save
-        // (the instance lock), so on Windows one read in 10,000 may miss (ADR 0029).
+        // Linux, never. On Windows one absence can outlast the 37 ms: Desktop runs 50486773444,
+        // 50508150298 and 50540972661 each missed 1 read (of 176,168, 218,430 and 152,926), where
+        // NotFound not tried again missed 5,015 of 202,251 (run 50456332747). Production never
+        // reads beside a save (the instance lock), so on Windows one read in 10,000 may miss
+        // (ADR 0029).
         let absent: u32 = misses.values().sum::<u32>() - damaged;
         let allowed = if cfg!(windows) { reads / 10_000 } else { 0 };
         assert!(
