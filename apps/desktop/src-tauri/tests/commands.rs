@@ -582,6 +582,11 @@ impl Harness {
 struct Refusals {
     /// Deleting the record: `take`, `take_if` and `take_to_pending` fail, and it stays.
     record_deletes: AtomicBool,
+    /// Reading the record answers that there is none (`NoEntry`) while it exists: a false NotFound
+    /// (RV-F1-1).
+    record_reads_missing: AtomicBool,
+    /// Reading the record fails: the store cannot be read (RV-F1-1).
+    record_reads: AtomicBool,
 }
 
 /// The mock store, refusing what `Refusals` says.
@@ -625,6 +630,15 @@ impl CredentialApi for RefusingCredential {
         self.inner.set_secret(secret)
     }
     fn get_secret(&self) -> keyring_core::Result<Vec<u8>> {
+        if !self.pending && self.refusals.record_reads_missing.load(Ordering::SeqCst) {
+            return Err(keyring_core::Error::NoEntry);
+        }
+        if !self.pending && self.refusals.record_reads.load(Ordering::SeqCst) {
+            return Err(keyring_core::Error::Invalid(
+                "test".into(),
+                "refused".into(),
+            ));
+        }
         self.inner.get_secret()
     }
     fn delete_credential(&self) -> keyring_core::Result<()> {
@@ -3013,6 +3027,281 @@ async fn a_state_that_cannot_be_kept_keeps_no_record() {
         assert_eq!(h.pending().await, vec![token(2)], "{label}");
         assert_eq!(h.app.restarts(), 0, "{label}");
     }
+}
+
+// ---- RV-F1-1: a live record runs only in its own member's folder (LP1; local-protection F1) -----
+
+/// The name that stands for `user`'s web data in a web folder: their owner tag's, never their id.
+fn web_data(user: &str) -> String {
+    format!("web-data-{}", owner_tag(user).as_str())
+}
+
+/// The status of a record this process does not use, for its folder.
+fn folder_blocked() -> SessionState {
+    SessionState::Blocked {
+        reason: Block::DataFolder,
+    }
+}
+
+impl Harness {
+    /// The window's web folder in this process.
+    fn window_folder(&self) -> PathBuf {
+        let id = self
+            .started
+            .folder
+            .as_ref()
+            .expect("a start that chose a folder");
+        web_folder::folder_path(self.app_folder(), id)
+    }
+
+    /// The page's start, as far as members' web data goes (src/platform/start-decision.ts): a live
+    /// status opens the member's copy in the window's folder, and a file of that member's stands
+    /// in for what their session writes there; any other answer opens nothing. The status.
+    async fn page_start(&self) -> SessionState {
+        let session = self.status().await;
+        if let SessionState::Live { user_id, .. } = &session {
+            fs::write(self.window_folder().join(web_data(user_id)), b"web data").unwrap();
+        }
+        session
+    }
+
+    /// Whether the window's folder holds `user`'s web data (`page_start`).
+    fn holds_web_data_of(&self, user: &str) -> bool {
+        self.window_folder().join(web_data(user)).exists()
+    }
+}
+
+/// How member 1's session ends, once the start that misread its record is done (RV-F1-1).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Ending {
+    /// A `signed-out` 401 on the action call: the record ends, kept hidden.
+    SignedOut,
+    /// An `account-ended` 401 on the action call: in a folder with no owner, the record alone goes
+    /// (K3), and the folder stays.
+    AccountEnded,
+    /// The app restarts: row 7 ends the record and, in Disk, keeps the folder.
+    Restart,
+}
+
+/// Member 1's session ends as `ending` says; then member 2 signs in, the server giving `token(n)`,
+/// and the page starts on member 2's live session. The process member 2's session runs in.
+async fn member_2_after(h: Harness, ending: Ending, n: usize) -> Harness {
+    let h = match ending {
+        Ending::SignedOut | Ending::AccountEnded => {
+            let error = match ending {
+                Ending::SignedOut => "signed-out",
+                _ => "account-ended",
+            };
+            Script::queue(&h.script.action, json_answer(401, refused(error)));
+            assert!(h.action().await.unwrap().ended, "{ending:?}");
+            assert_eq!(h.app.restarts(), 0, "{ending:?}");
+            h
+        }
+        Ending::Restart => {
+            let h = h.next_process().await;
+            h.app.settle().await;
+            assert_eq!(h.plan.row, 7, "{ending:?}");
+            h
+        }
+    };
+    let reply = h.sign_in_as(n, OTHER_USER).await.unwrap();
+    assert_eq!((reply.status, reply.restarting), (200, false), "{ending:?}");
+    match h.page_start().await {
+        SessionState::Live { user_id, .. } => assert_eq!(user_id, OTHER_USER, "{ending:?}"),
+        other => panic!("{ending:?}: member 2 not live: {other:?}"),
+    }
+    h
+}
+
+/// What went wrong in a case, once member 2's session runs (`member_2_after`): member 2's folder
+/// holds member 1's web data, or member 1's first status (`first`) was not blocked.
+fn verdicts(case: &str, h: &Harness, first: &SessionState) -> Vec<String> {
+    let mut wrong = Vec::new();
+    if h.holds_web_data_of(USER) {
+        wrong.push(format!(
+            "{case}: member 2's session runs in a folder that holds member 1's web data"
+        ));
+    }
+    if *first != folder_blocked() {
+        wrong.push(format!(
+            "{case}: member 1's first status was {}",
+            kind(first)
+        ));
+    }
+    wrong
+}
+
+/// A status's kind alone, never its member.
+fn kind(session: &SessionState) -> &'static str {
+    match session {
+        SessionState::None => "none",
+        SessionState::Restarting => "restarting",
+        SessionState::Newer => "newer",
+        SessionState::Ended { .. } => "ended",
+        SessionState::Blocked { .. } => "blocked",
+        SessionState::Live { .. } => "live",
+    }
+}
+
+#[tokio::test]
+async fn a_record_the_start_read_as_absent_never_runs_in_a_folder_it_does_not_own() {
+    // RV-F1-1, row 10. Member 1 is signed in: the folder is theirs and the record live. The next
+    // start reads no record while it exists (the store's false NotFound): row 10 condemns the
+    // folder (a new one with no owner; the old one swept, the pictures out) and leaves the record,
+    // which the page's first status then finds. Member 1's live record must not run in a folder
+    // with no owner: once their session ends, whichever way, member 2's sign-in claims that folder
+    // in place, which is right only while it has held no member's session (F1).
+    let mut wrong = Vec::new();
+    for ending in [Ending::SignedOut, Ending::AccountEnded, Ending::Restart] {
+        let h = harness().await;
+        h.sign_in(1).await.unwrap();
+        h.app.settle().await;
+        assert!(
+            matches!(h.page_start().await, SessionState::Live { .. }),
+            "{ending:?}"
+        );
+        let claimed = h.state();
+        h.refusals
+            .record_reads_missing
+            .store(true, Ordering::SeqCst);
+        let h = h.next_process().await;
+        h.refusals
+            .record_reads_missing
+            .store(false, Ordering::SeqCst);
+        assert_eq!(h.plan.row, 10, "{ending:?}");
+        let fresh = h.state();
+        assert_eq!(fresh.owner, None, "{ending:?}");
+        assert_ne!(fresh.folder, claimed.folder, "{ending:?}");
+        assert_eq!(
+            h.live().await,
+            Some(token(1)),
+            "{ending:?}: the record left"
+        );
+        let first = h.page_start().await;
+        let h = member_2_after(h, ending, 2).await;
+        assert_eq!(
+            h.state().owner,
+            owned_by(OTHER_USER),
+            "{ending:?}: member 2's folder"
+        );
+        wrong.extend(verdicts(&format!("{ending:?}"), &h, &first));
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+#[tokio::test]
+async fn a_record_the_start_could_not_read_never_runs_in_a_folder_it_does_not_own() {
+    // RV-F1-1, rows 3 and 4: the store refuses the record's reads at the start only, so the start
+    // leaves the record as it is, and the page's first status finds member 1's live record beside
+    // a folder that is not theirs: a new one with no owner after a damaged state (row 3); the one
+    // an interrupted sign-out left, with no owner, or the one an interrupted switch left, member
+    // 2's (row 4). It must not run there: member 2 then gets that folder, by a claim in place or
+    // as its owner.
+    let cases = [
+        "a damaged state",
+        "an interrupted sign-out",
+        "an interrupted switch",
+    ];
+    let mut wrong = Vec::new();
+    for case in cases {
+        let h = harness().await;
+        h.sign_in(1).await.unwrap();
+        h.app.settle().await;
+        assert!(
+            matches!(h.page_start().await, SessionState::Live { .. }),
+            "{case}"
+        );
+        match case {
+            "a damaged state" => {
+                fs::write(h.app_folder().join(web_folder::STATE_FILE), b"{").unwrap();
+            }
+            "an interrupted sign-out" => {
+                let app = h.app.clone();
+                let cut = Prefix::Cut(Step::State);
+                run_to(&h.app, cut, async move { sign_out_now(&app).await }).await;
+                assert_eq!(h.state().owner, None, "{case}");
+            }
+            _ => {
+                Script::queue(&h.script.sign_in, granted_to(2, OTHER_USER));
+                let app = h.app.clone();
+                let cut = Prefix::Cut(Step::State);
+                run_to(&h.app, cut, async move {
+                    sign_in_attempt(&app, &attempt(2), "other", "a synthetic password").await
+                })
+                .await;
+                assert_eq!(h.state().owner, owned_by(OTHER_USER), "{case}");
+            }
+        }
+        let left = (case != "a damaged state").then(|| h.state());
+        h.refusals.record_reads.store(true, Ordering::SeqCst);
+        let h = h.next_process().await;
+        h.refusals.record_reads.store(false, Ordering::SeqCst);
+        let row = if left.is_none() { 3 } else { 4 };
+        assert_eq!(h.plan.row, row, "{case}");
+        if let Some(left) = left {
+            assert_eq!(h.state().folder, left.folder, "{case}: the folder kept");
+        }
+        assert_eq!(h.live().await, Some(token(1)), "{case}: the record left");
+        let first = h.page_start().await;
+        let h = member_2_after(h, Ending::SignedOut, 3).await;
+        wrong.extend(verdicts(case, &h, &first));
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+#[tokio::test]
+async fn a_switch_s_new_member_is_never_live_in_the_old_member_s_folder() {
+    // RV-F1-1. A switch writes a new folder for the new member, then the record, then restarts;
+    // the window keeps the old member's folder until the restart. A status between the record and
+    // the restart (the switch's task, stopped there, stands for one paused there) finds the new
+    // member's live record in the old member's folder: blocked, so that nothing of the new
+    // member's session opens there.
+    let h = harness().await;
+    h.sign_in(1).await.unwrap();
+    h.app.settle().await;
+    assert!(matches!(h.page_start().await, SessionState::Live { .. }));
+    Script::queue(&h.script.sign_in, granted_to(2, OTHER_USER));
+    let app = h.app.clone();
+    run_to(&h.app, Prefix::Cut(Step::Record), async move {
+        sign_in_attempt(&app, &attempt(2), "other", "a synthetic password").await
+    })
+    .await;
+    assert_eq!(h.live().await, Some(token(2)));
+    assert_eq!(h.app.restarts(), 0, "the restart not yet asked for");
+    let status = h.page_start().await;
+    assert!(
+        !h.holds_web_data_of(OTHER_USER),
+        "member 2's session runs in member 1's folder"
+    );
+    assert!(status == folder_blocked(), "{}", kind(&status));
+}
+
+#[tokio::test]
+async fn a_switch_during_the_status_s_refresh_is_never_live_in_the_old_member_s_folder() {
+    // RV-F1-1. The same, when the switch's record lands while the status's refresh is out: the
+    // status answers the record as it loads it again, the new member's, in the old member's folder.
+    let h = harness().await;
+    h.sign_in(1).await.unwrap();
+    h.app.settle().await;
+    let held = gate();
+    Script::queue(
+        &h.script.session,
+        json_answer(200, session_answer(USER, "Demo")).gated(held.clone()),
+    );
+    let app = h.app.clone();
+    let asked = tokio::spawn(async move { status(&app, true).await.unwrap().session });
+    wait_until(|| h.checks().len() == 1).await;
+    Script::queue(&h.script.sign_in, granted_to(2, OTHER_USER));
+    let app = h.app.clone();
+    run_to(&h.app, Prefix::Cut(Step::Record), async move {
+        sign_in_attempt(&app, &attempt(2), "other", "a synthetic password").await
+    })
+    .await;
+    assert_eq!(h.live().await, Some(token(2)));
+    held.add_permits(1);
+    let status = asked.await.unwrap();
+    assert!(status == folder_blocked(), "{}", kind(&status));
+    assert_eq!(h.app.restarts(), 0);
 }
 
 /// A small generator with a seed of its own (xorshift64*), so that a failing round can be run again.
