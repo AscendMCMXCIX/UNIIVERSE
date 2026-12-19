@@ -1984,9 +1984,10 @@ mod tests {
 
     #[test]
     fn the_fact_fields_are_the_server_s() {
-        // FACT_FIELDS are the fields of the server's facts (src/server/desktop/server-facts.ts,
-        // DesktopServerFacts), no more and no fewer, so a new fact reaches the page only when the
-        // shell is taught its shape.
+        // The fields of the server's facts (src/server/desktop/server-facts.ts, DesktopServerFacts)
+        // are FACT_FIELDS, the page's, then the change log's retention, which the shell reads apart
+        // (retention_days; PLAN-phase8.md K4): no more and no fewer, so a new fact reaches the page
+        // only when the shell is taught its shape.
         let source = std::fs::read_to_string(concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/../../../src/server/desktop/server-facts.ts"
@@ -2003,7 +2004,9 @@ mod tests {
             .filter(|line| !line.starts_with('/') && !line.starts_with('*') && line.ends_with(';'))
             .filter_map(|line| line.split_once(':').map(|(name, _)| name.trim()))
             .collect();
-        assert_eq!(fields, FACT_FIELDS);
+        let mut expected = FACT_FIELDS.to_vec();
+        expected.push("changeLogRetentionDays");
+        assert_eq!(fields, expected);
     }
 
     #[test]
