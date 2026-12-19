@@ -3,7 +3,7 @@ import type { Db } from "@/server/db/types";
 import { lineupSlots, players, riotAccounts, users } from "@/server/db/schema";
 import { getOrCreateTeam } from "@/server/repositories/team";
 import { avatarUrl, createUser, findUserByUsername, getUser, listUsers, normaliseUsername, setTemporaryPassword, updateUser, UserError, validateUsername, type UserRecord } from "@/server/repositories/users";
-import { revokeAllSessions } from "./sessions";
+import { detachEndedNotes, endAccountSessions, revokeAllSessions } from "./sessions";
 import type { IdentityCheck } from "@/server/riot/verify-identity";
 import { ERASED_IDENTITY_MESSAGE, erasureFilter } from "@/server/privacy/ledger";
 import { isVerificationAccount } from "./verification-account";
@@ -183,7 +183,13 @@ export async function guardArchiveProfile(db: Db, playerId: string): Promise<voi
   if (account) throw new UserError("This profile belongs to an account, so it is not archived on its own: change its team membership, or delete the account (Admin Mode → Users & Permissions). Nothing was changed.");
 }
 
-/** Deactivating signs the account out everywhere and blocks sign-in; reactivating restores it with the same password. */
+/**
+ * Deactivating signs the account out everywhere and blocks sign-in; reactivating restores it with the
+ * same password. A deactivation ends the account's sessions in the same transaction, noting its desktop
+ * sessions, so the desktop app removes the member's data from their PCs at its next contact with the
+ * server (docs/2.0/PLAN.md, phase 8, K3). A plain reactivation leaves those notes, so a PC not yet
+ * reached keeps its data.
+ */
 export async function setAccountActive(db: Db, actorId: string | null, userId: string, active: boolean): Promise<{ user: UserRecord; changed: boolean }> {
   const target = await getUser(db, userId);
   if (!target) throw new UserError("Account not found.");
@@ -194,8 +200,11 @@ export async function setAccountActive(db: Db, actorId: string | null, userId: s
   await guardHierarchy(db, actorId, target, active ? "reactivate" : "deactivate");
   // Only a real change is written (and so audited by the caller): one already in that state, or a
   // second call at the same moment, changes nothing. The guards above apply either way.
-  const changedRows = await db.update(users).set({ isActive: active, updatedAt: new Date() }).where(and(eq(users.id, userId), eq(users.isActive, !active))).returning({ id: users.id });
-  if (!active) await revokeAllSessions(db, userId);
+  const changedRows = await db.transaction(async (tx) => {
+    const rows = await tx.update(users).set({ isActive: active, updatedAt: new Date() }).where(and(eq(users.id, userId), eq(users.isActive, !active))).returning({ id: users.id });
+    if (!active) await endAccountSessions(tx, userId);
+    return rows;
+  });
   return { user: (await getUser(db, userId))!, changed: changedRows.length > 0 };
 }
 
@@ -217,6 +226,10 @@ export async function reactivateWithTemporaryPassword(db: Db, actorId: string | 
     // Read again inside: two calls at once, or a Reactivate between, must not issue a second password.
     if ((await getUser(tx, userId))?.isActive) throw new UserError("This account is already active: use Reset password instead. Nothing was changed.");
     const issued = await setTemporaryPassword(tx, userId);
+    // Made for security: every desktop session from before stays ended, the member's own included
+    // (setTemporaryPassword has just noted any a deactivation by SQL left), so each PC still holding
+    // one removes the member's data at its next contact (docs/2.0/PLAN.md, phase 8, K3).
+    await detachEndedNotes(tx, userId);
     await updateUser(tx, userId, { isActive: true });
     return issued;
   });
@@ -235,8 +248,9 @@ export async function deleteAccount(db: Db, actorId: string | null, userId: stri
   await guardLastAdmin(db, target, "delete");
   await guardHierarchy(db, actorId, target, "delete");
   await db.transaction(async (tx) => {
-    await revokeAllSessions(tx, userId);
-    await tx.delete(users).where(eq(users.id, userId)); // sessions, codes and invites cascade
+    // Its desktop sessions are noted first, so its PCs are told the account ended (the notes lose its id with the row).
+    await endAccountSessions(tx, userId);
+    await tx.delete(users).where(eq(users.id, userId)); // codes and invites cascade
     if (target.playerId) {
       await tx.delete(lineupSlots).where(eq(lineupSlots.playerId, target.playerId));
       if (options.eraseProfile) await tx.delete(players).where(eq(players.id, target.playerId));

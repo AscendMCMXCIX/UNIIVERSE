@@ -1,9 +1,7 @@
 import { createHash } from "node:crypto";
-import { and, eq, gt } from "drizzle-orm";
 import type { Db } from "@/server/db/types";
-import { sessions, users } from "@/server/db/schema";
-import { SESSION_MAX_AGE_MS } from "./config";
-import { hashSessionToken, looksLikeSessionToken, revokeSession } from "./sessions";
+import { revokeSession } from "./sessions";
+import { looksLikeSessionToken } from "./token-shape";
 
 /**
  * One account per browser. The browser holds one session (the `uniiverse_session` cookie); signing
@@ -23,7 +21,7 @@ export const IDENTITY_COOKIE = "uniiverse_who";
 /** The most session tokens read from the old cookie (it never held more than three). */
 const MAX_REMEMBERED = 3;
 
-/** The session tokens in the old cookie's value: well-formed, unique, at most MAX_REMEMBERED. */
+/** The session tokens in the old cookie's value: website sessions' (token-shape.ts), unique, at most MAX_REMEMBERED. */
 export function parseJar(value: string | null | undefined): string[] {
   if (!value) return [];
   const out: string[] = [];
@@ -46,18 +44,7 @@ export interface JarState {
   remembered: string[];
 }
 
-/** Ends every session this browser holds, on the server. */
+/** Ends every session this browser holds, on the server (website sessions alone: revokeSession). */
 export async function signOutOfAll(db: Db, state: JarState): Promise<void> {
   for (const token of [state.active, ...state.remembered]) if (token) await revokeSession(db, token);
-}
-
-/** The live account behind a session token (expired, past the 24-hour limit, signed out or deactivated: none). */
-export async function sessionUser(db: Db, token: string | null | undefined, now: Date = new Date()): Promise<string | null> {
-  if (!token || !looksLikeSessionToken(token)) return null;
-  const [row] = await db
-    .select({ userId: users.id })
-    .from(sessions)
-    .innerJoin(users, eq(users.id, sessions.userId))
-    .where(and(eq(sessions.tokenHash, hashSessionToken(token)), gt(sessions.expiresAt, now), gt(sessions.createdAt, new Date(now.getTime() - SESSION_MAX_AGE_MS)), eq(users.isActive, true)));
-  return row?.userId ?? null;
 }

@@ -18,10 +18,14 @@
   tokens, passwords or usernames; and its stop ends its processes and drops the run's database.
 
   The order: the harness's checks, SC1–SC12, SC15–SC17, then SC13 and SC14, the throttle and the
-  password-change limit, last (P8-ATK-6; their checks come with 8e to 8z). Each check's requests
-  carry an x-forwarded-for of their own from 198.51.100.0/24 (TEST-NET-2, RFC 5737): next start keeps
-  the one a client sends, and the website's throttles key on it, so no check's attempts count
-  against another's.
+  password-change limit, last (P8-ATK-6; their checks come with 8e to 8z). SC2 is 8d's (migration
+  0077 applied), SC3–SC5 8e's (the two kinds of token, browsers refused, "Sign out of other devices").
+  Until 8g's sign-in makes them, a member's sessions are written with SQL: a desktop row ("d1.",
+  client 'desktop') for the device's bearer token, and a website session ("s1.") for its cookie.
+
+  Each check's requests carry an x-forwarded-for of their own from 198.51.100.0/24 (TEST-NET-2,
+  RFC 5737): next start keeps the one a client sends, and the website's throttles key on it, so no
+  check's attempts count against another's.
 
   Needs the website built (`pnpm build`) and a PostgreSQL server on loopback whose role may create
   databases: CHECK_DATABASE_URL, the local development server by default; on Windows the image's
@@ -51,7 +55,7 @@ const DESKTOP_VERSION = JSON.parse(readFileSync(new URL("../package.json", impor
 /** The shell's User-Agent (src-tauri/src/server.rs) for a version. */
 const agent = (version) => ({ "user-agent": `UNIIVERSE-Desktop/${version}` });
 /** Each check's own address, from TEST-NET-2: SC<n> takes 198.51.100.<n>, the harness's checks 198.51.100.100. */
-const ADDRESS = { harness: "198.51.100.100", SC1: "198.51.100.1" };
+const ADDRESS = { harness: "198.51.100.100", SC1: "198.51.100.1", SC3: "198.51.100.3", SC4: "198.51.100.4", SC5: "198.51.100.5" };
 /** The display name SC1's write gives the member. */
 const RENAMED = "Check Member Renamed";
 
@@ -70,13 +74,35 @@ function check(name, ok, detail = "") {
   console.log(hide(`${ok ? "PASS" : "FAIL"}  ${name}${ok || !detail ? "" : `\n      ${detail}`}`));
 }
 
-/** A session as the website stores one (src/server/auth/sessions.ts): its token's hash; the token itself, never printed. */
-async function sessionFor(sql, userId) {
-  const token = `s1.${randomBytes(32).toString("base64url")}`;
+/** A token's hash as the website stores it (src/server/auth/sessions.ts). */
+const hashOf = (token) => createHash("sha256").update(token).digest("hex");
+/** A token of a kind (src/server/auth/token-shape.ts): "d1." or "s1.", then 43 base64url characters; never printed. */
+function tokenOf(kind) {
+  const token = `${kind}.${randomBytes(32).toString("base64url")}`;
   hidden.add(token);
-  const tokenHash = createHash("sha256").update(token).digest("hex");
-  await sql`INSERT INTO sessions (user_id, token_hash, expires_at) VALUES (${userId}, ${tokenHash}, now() + interval '1 hour')`;
-  return { token, tokenHash, bearer: { authorization: `Bearer ${token}` }, cookie: { cookie: `uniiverse_session=${token}` } };
+  return token;
+}
+
+/**
+ * One session row as the website stores it: its token's hash, never the token. `client` "desktop" is a
+ * desktop session ("d1."), null a website session ("s1."), as src/server/auth/sessions.ts writes them.
+ */
+async function rowFor(sql, userId, client) {
+  const token = tokenOf(client === "desktop" ? "d1" : "s1");
+  const tokenHash = hashOf(token);
+  await sql`INSERT INTO sessions (user_id, token_hash, expires_at, client) VALUES (${userId}, ${tokenHash}, now() + interval '1 hour', ${client})`;
+  return { token, tokenHash, bearer: { authorization: `Bearer ${token}` } };
+}
+
+/**
+ * A member signed in on a device and in a browser: the device's desktop row, whose bearer token opens
+ * the desktop's endpoints (`bearer`, its row `tokenHash`), and a website session, whose cookie opens
+ * the website's own routes and never the desktop's (`cookie`).
+ */
+async function sessionFor(sql, userId) {
+  const device = await rowFor(sql, userId, "desktop");
+  const web = await rowFor(sql, userId, null);
+  return { tokenHash: device.tokenHash, bearer: device.bearer, cookie: { cookie: `uniiverse_session=${web.token}` } };
 }
 
 /**
@@ -110,7 +136,13 @@ function clientOf(origin, address) {
     statuses.push(response.status);
     return { status: response.status, type: response.headers.get("content-type") ?? "", bytes: Buffer.from(await response.arrayBuffer()), setCookie: response.headers.get("set-cookie") };
   }
-  return { call, picture, statuses };
+  /** Any other request (a page, a browser's preflight): its status, its answer's headers and its body as text. */
+  async function send(method, path, headers = {}) {
+    const response = await fetch(`${origin}${path}`, { method, headers: { "x-forwarded-for": address, ...headers }, redirect: "manual", signal: AbortSignal.timeout(60_000) });
+    statuses.push(response.status);
+    return { status: response.status, headers: response.headers, text: await response.text() };
+  }
+  return { call, picture, send, statuses };
 }
 
 /** Whether the bytes are a PNG or a WebP image: a stored PNG is served as itself or as its screen-sized copy. */
@@ -140,7 +172,7 @@ async function sc1({ sql, client, member, session }) {
   check("SC1 without a bearer token the proxy refuses, before the handler", none.status === 401 && none.body.error === "Unauthorised", JSON.stringify(none));
 
   const withCookie = await call("ownSocialLinksAction", [], cookie);
-  check("SC1 the session's own cookie does not open the endpoint", withCookie.status === 401, JSON.stringify(withCookie));
+  check("SC1 the member's website session's cookie does not open the endpoint", withCookie.status === 401, JSON.stringify(withCookie));
 
   const unknown = await call("loginAction", [], bearer);
   check("SC1 an action outside the catalogue is not found, and nothing runs", unknown.status === 404 && unknown.body.error === "unknown-action", JSON.stringify(unknown));
@@ -171,14 +203,14 @@ async function sc1({ sql, client, member, session }) {
   const avatar = await picture(avatarPath, bearer);
   const webAvatar = await picture(`/api/avatars/${member.id}?v=1`, cookie);
   check(
-    "SC1 a member's picture answers the device's bearer token with image bytes, the web's route's own for the same session",
+    "SC1 a member's picture answers the device's bearer token with image bytes, the web's route's own for the member's website session",
     avatar.status === 200 && /^image\/(png|webp)$/.test(avatar.type) && isImage(avatar.bytes) && webAvatar.status === 200 && avatar.type === webAvatar.type && avatar.bytes.equals(webAvatar.bytes),
     JSON.stringify({ status: avatar.status, type: avatar.type, length: avatar.bytes.length, web: { status: webAvatar.status, type: webAvatar.type, length: webAvatar.bytes.length } }),
   );
   const noBearer = await picture(avatarPath);
   check("SC1 without a bearer token the proxy refuses a member's picture, before the handler", noBearer.status === 401, JSON.stringify({ status: noBearer.status, type: noBearer.type }));
   const cookiePicture = await picture(avatarPath, cookie);
-  check("SC1 the session's own cookie does not open a member's picture", cookiePicture.status === 401, JSON.stringify({ status: cookiePicture.status, type: cookiePicture.type }));
+  check("SC1 the member's website session's cookie does not open a member's picture", cookiePicture.status === 401, JSON.stringify({ status: cookiePicture.status, type: cookiePicture.type }));
   const logo = await picture("/api/branding/logo?v=1");
   check("SC1 branding answers with no credentials at all", logo.status === 200 && logo.type === "image/png" && logo.bytes.equals(png), JSON.stringify({ status: logo.status, type: logo.type, length: logo.bytes.length }));
   const pictures = [avatar, webAvatar, noBearer, cookiePicture, logo];
@@ -190,6 +222,134 @@ async function sc1({ sql, client, member, session }) {
   check("SC1 a revoked session is signed out by the handler", revoked.status === 401 && revoked.body.error === "signed-out", JSON.stringify(revoked));
   const revokedPicture = await picture(avatarPath, bearer);
   check("SC1 a revoked session is signed out of a member's picture by the handler, with an empty answer", revokedPicture.status === 401 && revokedPicture.bytes.length === 0, JSON.stringify({ status: revokedPicture.status, length: revokedPicture.bytes.length }));
+}
+
+/** SC2 (8d): the server applied 0077 itself: sessions.client is nullable text, and the ledger records 0077 once. Counts and booleans only (ADR 0026). */
+async function sc2({ sql }) {
+  const [column] = await sql`SELECT data_type = 'text' AS text, is_nullable = 'YES' AS nullable FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'sessions' AND column_name = 'client'`;
+  const [{ recorded }] = await sql`SELECT count(*)::int AS recorded FROM uniiverse_migrations WHERE left(tag, 5) = '0077_'`;
+  check(
+    "SC2 the server applied 0077: sessions.client is nullable text, and the ledger records 0077 once",
+    column?.text === true && column?.nullable === true && recorded === 1,
+    JSON.stringify({ column: !!column, text: column?.text === true, nullable: column?.nullable === true, recorded }),
+  );
+}
+
+/**
+ * SC3 (8e): the two kinds of token never overlap (server.md P2). The proxy reads the bearer's shape: a
+ * website session's token is refused there. The handler reads the row's kind: a "d1." token whose row is
+ * a website session's (made by hand: no code writes one) is signed out. And a "d1." token in the
+ * website's cookie is sent to sign in, as no cookie at all is.
+ */
+async function sc3({ sql, client, member }) {
+  const { call, picture, send } = client;
+  const web = await rowFor(sql, member.id, null);
+  const webBearer = await call("ownSocialLinksAction", [], web.bearer);
+  const webBearerPicture = await picture(`/api/desktop/images/avatars/${member.id}?v=1`, web.bearer);
+  check(
+    "SC3 a website session's token as the bearer gets 401 at the proxy, before the handler, on the action call and a member's picture",
+    webBearer.status === 401 && webBearer.body.error === "Unauthorised" && webBearerPicture.status === 401 && webBearerPicture.bytes.toString("utf8") === JSON.stringify({ error: "Unauthorised" }),
+    JSON.stringify({ action: { status: webBearer.status, error: webBearer.body.error }, picture: { status: webBearerPicture.status, length: webBearerPicture.bytes.length } }),
+  );
+
+  const device = await rowFor(sql, member.id, "desktop");
+  const accepted = await call("ownSocialLinksAction", [], device.bearer);
+  check("SC3 a desktop row's token, written with SQL, is accepted", accepted.status === 200 && accepted.body.ok === true, JSON.stringify({ status: accepted.status, ok: accepted.body.ok }));
+
+  const crossed = tokenOf("d1");
+  await sql`INSERT INTO sessions (user_id, token_hash, expires_at) VALUES (${member.id}, ${hashOf(crossed)}, now() + interval '1 hour')`;
+  const crossedAnswer = await call("ownSocialLinksAction", [], { authorization: `Bearer ${crossed}` });
+  check(
+    "SC3 a d1. token whose row has client NULL passes the proxy and gets 401 signed-out from the handler",
+    crossedAnswer.status === 401 && crossedAnswer.body.error === "signed-out",
+    JSON.stringify({ status: crossedAnswer.status, error: crossedAnswer.body.error }),
+  );
+
+  const toLogin = (answer) => [302, 303, 307, 308].includes(answer.status) && new URL(answer.headers.get("location") ?? "/", "http://check.invalid").pathname === "/login";
+  const desktopCookie = await send("GET", "/overview", { cookie: `uniiverse_session=${device.token}` });
+  const webCookie = await send("GET", "/overview", { cookie: `uniiverse_session=${web.token}` });
+  check(
+    "SC3 a d1. token as the website's cookie is sent to /login by the proxy; the member's website session's is not",
+    toLogin(desktopCookie) && !toLogin(webCookie),
+    JSON.stringify({ desktop: { status: desktopCookie.status, login: toLogin(desktopCookie) }, web: { status: webCookie.status, login: toLogin(webCookie) } }),
+  );
+  // The desktop's paths' answers, for the check that none sets a cookie (the website's page may).
+  return [webBearer, webBearerPicture, accepted, crossedAnswer];
+}
+
+/**
+ * SC4 (8e): a browser never reaches the desktop's endpoints (server.md P8): an Origin (another site's,
+ * the website's own, or "null") or a Sec-Fetch-Site header gets 403, the device's own bearer token
+ * notwithstanding, and a browser's preflight gets no CORS header. Sec-Fetch-Mode alone says nothing
+ * about a browser (Node's fetch sends it), so it passes.
+ */
+async function sc4({ client, member, session, websiteOrigin }) {
+  const { call, picture, send } = client;
+  const avatarPath = `/api/desktop/images/avatars/${member.id}?v=1`;
+  const browsers = {
+    "another site's Origin": { origin: "https://example.com" },
+    "the website's own Origin": { origin: websiteOrigin },
+    "Origin null": { origin: "null" },
+    "Sec-Fetch-Site cross-site": { "sec-fetch-site": "cross-site" },
+    "Sec-Fetch-Site same-origin": { "sec-fetch-site": "same-origin" },
+  };
+  const answers = [];
+  const refused = [];
+  for (const [what, headers] of Object.entries(browsers)) {
+    const action = await call("ownSocialLinksAction", [], { ...session.bearer, ...headers });
+    const image = await picture(avatarPath, { ...session.bearer, ...headers });
+    answers.push(action, image);
+    refused.push({ what, action: action.status === 403 && action.body.error === "browser", picture: image.status === 403 });
+  }
+  check(
+    "SC4 an Origin (another site's, the website's own, null) or a Sec-Fetch-Site header gets 403 on the action call and a member's picture, with the device's bearer token",
+    refused.every((r) => r.action && r.picture),
+    JSON.stringify(refused),
+  );
+
+  const modeAction = await call("ownSocialLinksAction", [], { ...session.bearer, "sec-fetch-mode": "cors" });
+  const modePicture = await picture(avatarPath, { ...session.bearer, "sec-fetch-mode": "no-cors" });
+  check("SC4 Sec-Fetch-Mode alone passes, on the action call and a member's picture", modeAction.status === 200 && modeAction.body.ok === true && modePicture.status === 200, JSON.stringify({ action: modeAction.status, picture: modePicture.status }));
+
+  const preflight = await send("OPTIONS", "/api/desktop/actions/run", { origin: "https://example.com", "access-control-request-method": "POST", "access-control-request-headers": "authorization, content-type" });
+  const cors = [...preflight.headers.keys()].filter((name) => name.startsWith("access-control-"));
+  check("SC4 a browser's preflight (OPTIONS with an Origin) gets 403 and no access-control-* header", preflight.status === 403 && cors.length === 0, JSON.stringify({ status: preflight.status, cors }));
+  return [...answers, modeAction, modePicture, { setCookie: preflight.headers.get("set-cookie") }];
+}
+
+/**
+ * SC5 (8e): "Sign out of other devices", through the action call, keeps the calling device's desktop row
+ * and deletes the member's other sessions of both kinds, counted by client; the other desktop row leaves
+ * a note with the account's id (PLAN-phase8 K3), and its device is signed out (the account is active, so
+ * not account-ended).
+ */
+async function sc5({ sql, client, member }) {
+  const caller = await rowFor(sql, member.id, "desktop");
+  const other = await rowFor(sql, member.id, "desktop");
+  const web = await rowFor(sql, member.id, null);
+  const counted = async () => {
+    const rows = await sql`SELECT count(*) FILTER (WHERE client = 'desktop')::int AS desktop, count(*) FILTER (WHERE client IS NULL)::int AS web FROM sessions WHERE user_id = ${member.id}`;
+    return { desktop: rows[0].desktop, web: rows[0].web };
+  };
+  const before = await counted();
+  const answer = await client.call("signOutOtherDevicesAction", [], caller.bearer);
+  const result = answer.status === 200 && answer.body.ok ? decodeWire(answer.body.result) : null;
+  const after = await counted();
+  const [{ kept }] = await sql`SELECT count(*)::int AS kept FROM sessions WHERE token_hash = ${caller.tokenHash}`;
+  const [{ noted }] = await sql`SELECT count(*)::int AS noted FROM ended_desktop_sessions WHERE token_hash = ${other.tokenHash} AND user_id = ${member.id}`;
+  const [{ webNoted }] = await sql`SELECT count(*)::int AS "webNoted" FROM ended_desktop_sessions WHERE token_hash = ${web.tokenHash}`;
+  check(
+    "SC5 Sign out of other devices, through the action call, keeps the caller's desktop row and deletes the second desktop row and the web row (counted by client), noting the desktop one",
+    result?.ok === true && before.desktop === 2 && before.web === 1 && after.desktop === 1 && after.web === 0 && kept === 1 && noted === 1 && webNoted === 0,
+    JSON.stringify({ status: answer.status, ok: result?.ok, before, after, kept, noted, webNoted }),
+  );
+  const still = await client.call("ownSocialLinksAction", [], caller.bearer);
+  const signedOut = await client.call("ownSocialLinksAction", [], other.bearer);
+  check(
+    "SC5 the calling device still answers; the other device is signed out, not told its account ended",
+    still.status === 200 && still.body.ok === true && signedOut.status === 401 && signedOut.body.error === "signed-out",
+    JSON.stringify({ caller: still.status, other: { status: signedOut.status, error: signedOut.body.error } }),
+  );
 }
 
 /** The four synthetic members as the database stores them: each kind's flags, a player with a profile, its password as the website's hash. */
@@ -242,14 +402,27 @@ try {
   const deactivated = await harness.call("ownSocialLinksAction", [], inactiveSession.bearer);
   check("harness: the inactive member is the website's deactivated account: its session is signed out at the action call", deactivated.status === 401 && deactivated.body.error === "signed-out", JSON.stringify(deactivated));
 
-  // SC1, for the normal member. (SC2–SC12 and SC15–SC17 come with 8d to 8z; SC13 and SC14, the throttles, last.)
+  // SC1, for the normal member; SC2–SC5 (8d, 8e). (SC6–SC12 and SC15–SC17 come with 8f to 8z; SC13 and SC14, the throttles, last.)
   const normal = members.find((m) => m.kind === "normal");
   const sc1Client = clientOf(server.origin, ADDRESS.SC1);
   await sc1({ sql, client: sc1Client, member: normal, session: await sessionFor(sql, normal.id) });
+  await sc2({ sql });
+  const sc3Client = clientOf(server.origin, ADDRESS.SC3);
+  const sc3Answers = await sc3({ sql, client: sc3Client, member: normal });
+  const sc4Client = clientOf(server.origin, ADDRESS.SC4);
+  const sc4Answers = await sc4({ client: sc4Client, member: normal, session: await sessionFor(sql, normal.id), websiteOrigin: server.origin });
+  const desktopAnswers = [...sc3Answers, ...sc4Answers];
+  check("SC3 and SC4: no answer on the desktop's paths sets a cookie", desktopAnswers.every((a) => a.setCookie === null), JSON.stringify(desktopAnswers.map((a) => a.setCookie !== null)));
+  // SC5 on a member of its own, so its counts are its sessions alone.
+  const signingOut = await createSyntheticMember(sql, { kind: "normal" });
+  hidden.add(signingOut.username);
+  hidden.add(signingOut.password);
+  const sc5Client = clientOf(server.origin, ADDRESS.SC5);
+  await sc5({ sql, client: sc5Client, member: signingOut });
 
   // What the recording proxy kept of every request so far: its status, and names, never a value.
   const records = server.requests();
-  const sentStatuses = [...harness.statuses, ...sc1Client.statuses];
+  const sentStatuses = [...harness.statuses, ...sc1Client.statuses, ...sc3Client.statuses, ...sc4Client.statuses, ...sc5Client.statuses];
   const recorded = JSON.stringify(records);
   check(
     `harness: the recording proxy passed each of the ${sentStatuses.length} requests through and recorded its status, the paths without their query, and header names only`,

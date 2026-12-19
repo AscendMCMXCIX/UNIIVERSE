@@ -24,6 +24,7 @@
 import type { Db } from "@/server/db/types";
 import type { UserRecord } from "@/server/repositories/users";
 import type { Session } from "@/server/auth/permissions";
+import type { SessionClient } from "@/server/auth/token-shape";
 import type * as Web from "../../../../src/server/auth/session-state";
 import type * as Self from "./session-state";
 
@@ -75,7 +76,7 @@ export interface AuthState {
 }
 
 /** Tokens are the server's to check; the desktop never holds one in its pages (the shell keeps it). */
-export async function sessionForToken(_db: Db, _token: string | null | undefined): Promise<Session | null> {
+export async function sessionForToken(_db: Db, _token: string | null | undefined, _client: SessionClient): Promise<Session | null> {
   return null;
 }
 

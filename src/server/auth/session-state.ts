@@ -6,7 +6,7 @@ import type { UserRecord } from "@/server/repositories/users";
 import { randomToken } from "./password";
 import { missingProductionSetup as missingProductionSetupFromEnv, requiresAccounts } from "./mode";
 import { sessionCookieOptions } from "./config";
-import { createSession, findSession, looksLikeSessionToken } from "./sessions";
+import { createSession, findSession, looksLikeSessionToken, tokenClient, type SessionClient } from "./sessions";
 import { DEMO_MEMBER_PLAYER, DEMO_SETUP_USERNAMES, DEMO_VIEWER_COOKIE, demoViewerFromCookie, type DemoViewer } from "./demo-viewer";
 import { eq } from "drizzle-orm";
 import { signOutOfAll } from "./account-jar";
@@ -97,11 +97,12 @@ export interface AuthState {
 }
 
 /**
- * The session a token stands for: its row is live (auth/sessions.ts) and its account active.
- * The web's cookie and the desktop's bearer token are checked the same way.
+ * The session a token stands for: a token of the kind given (auth/token-shape.ts; anything else is
+ * refused before any query), its row live (auth/sessions.ts) and its account active. The web's cookie
+ * and the desktop's bearer token are checked the same way, each among its own kind's rows.
  */
-export async function sessionForToken(db: Db, token: string | null | undefined): Promise<Session | null> {
-  if (!token || !looksLikeSessionToken(token)) return null;
+export async function sessionForToken(db: Db, token: string | null | undefined, client: SessionClient): Promise<Session | null> {
+  if (!token || tokenClient(token) !== client) return null;
   const found = await findSession(db, token);
   if (!found) return null;
   const user = await getUser(db, found.userId);
@@ -111,19 +112,29 @@ export async function sessionForToken(db: Db, token: string | null | undefined):
 /**
  * Resolves the auth mode and the current session. Sessions are re-validated against the
  * sessions and users tables so logout, role changes and deactivation take effect immediately.
+ *
+ * A desktop request (auth/desktop-request.ts) is resolved outside React's cache(): its bearer token
+ * alone decides, no cookie is read, and the session is looked up once per request and kept on the
+ * request itself. The headers() probe first throws where request data cannot be read (inside
+ * unstable_cache or "use cache", as the web's cookies() throws there), so a desktop member's session
+ * never reaches a cached result. The website's state is memoised per render by cache(), as before.
  */
-export const getAuthState = cache(async function getAuthState(db: Db): Promise<AuthState> {
-  return resolveAuthState(db);
-});
-
-async function resolveAuthState(db: Db): Promise<AuthState> {
+export async function getAuthState(db: Db): Promise<AuthState> {
   if (missingProductionSetup().length > 0) return { mode: "locked", session: null };
-  // A desktop request: its bearer token alone decides, and no cookie is read (auth/desktop-request.ts).
   const desktop = desktopRequest();
   if (desktop) {
-    desktop.session ??= sessionForToken(db, desktop.token);
+    await headers();
+    desktop.session ??= sessionForToken(db, desktop.token, "desktop");
     return { mode: "accounts", session: await desktop.session };
   }
+  return webAuthState(db);
+}
+
+const webAuthState = cache(async function webAuthState(db: Db): Promise<AuthState> {
+  return resolveWebAuthState(db);
+});
+
+async function resolveWebAuthState(db: Db): Promise<AuthState> {
   const store = await cookies();
   const token = store.get(SESSION_COOKIE)?.value;
   if (token && looksLikeSessionToken(token)) {
@@ -210,7 +221,11 @@ async function createLocalOwnerIdempotent(db: Db): Promise<void> {
  */
 export async function currentSessionToken(): Promise<string | null> {
   const desktop = desktopRequest();
-  if (desktop) return desktop.token;
+  if (desktop) {
+    // In request scope only, as getAuthState's desktop branch.
+    await headers();
+    return desktop.token;
+  }
   return (await cookies()).get(SESSION_COOKIE)?.value ?? null;
 }
 
