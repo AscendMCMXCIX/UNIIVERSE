@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { defaultPaths } from "../build/release-scan.mjs";
 import { COPY_NAME, SEAL_NAME } from "../src/platform/copy-files";
-import { buildMode, CHECK, CHECKS, checksOf, copyFound, copyNames, diskStoreWithoutOpfs, formSignInProblems, MODES, mergePatch, NO_OPFS, ownCopy, refusalLayer, requestKind, runsIn, shellOf, showsSignIn, signedOutStart, SIGNED_IN_REPLY, undecided, userAgentOf, userAgentProblems } from "./native-check-modes.mjs";
+import { buildMode, CHECK, CHECKS, checksOf, copyFound, copyNames, diskStoreWithoutOpfs, ENDED_SHOWN_WITHIN, formSignInProblems, MODES, mergePatch, NO_OPFS, ownCopy, refusalLayer, requestKind, runsIn, sessionEndsProblems, sessionRefreshProblems, shellOf, showsSignIn, signedOutStart, SIGNED_IN_REPLY, undecided, userAgentOf, userAgentProblems } from "./native-check-modes.mjs";
 
 /*
   The native check's two modes (native-check-modes.mjs): which shell each checks, which checks each
@@ -136,6 +136,8 @@ describe("the checks each mode runs", () => {
       "noDemoImage",
       "copy",
       "formSignIn",
+      "sessionEnds",
+      "sessionRefreshed",
       "second",
       "reopen",
       "throttle",
@@ -432,6 +434,81 @@ describe("a sign-in typed into the release build's own form (release: formSignIn
     expect(nativeCheck).toMatch(/invoke\("sign_in", \{ attempt, username: USER\.username, password: "" \}\)/);
     expect(CHECKS.formSignIn).toMatchObject({ mode: "release", hooks: false });
     expect(CHECKS.formSignIn?.name).toContain("N2");
+  });
+});
+
+describe("a session that ends while the app shows it (release: sessionEnds, phase 8's N5, 8v)", () => {
+  const ended = { mounted: true, landed: "/login", newDocument: true, state: "ended", member: true };
+  const seen = { expired: { ...ended, requests: 1 }, waited: { ...ended, moved: true, within: 2_000 } };
+
+  it("passes when the 401 for the page's own action and the end waited out each show /login in a new document, the session ended", () => {
+    expect(sessionEndsProblems(seen)).toEqual([]);
+    expect(sessionEndsProblems({ ...seen, waited: { ...seen.waited, within: ENDED_SHOWN_WITHIN } })).toEqual([]);
+  });
+
+  it("fails, saying what, for each thing that went otherwise", () => {
+    const failing = [
+      { expired: { ...seen.expired, landed: "/settings" } },
+      { expired: { ...seen.expired, newDocument: false } },
+      { expired: { ...seen.expired, state: "live" } },
+      { expired: { ...seen.expired, member: false } },
+      { expired: { ...seen.expired, requests: 2 } },
+      { expired: { ...seen.expired, requests: 0 } },
+      { waited: { ...seen.waited, moved: false } },
+      { waited: { ...seen.waited, landed: null } },
+      { waited: { ...seen.waited, state: "none" } },
+      { waited: { ...seen.waited, within: ENDED_SHOWN_WITHIN + 1 } },
+      { waited: { ...seen.waited, within: null } },
+    ];
+    for (const given of failing) expect(sessionEndsProblems({ ...seen, ...given }), JSON.stringify(given)).toHaveLength(1);
+  });
+
+  it("does not pass where the app's page never showed first: the end must happen while the app shows it", () => {
+    expect(sessionEndsProblems({ ...seen, expired: { ...seen.expired, mounted: false } })).toEqual(["after the 401: the app's page did not show first"]);
+    expect(sessionEndsProblems({ ...seen, waited: { ...seen.waited, mounted: false } })).toEqual(["after the session's end: the app's page did not show first"]);
+  });
+
+  it("native-check.mjs signs the second member in, makes the page's own action meet the 401 and moves the session's end by a refresh, and records N5 by this verdict in release mode", () => {
+    expect(nativeCheck).toMatch(/^import \{[^}]*\bsessionEndsProblems\b[^}]*\} from "\.\/native-check-modes\.mjs";$/m);
+    expect(nativeCheck).toMatch(/record\(\s*CHECK\.sessionEnds,\s*problems\.length === 0,/);
+    expect(nativeCheck).toContain("appSession.expireActions = true;");
+    expect(nativeCheck).toContain("appSession.lifetime = MOVED_END;");
+    expect(CHECKS.sessionEnds).toMatchObject({ mode: "release", hooks: false });
+    expect(CHECKS.sessionEnds?.name).toContain("N5");
+  });
+});
+
+describe("the refresh while the app shows a session (release: sessionRefreshed, phase 8's N6, 8v)", () => {
+  const changed = { mounted: true, before: true, refreshes: 1, newDocument: true, after: true };
+  const other = { mounted: true, landed: "/login", newDocument: true, state: "ended", member: true, refreshes: 1 };
+
+  it("passes when the changed label shows after the reload, and a refresh for another account shows /login, the session ended", () => {
+    expect(sessionRefreshProblems({ changed, other })).toEqual([]);
+  });
+
+  it("fails, saying what, for each thing that went otherwise", () => {
+    const failing = [
+      { changed: { ...changed, before: false } },
+      { changed: { ...changed, mounted: false } },
+      { changed: { ...changed, refreshes: 0 } },
+      { changed: { ...changed, newDocument: false } },
+      { changed: { ...changed, after: false } },
+      { other: { ...other, refreshes: 0 } },
+      { other: { ...other, landed: "/settings" } },
+      { other: { ...other, state: "live" } },
+      { other: { ...other, mounted: false } },
+    ];
+    for (const given of failing) expect(sessionRefreshProblems({ changed, other, ...given }), JSON.stringify(given)).toHaveLength(1);
+  });
+
+  it("native-check.mjs moves the page's clock past the 10 minutes, focuses the window, and records N6 by this verdict in release mode", () => {
+    expect(nativeCheck).toMatch(/^import \{[^}]*\bsessionRefreshProblems\b[^}]*\} from "\.\/native-check-modes\.mjs";$/m);
+    expect(nativeCheck).toMatch(/record\(\s*CHECK\.sessionRefreshed,\s*problems\.length === 0,/);
+    expect(nativeCheck).toContain("performance.now = () =>");
+    expect(nativeCheck).toContain('window.dispatchEvent(new Event("focus"))');
+    expect(nativeCheck).toContain("appSession.refreshAs = randomUUID();");
+    expect(CHECKS.sessionRefreshed).toMatchObject({ mode: "release", hooks: false });
+    expect(CHECKS.sessionRefreshed?.name).toContain("N6");
   });
 });
 

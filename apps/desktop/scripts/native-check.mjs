@@ -294,7 +294,29 @@ import {
   reset as resetMachine,
   serverMode,
 } from "./native-check-local.mjs";
-import { buildMode, CHECK, CHECKS, copyFound, copyNames, diskStoreWithoutOpfs, formSignInProblems, NO_OPFS, ownCopy, refusalLayer, requestKind, runsIn, shellOf, showsSignIn, signedOutStart, undecided, userAgentOf, userAgentProblems } from "./native-check-modes.mjs";
+import {
+  buildMode,
+  CHECK,
+  CHECKS,
+  copyFound,
+  copyNames,
+  diskStoreWithoutOpfs,
+  ENDED_SHOWN_WITHIN,
+  formSignInProblems,
+  NO_OPFS,
+  ownCopy,
+  refusalLayer,
+  requestKind,
+  runsIn,
+  sessionEndsProblems,
+  sessionRefreshProblems,
+  shellOf,
+  showsSignIn,
+  signedOutStart,
+  undecided,
+  userAgentOf,
+  userAgentProblems,
+} from "./native-check-modes.mjs";
 import { buildWin32Tool, centreOn, defaultPlacement, describeEnd, endProcessTree, fitOn, identity, normalOnScreen, outerRect, placedFromWin32, primaryMonitor, processTree, runWin32Tool, webViewDataFolders } from "./native-check-win32.mjs";
 import { describeHandOff, judgeFirstAppearance, noteLook, notSeenYet, onInterrupt, pageStayed, putBack, setAside } from "./native-check-window.mjs";
 
@@ -892,16 +914,35 @@ const lastToken = () => issued.at(-1) ?? null;
 /** A session's lifetime as the server grants it (the shell takes at most 24 h and 5 min). */
 const SESSION_LIFETIME = 24 * 60 * 60 * 1000;
 /**
- * A sign-in's or a refresh's grant, as the server sends it (server.md §3.9, §3.10): the session's
- * snapshot, the facts and the times in milliseconds since the epoch (K5).
+ * The second synthetic member (phase 8's N5 and N6, 8v): its snapshot is one the start reads
+ * (src/platform/session-snapshot.ts), so the page mounts the app on it and watches its session
+ * (src/platform/session-watch.ts), where the first member's stops at the update screen (row 8).
+ * The check sets its label, how long its grants last, whether the server refuses its actions with
+ * the bearer refusal, and whether a refresh answers for another account.
  */
-const grant = () => {
+const APP_USER = { username: "check-app-user", password: `check-password-${randomUUID()}` };
+const APP_MEMBER = randomUUID();
+const appSession = { label: "Check app member", lifetime: SESSION_LIFETIME, expireActions: false, refreshAs: null };
+/** The member each token the server gave was signed in as. */
+const memberOf = new Map();
+/** The facts a grant carries (server.md §3.9). */
+const FACTS = Object.freeze({ riotConfigured: false, publicRiotData: false, timeZone: "UTC", defaultRiotPlatform: "EUW1", changeLogRetentionDays: 30 });
+/**
+ * A sign-in's or a refresh's grant, as the server sends it (server.md §3.9, §3.10): the session's
+ * snapshot, the facts and the times in milliseconds since the epoch (K5). For the second member, a
+ * refresh answers for appSession.refreshAs when the check sets one.
+ */
+const grant = (member = MEMBER, refresh = false) => {
   const now = Date.now();
+  if (member !== APP_MEMBER) {
+    return { session: { userId: MEMBER, username: USER.username, label: "Check User", role: "member" }, facts: FACTS, serverTime: now, expiresAt: now + SESSION_LIFETIME };
+  }
+  const userId = refresh && appSession.refreshAs !== null ? appSession.refreshAs : APP_MEMBER;
   return {
-    session: { userId: MEMBER, username: USER.username, label: "Check User", role: "member" },
-    facts: { riotConfigured: false, publicRiotData: false, timeZone: "UTC", defaultRiotPlatform: "EUW1", changeLogRetentionDays: 30 },
+    session: { userId, role: "player", label: appSession.label, playerId: null, username: APP_USER.username, hasPassword: true, mustChangePassword: false, setupComplete: true, capabilities: [], avatarVersion: null, teamMember: true, admin: false },
+    facts: FACTS,
     serverTime: now,
-    expiresAt: now + SESSION_LIFETIME,
+    expiresAt: now + appSession.lifetime,
   };
 };
 /**
@@ -968,13 +1009,13 @@ const mock = createServer(async (req, res) => {
   // The bearer refusal (server.md §3.12): 401 signed-out for a token the server holds no session for.
   const signedOut = () => send(401, { ok: false, error: "signed-out" });
   if (req.method === "POST" && req.url === "/api/desktop/session") {
-    if (parsed.username !== USER.username || parsed.password !== USER.password) {
-      return send(401, { ok: false, error: "credentials", message: "Wrong username or password." });
-    }
+    const member = parsed.username === USER.username && parsed.password === USER.password ? MEMBER : parsed.username === APP_USER.username && parsed.password === APP_USER.password ? APP_MEMBER : null;
+    if (member === null) return send(401, { ok: false, error: "credentials", message: "Wrong username or password." });
     const given = tokenOf(issued.length + 1);
     issued.push(given);
     liveTokens.add(given);
-    return send(200, { ok: true, token: given, ...grant() });
+    memberOf.set(given, member);
+    return send(200, { ok: true, token: given, ...grant(member) });
   }
   // The end is idempotent: 200 whether or not the server still held the session (K2).
   if (req.method === "POST" && req.url === "/api/desktop/session/end") {
@@ -982,12 +1023,17 @@ const mock = createServer(async (req, res) => {
     return send(200, { ok: true });
   }
   // The session check: the refresh, and K3's end check (GET /api/desktop/session, server.md §3.10).
-  if (req.method === "GET" && req.url === "/api/desktop/session") return live ? send(200, { ok: true, ...grant() }) : signedOut();
+  if (req.method === "GET" && req.url === "/api/desktop/session") return live ? send(200, { ok: true, ...grant(memberOf.get(token), true) }) : signedOut();
   // The branding is public, as the web's route is (the sign-in page shows it): answered whatever was sent.
   if (req.method === "GET" && BRANDING_ASSET.test(req.url ?? "")) return picture(PICTURES.branding);
   if (!live) return signedOut();
   if (req.method === "GET" && MEMBER_PICTURE.test(req.url ?? "")) return picture(PICTURES.avatar);
   if (req.method === "POST" && req.url === ACTION_ROUTE) {
+    // The second member's session ended at the server while the app shows it (N5): any action the page calls gets the bearer refusal.
+    if (memberOf.get(token) === APP_MEMBER && appSession.expireActions) {
+      liveTokens.delete(token);
+      return signedOut();
+    }
     // The check's own actions, named as the page names an action ({ action, args }).
     switch (parsed.action) {
       case "echo":
@@ -3596,6 +3642,170 @@ try {
       // Signed out again for the checks after these (the shell sends the end in the background).
       await invoke("sign_out").catch(() => {});
       await backHome().catch(() => {});
+    }
+
+    // ---- Phase 8's N5 and N6: the session while the app shows it (8v) ----
+    // The second synthetic member's snapshot is one the start reads, so the page mounts the app on
+    // it (in Memory: native's status names no copy mode yet, 8ab) and the start watches its session
+    // (src/platform/session-watch.ts). Each part signs that member in through the shell's sign_in,
+    // opens the app's page and waits for it; then the server, or the page's clock, moves, and the
+    // check waits for where the window goes. The page's clock is moved by WebDriver's own script
+    // (performance.now), past the 10 minutes after which the window's focus refreshes the session
+    // rather than checks it: the release build has no hook for it. Labels and passwords are the
+    // run's own; the tally prints paths, counts and booleans.
+    /** The app's page the member is shown: Settings, which an empty copy renders, opened at its password section. */
+    const APP_PAGE = "/settings";
+    const APP_ADDRESS = `${APP_PAGE}?section=password`;
+    /** How far ahead a refresh moves the session's end (N5's 15 s session). */
+    const MOVED_END = 15_000;
+    /** The page's clock, moved past the 10 minutes after which the window's focus refreshes (session-watch.ts, REFRESH_AFTER_MS). */
+    const LATER = 11 * 60 * 1000;
+    /** The account's name the app shows (src/components/account-menu.tsx), or null. */
+    const shownName = async () =>
+      (
+        await inPage(`const name = document.querySelector('[data-testid="account-current-name"]')?.textContent.trim();
+          const button = document.querySelector('[data-testid="account-menu-button"]')?.getAttribute("aria-label");
+          return name || (button ? button.replace(/^Your account: /, "") : null);`)
+      ).value ?? null;
+    /** Signs the second member in, opens the app's page and waits for it: whether it showed (and if not, why), and the document's mark. */
+    const appShown = async () => {
+      const signedIn = await invoke("sign_in", { attempt: randomUUID(), username: APP_USER.username, password: APP_USER.password });
+      if (!signedIn.ok || signedIn.value?.status !== 200) return { mounted: false, document: null, why: `the sign-in answered ${signedIn.ok ? signedIn.value?.status : signedIn.error}` };
+      const shown = await openedAt(APP_ADDRESS);
+      if (shown?.heading !== "Settings" || shown.path !== APP_PAGE) return { mounted: false, document: null, why: describeOutcome(shown) };
+      return { mounted: true, document: await markDocument(), why: null };
+    };
+    /** The window at `path` in a document other than `document`, or null after `ms`. */
+    const newDocumentAt = (path, document, ms) =>
+      until(
+        `${path} in a new document`,
+        async () => {
+          const at = await where();
+          return at && at.document !== document && at.path === path ? at : null;
+        },
+        ms,
+      ).catch(() => null);
+    /** Where the window is now: its path, or null. */
+    const pathNow = async () => (await where().catch(() => null))?.path ?? null;
+    /** Moves the page's clock past the 10 minutes, then focuses its window, as a member coming back to the app does. */
+    const comeBack = () => inPage(`const real = performance.now.bind(performance); performance.now = () => real() + ${LATER}; window.dispatchEvent(new Event("focus")); return true;`);
+    /** The session's state, and whether it names the second member. */
+    const appState = async () => {
+      const now = await status().catch(() => null);
+      return { state: now?.state ?? null, member: now?.userId === APP_MEMBER };
+    };
+    /** Session checks the server got with the second member's tokens since `from`. */
+    const appRefreshes = (from) => seen.slice(from).filter((request) => request.method === "GET" && request.path === "/api/desktop/session" && memberOf.get(tokenIn(request.authorization)) === APP_MEMBER).length;
+    /** Back to the second member's defaults, signed out, in the app's own document. */
+    const appReset = async () => {
+      Object.assign(appSession, { label: "Check app member", lifetime: SESSION_LIFETIME, expireActions: false, refreshAs: null });
+      await invoke("sign_out").catch(() => {});
+      await backHome().catch(() => {});
+    };
+
+    if (runs("sessionEnds")) {
+      try {
+        await appReset();
+        // The server's 401 for the page's own action: Settings' password change, typed as a member types it.
+        const first = await appShown();
+        const expired = { mounted: first.mounted, landed: null, newDocument: false, state: null, member: false, requests: 0 };
+        if (first.mounted) {
+          appSession.expireActions = true;
+          const from = seen.length;
+          const typed = `check-${randomUUID()}`;
+          for (const [selector, text] of [
+            ["#current", typed],
+            ["#change-password", `${typed}-new`],
+            ["#change-confirm", `${typed}-new`],
+          ]) {
+            const field = await wd("POST", `/session/${session}/element`, { using: "css selector", value: selector });
+            await wd("POST", `/session/${session}/element/${field[ELEMENT]}/value`, { text });
+          }
+          const button = await wd("POST", `/session/${session}/element`, { using: "css selector", value: '#password form button[type="submit"]' });
+          await wd("POST", `/session/${session}/element/${button[ELEMENT]}/click`, {});
+          const landed = await newDocumentAt("/login", first.document, ENDED_SHOWN_WITHIN);
+          Object.assign(expired, { landed: landed?.path ?? (await pathNow()), newDocument: landed !== null, ...(await appState()) });
+          expired.requests = seen.slice(from).filter((request) => request.method === "POST" && request.path === ACTION_ROUTE).length;
+          appSession.expireActions = false;
+        }
+        // A session's end, moved to 15 s ahead by a refresh (a refresh only ever moves it earlier), waited out with the window left alone.
+        const second = await appShown();
+        const waited = { mounted: second.mounted, landed: null, newDocument: false, state: null, member: false, moved: false, within: null };
+        if (second.mounted) {
+          appSession.lifetime = MOVED_END;
+          const from = seen.length;
+          await comeBack();
+          await until("the refresh at the server", () => appRefreshes(from) > 0, 15_000).catch(() => null);
+          await settle();
+          const live = await status().catch(() => null);
+          appSession.lifetime = SESSION_LIFETIME;
+          const endsAt = typeof live?.expiresAt === "number" ? live.expiresAt : null;
+          waited.moved = live?.state === "live" && endsAt !== null && endsAt - Date.now() <= MOVED_END;
+          const landed = await newDocumentAt("/login", second.document, MOVED_END + ENDED_SHOWN_WITHIN + 5_000);
+          const shownAt = landed === null ? null : Date.now();
+          Object.assign(waited, { landed: landed?.path ?? (await pathNow()), newDocument: landed !== null, ...(await appState()) });
+          waited.within = shownAt === null || endsAt === null ? null : Math.max(0, shownAt - endsAt);
+        }
+        const problems = sessionEndsProblems({ expired, waited });
+        const whys = [first, second].filter((part) => !part.mounted).map((part) => part.why);
+        record(
+          CHECK.sessionEnds,
+          problems.length === 0,
+          problems.length
+            ? [...problems, ...whys].join("; ")
+            : `the server's 401 for the page's own action (${expired.requests} request): /login in a new document, the session ended; the session's end moved ${MOVED_END / 1000} s ahead by a refresh: /login in a new document ${Math.round((waited.within ?? 0) / 1000)} s after it, the session ended`,
+        );
+      } catch (error) {
+        failUndecided([CHECK.sessionEnds], error);
+      } finally {
+        await appReset();
+      }
+    }
+
+    if (runs("sessionRefreshed")) {
+      try {
+        await appReset();
+        const shown = await appShown();
+        const changed = { mounted: shown.mounted, before: false, refreshes: 0, newDocument: false, after: false };
+        const other = { mounted: false, landed: null, newDocument: false, state: null, member: false, refreshes: 0 };
+        if (shown.mounted) {
+          // A label the server changed shows once the focus has refreshed the session and the window has reloaded itself.
+          changed.before = (await shownName()) === appSession.label;
+          appSession.label = `Check app member ${randomInt(1000, 10_000)}`;
+          let from = seen.length;
+          await comeBack();
+          const reloaded = await until(
+            "the app's page in a new document, with the new label",
+            async () => {
+              const at = await where();
+              return at && at.document !== shown.document && at.path === APP_PAGE && (await shownName()) === appSession.label ? at : null;
+            },
+            ENDED_SHOWN_WITHIN,
+          ).catch(() => null);
+          Object.assign(changed, { refreshes: appRefreshes(from), newDocument: reloaded !== null || (await where().catch(() => null))?.document !== shown.document, after: reloaded !== null });
+          // A refresh that answers for another account ends the session: the sign-in shows.
+          if (reloaded !== null) {
+            const document = await markDocument();
+            appSession.refreshAs = randomUUID();
+            from = seen.length;
+            await comeBack();
+            const landed = await newDocumentAt("/login", document, ENDED_SHOWN_WITHIN);
+            Object.assign(other, { mounted: true, landed: landed?.path ?? (await pathNow()), newDocument: landed !== null, ...(await appState()), refreshes: appRefreshes(from) });
+          }
+        }
+        const problems = sessionRefreshProblems({ changed, other });
+        record(
+          CHECK.sessionRefreshed,
+          problems.length === 0,
+          problems.length
+            ? [...problems, ...(shown.mounted ? [] : [shown.why])].join("; ")
+            : `the focus after the page's clock moved ${LATER / 60_000} minutes on: ${changed.refreshes} refresh, then the new label in a new document; a refresh for another account: /login in a new document, the session ended`,
+        );
+      } catch (error) {
+        failUndecided([CHECK.sessionRefreshed], error);
+      } finally {
+        await appReset();
+      }
     }
   } else {
     // The test shell embeds the test flavor (src/testing/start-inputs.ts): the web app's synthetic

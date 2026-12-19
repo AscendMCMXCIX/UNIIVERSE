@@ -58,6 +58,23 @@ export declare function formSignInProblems(seen: {
   wrong: { requests: SeenRequest[]; alert: string | null; stayed: boolean; path: string | null; state: string | null };
   right: { requests: SeenRequest[]; landed: string | null; next: string; reply: unknown; quiet: boolean; state: string | null; member: boolean; tokenIn: string[] };
 }): string[];
+/** What the window and the shell showed after a session ended while the app showed it (N5, N6). */
+export interface WatchedEnd {
+  mounted: boolean;
+  landed: string | null;
+  newDocument: boolean;
+  state: string | null;
+  member: boolean;
+}
+/** How long after a session's end the open app may take to show the sign-in. */
+export declare const ENDED_SHOWN_WITHIN: number;
+/** Phase 8's N5 (sessionEnds): what failed, each in words; none when it passes. */
+export declare function sessionEndsProblems(seen: { expired: WatchedEnd & { requests: number }; waited: WatchedEnd & { moved: boolean; within: number | null } }): string[];
+/** Phase 8's N6 (sessionRefreshed): what failed, each in words; none when it passes. */
+export declare function sessionRefreshProblems(seen: {
+  changed: { mounted: boolean; before: boolean; refreshes: number; newDocument: boolean; after: boolean };
+  other: WatchedEnd & { refreshes: number };
+}): string[];
 export declare const CHECKS: Readonly<Record<string, Readonly<Check>>>;
 export declare const CHECK: Readonly<Record<string, string>>;
 export declare function runsIn(check: Readonly<Check>, mode: Mode): boolean;
