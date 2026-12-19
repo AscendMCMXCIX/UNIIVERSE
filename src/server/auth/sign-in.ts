@@ -86,8 +86,9 @@ export async function attemptSignIn(db: Db, input: { username: string; password:
  *   3. the session's snapshot, built from the account as the website builds it.
  * A change of the account that commits first is waited for, then read, and refuses the opening. One that
  * comes after waits for this commit, and its revocation ends the new session. The lock is the account's row
- * alone, which every path that ends an account's sessions takes first or waits for (auth/sessions.ts,
- * endAccountSessions), so no wait can go round in a cycle. Anything that throws rolls the row back.
+ * alone, FOR SHARE, which every path that ends an account's sessions takes first, FOR NO KEY UPDATE, or
+ * waits for (auth/sessions.ts, endAccountSessions), so no wait can go round in a cycle. Anything that
+ * throws rolls the row back.
  */
 export async function createSessionForSignIn(db: Db, user: { id: string; passwordHash: string | null }, o: { client: SessionClient; userAgent: string | null; now?: Date }): Promise<{ token: string; expiresAt: Date; session: Session } | null> {
   const now = o.now ?? new Date();

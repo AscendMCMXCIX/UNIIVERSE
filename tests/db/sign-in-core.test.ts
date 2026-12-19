@@ -46,10 +46,14 @@ const checks = vi.hoisted(() => ({ passwords: 0 }));
 
 vi.mock("@/server/auth/password", async (orig) => {
   const real = await orig<typeof import("@/server/auth/password")>();
+  // Only a real check counts (RV-S3-AR1): a scrypt hash at hashPassword's own cost, with its salt and key.
+  // verifyPassword refuses any other hash at once, or checks a cheaper one faster, so the time would tell.
+  const cost = (await real.hashPassword("stand-in-cost")).split("$")[1];
   return {
     ...real,
     verifyPassword: async (...args: Parameters<typeof real.verifyPassword>) => {
-      checks.passwords += 1;
+      const [scheme, n, salt, key] = args[1].split("$");
+      if (scheme === "scrypt" && n === cost && salt && key) checks.passwords += 1;
       return real.verifyPassword(...args);
     },
   };
@@ -169,23 +173,116 @@ describe("attemptSignIn: the website's check, moved unchanged", () => {
     expect(await failureRows()).toBe(1);
   });
 
-  it("refuses a wrong password, an unknown, an inactive and a passwordless account alike, each after 400 ms and counted", async () => {
+  it("refuses a wrong password, an unknown, an inactive and a passwordless account alike, each after 400 ms, one password checked, and counted", async () => {
     const wrong = await account();
     const inactive = await account();
     await setAccountActive(db, ownerId, inactive.id, false);
     made += 1;
     const passwordless = await createUser(db, { username: `core-member-${made}`, password: null, role: "player", setupCompletedAt: new Date() });
-    for (const [username, password] of [
-      [wrong.username, WRONG],
-      ["core-nobody", PASSWORD],
-      [inactive.username, PASSWORD],
-      [passwordless.username, PASSWORD],
+    for (const [what, username, password] of [
+      ["a wrong password", wrong.username, WRONG],
+      ["an unknown username", "core-nobody", PASSWORD],
+      ["an inactive account's own password", inactive.username, PASSWORD],
+      ["an account without a password", passwordless.username, PASSWORD],
     ] as const) {
       const started = Date.now();
-      expect(await attemptSignIn(db, { username, password, ip: IP })).toEqual({ ok: false, code: "credentials", message: explainLoginFailure(username) });
+      const [answer, checked] = await counting(() => attemptSignIn(db, { username, password, ip: IP }));
+      expect(answer).toEqual({ ok: false, code: "credentials", message: explainLoginFailure(username) });
       expect(Date.now() - started).toBeGreaterThanOrEqual(395);
+      // One check each, as a wrong password costs: the stand-in hash for an account that cannot sign in.
+      expect(checked, `${what}: passwords checked`).toBe(1);
     }
     expect(await failureRows()).toBe(8);
+  });
+
+  it("checks exactly one password for every account that cannot sign in, on the desktop as on the website, the certification account's every state included", async () => {
+    /*
+      The time a refusal takes must not tell an account that exists but cannot sign in from a wrong
+      password (P6): the 400 ms is a wait after the check, not a total, so every refusal checks one
+      password, the stand-in hash's for an account that cannot sign in. The certification account
+      too: on the website with its open window's password, and on the desktop never switched on, after
+      its window ended (before the housekeeping closes it) and after its window closed. Each case from
+      its own address, so the throttle stays out of it.
+    */
+    const actor = { userId: ownerId, username: "core-owner" };
+    const remove = async () => {
+      const [earlier] = await db.select({ id: users.id }).from(users).where(eq(users.certification, true));
+      if (earlier) await deleteAccount(db, ownerId, earlier.id);
+    };
+    const cases: { what: string; client: SessionClient; arrange: () => Promise<{ username: string; password: string }> }[] = [];
+    for (const client of ["web", "desktop"] as const) {
+      cases.push(
+        { what: `a wrong password (${client})`, client, arrange: async () => ({ username: (await account()).username, password: WRONG }) },
+        { what: `an unknown username (${client})`, client, arrange: async () => ({ username: "core-nobody", password: PASSWORD }) },
+        {
+          what: `an inactive account's own password (${client})`,
+          client,
+          arrange: async () => {
+            const a = await account();
+            await setAccountActive(db, ownerId, a.id, false);
+            return a;
+          },
+        },
+        {
+          what: `an account without a password (${client})`,
+          client,
+          arrange: async () => {
+            made += 1;
+            const { username } = await createUser(db, { username: `core-member-${made}`, password: null, role: "player", setupCompletedAt: new Date() });
+            return { username, password: PASSWORD };
+          },
+        },
+        {
+          what: `an expired temporary password (${client})`,
+          client,
+          arrange: async () => {
+            const a = await account(true);
+            await db.update(users).set({ temporaryPasswordExpiresAt: new Date(Date.now() - 60_000) }).where(eq(users.id, a.id));
+            return a;
+          },
+        },
+      );
+    }
+    cases.push(
+      { what: "the certification account, its open window's password (web)", client: "web", arrange: () => certificationAccount() },
+      {
+        what: "the certification account, never switched on (desktop)",
+        client: "desktop",
+        arrange: async () => {
+          await remove();
+          await createCertificationAccount(db, actor);
+          return { username: CERTIFICATION_USERNAME, password: PASSWORD };
+        },
+      },
+      {
+        what: "the certification account, its ended window's password (desktop)",
+        client: "desktop",
+        arrange: async () => {
+          const c = await certificationAccount();
+          // Ended a day ago, not yet closed: the account still active, its window's row still there.
+          await db.execute(sql`UPDATE certification_windows SET opened_at = now() - interval '8 days', ends_at = now() - interval '1 day'`);
+          return c;
+        },
+      },
+      {
+        what: "the certification account, its closed window's password (desktop)",
+        client: "desktop",
+        arrange: async () => {
+          const c = await certificationAccount();
+          await closeCertificationWindow(db, actor, "owner");
+          return c;
+        },
+      },
+    );
+    for (const [n, c] of cases.entries()) {
+      const { username, password } = await c.arrange();
+      const ip = `198.51.100.${120 + n}`;
+      const started = Date.now();
+      const [answer, checked] = await counting(() => attemptSignIn(db, { username, password, ip, client: c.client }));
+      expect(answer, `${c.what}: the answer`).toEqual({ ok: false, code: "credentials", message: explainLoginFailure(username) });
+      expect(Date.now() - started, `${c.what}: the wait`).toBeGreaterThanOrEqual(395);
+      expect(checked, `${c.what}: passwords checked`).toBe(1);
+    }
   });
 
   it("refuses empty fields as incomplete, at once, and counts nothing", async () => {

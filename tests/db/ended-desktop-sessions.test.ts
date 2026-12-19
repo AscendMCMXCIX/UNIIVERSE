@@ -532,10 +532,11 @@ describe.skipIf(!onPostgres)("a sign-in racing an account's end (Postgres, two c
   /*
     The sign-in is the locked opening (server design §3.7, built by 8f as createSessionForSignIn):
     the account's row read FOR SHARE, refused unless active, then the session's row inserted, in one
-    transaction. endAccountSessions locks the account's row FOR UPDATE first, so either the sign-in
-    commits first and its row is noted, or the end commits first and the sign-in is refused. Each
-    order is forced: a third connection holds ended_desktop_sessions, so the end waits inside its
-    transaction, after its lock on the account, until the sign-in queues behind it.
+    transaction. endAccountSessions locks the account's row FOR NO KEY UPDATE first, which conflicts
+    with FOR SHARE, so either the sign-in commits first and its row is noted, or the end commits
+    first and the sign-in is refused. Each order is forced: a third connection holds
+    ended_desktop_sessions, so the end waits inside its transaction, after its lock on the account,
+    until the sign-in queues behind it.
   */
   type Client = { unsafe: (text: string, params?: unknown[]) => Promise<Row[]>; end: (o?: { timeout?: number }) => Promise<void> };
   let clients: Client[] = [];

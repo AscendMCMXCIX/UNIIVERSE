@@ -3,7 +3,7 @@ import type { Db } from "@/server/db/types";
 import { certificationWindows, invites, players, users } from "@/server/db/schema";
 import { hashPassword, randomToken, temporaryPassword, verifyPassword } from "@/server/auth/password";
 import { sanitiseAccessGroups, sanitiseCapabilities, STANDARD_PLAYER, withAccessGroups, type AccessGroupKey, type AccessRole, type Capability } from "@/server/auth/permissions";
-import { endAccountSessions, revokeAllSessions, type SessionClient } from "@/server/auth/sessions";
+import { endAccountSessions, revokeAllSessions, revokeOtherSessions, sessionStillHeld, type SessionClient } from "@/server/auth/sessions";
 
 export interface UserRecord {
   id: string;
@@ -270,6 +270,35 @@ export async function updateUser(db: Db, id: string, patch: Partial<{ role: Acce
 export async function setPassword(db: Db, id: string, password: string, options: { keepSessions?: boolean } = {}) {
   await db.update(users).set({ passwordHash: await hashPassword(password), mustChangePassword: false, temporaryPasswordExpiresAt: null, updatedAt: new Date() }).where(eq(users.id, id));
   if (!options.keepSessions) await revokeAllSessions(db, id);
+}
+
+/** The member's own new password's answer when the account changed while it was checked (setOwnPassword): nothing was saved. */
+export const PASSWORD_CHANGED_ELSEWHERE = "Your account was changed elsewhere, so your new password was not saved. Sign in again.";
+
+/**
+ * The member's own new password: Settings' change (actions/users.ts, changeOwnPasswordAction) or the
+ * permanent one chosen after a temporary password (actions/auth.ts, setPermanentPasswordAction). Each
+ * action reads the account, then checks passwords; whatever was committed in the meantime stays in
+ * force (RV-S3-C1): an administrator's Reset password or withdrawn temporary password, a deactivation
+ * or deletion, "Sign out everywhere", the member's own new password on another device. So the new
+ * password is written only if, under the account's row locked FOR NO KEY UPDATE (the lock an end of
+ * the account takes first: auth/sessions.ts, endAccountSessions), the account is still active, still
+ * holds the hash the action read (`was`, null for none; every write of must_change_password writes the
+ * hash too), and the caller's session row (`token`; null only for a local development session, which
+ * has none) is still there. Then every other session ends, noted, in the same transaction, and true is
+ * returned; otherwise nothing is written, and false. The password is hashed before the transaction,
+ * so the row is held no longer than the writes take.
+ */
+export async function setOwnPassword(db: Db, id: string, password: string, read: { was: string | null; token: string | null }): Promise<boolean> {
+  const passwordHash = await hashPassword(password);
+  return db.transaction(async (tx) => {
+    const [row] = await tx.select({ passwordHash: users.passwordHash, isActive: users.isActive }).from(users).where(eq(users.id, id)).for("no key update");
+    if (!row || !row.isActive || row.passwordHash !== read.was) return false;
+    if (read.token && !(await sessionStillHeld(tx, id, read.token))) return false;
+    await tx.update(users).set({ passwordHash, mustChangePassword: false, temporaryPasswordExpiresAt: null, updatedAt: new Date() }).where(eq(users.id, id));
+    await revokeOtherSessions(tx, id, read.token);
+    return true;
+  });
 }
 
 export const TEMPORARY_PASSWORD_DAYS = 7;

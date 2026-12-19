@@ -33,10 +33,13 @@ import { detachEndedNotes, endAccountSessions } from "./sessions";
       password once, in the notes for Partner Center (src/lib/certification-notes.ts). The daily
       housekeeping closes an ended window (jobs/integrity.ts). Admin's other changes refuse it
       (guardKeptAccount, auth/account-admin.ts); deleting it is allowed.
-    - Each change takes the account's row FOR UPDATE first, the order every other path that ends an
-      account's sessions takes (sessions.ts, endAccountSessions) and the desktop's locked sign-in too,
-      which then reads the window FOR SHARE. So a sign-in racing a close either commits first, and the
-      close notes its session, or waits and finds no open window.
+    - Each change takes the account's row FOR NO KEY UPDATE first, the lock and the order every other
+      path that ends an account's sessions takes (sessions.ts, endAccountSessions), and the desktop's
+      locked sign-in too (its FOR SHARE conflicts with this lock), which then reads the window FOR
+      SHARE. So a sign-in racing a close either commits first, and the close notes its session, or
+      waits and finds no open window. A revocation that locks nothing first (the housekeeping's
+      deleteEndedSessions above all) never waits for a change held up after its lock: the foreign key
+      check of its notes takes FOR KEY SHARE, which this lock lets through (RV-S3-C2).
     - Each change is recorded in the activity log in the same transaction, never with the password,
       so the change and its record commit together or not at all.
 
@@ -89,9 +92,9 @@ interface LockedAccount {
   isActive: boolean;
 }
 
-/** The account's row, locked FOR UPDATE until the transaction ends; null when there is none. */
+/** The account's row, locked FOR NO KEY UPDATE until the transaction ends, as endAccountSessions locks it; null when there is none. */
 async function lockAccount(tx: Db): Promise<LockedAccount | null> {
-  const [row] = await tx.select({ id: users.id, username: users.username, isActive: users.isActive }).from(users).where(eq(users.certification, true)).for("update");
+  const [row] = await tx.select({ id: users.id, username: users.username, isActive: users.isActive }).from(users).where(eq(users.certification, true)).for("no key update");
   return row ?? null;
 }
 
