@@ -31,6 +31,7 @@ Each record states one decision: its context, what was decided, the alternatives
 | [0025](0025-desktop-endpoint-failures-and-the-minimum-version.md) | The desktop's endpoints answer a failure 503 and log it by its code alone, and the minimum version lives in `src/server/desktop/client-version.ts` | Accepted; one sentence of its Decision corrected by 0027 |
 | [0026](0026-owner-only-account-migrations-left-out.md) | The desktop's builds leave out the statements of the two owner-only account migrations, and the release scan refuses a data: URL that is not an image or a font | Accepted |
 | [0027](0027-two-sentences-restated-after-the-fixes-review.md) | Two sentences restated as the runs and the code bear them out: what the Windows runs show of a navigation to an image address (ADR 0023), and what the failure code's shapes keep out (ADR 0025) | Accepted |
-| [0028](0028-window-state-read-retries-a-missing-file.md) | The window state's read tries a missing file again too, within the same bound of 37 ms | Accepted |
+| [0028](0028-window-state-read-retries-a-missing-file.md) | The window state's read tries a missing file again too, within the same bound of 37 ms | Accepted; one sentence of its Consequences and one of its Evidence corrected by 0029 |
+| [0029](0029-window-state-race-test-bounds-a-rare-windows-absence.md) | The window state's race test allows a rare absence on Windows: at most one read in 10,000 missing the file over the 37 ms; half saves never | Accepted |
 
 The plan that ties them together is `docs/2.0/PLAN.md`. The open decisions are in `docs/2.0/DECISION_REGISTER.md`.
