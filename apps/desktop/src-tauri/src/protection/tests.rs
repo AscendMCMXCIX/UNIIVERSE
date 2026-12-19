@@ -1700,6 +1700,26 @@ fn shell_letter_checked_before_its_reading() {
     assert_eq!(asked(&reader.platform.mount_calls, 'E'), 1);
 }
 
+/// E: names another volume just before the shell's reading (and E:'s own just after it): the
+/// shell is never asked for it, so the other volume's 2 is never taken for E:'s (RV-G1-R2). A check
+/// before that refused only a letter naming no volume would read it, and veto E:.
+#[test]
+fn shell_letter_names_another_volume_before_its_reading() {
+    let reader = read_as_e_moves(vec![Some(volume(2)), Some(volume(1))]);
+    assert_eq!(asked(&reader.platform.shell_calls, 'E'), 0);
+    assert_eq!(asked(&reader.platform.mount_calls, 'E'), 1);
+}
+
+/// E: names no volume just after the shell's reading, as while it is being moved or removed: the
+/// reading is not E:'s (RV-G1-R2). A check after that refused only a letter naming another volume
+/// would keep it, and veto E:.
+#[test]
+fn shell_letter_names_no_volume_after_its_reading() {
+    let reader = read_as_e_moves(vec![Some(volume(1)), None]);
+    assert_eq!(asked(&reader.platform.shell_calls, 'E'), 1);
+    assert_eq!(asked(&reader.platform.mount_calls, 'E'), 2);
+}
+
 #[test]
 fn read_never_blocks_past_its_limit() {
     let limits = Limits {

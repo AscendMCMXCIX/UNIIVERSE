@@ -26,7 +26,11 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 keyring-core = "1.1.0"
 # One TLS stack for the whole app, the updater's: rustls with ring and the operating system's trust store.
-reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "json"] }
+# system-proxy: the server client takes Windows' own proxy settings (the current user's Internet
+# Settings) where the environment names none (desktop-session §3.5). The updater's default features
+# turn it on too; it is named here so that the server client does not rest on them. Never used for a
+# loopback origin (src/server.rs).
+reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "json", "system-proxy"] }
 rustls = { version = "0.23", default-features = false, features = ["ring"] }
 url = "2"
 thiserror = "2"
@@ -89,6 +93,9 @@ tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "io-uti
 # above; both features are already on in the build through tauri's own dependencies, and are named
 # here so that the tests do not rest on that.
 windows-sys = { version = "0.61", features = ["Win32_Graphics_Gdi", "Win32_System_LibraryLoader"] }
+# tests/proxy_windows.rs sets the current user's proxy settings for a moment and puts them back, with
+# the crate hyper-util reads them with (reqwest's system-proxy); already in Cargo.lock through it.
+windows-registry = "0.6.1"
 
 [profile.release]
 codegen-units = 1

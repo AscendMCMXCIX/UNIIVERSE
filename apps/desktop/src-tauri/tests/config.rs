@@ -6,12 +6,14 @@
 //! (fixed for good: changing it later would move the web view's storage, the local database
 //! included, to another origin), and no updater configuration that does not require signed versions.
 //! The main window is the shell's to build and show (docs/2.0/decisions/0016-window-and-shell.md),
-//! its navigation goes through the shell's policy, its native title stays the product's name, and
-//! release builds have no developer tools. The app keeps to one instance, a second launch looks for
+//! its navigation goes through the shell's policy, its native title stays the product's name, its
+//! web view's general autofill is off (D4 #2), and release builds have no developer tools. The app
+//! keeps to one instance, a second launch looks for
 //! the app's own window alone, by a class that is the running build's identifier, and only a process
 //! that holds the instance lock reads or writes the session. The window is
 //! placed while hidden, where it was last left, its size and position are recorded from its first
 //! show on, and they are saved before an update's installer starts. The shell prints no address.
+//! The server client's reqwest declares the system proxy itself.
 
 use serde_json::Value;
 
@@ -194,6 +196,44 @@ fn the_main_window_uses_the_https_scheme() {
     assert_eq!(windows.len(), 1);
     assert_eq!(windows[0]["label"], "main");
     assert_eq!(windows[0]["useHttpsScheme"], true);
+}
+
+#[test]
+fn the_main_window_turns_general_autofill_off() {
+    // D4 #2 (desktop-session §3.6): WebView2's general autofill ("Suggestions") keeps what is typed
+    // into a page's forms in the web view's profile (its Web Data). It is off on the main window,
+    // where Tauri's default is on. The shell builds the window from this configuration
+    // (WebviewWindowBuilder::from_config), which wry turns into ICoreWebView2Settings4's
+    // IsGeneralAutofillEnabled, and nothing in the shell sets it again. Password autosave stays at
+    // WebView2's default, off: neither Tauri nor wry has a setter for it, and nothing in the shell
+    // names it. Its Windows evidence comes with sign-out (8p): LM17's Web Data check, and the
+    // calibration run with autofill on, which must fail it.
+    let config = read("tauri.conf.json");
+    let window = &config["app"]["windows"][0];
+    assert_eq!(window["label"], "main");
+    assert_eq!(window["generalAutofillEnabled"], false);
+    // Read under that name by Tauri's own parser, whose default is on.
+    let parse = |value: Value| -> tauri::utils::config::WindowConfig {
+        serde_json::from_value(value)
+            .unwrap_or_else(|e| panic!("Tauri's parser refuses the window: {e}"))
+    };
+    assert!(!parse(window.clone()).general_autofill_enabled);
+    assert!(
+        parse(serde_json::json!({ "label": "main" })).general_autofill_enabled,
+        "Tauri's default is on, so the key is what turns it off"
+    );
+    // Built from the configuration, and set nowhere else.
+    let built = text("src/window.rs");
+    assert!(built.contains("WebviewWindowBuilder::from_config(app.handle(), window_config)?"));
+    for (path, source) in sources() {
+        for setting in [
+            "general_autofill_enabled",
+            "GeneralAutofill",
+            "PasswordAutosave",
+        ] {
+            assert!(!source.contains(setting), "{path} names {setting}");
+        }
+    }
 }
 
 #[test]
@@ -685,6 +725,26 @@ fn release_builds_have_no_developer_tools() {
             assert!(!source.contains(call), "{path} calls {call}");
         }
     }
+}
+
+#[test]
+fn the_server_client_names_the_system_proxy_itself() {
+    // desktop-session §3.5 (PLAN-phase8.md, correction 2): Windows' own proxy settings reach the
+    // server client through reqwest's system-proxy feature. The updater's default features turn it
+    // on as well, but the shell declares it on reqwest itself, so the server client's proxy does not
+    // rest on the updater's defaults (tests/proxy.rs and tests/proxy_windows.rs test what it does).
+    let manifest = text("Cargo.toml");
+    let dependencies = &manifest[position(&manifest, "\n[dependencies]\n")..];
+    let dependencies = &dependencies[..position(&dependencies[1..], "\n[") + 1];
+    let reqwest = dependencies
+        .lines()
+        .find(|line| line.starts_with("reqwest = "))
+        .expect("reqwest is one of [dependencies]");
+    let features = &reqwest[position(reqwest, "features = [")..];
+    assert!(
+        features.contains("\"system-proxy\""),
+        "reqwest's features name system-proxy: {reqwest}"
+    );
 }
 
 #[test]

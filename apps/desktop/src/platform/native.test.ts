@@ -117,8 +117,8 @@ describe("the native wrapper", () => {
     expect(ended).toHaveBeenCalledTimes(4);
   });
 
-  it("knows the shell's every error kind, the sign-in's invalid attempt among them", async () => {
-    for (const kind of ["origin", "path", "method", "invalid", "signedOut", "credentialStore", "unreachable", "noAnswer", "badResponse", "tooLarge", "update", "dataFolder"]) {
+  it("knows the shell's every error kind, the sign-in's invalid attempt among them, and the four the sign-in's message names from 8o and 8p", async () => {
+    for (const kind of ["origin", "path", "method", "invalid", "signedOut", "credentialStore", "unreachable", "noAnswer", "badResponse", "tooLarge", "update", "dataFolder", "sessionChanged", "storage", "restarting"]) {
       shell(async () => Promise.reject({ kind, message: "m" }));
       await expect(signIn("not-a-uuid", "pat", "pw")).rejects.toMatchObject({ name: "NativeError", kind, message: "m" });
     }

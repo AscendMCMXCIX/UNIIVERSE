@@ -5,10 +5,12 @@
   a "use server" module into a call to POST /api/desktop/actions/run, and the server runs the
   action named here, with the desktop's session, its own guard and its own input checks. Only the
   actions listed in DESKTOP_ACTIONS can be called that way: the 82 the interface calls
-  (docs/2.0/FEATURE_PARITY.md, "Writes") less the three that start a browser session, 79. Every other
-  export of a "use server" module is in NOT_ON_DESKTOP with the reason. src/lib/desktop-actions.test.ts
-  fails when an action is in neither list, when the interface calls an action the list lacks, or
-  when a listed action takes or returns a value the wire cannot carry (src/lib/action-wire.ts).
+  (docs/2.0/FEATURE_PARITY.md, "Writes") less the three that start a browser session, 79. Of those
+  three, the sign-in is done on the device (NATIVE_ON_DESKTOP: the desktop build runs the desktop's
+  own function in its place, PLAN-phase8 8t); every other export of a "use server" module is in
+  NOT_ON_DESKTOP, each with the reason. src/lib/desktop-actions.test.ts fails when an action is in
+  none of the three lists or in two, when the interface calls an action the list lacks, or when a
+  listed action takes or returns a value the wire cannot carry (src/lib/action-wire.ts).
 
   Each entry says whether the action is a read or a write (docs/2.0/FEATURE_PARITY.md, "Writes").
   The desktop requires the connection and queues nothing: a write runs on the server when it is
@@ -163,9 +165,17 @@ export function desktopAction(name: string): DesktopAction | null {
 const NO_COMPONENT = "No component calls it (docs/2.0/FEATURE_PARITY.md, \"Writes\").";
 const ACCESS_DIALOG = "No component calls it: administrators save access through saveAccessAction.";
 
+/**
+ * The exports of a "use server" module the desktop does on the device instead, by exported name, with
+ * why: the desktop's build runs the desktop's own function in the action's place
+ * (apps/desktop/src/platform/server-actions.ts, onDevice), never the server's action.
+ */
+export const NATIVE_ON_DESKTOP: Readonly<Record<string, string>> = {
+  loginAction: "Signs in through the shell's sign_in, which keeps the token in Credential Manager (ADR 0006); the web's form and messages are unchanged.",
+};
+
 /** Every other export of a "use server" module, by exported name, with why the desktop does not call it. */
 export const NOT_ON_DESKTOP: Readonly<Record<string, string>> = {
-  loginAction: "Starts a browser session (a cookie). The desktop signs in through its shell's sign_in, which keeps its own session's token in the operating system's store (ADR 0006).",
   setupOwnerAction: "Creates a new deployment's first Owner and starts a browser session: web only (docs/2.0/FEATURE_PARITY.md, /setup).",
   recoveryAction: "The Owner's recovery with the deployment's setup key, which starts a browser session: web only (docs/2.0/FEATURE_PARITY.md, /recover).",
   logoutAction: "No component calls it: the website signs out through /api/auth/logout, the desktop through its shell's sign_out.",

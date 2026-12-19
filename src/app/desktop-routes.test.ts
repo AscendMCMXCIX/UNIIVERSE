@@ -18,18 +18,26 @@ import ts from "typescript";
   prelude: runAsDesktopRequest is called nowhere else under src, so no browser request's render or
   action can run one (PLAN.md §8: React's cache() keys getAuthState by its database alone).
 
-  Phase 8's session endpoints (8g: sign-in, refresh and sign-out) add their three functions to
-  PROTECTORS and their module to DESKTOP_REQUEST_STARTERS, each with its own tests.
+  Phase 8's session endpoints (src/server/desktop/session-endpoints.ts) are protectors too, each held
+  to it here: the refresh runs in the prelude; the sign-in, which no session can precede, and the
+  sign-out, which ends a session whether or not it is live, each refuse a browser before anything else
+  and run their work in a desktop request of their own. Their behaviour is tested in
+  tests/db/desktop-sign-in.test.ts.
 */
 
 const SRC = path.resolve(__dirname, "..");
 const DESKTOP_ROUTES = path.join(SRC, "app/api/desktop");
 
-/** What a desktop route's handler may return: the shared prelude, or the action call, which runs in it. */
-const PROTECTORS = new Set(["runDesktopSessionCall", "runDesktopActionCall"]);
+/**
+ * What a desktop route's handler may return: the shared prelude, the action call or the refresh, which
+ * run in it, or the sign-in or the sign-out, which refuse a browser first themselves.
+ */
+const PROTECTORS = new Set(["runDesktopSessionCall", "runDesktopActionCall", "desktopSignIn", "desktopSessionSnapshot", "desktopSignOut"]);
 /** The modules that may start a desktop request (runAsDesktopRequest), with why. */
 const DESKTOP_REQUEST_STARTERS: Record<string, string> = {
   "server/desktop/session-call.ts": "the prelude every desktop endpoint shares: it checks the browser, the bearer token and the setup first",
+  "server/desktop/session-endpoints.ts":
+    "the sign-in checks the password in a desktop request with no token, so nothing it runs can start or end a browser session; the sign-out ends its session in one with the device's token; each refuses a browser and checks the setup first",
 };
 const HTTP_METHODS = new Set(["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]);
 /** Route segment settings a route module may export beside its handlers. */
@@ -88,8 +96,16 @@ function unprotected(body: ts.Block | ts.Expression): string | null {
 describe("every desktop route", () => {
   const routes = filesUnder(DESKTOP_ROUTES, (file) => /\/route\.(ts|tsx|js|mjs)$/.test(file));
 
-  it("is found: the action call and the two members' pictures, at least", () => {
-    expect(routes.map(relative).sort()).toEqual(expect.arrayContaining(["app/api/desktop/actions/run/route.ts", "app/api/desktop/images/avatars/[userId]/route.ts", "app/api/desktop/images/card-banners/[playerId]/route.ts"]));
+  it("is found: the action call, the two members' pictures, and the session's sign-in, refresh and sign-out, at least", () => {
+    expect(routes.map(relative).sort()).toEqual(
+      expect.arrayContaining([
+        "app/api/desktop/actions/run/route.ts",
+        "app/api/desktop/images/avatars/[userId]/route.ts",
+        "app/api/desktop/images/card-banners/[playerId]/route.ts",
+        "app/api/desktop/session/route.ts",
+        "app/api/desktop/session/end/route.ts",
+      ]),
+    );
   });
 
   it("protects itself: each handler returns the prelude's call (or the action call's), and does nothing before it but read its parameters", () => {
@@ -121,17 +137,38 @@ describe("every desktop route", () => {
       }
     }
     expect(problems).toEqual([]);
-    expect(handlers).toBeGreaterThanOrEqual(3);
+    expect(handlers).toBeGreaterThanOrEqual(6);
   });
 
-  it("whose handler is the action call's runs in the prelude: runDesktopActionCall returns runDesktopSessionCall's call", () => {
-    const source = parse(path.join(SRC, "server/desktop/action-call.ts"));
-    const fn = source.statements.find((s): s is ts.FunctionDeclaration => ts.isFunctionDeclaration(s) && s.name?.text === "runDesktopActionCall");
-    expect(fn?.body, "runDesktopActionCall, a plain function").toBeDefined();
-    const statements = fn!.body!.statements;
-    expect(statements).toHaveLength(1);
-    const only = statements[0]!;
-    expect(ts.isReturnStatement(only) && !!only.expression && ts.isCallExpression(only.expression) && calleeName(only.expression) === "runDesktopSessionCall").toBe(true);
+  /** A function declared at the top of a module under src, by name. */
+  const declared = (file: string, name: string) => parse(path.join(SRC, file)).statements.find((s): s is ts.FunctionDeclaration => ts.isFunctionDeclaration(s) && s.name?.text === name);
+
+  /** Whether the function's one statement returns runDesktopSessionCall's call. */
+  function runsInThePrelude(fn: ts.FunctionDeclaration | undefined): boolean {
+    const statements = fn?.body?.statements ?? [];
+    const only = statements[0];
+    return statements.length === 1 && !!only && ts.isReturnStatement(only) && !!only.expression && ts.isCallExpression(only.expression) && calleeName(only.expression) === "runDesktopSessionCall";
+  }
+
+  it("whose handler is the action call's or the refresh's runs in the prelude: each returns runDesktopSessionCall's call", () => {
+    expect(runsInThePrelude(declared("server/desktop/action-call.ts", "runDesktopActionCall")), "runDesktopActionCall").toBe(true);
+    expect(runsInThePrelude(declared("server/desktop/session-endpoints.ts", "desktopSessionSnapshot")), "desktopSessionSnapshot").toBe(true);
+  });
+
+  it("whose handler is the sign-in or the sign-out refuses a browser before anything else: its first statement returns when fromBrowser(request.headers) says so", () => {
+    for (const name of ["desktopSignIn", "desktopSignOut"]) {
+      const first = declared("server/desktop/session-endpoints.ts", name)?.body?.statements[0];
+      const refusesFirst =
+        !!first &&
+        ts.isIfStatement(first) &&
+        ts.isCallExpression(first.expression) &&
+        calleeName(first.expression) === "fromBrowser" &&
+        first.expression.arguments.length === 1 &&
+        first.expression.arguments[0]!.getText() === "request.headers" &&
+        ts.isReturnStatement(first.thenStatement) &&
+        !first.elseStatement;
+      expect(refusesFirst, name).toBe(true);
+    }
   });
 });
 

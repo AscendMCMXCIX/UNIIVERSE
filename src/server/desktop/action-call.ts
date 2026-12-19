@@ -2,7 +2,7 @@ import { decodeWire, encodeWire, type Wire } from "@/lib/action-wire";
 import { DESKTOP_ACTIONS, desktopAction, mayWrite, type DesktopAction } from "@/lib/desktop-actions";
 import { desktopRequest } from "@/server/auth/desktop-request";
 import { cursorAfterWrites } from "@/server/sync/pull";
-import { errorDigest, logDesktopStop, runDesktopSessionCall, type DesktopRefusal, type DesktopRefusalReason } from "./session-call";
+import { TOO_LARGE, answer, errorDigest, logDesktopStop, readBody, runDesktopSessionCall, type DesktopRefusal, type DesktopRefusalReason } from "./session-call";
 
 /*
   The desktop's action call: POST /api/desktop/actions/run (docs/2.0/decisions/0012-desktop-action-call.md).
@@ -74,43 +74,6 @@ const MODULES: Record<ModuleWithActions, () => Promise<object>> = {
 };
 
 type Outcome = { result: Wire } | { redirect: { url: string; type: "push" } } | { notFound: true };
-
-function answer(status: number, body: Record<string, unknown>): Response {
-  return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", "cache-control": "no-store" } });
-}
-
-const TOO_LARGE = Symbol("too large");
-
-/** The body as text, read no further than `limit` bytes; null when it is not UTF-8. */
-async function readBody(request: Request, limit: number): Promise<string | null | typeof TOO_LARGE> {
-  const declared = Number(request.headers.get("content-length"));
-  if (Number.isFinite(declared) && declared > limit) return TOO_LARGE;
-  if (!request.body) return "";
-  const reader = request.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let size = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    size += value.byteLength;
-    if (size > limit) {
-      await reader.cancel().catch(() => {});
-      return TOO_LARGE;
-    }
-    chunks.push(value);
-  }
-  const bytes = new Uint8Array(size);
-  let at = 0;
-  for (const chunk of chunks) {
-    bytes.set(chunk, at);
-    at += chunk.byteLength;
-  }
-  try {
-    return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
-  } catch {
-    return null;
-  }
-}
 
 /** The call a body names, or null when it is not one: { "action": "<exported name>", "args": [ ... ] }. */
 function readCall(text: string): { action: string; args: unknown[] } | null {
