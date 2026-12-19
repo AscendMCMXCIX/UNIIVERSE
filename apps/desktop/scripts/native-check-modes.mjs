@@ -176,15 +176,15 @@ export const CHECKS = Object.freeze({
   signIn: { name: "sign-in keeps the token on the native side", mode: "both", hooks: false },
   bearer: { name: "server calls carry the session as a bearer header, and only the answer returns", mode: "both", hooks: false },
   refusedRoutes: {
-    name: "server_request refuses the session's own routes and the action call's other forms (a query, a trailing slash, GET), and sends nothing (N9)",
+    name: "server_request refuses the session's own routes and the action call's other forms (a query, a trailing slash, GET), and sends nothing (phase 8's N9)",
     mode: "both",
     hooks: false,
   },
   outdated: { name: "a 426 (the server's version gate) reaches the page with its status and body, and the session stays signed in", mode: "both", hooks: false },
   redirect: { name: "a redirect is not followed", mode: "both", hooks: false },
-  attempt: { name: "two sign_in calls with one attempt id, and a third after them, make one sign-in request, and each gets its outcome (N3)", mode: "both", hooks: false },
+  attempt: { name: "two sign_in calls with one attempt id, and a third after them, make one sign-in request, and each gets its outcome (phase 8's N3)", mode: "both", hooks: false },
   heldAnswer: {
-    name: "a request held with the first session's token that gets its 401 after a second sign-in leaves the second session live, its token on the next request (N4)",
+    name: "a request held with the first session's token that gets its 401 after a second sign-in leaves the second session live, its token on the next request (phase 8's N4)",
     mode: "both",
     hooks: false,
   },
@@ -209,7 +209,7 @@ export const CHECKS = Object.freeze({
   imageSeeded: { name: "a Data Dragon image kept in the cache loads from it with no network request", mode: "release", hooks: false },
   imageUncached: { name: "a Data Dragon image not in the cache fires 'error' within 10 s when the network refuses it, and nothing is kept", mode: "release", hooks: false },
   credentialGone: {
-    name: "with the session's credential deleted behind the app's back while a member's picture is kept, the next start finds no session and leaves the private folder empty (N13)",
+    name: "with the session's credential deleted behind the app's back while a member's picture is kept, the next start finds no session and leaves the private folder empty (phase 8's N13)",
     mode: "release",
     hooks: false,
   },

@@ -32,12 +32,14 @@
   - the commands capabilities/main.json grants answer, and every other native command is refused;
   - server calls go through the native side only, to the one route page script may use (POST
     /api/desktop/actions/run, K6): signed out nothing is sent; other methods, paths, the session's
-    own routes, a query and a trailing slash are refused, sending nothing (N9); redirects are not
-    followed; a 401 signed-out ends the session and says so (ended); a 426 (the server's version
-    gate, K17) reaches the page with its body while the session stays;
-  - a sign-in sent twice with one attempt id makes one request (N3, K11); a request held with the
-    first session's token whose 401 comes after a second sign-in leaves the second session live
-    (N4); sign-out answers first and ends the session at the server after (K2);
+    own routes, a query and a trailing slash are refused, sending nothing (phase 8's N9);
+    redirects are not followed; a 401 signed-out ends the session and says so (ended); a 426 (the
+    server's version gate, K17) reaches the page with its body while the session stays;
+  - a sign-in sent twice with one attempt id makes one request (phase 8's N3, K11); a request held
+    with the first session's token whose 401 comes after a second sign-in leaves the second
+    session live (phase 8's N4); sign-out answers first and ends the session at the server after
+    (K2); with its credential deleted behind the app's back while a member's picture is kept, the
+    next start leaves the private pictures' folder empty (phase 8's N13, release mode);
   - the session token never reaches the web view: not in a command's answer, not in its storage;
   - every request the server receives carries the shell's User-Agent, UNIIVERSE-Desktop/<the version
     in package.json>: the sign-in, the server calls, the pictures and the sign-out;
@@ -692,7 +694,7 @@ const RECORD_USER = `desktop-session:${IDENTIFIER}@${serverOrigin.host}`;
 const RECORD_TARGET = `${RECORD_USER}.UNIIVERSE`;
 const RECORD_KEY = `keyring:${RECORD_USER}@UNIIVERSE`;
 /**
- * Deletes the session record's credential behind the app's back (N13): through the Win32 tool's
+ * Deletes the session record's credential behind the app's back (phase 8's N13): through the Win32 tool's
  * CredDeleteW on Windows; through keyctl on Linux, where the key is in the run's session keyring and
  * linked into the user's persistent keyring, and invalidated goes from both. Whether it was there,
  * and whether it is gone; never its value.
@@ -778,7 +780,7 @@ const RUN = randomUUID();
 /**
  * The token of the server's n-th session: 40 characters or more of a token's alphabet, as the
  * shell takes them (src-tauri/src/session.rs, Token), and one of its own for each sign-in, so that
- * the check tells which session a request carried (N4).
+ * the check tells which session a request carried (phase 8's N4).
  */
 const tokenOf = (n) => `synthetic-session-${RUN}-${n}`;
 const USER = { username: "check-user", password: `check-password-${randomUUID()}` };
@@ -901,7 +903,7 @@ const mock = createServer(async (req, res) => {
         return signedOut();
       case "redirect":
         return send(302, undefined, { location: `${serverOrigin.origin}${ACTION_ROUTE}?followed=1` });
-      // Held until the check answers it (N4).
+      // Held until the check answers it (phase 8's N4).
       case "hold":
         return void held.push((status, value) => send(status, value));
       default:
@@ -1929,7 +1931,7 @@ try {
     `POST ${post.value?.status ?? post.error}; GET ${get.ok ? `answered ${get.value?.status}` : `refused (${get.kind})`}; bearer on ${bearing(mark, lastToken()).length} of ${calls.length}`,
   );
 
-  // ---- N9: the session's own routes, and the action call's other forms, are refused and send nothing (K6) ----
+  // ---- Phase 8's N9: the session's own routes, and the action call's other forms, are refused and send nothing (K6) ----
   // Signed in, so that only the allowlist can refuse them: the path and its query (a path the
   // allowlist does not name, a query, a trailing slash), then the method.
   const routes = [
@@ -1983,7 +1985,7 @@ try {
   const redirect = await action("redirect");
   record(CHECK.redirect, redirect.ok && redirect.value.status === 302 && seen.length - hop === 1, `status ${redirect.value?.status ?? redirect.error}, requests ${seen.length - hop}`);
 
-  // ---- N3: one attempt id, one sign-in (K11) ----
+  // ---- Phase 8's N3: one attempt id, one sign-in (K11) ----
   // Two sign_in calls with one attempt id at once, and a third with it after them: the server sees
   // one sign-in (one at a time, and the repeated attempt gets the first one's outcome), and each
   // call gets that outcome.
@@ -2002,7 +2004,7 @@ try {
     `${signIns.length} sign-in request(s) for three calls with one attempt id; their outcomes ${outcomes.map((o) => (o.ok ? o.value?.status : `an error (${o.error})`)).join(", ")}; state after ${afterAttempt?.state}`,
   );
 
-  // ---- N4: a 401 for an earlier session's token changes nothing (K12, forget_if) ----
+  // ---- Phase 8's N4: a 401 for an earlier session's token changes nothing (K12, forget_if) ----
   // An action call is held at the server with the session's token; a second sign-in replaces the
   // session (the earlier token goes to the pending end); then the held call gets its 401. The
   // second session stays live, and the next request carries its token.
@@ -2420,7 +2422,7 @@ try {
         `${describeDrawn(uncached)} (due within 10 s); ${askedNetworkSince(network)}; ${keptUncached ? "an entry was kept" : "nothing was kept"}; ${sawSince(mark)}`,
       );
 
-      // ---- N13: the credential deleted behind the app's back while a member's picture is kept ----
+      // ---- Phase 8's N13: the credential deleted behind the app's back while a member's picture is kept ----
       // Signed in again and the member's picture drawn, so that it is kept in its session's private
       // folder; then the session record's credential is deleted from outside (CredDeleteW on
       // Windows, keyctl on Linux), and the app ends without a sign-out. The next start finds no
