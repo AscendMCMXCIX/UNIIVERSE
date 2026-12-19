@@ -2682,6 +2682,85 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn take_if_racing_a_replace_never_deletes_the_newer_session() {
+        // RV-N2-R2. K3's removal, raced as forget_if is above: each round holds the credential
+        // thread until the removal's job and the sign-in's are both queued, in that order. The
+        // removal finds its token stored and deletes that record; the sign-in then stores the newer
+        // one, which stays. A take_if made of `holds` and then `take`, two jobs, would delete the
+        // newer session's record (RC18: only while it holds the token sent).
+        let (sessions, _) = sessions();
+        sessions.replace(live(token(71_000), T0), T0).await.unwrap();
+        for round in 0..200 {
+            let held = token(71_000 + round);
+            let next = token(71_000 + round + 1);
+            let (release, released) = std::sync::mpsc::channel::<()>();
+            let (waited, took, replaced, ()) = tokio::join!(
+                biased;
+                sessions.run(move |_| {
+                    let _ = released.recv();
+                    Ok(())
+                }),
+                sessions.take_if(&held),
+                sessions.replace(live(next.clone(), T0), T0),
+                async { release.send(()).unwrap() },
+            );
+            waited.unwrap();
+            assert!(took.unwrap(), "round {round}: the removal found its token");
+            replaced.unwrap();
+            assert_eq!(
+                sessions.live_token(T0).await.unwrap(),
+                Some((next, USER.to_owned())),
+                "round {round}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn update_if_racing_a_replace_never_overwrites_the_newer_session() {
+        // RV-N2-R2. A refresh's 200 for the stored token, raced as forget_if is above: the refresh
+        // finds its token stored and updates that record; the sign-in then stores the newer one,
+        // with its own snapshot, which stays. An update_if that read the record and applied `f` in
+        // one job and saved it in another would write the older session over the newer one (K6:
+        // applied to the record only while it still holds that token).
+        let (sessions, _) = sessions();
+        sessions.replace(live(token(72_000), T0), T0).await.unwrap();
+        for round in 0..200 {
+            let held = token(72_000 + round);
+            let next = token(72_000 + round + 1);
+            let (release, released) = std::sync::mpsc::channel::<()>();
+            let (waited, updated, replaced, ()) = tokio::join!(
+                biased;
+                sessions.run(move |_| {
+                    let _ = released.recv();
+                    Ok(())
+                }),
+                sessions.update_if(&held, T0, |live| {
+                    live.snapshot = Some(json!({ "label": "Late" }));
+                }),
+                sessions.replace(live(next.clone(), T0), T0),
+                async { release.send(()).unwrap() },
+            );
+            waited.unwrap();
+            assert!(
+                updated.unwrap(),
+                "round {round}: the refresh found its token"
+            );
+            replaced.unwrap();
+            let older = sessions.holds(&held).await.unwrap();
+            assert_eq!(
+                sessions.live_token(T0).await.unwrap(),
+                Some((next.clone(), USER.to_owned())),
+                "round {round}: the older token stored: {older}"
+            );
+            assert_eq!(
+                live_view(&sessions, T0).await.snapshot,
+                live(next, T0).snapshot,
+                "round {round}"
+            );
+        }
+    }
+
+    #[tokio::test]
     async fn a_job_waits_for_the_one_before_it() {
         // One job at a time: a job queued while another runs starts only once that one has
         // finished, so no two jobs' reads and writes interleave (RV-N2-1).
