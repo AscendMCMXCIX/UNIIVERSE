@@ -15,6 +15,12 @@ const eslintConfig = [
     },
   },
   {
+    // The iOS Simulator harness is plain JavaScript run by Node on macOS runners: a name that is not
+    // defined fails only there, after a 40-minute job has started (docs/IOS_SIMULATOR.md).
+    files: [".github/ios-simulator/**/*.{js,mjs}"],
+    rules: { "no-undef": "error" },
+  },
+  {
     // Pages and components write dates and numbers only through src/lib/format.ts, so the server
     // and every browser write the same text whatever the reader's language and time zone; text
     // that differs breaks hydration (docs/STANDARDS.md, Dates and numbers).
