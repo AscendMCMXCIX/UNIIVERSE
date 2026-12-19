@@ -1387,15 +1387,24 @@ async function takeScreenshot() {
  * the platform's credential store, which outlives the run (Credential Manager; on Linux the user's
  * persistent keyring, which the shell's kernel keyring store links it into), and the build's next run
  * would start signed in. Through the app, as its page signs out: the shell's own sign_out command,
- * which forgets the token whether or not the server answers. Each build keeps its own session
+ * which forgets the token whether or not the server answers, and restarts the app (8p, K2), whose
+ * new process is ended here (awaitRestart, endRestarted). Each build keeps its own session
  * (src-tauri/src/secure.rs), so the other shell's run is not affected either way.
  */
 async function signOutAtEnd() {
   if (!session) return;
+  const before = await appProcesses();
   const script = `const done = arguments[arguments.length - 1];
-    window.__TAURI_INTERNALS__.invoke("sign_out", {}).then(() => done(null), (error) => done(String(error && error.message ? error.message : error)));`;
-  const problem = await wd("POST", `/session/${session}/execute/async`, { script, args: [] }, 20_000).catch((error) => error.message);
-  info(problem === null ? "the session's app was signed out as the check ended" : `the session's app could not be signed out as the check ended: ${problem}`);
+    window.__TAURI_INTERNALS__.invoke("sign_out", {}).then((reply) => done({ restarting: reply?.restarting === true }), (error) => done({ problem: String(error && error.message ? error.message : error) }));`;
+  const answer = await wd("POST", `/session/${session}/execute/async`, { script, args: [] }, 20_000).catch((error) => ({ problem: error.message }));
+  if (answer?.problem !== undefined) {
+    info(`the session's app could not be signed out as the check ended: ${answer.problem}`);
+    return;
+  }
+  // The sign-out restarts the app (K2): the new process, which no driver holds, is ended here.
+  const restart = answer?.restarting ? await awaitRestart(before) : null;
+  if (restart) await endRestarted(restart);
+  info(`the session's app was signed out as the check ended${restart ? ` (its restart: ${describeRestart(restart)}, then ended)` : ""}`);
 }
 /**
  * Ends the current session, and waits until its app and the processes it started have exited
@@ -1429,6 +1438,71 @@ async function endSession({ keepProfile = false } = {}) {
   if (processes.length === 0 || (await allExited(processes))) return true;
   info(`a session's app or its web view still ran ${ENDED_WITHIN / 1000} s after its session ended`);
   return false;
+}
+
+// ---- An identity change's restart (8p, K2; local-protection.md §3.4) ----
+/** By when the restart brings a new process of the app (LM13's 15 s). */
+const RESTART_WITHIN = 15_000;
+/**
+ * The build's app processes now, each with a name a new one cannot share: on Windows its id and
+ * creation time (ids are reused), on Linux its id (the app's own binary alone, not its web view's).
+ */
+const appProcesses = async () =>
+  windows ? (await appProcessesOnWindows().catch(() => [])).map((p) => ({ name: identity(p), pid: p.pid, process: p })) : processesOfApp().map((pid) => ({ name: String(pid), pid, process: null }));
+/**
+ * After an identity change answered `{restarting: true}` (K2): the shell saves the window's state,
+ * hides the window and asks for the restart 100 ms later; its process exits and a new one starts,
+ * which no driver holds. Waits until none of `before` (appProcesses, taken before the change) runs
+ * and a new process of the build does, RESTART_WITHIN at most: the new process (null if none came),
+ * whether every old one exited, and after how long.
+ */
+async function awaitRestart(before) {
+  const old = new Set(before.map((p) => p.name));
+  const from = Date.now();
+  for (;;) {
+    const now = await appProcesses();
+    const fresh = now.filter((p) => !old.has(p.name));
+    const exited = !now.some((p) => old.has(p.name));
+    if ((fresh.length > 0 && exited) || Date.now() - from >= RESTART_WITHIN) return { process: fresh[0] ?? null, exited, ms: Date.now() - from };
+    await sleep(100);
+  }
+}
+/** A restart as the check reports it: a new process or none, the old one's exit, and the time. */
+const describeRestart = (restart) =>
+  !restart ? "no restart was asked" : restart.process ? `a new process ${restart.ms} ms later${restart.exited ? "" : ", the old one still running"}` : `no new process within ${RESTART_WITHIN / 1000} s`;
+/**
+ * Ends the app a restart started, which no driver holds, and lets the session that drove the old
+ * process go: on Windows as a member ends it (endAttached: WM_CLOSE, then whatever is left), then any
+ * other process of the build; on Linux SIGTERM, then SIGKILL, to it and every process it started.
+ * Whether everything exited by itself.
+ */
+async function endRestarted(restart) {
+  let clean = true;
+  if (session) await wd("DELETE", `/session/${session}`, undefined, 30_000).catch(() => {});
+  session = null;
+  attachedLaunch = null;
+  const restarted = restart?.process ?? null;
+  if (windows) {
+    if (restarted) {
+      const closed = await endAttached(restarted.process);
+      if (!closed.clean) info(`the app a restart started did not end as a member ends it: ${closed.said}`);
+      clean = closed.clean;
+    }
+    return (await endAppsOnWindows(await appProcessesOnWindows().catch(() => []), "the build under test, still running after a restart")) && clean;
+  }
+  const pids = [...new Set([...(restarted ? [restarted.pid, ...startedBy(restarted.pid)] : []), ...processesOfApp()])];
+  for (const signal of ["SIGTERM", "SIGKILL"]) {
+    for (const pid of pids) {
+      try {
+        process.kill(pid, signal);
+      } catch {
+        // It had exited.
+      }
+    }
+    if (pids.length === 0 || (await allExited(pids))) break;
+    clean = false;
+  }
+  return clean;
 }
 
 // ---- Attach mode (PLAN-phase8 K8 and 8a; local-protection.md §3.13): F0, on Windows ----
@@ -2898,20 +2972,68 @@ try {
     `status ${expired.value?.status ?? expired.error}; ended ${expired.value?.ended}; state after ${afterExpiry?.state}`,
   );
 
-  // Sign-out answers before any network (K2), then ends the session at the server in the background.
+  /**
+   * The next session, once the last has ended (imageSignOut's last scan, or a sign-out's restart): a
+   * new launch of the app, its page ready, the policy's refusals watched and its document the checks'
+   * home; the session's app read again, whose window the second launch's check reads on Windows; and
+   * there the web view's profile looked for again, since each session's is its own.
+   */
+  const nextSession = async () => {
+    session = (await startSession()).sessionId;
+    await wd("POST", `/session/${session}/timeouts`, { script: 30000 });
+    await pageReady();
+    await watchViolations();
+    Object.assign(home, await where(), { document: await markDocument() });
+    sessionApp = windows ? await youngestAppOnWindows().catch(() => null) : youngestApp();
+    webViewFolders = null;
+  };
+  /**
+   * Signs out through the shell (K2): the app restarts by itself, outside the driver, and its next
+   * process ends the session at the server. The sign-out's answer and the restart (awaitRestart, null
+   * when none was asked). The session that drove the old process is over: the caller ends the new
+   * one (endRestarted) and goes on in the next session.
+   */
+  const signOutRestarting = async () => {
+    const before = await appProcesses();
+    const answer = await invoke("sign_out");
+    const restart = answer.ok && answer.value?.restarting === true ? await awaitRestart(before) : null;
+    return { answer, restart };
+  };
+  /**
+   * Signs out where a check needs no more of it (a cleanup): the app signed out if its session still
+   * answers, then, unless it went on in the same process, whatever runs ended and the checks' next
+   * session started.
+   */
+  const signOutAndGoOn = async () => {
+    const signedOut = await signOutRestarting().catch(() => null);
+    if (signedOut?.answer.ok && !signedOut.restart) return;
+    await endRestarted(signedOut?.restart ?? { process: null });
+    await nextSession();
+  };
+  // Sign-out answers before any network (K2), then the app restarts: its next process ends the
+  // session at the server, in the background. That process is ended once it has, and the checks go
+  // on in the next session, which finds no session.
   await signIn();
   const leaving = lastToken();
   const end = seen.length;
-  const signOut = await invoke("sign_out");
+  const { answer: signOut, restart: signOutRestart } = await signOutRestarting();
+  const endedAtServer =
+    signOutRestart?.process != null &&
+    (await until("the session's end at the server", () => bearing(end, leaving).some((c) => c.method === "POST" && c.path === "/api/desktop/session/end"), 10_000).then(
+      () => true,
+      () => false,
+    ));
+  if (signOutRestart) {
+    await endRestarted(signOutRestart);
+    await nextSession();
+  }
   const afterSignOut = await status();
-  const endedAtServer = await until("the session's end at the server", () => bearing(end, leaving).some((c) => c.method === "POST" && c.path === "/api/desktop/session/end"), 10_000).then(
-    () => true,
-    () => false,
-  );
   record(
     CHECK.signOut,
-    signOut.ok && JSON.stringify(signOut.value) === JSON.stringify({ restarting: false }) && afterSignOut?.state === "none" && endedAtServer,
-    signOut.ok ? `answered ${JSON.stringify(signOut.value)}; state after ${afterSignOut?.state}; the server told within 10 s: ${endedAtServer}` : signOut.error,
+    signOut.ok && JSON.stringify(signOut.value) === JSON.stringify({ restarting: true }) && signOutRestart?.process != null && signOutRestart.exited && endedAtServer && afterSignOut?.state === "none",
+    signOut.ok
+      ? `answered ${JSON.stringify(signOut.value)}; the restart: ${describeRestart(signOutRestart)}; the server told by the next process within 10 s: ${endedAtServer}; the state in the next session ${afterSignOut?.state}`
+      : signOut.error,
   );
 
   // ---- Images through the image scheme (src-tauri/src/images, ADR 0014; images.md §6): release mode ----
@@ -2971,12 +3093,16 @@ try {
    * after the scan, and the profile its web view ran on, the app's own, is scanned with the app's
    * folder. On Linux
    * WebKitWebDriver ends the app (endSession: the check cannot close its window, as the close check
-   * says) and the profile is in the run's own folders. The session is over once it returns: the next
-   * checks run in the next one (nextSession).
+   * says) and the profile is in the run's own folders. After a sign-out (8p) the app that runs is the
+   * one its restart started, which no driver holds: `restart` names it, and endRestarted ends it. The
+   * session is over once it returns: the next checks run in the next one (nextSession).
    */
-  const scanOnceExited = async () => {
+  const scanOnceExited = async (restart = null) => {
     let ended;
-    if (windows) {
+    if (restart) {
+      // A sign-out's restart (K2): the app that runs is the new process, which no driver holds.
+      ended = (await endRestarted(restart)) ? "the app the sign-out restarted was ended, and it and its web view's processes exited" : "the app the sign-out restarted, or one of its processes, had to be ended";
+    } else if (windows) {
       const apps = await appProcessesOnWindows().catch(() => []);
       const captured = apps.length ? processTree(await win(["snapshot", app]).catch(() => []), apps) : [];
       const closed = sessionApp === null ? null : await win(["close", sessionApp, IDENTIFIER, ENDED_WITHIN], { timeout: ENDED_WITHIN + 15_000 }).catch(() => null);
@@ -3002,27 +3128,12 @@ try {
       scan = pictureScan();
       scans += 1;
     }
-    if (windows) {
+    if (windows && session) {
       await wd("DELETE", `/session/${session}`, undefined, 30_000).catch(() => {});
       session = null;
       attachedLaunch = null;
     }
     return { ...scan, ended: `${ended}${scans > 1 ? `; ${scans} scans, ${Date.now() - from} ms` : ""}` };
-  };
-  /**
-   * The next session, once imageSignOut's last scan has ended the last: a new launch of the app, its
-   * page ready, the policy's refusals watched and its document the checks' home; the session's app
-   * read again, whose window the second launch's check reads on Windows; and there the web view's
-   * profile looked for again, since each session's is its own.
-   */
-  const nextSession = async () => {
-    session = (await startSession()).sessionId;
-    await wd("POST", `/session/${session}/timeouts`, { script: 30000 });
-    await pageReady();
-    await watchViolations();
-    Object.assign(home, await where(), { document: await markDocument() });
-    sessionApp = windows ? await youngestAppOnWindows().catch(() => null) : youngestApp();
-    webViewFolders = null;
   };
   if (runs("imageBranding")) {
     try {
@@ -3197,27 +3308,19 @@ try {
         `the page stayed for ${goneTo.length - leftFor.length} of ${goneTo.length}; ${sawSince(mark)}; ${askedNetworkSince(network)}; ${describeHandOff(opener, openedFor)}`,
       );
 
-      // Sign-out empties the private folder before the command answers, and the shell empties the
-      // trash it moved the session's folder into soon after: then no file the scan can read in the
-      // app's, the web view's or the run's folders holds the picture, and once the app has exited,
-      // when it can read every file, none at all (scanOnceExited). Phase 7's sign-out reloads nothing
-      // (src/platform/native.ts signs out and reports it, and no page of phase 7 calls it), and a
-      // document may keep the images it drew whatever their headers, so the document the sign-out
-      // leaves may still draw the picture from memory, asking no one: the check reports what it drew
-      // there, and phase 8 adds the reload at sign-out and sign-in (PLAN.md §8; phase 8's 8t,
-      // loadDocument). What the check judges is the shell: in a new document, its own reload
-      // standing in for phase 8's, the picture fails, asked of no one.
-      const signedOutForImages = await invoke("sign_out");
+      // Sign-out moves the session's folder out of the private folder before the command answers,
+      // then restarts the app (8p, K2): no document of the old process is left to draw the picture.
+      // The next process ends the session at the server and, at its image store's first use (its
+      // first status), empties the trash the folder went into: then no file the scan can read in the
+      // app's, the web view's or the run's folders holds the picture, and once that app has exited,
+      // when the scan can read every file, none at all (scanOnceExited). In the next launch's
+      // document the picture fails, asked of no one.
+      const { answer: signedOutForImages, restart: imagesRestart } = await signOutRestarting();
       const leftInPrivate = namesIn(privateFolder);
       const leftInPublic = existsSync(kept.avatarInPublic);
-      // Sign-out ends the session at the server after it answers (K2): that end first, so that the
-      // requests counted below are the picture's alone.
+      // The next process ends the session at the server (K2): that end first, so that the requests
+      // counted below are the picture's alone.
       await until("the image checks' session's end at the server", () => !liveTokens.has(imagesToken), 10_000).catch(() => null);
-      mark = seen.length;
-      const inLeftDocument = await drawImage(`${base}${avatarAt}`);
-      info(
-        `in the document the sign-out left, the member's picture ${describeDrawn(inLeftDocument)}; ${sawSince(mark)} (phase 7's sign-out reloads no document; phase 8 adds the reload at sign-out and sign-in, PLAN.md §8, after which no document shows it)`,
-      );
       const scanFrom = Date.now();
       let leftScan = pictureScan();
       let scans = 1;
@@ -3227,27 +3330,27 @@ try {
         scans += 1;
       }
       const scannedFor = Date.now() - scanFrom;
-      const newDocument = await reloadPage();
+      const exitedScan = await scanOnceExited(imagesRestart ?? { process: null });
+      // The checks after it run in a new launch of the app: the restarted one was ended.
+      await nextSession();
       mark = seen.length;
       network = proxied.length;
       const afterSignOut = await drawImage(`${base}${avatarAt}`);
       const askedNothing = seen.length === mark && proxied.length === network;
       const askedSaid = `${sawSince(mark)}; ${askedNetworkSince(network)}`;
-      const exitedScan = await scanOnceExited();
       record(
         CHECK.imageSignOut,
         signedOutForImages.ok &&
+          signedOutForImages.value?.restarting === true &&
+          imagesRestart?.process != null &&
           leftInPrivate.length === 0 &&
           !leftInPublic &&
           pictureVerdict(leftScan, { holders: "none" }) &&
-          newDocument &&
+          pictureVerdict(exitedScan, { holders: "none", complete: true }) &&
           afterSignOut?.outcome === "error" &&
-          askedNothing &&
-          pictureVerdict(exitedScan, { holders: "none", complete: true }),
-        `sign-out ${signedOutForImages.ok ? "answered" : `failed (${signedOutForImages.error})`}; the private folder then held ${leftInPrivate.length} session folder(s), and the public images ${leftInPublic ? "a copy of the member's picture" : "none of it"}; the app's, the web view's and the run's folders${scans > 1 ? ` (${scans} scans, ${scannedFor} ms)` : ""}: ${leftScan.said}; ${newDocument ? "in a new document (the check's own reload)" : "after a reload that left the same document"} the member's picture ${describeDrawn(afterSignOut)}; ${askedSaid}; once the app had exited (${exitedScan.ended}): ${exitedScan.said}`,
+          askedNothing,
+        `sign-out ${signedOutForImages.ok ? `answered ${JSON.stringify(signedOutForImages.value)}` : `failed (${signedOutForImages.error})`}; the restart: ${describeRestart(imagesRestart)}; the private folder then held ${leftInPrivate.length} session folder(s), and the public images ${leftInPublic ? "a copy of the member's picture" : "none of it"}; the app's, the web view's and the run's folders${scans > 1 ? ` (${scans} scans, ${scannedFor} ms)` : ""}: ${leftScan.said}; once the restarted app had exited (${exitedScan.ended}): ${exitedScan.said}; in the next launch's document the member's picture ${describeDrawn(afterSignOut)}; ${askedSaid}`,
       );
-      // The checks after it run in a new launch of the app: imageSignOut's last scan ended this one.
-      await nextSession();
 
       // Data Dragon (ADR 0022: the cache serves what it holds): the seeded entry from the disk with no
       // request, and an image no cache holds failing within 10 s when the network refuses it.
@@ -3303,7 +3406,7 @@ try {
         error,
       );
       picturesFail = false;
-      await invoke("sign_out").catch(() => {});
+      await signOutAndGoOn().catch(() => {});
       await backHome().catch(() => {});
     }
   }
@@ -3745,20 +3848,23 @@ try {
     } catch (error) {
       failUndecided([CHECK.formSignIn], new Error(hidden(error)));
     } finally {
-      // Signed out again for the checks after these (the shell sends the end in the background).
-      await invoke("sign_out").catch(() => {});
+      // Signed out again for the checks after these: the app restarts, and they run in the next session.
+      await signOutAndGoOn().catch(() => {});
       await backHome().catch(() => {});
     }
     // ---- Phase 8's N14 (8o; ADR 0022 decision 1): a live record's start with the server absent ----
-    // Signed in, the app ends without a sign-out (on Windows its web view profile kept), and the check
-    // claims its web folder for the member as 8p's sign-in will write the claim (claimedState: until 8p
-    // a sign-in claims nothing, and the next start then ends the record, the start's table's row 7).
-    // With every connection to the server closed as it is made, the next launch on the same folder
-    // keeps the record (row 8) and its early check meets no server: the page shows connectionNeeded,
-    // its document holding none of the member's username, label and id (counted in the check, never
-    // printed), and native's record is still live. Then the server is back and the session signed out.
-    // Passed on Windows in Desktop runs 50486773444 and 50491256595 (19 Dec 2026, at b9db218 and 92a96e5).
+    // Signed in, the sign-in having claimed its fresh web folder for the member (8p: web-folder.json
+    // is then the state before it with the member's tag, claimedState), the app ends without a
+    // sign-out (on Windows its web view profile kept). With every connection to the server closed as
+    // it is made, the next launch on the same folder keeps the record (row 8) and its early check
+    // meets no server: the page shows connectionNeeded, its document holding none of the member's
+    // username, label and id (counted in the check, never printed), and native's record is still
+    // live. Then the server is back and the session signed out, which restarts the app (K2).
+    // Passed on Windows in Desktop runs 50486773444 and 50491256595 (19 Dec 2026, at b9db218 and
+    // 92a96e5), with the claim then planted by the check.
     try {
+      const stateFile = join(localDataFolder, WEB_FOLDER_STATE);
+      const unclaimed = readText(stateFile);
       let signedIn = null;
       webSnapshot = true;
       try {
@@ -3768,10 +3874,8 @@ try {
       }
       const token = lastToken();
       const exited = await endSession({ keepProfile: true });
-      const stateFile = join(localDataFolder, WEB_FOLDER_STATE);
       const fresh = readText(stateFile);
-      const claim = fresh === null ? null : claimedState(fresh, ownerTag(MEMBER));
-      if (claim !== null) writeFileSync(stateFile, claim);
+      const claimed = unclaimed !== null && fresh !== null && fresh === claimedState(unclaimed, ownerTag(MEMBER));
       const closedBefore = closedWhileAbsent;
       let shown = null;
       let memberTexts = null;
@@ -3794,35 +3898,29 @@ try {
         serverAbsent = false;
       }
       const closed = closedWhileAbsent - closedBefore;
-      const signedOut = await invoke("sign_out");
-      await until("N14's session's end at the server", () => !liveTokens.has(token), 10_000).catch(() => null);
-      sessionApp = windows ? await youngestAppOnWindows().catch(() => null) : youngestApp();
-      webViewFolders = null;
+      const { answer: signedOut, restart } = await signOutRestarting();
+      if (restart?.process) await until("N14's session's end at the server", () => !liveTokens.has(token), 10_000).catch(() => null);
+      await endRestarted(restart ?? { process: null });
+      await nextSession();
       const state = native?.ok ? (native.value?.state ?? null) : null;
       record(
         CHECK.connectionNeeded,
-        connectionNeededStart({ signedIn: signedIn.ok ? (signedIn.value?.status ?? null) : null, claimed: claim !== null, closed, screen: shown?.kind ?? null, memberTexts, state }),
+        connectionNeededStart({ signedIn: signedIn.ok ? (signedIn.value?.status ?? null) : null, claimed, closed, screen: shown?.kind ?? null, memberTexts, state }),
         [
           `sign-in ${signedIn.ok ? signedIn.value?.status : `failed (${signedIn.kind ?? "no kind"})`}; the app ${exited ? "exited" : "still ran"} once its session ended, with no sign-out`,
-          `web-folder.json ${fresh === null ? "was not there" : claim === null ? "did not read as a fresh folder's state" : "claimed for the member, as 8p's sign-in will"}`,
+          `web-folder.json ${unclaimed === null || fresh === null ? "was not there" : claimed ? "claimed for the member by the sign-in, the folder kept" : "was not the fresh folder's state claimed for the member"}`,
           `with the server absent ${closed} connection(s) to it closed`,
           `the page showed ${shown ? `the ${shown.kind} screen${shown.reason ? ` (${shown.reason})` : ""}` : "no session screen within 30 s"}, its document holding ${memberTexts === null ? "(not read)" : memberTexts} of the member's 3 texts`,
           `native's record then ${state ?? (native?.ok === false ? `unread (${native.kind ?? "no kind"})` : "unread")}`,
-          `then, the server back, sign-out ${signedOut.ok ? "answered" : `failed (${signedOut.kind ?? "no kind"})`} and the server ${liveTokens.has(token) ? "still held" : "no longer held"} the session`,
+          `then, the server back, sign-out ${signedOut.ok ? "answered" : `failed (${signedOut.kind ?? "no kind"})`}, the restart: ${describeRestart(restart)}, and the server ${liveTokens.has(token) ? "still held" : "no longer held"} the session`,
         ].join("; "),
       );
     } catch (error) {
       serverAbsent = false;
       failUndecided([CHECK.connectionNeeded], error);
-      // The checks after it need a session: a new one, on a profile of its own.
-      if (!session) {
-        session = (await startSession()).sessionId;
-        await wd("POST", `/session/${session}/timeouts`, { script: 30000 });
-        await pageReady();
-      }
-      await invoke("sign_out").catch(() => {});
-      sessionApp = windows ? await youngestAppOnWindows().catch(() => null) : youngestApp();
-      webViewFolders = null;
+      // The checks after it need a session: a new one, on a profile of its own, signed out.
+      if (!session) await nextSession().catch(() => {});
+      await signOutAndGoOn().catch(() => {});
     }
   } else {
     // The test shell embeds the test flavor (src/testing/start-inputs.ts): the web app's synthetic

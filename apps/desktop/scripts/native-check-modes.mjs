@@ -269,14 +269,15 @@ export function formSignInProblems({ version, refusedText, wrong, right }) {
 }
 
 /**
- * Phase 8's N14 (CHECK.connectionNeeded; 8o, ADR 0022 decision 1): signed in, the app ended without
- * a sign-out and its web folder claimed for the member, the next start, with the server absent,
- * keeps the record (the start's row 8) and sends its early check, which meets no server; the page
- * shows connectionNeeded, its document holding nothing of the member; and native's record is still
- * live.
+ * Phase 8's N14 (CHECK.connectionNeeded; 8o, ADR 0022 decision 1): signed in, the sign-in having
+ * claimed its web folder for the member (8p), the app ended without a sign-out, the next start, with
+ * the server absent, keeps the record (the start's row 8) and sends its early check, which meets no
+ * server; the page shows connectionNeeded, its document holding nothing of the member; and native's
+ * record is still live.
  * @param {{ signedIn: number | null, claimed: boolean, closed: number, screen: string | null, memberTexts: number | null, state: string | null }} seen
- *   the sign-in's status; whether the check claimed the folder (web-folder.json read as a fresh
- *   folder's state); how many connections the absent server closed; the session screen the page
+ *   the sign-in's status; whether the sign-in claimed the folder (web-folder.json after it is the
+ *   fresh folder's state before it with the member's tag: claimedState); how many connections the
+ *   absent server closed; the session screen the page
  *   showed (data-kind); how many of the member's texts the document held (null when not read);
  *   native's state for the record then
  * @returns {boolean}
@@ -341,7 +342,7 @@ export const CHECKS = Object.freeze({
     hooks: false,
   },
   expired: { name: "a 401 signed-out on the action call ends the session: the page is told, and the record is kept ended", mode: "both", hooks: false },
-  signOut: { name: "sign-out answers, forgets the session, and then ends it at the server", mode: "both", hooks: false },
+  signOut: { name: "sign-out answers {restarting: true} before any network, the app restarts in a new process within 15 s, and that process ends the session at the server (8p, K2)", mode: "both", hooks: false },
   // The image scheme (src-tauri/src/images, ADR 0014), driven by script: release mode.
   imageBranding: { name: "the team's branding loads through the image scheme, and the server received no Authorization for it", mode: "release", hooks: false },
   imageAvatar: {
@@ -354,7 +355,7 @@ export const CHECKS = Object.freeze({
   imageFetch: { name: "the page's fetch() of an image address is refused, and sends nothing", mode: "release", hooks: false },
   imageNavigation: { name: "the page cannot go to an image address: it stays, and nothing is sent", mode: "release", hooks: false },
   imageSignOut: {
-    name: "sign-out empties the private folder, and within 10 s no file the scan could read in the app's, the web view's or the run's folders holds the member's picture; in a new document (the check's own reload: phase 7's sign-out makes none) the picture then fires 'error' without a request; and once the app and its web view have exited, a scan that reads every file and lists every folder there finds none holding it",
+    name: "sign-out empties the private folder and restarts the app (8p, K2), and within 10 s no file the scan could read in the app's, the web view's or the run's folders holds the member's picture; once the restarted app and its web view have exited, a scan that reads every file and lists every folder there finds none holding it; and in the next launch's document the picture fires 'error' without a request",
     mode: "release",
     hooks: false,
   },
@@ -386,7 +387,7 @@ export const CHECKS = Object.freeze({
     hooks: false,
   },
   connectionNeeded: {
-    name: "with the server absent, the start of a live record the start keeps (its folder claimed for the member) shows connectionNeeded, with nothing of the member in the document, and the record stays live (phase 8's N14)",
+    name: "the sign-in claims its fresh folder for the member (8p), and with the server absent, the start of that live record keeps it, shows connectionNeeded, with nothing of the member in the document, and the record stays live (phase 8's N14)",
     mode: "release",
     hooks: false,
   },
