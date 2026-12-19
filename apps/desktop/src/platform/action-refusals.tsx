@@ -10,6 +10,7 @@
 */
 import { useEffect } from "react";
 import { toast } from "@/components/ui/toast";
+import { markClient } from "./client-marker";
 import { DesktopActionError } from "./server-actions";
 
 /** The message a rejection nobody handled shows: the certification account's refusal alone; null for anything else. */
@@ -32,3 +33,9 @@ export function ActionRefusals(): null {
   }, []);
   return null;
 }
+
+// A client component, as the web's "use client" modules are: the root layout's children pass through
+// the router's resolver (src/router/resolve.tsx), which calls every component function not registered
+// as a client component, and the build registers only the web's src/ and the shims
+// (build/client-boundaries.ts). Called there, its hook would run as the router's own.
+markClient(ActionRefusals);

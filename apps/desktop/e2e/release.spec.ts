@@ -5,7 +5,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { connectSrcProblems, RELEASE_BUDGET, samePolicy, servedPolicy } from "../build/policy.mjs";
 import { RESOURCE_ICON_ASSETS } from "../../../src/domain/resource-entry.ts";
 import { DEFAULT_INSTALLATION_NAME } from "../build/installation-name.ts";
-import { IMAGE_BASE, liveStatus, SIGNED_OUT, STAND_IN_ACCOUNT, STAND_IN_SESSION, withSessionShell, type SessionShell } from "./helpers";
+import { endedStatus, IMAGE_BASE, liveStatus, SIGNED_OUT, STAND_IN_ACCOUNT, STAND_IN_SESSION, withSessionShell, type SessionShell } from "./helpers";
 
 /*
   The release flavor (vite.config.ts): dist/, the folder the shell embeds, served by vite preview
@@ -314,6 +314,187 @@ test("a temporary password typed into the sign-in form loads the start again, wh
   expect(await pageKeeps(page)).not.toContain(password);
   expect(workerAsked(seen.requests)).toBe(false);
   expect(await originPrivateRoot(page)).toEqual([]);
+});
+
+/*
+  8v: the session while the app is open. The start watches the live session it mounted
+  (src/platform/session-watch.ts): a check on focus, on visibility and every 60 s while the window
+  is shown, and one when native reports a sign-out; anything but live for the account loads the
+  sign-in, with the copy kept and not opened. The action call (src/platform/server-actions.ts) maps
+  the certification account's refusal to its message, and after the session's own actions refreshes
+  the session before it loads the redirect as a new document, whose start then decides again.
+*/
+
+/** The notice already shown on this PC, so that a live start opens the copy without it (row 13 is tested above). */
+const noticeShown = (page: Page) =>
+  page.addInitScript((key) => {
+    try {
+      localStorage.setItem(key, "shown");
+    } catch {
+      // about:blank has no storage.
+    }
+  }, NOTICE_KEY);
+
+/** Every error the page throws and does not catch. */
+function pageErrors(page: Page): string[] {
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  return errors;
+}
+
+/** The action call's route, as the page asks it of server_request (K6). */
+const ACTION_ROUTE = "/api/desktop/actions/run";
+
+/** The password panel's three fields in Settings (src/components/settings/change-password-panel.tsx). */
+const passwordFields = (page: Page) => ({ current: page.locator("#current"), next: page.locator("#change-password"), confirm: page.locator("#change-confirm") });
+
+test("the certification account's save is refused with its message, and the page keeps what was typed (8v) @release", async ({ page }) => {
+  const shell = await withSessionShell(page, liveStatus());
+  // The server's refusal for the certification account (ADR 0021, D2; its server side is 8z): a 403, the session untouched.
+  shell.server = () => ({ status: 403, body: { ok: false, error: "certification" }, ended: false });
+  await noticeShown(page);
+  const errors = pageErrors(page);
+  await page.goto("/settings");
+  await expect(page.getByRole("heading", { level: 1, name: "Settings" })).toBeVisible({ timeout: 60_000 });
+  // Synthetic, made for the run, and compared as booleans: no value is printed.
+  const typed = { current: `current-${crypto.randomUUID()}`, next: `next-${crypto.randomUUID()}` };
+  const fields = passwordFields(page);
+  await fields.current.fill(typed.current);
+  await fields.next.fill(typed.next);
+  await fields.confirm.fill(typed.next);
+  await page.getByRole("button", { name: "Change password" }).click();
+
+  await expect(page.getByText("This account can only view. Nothing was changed.", { exact: true })).toBeVisible();
+  const kept = [(await fields.current.inputValue()) === typed.current, (await fields.next.inputValue()) === typed.next, (await fields.confirm.inputValue()) === typed.next];
+  expect(kept).toEqual([true, true, true]);
+  // One call, refused; the page stays where it is, signed in, and nothing else is shown or thrown.
+  expect(shell.requests).toEqual([{ method: "POST", path: ACTION_ROUTE, action: "changeOwnPasswordAction" }]);
+  await expect(page).toHaveURL(/\/settings$/);
+  expect(shell.calls.some((call) => call.command === "sign_out")).toBe(false);
+  await expect(page.getByText("Something went wrong")).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
+test("a session that ends while the app is open: the next check, on focus, loads the sign-in, and the copy is kept, not opened (8v) @release", async ({ page }) => {
+  const shell = await withSessionShell(page, liveStatus());
+  await noticeShown(page);
+  const errors = pageErrors(page);
+  await page.goto("/settings");
+  await expect(page.getByRole("heading", { level: 1, name: "Settings" })).toBeVisible({ timeout: 60_000 });
+  const made = await seal(page);
+  expect(made).toMatchObject({ account: STAND_IN_ACCOUNT });
+
+  // The server ended the session (an expiry, a sign-out elsewhere): native keeps the record ended.
+  shell.status = endedStatus();
+  shell.checked = undefined;
+  const asked = shell.calls.length;
+  const seen = watch(page);
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await signIn(page);
+  await expect(page).toHaveURL(/\/login\?next=%2Fsettings$/);
+  // The focus asked for a check (no refresh: the last was moments ago); the sign-in's start read the status again.
+  expect(shell.calls.slice(asked, asked + 2)).toEqual([
+    { command: "session_status", refresh: false },
+    { command: "session_status", refresh: false },
+  ]);
+  expect(shell.calls.some((call) => call.command === "sign_out")).toBe(false);
+  expect(workerAsked(seen.requests)).toBe(false);
+  expect(await originPrivateRoot(page)).toEqual(["uniiverse-copy", "uniiverse-copy.json"]);
+  expect(await seal(page)).toEqual(made);
+  expect(errors).toEqual([]);
+});
+
+test("a 401 for the session the shell holds ends it: the page loads the sign-in, with the copy kept (8v) @release", async ({ page }) => {
+  const shell = await withSessionShell(page, liveStatus());
+  // The bearer refusal for the token the shell still holds: native ends the record and says so (ended: true, K3).
+  shell.server = () => {
+    shell.status = endedStatus();
+    return { status: 401, body: { ok: false, error: "signed-out" }, ended: true };
+  };
+  await noticeShown(page);
+  await page.goto("/settings");
+  await expect(page.getByRole("heading", { level: 1, name: "Settings" })).toBeVisible({ timeout: 60_000 });
+  const made = await seal(page);
+  const fields = passwordFields(page);
+  const typed = `next-${crypto.randomUUID()}`;
+  await fields.current.fill(`current-${crypto.randomUUID()}`);
+  await fields.next.fill(typed);
+  await fields.confirm.fill(typed);
+  await page.getByRole("button", { name: "Change password" }).click();
+
+  await signIn(page);
+  await expect(page).toHaveURL(/\/login\?next=%2Fsettings$/);
+  expect(shell.requests).toEqual([{ method: "POST", path: ACTION_ROUTE, action: "changeOwnPasswordAction" }]);
+  expect(shell.calls.some((call) => call.command === "sign_out")).toBe(false);
+  expect(await originPrivateRoot(page)).toEqual(["uniiverse-copy", "uniiverse-copy.json"]);
+  expect(await seal(page)).toEqual(made);
+});
+
+test("a temporary password made permanent: the session is refreshed, then the start runs again and makes the copy, sealed for the account (8v) @release", async ({ page }) => {
+  const shell = await withSessionShell(page, liveStatus({ snapshot: { ...STAND_IN_SESSION, mustChangePassword: true } }));
+  // The server keeps this session and makes the password permanent: the session's next grant says so.
+  shell.server = () => {
+    shell.status = liveStatus();
+    return { status: 200, body: { ok: true, redirect: { url: "/", type: "push" }, refresh: true, cursor: "906.0" }, ended: false };
+  };
+  await noticeShown(page);
+  const errors = pageErrors(page);
+  await page.goto("/welcome");
+  await expect(page.getByRole("heading", { level: 1, name: "Choose your password" })).toBeVisible({ timeout: 60_000 });
+  expect(await originPrivateRoot(page)).toEqual([]);
+  const password = `permanent-${crypto.randomUUID()}`;
+  const fields = page.locator('form[data-testid="set-password-form"] input[type="password"]');
+  await expect(fields).toHaveCount(2);
+  for (const field of await fields.all()) await field.fill(password);
+  const asked = shell.calls.length;
+  await page.getByRole("button", { name: "Save my password" }).click();
+
+  // The app, in a new document whose start opened the copy: / sends the member home, which with the
+  // copy still empty (phase 9 fills it) is their profile.
+  await expect(page.getByTestId("account-current-name")).toHaveText(STAND_IN_SESSION.label, { timeout: 60_000 });
+  await expect(page).toHaveURL(/\/overview$/);
+  expect(shell.requests).toEqual([{ method: "POST", path: ACTION_ROUTE, action: "setPermanentPasswordAction" }]);
+  // The action, the refresh, then the new document's start: its status and its check.
+  expect(shell.calls.slice(asked, asked + 4)).toEqual([
+    { command: "server_request" },
+    { command: "session_status", refresh: true },
+    { command: "session_status", refresh: false },
+    { command: "session_status", refresh: true },
+  ]);
+  expect(await originPrivateRoot(page)).toEqual(["uniiverse-copy", "uniiverse-copy.json"]);
+  expect(await seal(page)).toMatchObject({ account: STAND_IN_ACCOUNT });
+  expect(await pageKeeps(page)).not.toContain(password);
+  expect(errors).toEqual([]);
+});
+
+test("setup unfinished: the website's screen, with nothing of the copy; its Continue runs the start again, which opens the app once setup is done (row 12, 8v) @release", async ({ page }) => {
+  const shell = await withSessionShell(page, liveStatus({ snapshot: { ...STAND_IN_SESSION, setupComplete: false, playerId: "00000000-0000-4000-8000-0000000000c1" } }));
+  await noticeShown(page);
+  const errors = pageErrors(page);
+  const seen = watch(page);
+  await page.goto("/team");
+  const screen = page.getByTestId("start-session");
+  await expect(screen).toHaveAttribute("data-kind", "setupOnWebsite", { timeout: 60_000 });
+  await expect(screen.getByRole("heading", { level: 1, name: "Finish setting up on the website" })).toBeVisible();
+  // Open the website, Continue and Sign out on this PC, in that order (Open the website is not pressed: it opens the real website).
+  await expect(screen.getByRole("button")).toHaveText(["Open the website", "Continue", "Sign out on this PC"]);
+  expect(workerAsked(seen.requests)).toBe(false);
+  expect(await originPrivateRoot(page)).toEqual([]);
+
+  // Setup finished on the website: the session's next grant says so.
+  shell.status = liveStatus();
+  shell.checked = undefined;
+  const asked = shell.calls.length;
+  await screen.getByTestId("start-continue").click();
+  await expect(page.getByTestId("account-current-name")).toHaveText(STAND_IN_SESSION.label, { timeout: 60_000 });
+  await expect(page).toHaveURL(/\/overview$/);
+  expect(shell.calls.slice(asked, asked + 2)).toEqual([
+    { command: "session_status", refresh: false },
+    { command: "session_status", refresh: true },
+  ]);
+  expect(await originPrivateRoot(page)).toEqual(["uniiverse-copy", "uniiverse-copy.json"]);
+  expect(await seal(page)).toMatchObject({ account: STAND_IN_ACCOUNT });
+  expect(errors).toEqual([]);
 });
 
 test("the test migrations an address asks for change nothing: a migration that fails on any database is not run @release", async ({ page }) => {
