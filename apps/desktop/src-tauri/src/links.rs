@@ -313,7 +313,9 @@ fn describe(request: &'static str, kind: Kind, opened: bool, url: &Url) -> Strin
 /// resource context), which answers from the bundle on another thread and sets its answer after
 /// this one (tauri 2.13.0 `protocol/tauri.rs`, wry 0.58.2 `webview2/mod.rs`). Which answer WebView2
 /// keeps for such a request is not shown by any run; the page stays where it is through
-/// `Policy::navigation`, which the native check's N8 checks.
+/// `Policy::navigation`. The native check's N8 saw it stay on Windows for each of its three such
+/// addresses, with no request to the check's server (Desktop run 50485461289, WebView2
+/// 158.0.4370.61).
 #[cfg(any(windows, test))]
 pub fn answers_document_request(uri: &str, origins: &AppOrigins) -> bool {
     !Url::parse(uri).is_ok_and(|url| classify(&url, origins) == Kind::App)
