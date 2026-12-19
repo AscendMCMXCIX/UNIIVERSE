@@ -134,6 +134,18 @@ export async function revokeOtherSessions(db: Db, userId: string, keepToken: str
 }
 
 /**
+ * Whether `token`'s session row is still there for the account, looked up among its own kind's rows as
+ * findSession does: false once a revocation or the account's end deleted it, and for a token of neither
+ * kind. The member's own new password requires it (repositories/users.ts, setOwnPassword).
+ */
+export async function sessionStillHeld(db: Db, userId: string, token: string): Promise<boolean> {
+  const client = tokenClient(token);
+  if (!client) return false;
+  const [row] = await db.select({ id: sessions.id }).from(sessions).where(and(eq(sessions.userId, userId), eq(sessions.tokenHash, hashSessionToken(token)), ofKind(client)));
+  return !!row;
+}
+
+/**
  * Signs the user out of every session begun at or before `before`, of both kinds, noting the desktop
  * rows it deletes (the verify job's raced sessions: jobs/verify-account.ts, endRacedSessions). Returns
  * the number of rows deleted.
@@ -147,7 +159,8 @@ export async function revokeSessionsBegunBefore(db: Db, userId: string, before: 
  * K3): locks the account's row FOR NO KEY UPDATE, then deletes all its sessions, noting every desktop row
  * still there, live or ended. The lock comes first, the order the desktop's locked sign-in takes (its FOR
  * SHARE conflicts with this lock), so a sign-in racing the end either commits first and is noted here, or
- * waits and is refused; two ends of one account wait for each other the same way.
+ * waits and is refused; two ends of one account, and an end and the member's own new password
+ * (repositories/users.ts, setOwnPassword), wait for each other the same way.
  * Not FOR UPDATE (RV-S3-C2): a revocation that locks nothing first (revokeAllSessions, revokeOtherSessions
  * and revokeSessionsBegunBefore above, the housekeeping's deleteEndedSessions) deletes its rows, then the
  * foreign key check of its notes takes FOR KEY SHARE on this row. FOR UPDATE would keep that check waiting
