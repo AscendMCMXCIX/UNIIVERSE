@@ -333,6 +333,29 @@ describe("the recording proxy", () => {
     }
   });
 
+  it("keeps one recording across its stops: started again on the same port and records, it goes on from where it stopped, and while it is stopped nothing listens there (LM18, 8v)", async () => {
+    const records: Array<{ method: string; path: string; requestHeaders: string[]; responseHeaders: string[]; status: number | null }> = [];
+    const first = await startRecordingProxy({ host: "127.0.0.1", port: 0, upstream: { host: "127.0.0.1", port: upstreamPort }, records });
+    const port = first.port;
+    await send(port, "GET", "/api/health", ["Host", "127.0.0.1"]);
+    await first.close();
+    // Stopped: the port refuses the connection, as a stopped server's address does, and nothing is recorded.
+    await expect(fetch(`http://127.0.0.1:${port}/api/desktop/session`)).rejects.toThrow();
+    expect(records.map((record) => record.path)).toEqual(["/api/health"]);
+    const again = await startRecordingProxy({ host: "127.0.0.1", port, upstream: { host: "127.0.0.1", port: upstreamPort }, records });
+    try {
+      expect(again.port).toBe(port);
+      await send(port, "POST", "/api/desktop/session", ["Host", "127.0.0.1", "Content-Length", "0"]);
+      expect(again.requests().map((record) => [record.method, record.path, record.status])).toEqual([
+        ["GET", "/api/health", 200],
+        ["POST", "/api/desktop/session", 200],
+      ]);
+      expect(records).toHaveLength(2);
+    } finally {
+      await again.close();
+    }
+  });
+
   it("answers nothing itself: when the server does not answer, the client's connection is closed, and the request is recorded with no status", async () => {
     const closed = createServer();
     await new Promise<void>((resolve) => closed.listen(0, "127.0.0.1", resolve));

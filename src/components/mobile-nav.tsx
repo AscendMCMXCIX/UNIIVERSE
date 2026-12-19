@@ -444,7 +444,7 @@ export function MobileNav({ logoSrc, logoStill, shortName, tagline, home, user, 
       ) : null}
 
       {tabs.length > 0 ? (
-        <nav className="@container/tabbar fixed inset-x-0 bottom-0 z-40 border-t border-border bg-chrome/95 px-safe pb-safe backdrop-blur-md transition-transform duration-200 ease-out data-[hidden=row]:not-focus-within:translate-y-full motion-reduce:transition-none md:hidden short:hidden" aria-label="Primary" data-hidden={hidden === "row" && !sheetOpen ? "row" : undefined} data-testid="phone-tabbar">
+        <nav className="@container/tabbar fixed inset-x-0 bottom-screen z-40 border-t border-border bg-chrome/95 px-safe pb-safe backdrop-blur-md transition-transform duration-200 ease-out data-[hidden=row]:not-focus-within:translate-y-full motion-reduce:transition-none md:hidden short:hidden" aria-label="Primary" data-hidden={hidden === "row" && !sheetOpen ? "row" : undefined} data-testid="phone-tabbar">
           {/* One column per destination, as wide as the bar allows and never narrower than its name,
               so the names stay whole on a 320px screen. The current tab is lit twice over: its icon
               sits in an accent pill and its name turns bright, so it reads at a glance without colour

@@ -90,6 +90,8 @@ describe("cargo's target directory", () => {
     expect(asked[0]?.[2]).toMatchObject({ cwd: tauriDir });
   });
 
+  // A limit of its own, as the tests that run PowerShell have: cargo's own run took 18.6 s on the
+  // Windows runner in run 50452794601, past vitest's 5 s default.
   it("follows CARGO_TARGET_DIR, by cargo itself", () => {
     const elsewhere = mkdtempSync(join(tmpdir(), "uniiverse-shells-target-"));
     try {
@@ -100,7 +102,7 @@ describe("cargo's target directory", () => {
     } finally {
       rmSync(elsewhere, { recursive: true, force: true });
     }
-  });
+  }, 60_000);
 
   it("refuses to guess when cargo cannot say", () => {
     expect(() => targetDirectory(tauriDir, cargoAnswering({ status: 101, stderr: "error: could not find `Cargo.toml`" }).run)).toThrow(/cargo metadata.*could not find `Cargo\.toml`/);

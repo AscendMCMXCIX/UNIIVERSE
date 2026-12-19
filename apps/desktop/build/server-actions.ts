@@ -16,10 +16,12 @@ import { absoluteId, isInside, pathKey, realKey, sourceFile, WINDOWS } from "./p
     - The directive is read as Next reads it: anywhere in the module's directive prologue (after
       "use strict", say), by the string's value, whatever its quotes or escapes.
     - An export in DESKTOP_ACTIONS (src/lib/desktop-actions.ts) becomes a call to the server.
-    - An export in NOT_ON_DESKTOP becomes a function that refuses (the list gives each reason:
-      sign-in, for one, goes through the shell's own command).
-    - Any other export fails the build: the lists decide, export by export, and
-      src/lib/desktop-actions.test.ts holds them to the modules.
+    - An export in NOT_ON_DESKTOP becomes a function that refuses (the list gives each reason).
+    - An export in NATIVE_ON_DESKTOP becomes a call to the desktop's own function of that name, on
+      the device (src/platform/server-actions.ts, onDevice): the sign-in, which goes through the
+      shell's own command (PLAN-phase8 8t).
+    - Any other export fails the build, and so does an export in two lists: the lists decide, export
+      by export, and src/lib/desktop-actions.test.ts holds them to the modules.
     - A function that starts with "use server" inside any other module (an inline action) fails
       the build: the desktop would run its body itself, against its own copy.
     - At the end of the build: every stub imports the client call alone, no source map names a
@@ -151,7 +153,15 @@ export interface ActionLists {
   callable: Readonly<Record<string, unknown>>;
   /** Not on the desktop, with the reason (NOT_ON_DESKTOP). */
   notOnDesktop: Readonly<Record<string, string>>;
+  /** Done on the device by the desktop's own function, with the reason (NATIVE_ON_DESKTOP). */
+  onDevice: Readonly<Record<string, string>>;
 }
+
+/** The lists' names in src/lib/desktop-actions.ts, for the build's refusals. */
+const LIST_NAMES: Record<keyof ActionLists, string> = { callable: "DESKTOP_ACTIONS", notOnDesktop: "NOT_ON_DESKTOP", onDevice: "NATIVE_ON_DESKTOP" };
+
+/** "a", "a and b", "a, b and c". */
+const listed = (names: string[]) => (names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`);
 
 const IDENTIFIER = /^[A-Za-z_$][\w$]*$/;
 /** Words a function cannot be named, "default" among them (ECMAScript's reserved words, strict mode's included). */
@@ -161,15 +171,24 @@ const RESERVED = new Set(
 
 /** The code that replaces a "use server" module with the given exports. */
 export function stubModule(names: string[], file: string, lists: ActionLists, client: string): string {
-  const lines = [`import { callServerAction as __call, notOnDesktop as __notOnDesktop } from ${JSON.stringify(client)};`];
+  const lines = [`import { callServerAction as __call, notOnDesktop as __notOnDesktop, onDevice as __onDevice } from ${JSON.stringify(client)};`];
   for (const name of new Set(names)) {
     if (!IDENTIFIER.test(name) || RESERVED.has(name)) throw new Error(`${file}: export ${JSON.stringify(name)} in a "use server" module is not an action name`);
-    if (Object.hasOwn(lists.callable, name)) {
-      lines.push(`export async function ${name}(...args) { return __call(${JSON.stringify(name)}, args); }`);
-    } else if (Object.hasOwn(lists.notOnDesktop, name)) {
-      lines.push(`export async function ${name}() { return __notOnDesktop(${JSON.stringify(name)}); }`);
-    } else {
-      throw new Error(`${file}: ${name} is in neither DESKTOP_ACTIONS nor NOT_ON_DESKTOP (src/lib/desktop-actions.ts)`);
+    const inLists = (Object.keys(LIST_NAMES) as (keyof ActionLists)[]).filter((list) => Object.hasOwn(lists[list], name));
+    if (inLists.length !== 1) {
+      const where = inLists.length ? `in ${listed(inLists.map((list) => LIST_NAMES[list]))}` : `in none of ${listed(Object.values(LIST_NAMES))}`;
+      throw new Error(`${file}: ${name} is ${where} (src/lib/desktop-actions.ts): each export must be in exactly one`);
+    }
+    switch (inLists[0]) {
+      case "callable":
+        lines.push(`export async function ${name}(...args) { return __call(${JSON.stringify(name)}, args); }`);
+        break;
+      case "notOnDesktop":
+        lines.push(`export async function ${name}() { return __notOnDesktop(${JSON.stringify(name)}); }`);
+        break;
+      case "onDevice":
+        lines.push(`export async function ${name}(...args) { return __onDevice(${JSON.stringify(name)}, args); }`);
+        break;
     }
   }
   return `${lines.join("\n")}\n`;

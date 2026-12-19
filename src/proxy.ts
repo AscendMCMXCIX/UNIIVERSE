@@ -1,5 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { missingProductionSetup, requiresAccounts } from "@/server/auth/mode";
+import { desktopBearer, looksLikeSessionToken } from "@/server/auth/token-shape";
+import { fromBrowser } from "@/server/desktop/browser";
 import { desktopVersionRefused } from "@/server/desktop/client-version";
 import { legacyMatchupRedirect } from "@/components/champion-lookup/address";
 
@@ -18,16 +20,14 @@ const MATCHUP_INTEL_PATH = "/resources/matchups";
 // their own `Authorization: Bearer $CRON_SECRET` and refuse every request without it.
 const PUBLIC_PATHS = ["/login", "/setup", "/recover", "/privacy", "/invite", "/api/health", "/api/jobs", "/api/global-builds", "/api/auth", "/api/branding", "/public", "/api/public"];
 
-// The desktop app's endpoints authenticate with the device's session token, sent as a bearer
-// header, and never with a cookie (docs/2.0/decisions/0012-desktop-action-call.md). As with the
-// cookie below, the proxy checks only its shape; the handler checks it against the database, and
-// answers for itself while the production setup is missing (503, so the device keeps its token).
+// The desktop app's endpoints authenticate with the device's desktop session token ("d1.":
+// auth/token-shape.ts), sent as a bearer header, and never with a cookie
+// (docs/2.0/decisions/0012-desktop-action-call.md). As with the cookie below, the proxy checks only
+// its shape; the handler checks it against the database, and answers for itself while the
+// production setup is missing (503, so the device keeps its token). Sign-in, a POST to exactly
+// DESKTOP_SIGN_IN, is the one request without one. Browsers never reach these endpoints.
 const DESKTOP_API = "/api/desktop";
-
-function desktopBearerShaped(request: NextRequest): boolean {
-  const token = /^Bearer (\S+)$/.exec(request.headers.get("authorization") ?? "")?.[1];
-  return !!token && token.startsWith("s1.") && token.length >= 40;
-}
+const DESKTOP_SIGN_IN = "/api/desktop/session";
 
 function isPublic(pathname: string): boolean {
   // "/" decides on the server: the app for members, the public team page or sign-in for visitors.
@@ -60,16 +60,27 @@ export async function proxy(request: NextRequest) {
     return NextResponse.json({ ok: false, error: "outdated" }, { status: 426, headers: { "cache-control": "no-store" } });
   }
 
+  const desktop = pathname === DESKTOP_API || pathname.startsWith(`${DESKTOP_API}/`);
+  // A browser (an Origin or Sec-Fetch-Site header, which only browsers send: desktop/browser.ts) is
+  // refused on every desktop path, in every mode. Next checks Origin for server actions only, never
+  // for route handlers, so a hostile page could otherwise make its visitors' browsers call these
+  // endpoints. No CORS header either, so a browser's preflight fails too.
+  if (desktop && fromBrowser(request.headers)) {
+    return NextResponse.json({ ok: false, error: "browser" }, { status: 403, headers: { "cache-control": "no-store" } });
+  }
+
   if (!requiresAccounts()) return NextResponse.next();
-  if (pathname === DESKTOP_API || pathname.startsWith(`${DESKTOP_API}/`)) {
-    return desktopBearerShaped(request) ? NextResponse.next() : NextResponse.json({ error: "Unauthorised" }, { status: 401 });
+  if (desktop) {
+    if (request.method === "POST" && pathname === DESKTOP_SIGN_IN) return NextResponse.next();
+    return desktopBearer(request.headers.get("authorization")) ? NextResponse.next() : NextResponse.json({ error: "Unauthorised" }, { status: 401 });
   }
   if (missingProductionSetup().length > 0) return NextResponse.redirect(new URL("/setup", request.url));
 
   // Opaque server-side session tokens are validated against the database (including the
-  // 24-hour limit) by the app layout and the API handlers; the proxy cannot query it.
+  // 24-hour limit) by the app layout and the API handlers; the proxy cannot query it. The cookie
+  // holds a website session's token: a desktop session's never passes here.
   const token = request.cookies.get("uniiverse_session")?.value;
-  if (token && token.startsWith("s1.") && token.length >= 40) return NextResponse.next();
+  if (looksLikeSessionToken(token)) return NextResponse.next();
   if (pathname.startsWith("/api/")) return NextResponse.json({ error: "Unauthorised" }, { status: 401 });
   const login = new URL("/login", request.url);
   login.searchParams.set("next", pathname);

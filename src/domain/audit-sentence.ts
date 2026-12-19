@@ -1,3 +1,4 @@
+import { formatDateTime } from "@/lib/format";
 import { auditLabel } from "./audit";
 
 /*
@@ -22,6 +23,11 @@ const WITH_TARGET: Record<string, string> = {
   "account.activate": "reactivated {t}",
   "account.deactivate": "deactivated {t}",
   "account.delete": "deleted the account {t}",
+  // One of a kind, its username fixed (auth/certification-account.ts): the sentence names it.
+  "certification.created": "created the certification account",
+  "certification.opened": "switched the certification account on",
+  "certification.extended": "extended the certification account's window",
+  "certification.closed": "switched the certification account off",
   "account.role": "changed the role of {t}",
   "account.access": "changed the access of {t}",
   "account.groups": "changed the extra access of {t}",
@@ -107,7 +113,10 @@ function phrase(key: string, value: string | number | boolean | null, all: Audit
     case "purpose":
       return `for ${String(value)}`;
     case "reason":
-      return `because ${String(value)}`;
+      // The certification account's close (auth/certification-account.ts) records a code; every other reason is words.
+      return value === "owner" ? "by the Owner" : value === "expired" ? "its window had ended" : `because ${String(value)}`;
+    case "endsAt":
+      return typeof value === "string" ? `until ${formatDateTime(value)}` : null;
     case "profile":
       return value === false ? "no player profile" : null;
     case "change":

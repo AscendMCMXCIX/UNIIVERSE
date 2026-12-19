@@ -1,12 +1,12 @@
 import { PAGE_TITLE } from "@/components/ui/page-header";
 import { cn } from "@/lib/cn";
+import { fallbackProductName } from "@/lib/fallback-name";
 import Link from "next/link";
 import type { Metadata } from "next";
 import type { ReactNode } from "react";
 import { BrandFrame } from "@/components/auth/brand-frame";
 import { BrandIcon } from "@/components/brand-icons";
 import { CopyDiscordUsername } from "@/components/privacy/copy-contact";
-import { DEFAULT_BRANDING } from "@/domain/branding";
 import { BACKUP_RETENTION_DAYS, PRIVACY_DISCORD, PRIVACY_UPDATED } from "@/domain/privacy";
 import { getAppDb } from "@/server/bootstrap";
 import { getBranding } from "@/server/repositories/branding";
@@ -135,8 +135,9 @@ async function productName(): Promise<string> {
   try {
     return (await getBranding(await getAppDb())).productName;
   } catch {
-    // The notice must render even when the database is unreachable.
-    return DEFAULT_BRANDING.productName;
+    // The notice must render even when the database is unreachable, or, on the desktop, when nobody
+    // is signed in: it then names the installation (src/lib/fallback-name.ts).
+    return fallbackProductName();
   }
 }
 
@@ -159,7 +160,7 @@ export default async function PrivacyPage() {
         {name} is a private app for one League of Legends team. Administrators create every account; there is no public sign-up. This notice explains what it stores about members, why, who can see it, how long it stays, and how to reach us about it.
       </p>
       <p className="mt-1 text-xs text-fg-subtle">
-        Updated <time dateTime="2026-12-01">{PRIVACY_UPDATED}</time>
+        Updated <time dateTime="2026-12-19">{PRIVACY_UPDATED}</time>
       </p>
 
       <div className="lg:mt-6 lg:grid lg:grid-cols-[13rem_minmax(0,1fr)] lg:gap-8">
@@ -264,8 +265,7 @@ export default async function PrivacyPage() {
       <Section id="services">
         <ul className={LIST}>
           <li>The app runs on Vercel and its database on Supabase, in the regions chosen when the app was set up. Each keeps its own short-lived request logs under its own policy.</li>
-          <li>Game data comes from Riot Games&apos; API. Champion and item pictures load from Riot&apos;s image servers, which see your browser&apos;s address as any website does.</li>
-          <li>On Resources, your browser loads each listed site&apos;s small icon from that site, which sees your browser&apos;s address in the same way (without the address of the page you are on).</li>
+          <li>Game data comes from Riot Games&apos; API. Champion, item, rune and summoner spell pictures load from Riot&apos;s image servers, and rank crests and role icons from CommunityDragon, a community-run copy of the game&apos;s art. As with any website, each sees your browser&apos;s address and that the request came from {name}, but not which page you were on.</li>
           <li>The encrypted backups are kept by GitHub, in a private repository of the project (see Backups).</li>
           <li>Privacy requests are made on Discord, which handles the messages under its own policy.</li>
           <li>Nothing is sold, and nothing is shared beyond these services.</li>

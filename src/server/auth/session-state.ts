@@ -6,13 +6,14 @@ import type { UserRecord } from "@/server/repositories/users";
 import { randomToken } from "./password";
 import { missingProductionSetup as missingProductionSetupFromEnv, requiresAccounts } from "./mode";
 import { sessionCookieOptions } from "./config";
-import { createSession, findSession, looksLikeSessionToken } from "./sessions";
+import { createSession, findSession, looksLikeSessionToken, tokenClient, type SessionClient } from "./sessions";
 import { DEMO_MEMBER_PLAYER, DEMO_SETUP_USERNAMES, DEMO_VIEWER_COOKIE, demoViewerFromCookie, type DemoViewer } from "./demo-viewer";
 import { eq } from "drizzle-orm";
 import { signOutOfAll } from "./account-jar";
 import { clearRemembered, readJarState, writeIdentity } from "./browser-accounts";
 import { desktopRequest } from "./desktop-request";
 import { sessionFromUser } from "./session-record";
+import { createSessionForSignIn, type SignedInUser } from "./sign-in";
 import type { Session } from "./permissions";
 
 /**
@@ -72,6 +73,28 @@ export async function signIn(db: Db, user: Pick<UserRecord, "id">): Promise<stri
   return token;
 }
 
+/**
+ * The website's sign-in after a checked password (auth/sign-in.ts): the session opens only if that
+ * password is still the account's and the account may still sign in, under the account's row lock
+ * (createSessionForSignIn), so a password change, a withdrawn temporary password, a deactivation or a
+ * deletion racing the sign-in either refuses it or ends the new session. Null when it may not: then
+ * nothing changes, the browser's own sessions and cookies included. Otherwise as signIn: the browser's
+ * earlier sessions end and the cookies are set; returns the token. signIn stays for the requests that
+ * set the password themselves (first-owner setup, owner recovery).
+ */
+export async function signInChecked(db: Db, user: Pick<SignedInUser, "id" | "passwordHash">): Promise<string | null> {
+  if (desktopRequest()) throw new Error("A desktop request cannot start a browser session.");
+  const h = await headers();
+  const opened = await createSessionForSignIn(db, user, { client: "web", userAgent: h.get("user-agent") });
+  if (!opened) return null;
+  await signOutOfAll(db, await readJarState());
+  const store = await cookies();
+  store.set(SESSION_COOKIE, opened.token, sessionCookieOptions());
+  clearRemembered(store);
+  writeIdentity(store, user.id);
+  return opened.token;
+}
+
 /** Ends every session this browser holds, on the server and in its cookies. */
 export async function signOut(db: Db): Promise<void> {
   // Nor can one end a browser session: it would read the request's cookies and answer the device
@@ -97,40 +120,63 @@ export interface AuthState {
 }
 
 /**
- * The session a token stands for: its row is live (auth/sessions.ts) and its account active.
- * The web's cookie and the desktop's bearer token are checked the same way.
+ * Whether an account's session resolves on a client: an active account, and the certification account
+ * (auth/certification-account.ts; PLAN-phase8 8z) on the desktop alone, while its window is open by the
+ * database's clock. A window that has ended but is not yet closed resolves nothing, before the
+ * housekeeping closes it; the desktop's prelude then answers account-ended (auth/sessions.ts, accountEnded).
  */
-export async function sessionForToken(db: Db, token: string | null | undefined): Promise<Session | null> {
-  if (!token || !looksLikeSessionToken(token)) return null;
+function mayResolve(user: UserRecord | null, client: SessionClient): user is UserRecord {
+  if (!user || !user.isActive) return false;
+  if (user.certification) return client === "desktop" && user.certificationWindow?.open === true;
+  return true;
+}
+
+/**
+ * The session a token stands for: a token of the kind given (auth/token-shape.ts; anything else is
+ * refused before any query), its row live (auth/sessions.ts) and its account active (mayResolve). The
+ * web's cookie and the desktop's bearer token are checked the same way, each among its own kind's rows.
+ */
+export async function sessionForToken(db: Db, token: string | null | undefined, client: SessionClient): Promise<Session | null> {
+  if (!token || tokenClient(token) !== client) return null;
   const found = await findSession(db, token);
   if (!found) return null;
   const user = await getUser(db, found.userId);
-  return user && user.isActive ? sessionFromUser(user) : null;
+  return mayResolve(user, client) ? sessionFromUser(user) : null;
 }
 
 /**
  * Resolves the auth mode and the current session. Sessions are re-validated against the
  * sessions and users tables so logout, role changes and deactivation take effect immediately.
+ *
+ * A desktop request (auth/desktop-request.ts) is resolved outside React's cache(): its bearer token
+ * alone decides, no cookie is read, and the session is looked up once per request and kept on the
+ * request itself. The headers() probe first throws where request data cannot be read (inside
+ * unstable_cache or "use cache", as the web's cookies() throws there), so a desktop member's session
+ * never reaches a cached result. The website's state is memoised per render by cache(), as before.
  */
-export const getAuthState = cache(async function getAuthState(db: Db): Promise<AuthState> {
-  return resolveAuthState(db);
-});
-
-async function resolveAuthState(db: Db): Promise<AuthState> {
+export async function getAuthState(db: Db): Promise<AuthState> {
   if (missingProductionSetup().length > 0) return { mode: "locked", session: null };
-  // A desktop request: its bearer token alone decides, and no cookie is read (auth/desktop-request.ts).
   const desktop = desktopRequest();
   if (desktop) {
-    desktop.session ??= sessionForToken(db, desktop.token);
+    await headers();
+    desktop.session ??= sessionForToken(db, desktop.token, "desktop");
     return { mode: "accounts", session: await desktop.session };
   }
+  return webAuthState(db);
+}
+
+const webAuthState = cache(async function webAuthState(db: Db): Promise<AuthState> {
+  return resolveWebAuthState(db);
+});
+
+async function resolveWebAuthState(db: Db): Promise<AuthState> {
   const store = await cookies();
   const token = store.get(SESSION_COOKIE)?.value;
   if (token && looksLikeSessionToken(token)) {
     const found = await findSession(db, token);
     if (found) {
       const user = await getUser(db, found.userId);
-      if (user && user.isActive) return { mode: "accounts", session: sessionFromUser(user) };
+      if (mayResolve(user, "web")) return { mode: "accounts", session: sessionFromUser(user) };
       return { mode: "accounts", session: null };
     }
   }
@@ -160,7 +206,7 @@ async function demoViewerSession(db: Db, viewer: DemoViewer): Promise<Session | 
   if (viewer !== "member") {
     const row = await findUserByUsername(db, DEMO_SETUP_USERNAMES[viewer]);
     const user = row ? await getUser(db, row.id) : null;
-    return user && user.isActive ? sessionFromUser(user) : null;
+    return mayResolve(user, "web") ? sessionFromUser(user) : null;
   }
   // A Standard Player whose profile is the demo's ADC, on the local owner's account row (so the
   // demo's account lists are unchanged): never an administrator.
@@ -210,7 +256,11 @@ async function createLocalOwnerIdempotent(db: Db): Promise<void> {
  */
 export async function currentSessionToken(): Promise<string | null> {
   const desktop = desktopRequest();
-  if (desktop) return desktop.token;
+  if (desktop) {
+    // In request scope only, as getAuthState's desktop branch.
+    await headers();
+    return desktop.token;
+  }
   return (await cookies()).get(SESSION_COOKIE)?.value ?? null;
 }
 

@@ -23,7 +23,7 @@ export const ACCOUNT_STATUS: Record<AccountStatus, { label: string; tone: BadgeT
   active: { label: "Active", tone: "good", hint: "Signed in and set up." },
   "awaiting-login": { label: "Awaiting first login", tone: "info", hint: "Created, but they have not signed in with their temporary password yet." },
   setup: { label: "Setup incomplete", tone: "warn", hint: "Signed in, but has not finished choosing their password, roles and champions." },
-  deactivated: { label: "Deactivated", tone: "bad", hint: "Cannot sign in until reactivated. Nothing of theirs was removed." },
+  deactivated: { label: "Deactivated", tone: "bad", hint: "Cannot sign in until reactivated. Their data stays on the server; the desktop app removes its copy from their PCs when it next connects." },
 };
 
 export function accountStatus(account: Pick<AccountView, "isActive" | "setupComplete" | "playerId" | "lastLoginAt" | "password">): AccountStatus {
@@ -224,7 +224,9 @@ export function DeleteProfileButton({ playerId, name, onDeleted }: { playerId: s
  * actions confirm in a dialog; the server enforces the rules (never yourself, never the last
  * admin). Results arrive as notifications; a new temporary password opens in its own dialog.
  * The Production check's account (keptAutomatically) offers Deactivate / Reactivate and Delete only:
- * its job keeps its password, and the server refuses a reset.
+ * its job keeps its password, and the server refuses a reset. The certification account offers
+ * Delete alone: the Owner's switches turn it on and off (certification-account.tsx), and the server
+ * refuses the rest (guardKeptAccount).
  */
 export function AccountActions({ account, currentUserId, viewerIsOwner = false, only, onDeleted }: { account: AccountView; currentUserId: string | null; viewerIsOwner?: boolean; /** The person view's sections: the password's button, or the Danger zone's. */ only?: "password" | "danger"; /** Once the account is deleted (the person view closes by its address). */ onDeleted?: () => void }) {
   const router = useRouter();
@@ -261,19 +263,19 @@ export function AccountActions({ account, currentUserId, viewerIsOwner = false, 
   const withProfile = !!account.playerId;
   return (
     <div className="flex flex-wrap items-center gap-1.5" data-testid="account-actions">
-      {account.isActive && !account.keptAutomatically && only !== "danger" ? (
+      {account.isActive && !account.keptAutomatically && !account.certification && only !== "danger" ? (
         <Button size="sm" variant="outline" wrap disabled={busy} onClick={() => (account.password.state === "none" ? resetPassword() : setConfirming("reset"))}>
           {account.password.state === "none" ? "Create temporary password" : "Reset password"}
         </Button>
       ) : null}
       {/* A temporary password not yet used (waiting, or expired) can be withdrawn: it never signs in again. */}
-      {(account.password.state === "temporary" || account.password.state === "expired") && !account.keptAutomatically && only !== "danger" ? (
+      {(account.password.state === "temporary" || account.password.state === "expired") && !account.keptAutomatically && !account.certification && only !== "danger" ? (
         <Button size="sm" variant="ghost" wrap disabled={busy} onClick={() => setConfirming("withdraw")} data-testid="withdraw-temporary-password">
           Withdraw temporary password
         </Button>
       ) : null}
       {/* Reactivate belongs with the password (the person view's Password section; the Danger zone for the Production check's account, which has none), Deactivate with the Danger zone. */}
-      {account.isActive ? (only === "password" ? null : (
+      {account.certification ? null : account.isActive ? (only === "password" ? null : (
         <Button size="sm" variant="ghost" wrap disabled={busy} onClick={() => setConfirming("deactivate")}>
           Deactivate
         </Button>
@@ -322,7 +324,7 @@ export function AccountActions({ account, currentUserId, viewerIsOwner = false, 
         open={confirming === "deactivate"}
         busy={busy}
         title={`Deactivate ${account.username}?`}
-        description="They are signed out everywhere and cannot sign in until reactivated. Nothing is deleted."
+        description="They are signed out everywhere and cannot sign in until reactivated. Nothing is deleted on the server; the desktop app removes its copy of their data from their PCs when it next connects."
         confirmLabel="Deactivate"
         onCancel={() => setConfirming(null)}
         onConfirm={() => void run(() => setAccountActiveAction(account.userId, false), `${account.username} deactivated.`)}
@@ -331,7 +333,7 @@ export function AccountActions({ account, currentUserId, viewerIsOwner = false, 
         open={confirming === "reactivate"}
         busy={busy}
         title={`Reactivate ${account.username}?`}
-        description="They can sign in again with the password they had. If they were deactivated for security, reactivate with a new temporary password instead."
+        description="They can sign in again with the password they had, and the desktop app no longer removes its copy of their data from PCs that have not connected since. If they were deactivated for security, reactivate with a new temporary password instead."
         confirmLabel="Reactivate"
         onCancel={() => setConfirming(null)}
         onConfirm={() => void run(() => setAccountActiveAction(account.userId, true), `${account.username} reactivated; their password works again.`)}
@@ -340,7 +342,7 @@ export function AccountActions({ account, currentUserId, viewerIsOwner = false, 
         open={confirming === "reactivate-new"}
         busy={busy}
         title={`Reactivate ${account.username} with a new temporary password?`}
-        description="Their old password never works again. You get a temporary password to give them; they choose a new one at their next sign-in."
+        description="Their old password never works again. You get a temporary password to give them; they choose a new one at their next sign-in. The desktop app still removes its copy of their data from every PC they used before."
         confirmLabel="Reactivate with a new password"
         onCancel={() => setConfirming(null)}
         onConfirm={() => void run(() => reactivateWithTemporaryPasswordAction(account.userId), `${account.username} reactivated with a new temporary password.`).then((d) => d && setIssued(d))}
@@ -375,7 +377,7 @@ export function AccountActions({ account, currentUserId, viewerIsOwner = false, 
           open={confirming === "delete"}
           busy={busy}
           title={`Delete ${account.username}?`}
-          description={account.keptAutomatically ? "It has no player profile. The Production check makes it again at its next run; to turn the signed-in checks off, deactivate it instead." : "It has no player profile; only the account goes. This cannot be undone."}
+          description={account.keptAutomatically ? "It has no player profile. The Production check makes it again at its next run; to turn the signed-in checks off, deactivate it instead." : account.certification ? "The certification account: its window and password go with it, and every desktop app signed in with it is signed out. The Owner can create it again under Add account." : "It has no player profile; only the account goes. This cannot be undone."}
           confirmLabel="Delete account"
           onCancel={closeDelete}
           onConfirm={() => void run(() => deleteAccountAction(account.userId), `${account.username} deleted.`, true)}

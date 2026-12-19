@@ -154,6 +154,17 @@ async function runWorker(root: NodeRoot, meta: LocalDbMeta, migrations: Migratio
       started.push(pg);
       return pg as WatchedPGlite;
     },
+    // The memory mode (8s): PGlite in memory, from the image when one is given. The worker takes the
+    // private file system away first; Node has none, so the root records that it was asked to.
+    memory: (memoryMeta) => {
+      const thrown = queued ?? startFault?.(memoryMeta);
+      queued = undefined;
+      if (thrown !== undefined) throw thrown;
+      const pg = new PGlite(memoryMeta.seed ? { loadDataDir: memoryMeta.seed } : {});
+      started.push(pg);
+      return pg;
+    },
+    hideDisk: () => void root.calls.push("hideDisk"),
     prepare: prepareLocalDatabase,
     ...(migrations ? { migrations } : {}),
   };
@@ -168,6 +179,9 @@ async function runWorker(root: NodeRoot, meta: LocalDbMeta, migrations: Migratio
     throw failure ? new CopyOpenError(failure) : error;
   }
 }
+
+/** The account the record names on every device here (8s: openCopy seals a copy for it, and opens only a copy sealed for it). A synthetic id. */
+export const DEVICE_ACCOUNT = "00000000-0000-4000-8000-00000000c0de";
 
 /** What a start runs as. */
 export interface StartOptions {
@@ -260,6 +274,7 @@ export class Device {
       ...(migrations ? { migrations } : {}),
       newCopyId: () => randomUUID(),
       app: "2.0.0-test",
+      account: DEVICE_ACCOUNT,
       onStage: (stage) => void this.stages.push(stage),
       ...deps,
     };
@@ -273,6 +288,19 @@ export class Device {
     this.databases = [];
     this.root.calls.length = 0;
     return openCopy(this.deps(options));
+  }
+
+  /**
+   * A Memory start's worker (8s; K17): the copy in memory, asked for as copy-window.ts asks for it,
+   * under the copy's name and with no seal, never through openCopy.
+   */
+  async memory({ image, testList, migrations }: StartOptions = {}): Promise<OpenedDatabase<PGlite>> {
+    this.workers = ["memory"];
+    this.stages = [];
+    this.root.calls.length = 0;
+    const opened = await runWorker(this.root, { mode: "memory", name: COPY_NAME, ...(image ? { seed: image } : {}), ...(migrations ? { migrations } : {}) }, testList, (stage) => void this.stages.push(stage));
+    this.clients.push(opened.client);
+    return opened;
   }
 
   /** A start that must stop: its CopyStop. */

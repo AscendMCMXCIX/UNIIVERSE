@@ -42,7 +42,7 @@ export default async function AdminPrivacyPage() {
               <Link href="/privacy" className="text-accent underline-offset-2 hover:underline">
                 privacy notice
               </Link>{" "}
-              lists it). Correction: they change most details in Settings, or you fix them. Permanent removal: <span className="text-fg">Erase personal data</span> in their person view under Accounts, or below for someone whose account is already gone. Deactivate, Delete and Archive keep data; only Erase removes the person.
+              lists it). Correction: they change most details in Settings, or you fix them. Permanent removal: <span className="text-fg">Erase personal data</span> in their person view under Accounts, or below for someone whose account is already gone. Deactivate, Delete and Archive keep data on the server; only Erase removes the person. After a deactivation, a deletion or an erasure, the desktop app removes its copy of their data from their PCs when it next connects.
             </p>
             <Fold variant="row" className="border-t border-border pt-2" title="How to check who is asking" description="A Discord username alone does not prove who someone is." testId="privacy-procedure">
               <ol className="list-decimal space-y-1 pl-5 text-sm text-fg-muted marker:text-fg-subtle">

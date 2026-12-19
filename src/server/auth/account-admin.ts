@@ -3,10 +3,11 @@ import type { Db } from "@/server/db/types";
 import { lineupSlots, players, riotAccounts, users } from "@/server/db/schema";
 import { getOrCreateTeam } from "@/server/repositories/team";
 import { avatarUrl, createUser, findUserByUsername, getUser, listUsers, normaliseUsername, setTemporaryPassword, updateUser, UserError, validateUsername, type UserRecord } from "@/server/repositories/users";
-import { revokeAllSessions } from "./sessions";
+import { detachEndedNotes, endAccountSessions, revokeAllSessions } from "./sessions";
 import type { IdentityCheck } from "@/server/riot/verify-identity";
 import { ERASED_IDENTITY_MESSAGE, erasureFilter } from "@/server/privacy/ledger";
 import { isVerificationAccount } from "./verification-account";
+import { CERTIFICATION_KEPT, certificationView, type CertificationView } from "./certification-account";
 
 /*
   Account administration, shared by Admin Mode → Users & Permissions.
@@ -149,15 +150,27 @@ export async function guardHierarchy(db: Db, actorId: string | null, target: Pic
 }
 
 /**
- * The Production check's verification account ("verify", no player profile: jobs/verify-account.ts)
- * is kept by its job, which withdraws its password once its access, profile or name changes. So
- * Admin refuses every such change outright (access level, groups, permissions, administrator,
- * role, password reset, rename, erasure) instead of leaving the derived password open until the
- * job's next run. Deactivating it (the documented off switch for the signed-in checks) and deleting
- * it (the job creates it again) stay allowed. A call with no actor (a script on the server, the job
- * itself, never a request) is not refused here.
+ * The certification account (ADR 0021's D2) is managed in its own panel alone
+ * (auth/certification-account.ts, actions/certification.ts): every other change Admin offers refuses
+ * it, whoever asks, Deactivate and Reactivate included, since only the panel switches it on and off.
+ * Deleting it stays allowed.
  */
-export function guardVerificationAccount(actorId: string | null, target: Pick<UserRecord, "username" | "playerId" | "role">, what: string): void {
+export function guardCertificationAccount(target: { certification: boolean | null }): void {
+  if (target.certification === true) throw new UserError(CERTIFICATION_KEPT);
+}
+
+/**
+ * The accounts Admin keeps its hands off. The certification account first (guardCertificationAccount),
+ * whoever asks. Then the Production check's verification account ("verify", no player profile:
+ * jobs/verify-account.ts), kept by its job, which withdraws its password once its access, profile or
+ * name changes: so Admin refuses every such change outright (access level, groups, permissions,
+ * administrator, role, password reset, rename, erasure) instead of leaving the derived password open
+ * until the job's next run. Deactivating it (the documented off switch for the signed-in checks) and
+ * deleting it (the job creates it again) stay allowed. For it, a call with no actor (a script on the
+ * server, the job itself, never a request) is not refused here.
+ */
+export function guardKeptAccount(actorId: string | null, target: Pick<UserRecord, "username" | "playerId" | "role"> & { certification: boolean | null }, what: string): void {
+  guardCertificationAccount(target);
   if (actorId && isVerificationAccount(target)) throw new UserError(`The Production check's account is kept automatically: you cannot ${what} it. Deactivate it to turn the signed-in checks off.`);
 }
 
@@ -183,10 +196,18 @@ export async function guardArchiveProfile(db: Db, playerId: string): Promise<voi
   if (account) throw new UserError("This profile belongs to an account, so it is not archived on its own: change its team membership, or delete the account (Admin Mode → Users & Permissions). Nothing was changed.");
 }
 
-/** Deactivating signs the account out everywhere and blocks sign-in; reactivating restores it with the same password. */
+/**
+ * Deactivating signs the account out everywhere and blocks sign-in; reactivating restores it with the
+ * same password. A deactivation ends the account's sessions in the same transaction, noting its desktop
+ * sessions, so the desktop app removes the member's data from their PCs at its next contact with the
+ * server (docs/2.0/PLAN.md, phase 8, K3). A plain reactivation leaves those notes, so a PC not yet
+ * reached keeps its data.
+ */
 export async function setAccountActive(db: Db, actorId: string | null, userId: string, active: boolean): Promise<{ user: UserRecord; changed: boolean }> {
   const target = await getUser(db, userId);
   if (!target) throw new UserError("Account not found.");
+  // Only its panel switches the certification account on and off (its window).
+  guardCertificationAccount(target);
   if (!active) {
     guardSelf(actorId, userId, "deactivate");
     await guardLastAdmin(db, target, "deactivate");
@@ -194,8 +215,11 @@ export async function setAccountActive(db: Db, actorId: string | null, userId: s
   await guardHierarchy(db, actorId, target, active ? "reactivate" : "deactivate");
   // Only a real change is written (and so audited by the caller): one already in that state, or a
   // second call at the same moment, changes nothing. The guards above apply either way.
-  const changedRows = await db.update(users).set({ isActive: active, updatedAt: new Date() }).where(and(eq(users.id, userId), eq(users.isActive, !active))).returning({ id: users.id });
-  if (!active) await revokeAllSessions(db, userId);
+  const changedRows = await db.transaction(async (tx) => {
+    const rows = await tx.update(users).set({ isActive: active, updatedAt: new Date() }).where(and(eq(users.id, userId), eq(users.isActive, !active))).returning({ id: users.id });
+    if (!active) await endAccountSessions(tx, userId);
+    return rows;
+  });
   return { user: (await getUser(db, userId))!, changed: changedRows.length > 0 };
 }
 
@@ -210,13 +234,17 @@ export async function reactivateWithTemporaryPassword(db: Db, actorId: string | 
   const target = await getUser(db, userId);
   if (!target) throw new UserError("Account not found.");
   if (actorId && actorId === userId) throw new UserError("Change your own password under Settings instead.");
-  guardVerificationAccount(actorId, target, "reset the password of");
+  guardKeptAccount(actorId, target, "reset the password of");
   await guardHierarchy(db, actorId, target, "reactivate");
   if (target.isActive) throw new UserError("This account is already active: use Reset password instead. Nothing was changed.");
   return db.transaction(async (tx) => {
     // Read again inside: two calls at once, or a Reactivate between, must not issue a second password.
     if ((await getUser(tx, userId))?.isActive) throw new UserError("This account is already active: use Reset password instead. Nothing was changed.");
     const issued = await setTemporaryPassword(tx, userId);
+    // Made for security: every desktop session from before stays ended, the member's own included
+    // (setTemporaryPassword has just noted any a deactivation by SQL left), so each PC still holding
+    // one removes the member's data at its next contact (docs/2.0/PLAN.md, phase 8, K3).
+    await detachEndedNotes(tx, userId);
     await updateUser(tx, userId, { isActive: true });
     return issued;
   });
@@ -235,8 +263,9 @@ export async function deleteAccount(db: Db, actorId: string | null, userId: stri
   await guardLastAdmin(db, target, "delete");
   await guardHierarchy(db, actorId, target, "delete");
   await db.transaction(async (tx) => {
-    await revokeAllSessions(tx, userId);
-    await tx.delete(users).where(eq(users.id, userId)); // sessions, codes and invites cascade
+    // Its desktop sessions are noted first, so its PCs are told the account ended (the notes lose its id with the row).
+    await endAccountSessions(tx, userId);
+    await tx.delete(users).where(eq(users.id, userId)); // codes and invites cascade
     if (target.playerId) {
       await tx.delete(lineupSlots).where(eq(lineupSlots.playerId, target.playerId));
       if (options.eraseProfile) await tx.delete(players).where(eq(players.id, target.playerId));
@@ -266,7 +295,7 @@ export async function setAccountRole(db: Db, actorId: string | null, userId: str
   const target = await getUser(db, userId);
   if (!target) throw new UserError("Account not found.");
   if (role === "owner" && target.role !== "owner") throw new UserError("There is one Owner account (the administrative account). Other accounts get access levels and groups instead.");
-  guardVerificationAccount(actorId, target, "change the role of");
+  guardKeptAccount(actorId, target, "change the role of");
   if (role !== "owner") {
     guardSelf(actorId, userId, "remove Owner access from");
     await guardLastAdmin(db, target, "remove Owner access from");
@@ -305,11 +334,15 @@ export interface AccountView {
   teamMember: boolean;
   /** The Production check's verification account, kept by its job: Admin offers only Deactivate and Delete. */
   keptAutomatically: boolean;
+  /** The certification account's state, for its panel (auth/certification-account.ts): Admin offers Delete alone, and the Owner its four switches. Null for every other account. */
+  certification: CertificationView | null;
 }
 
 /** Every account with its status and password state (never the password), for both admin pages. */
 export async function listAccountViews(db: Db, now: Date = new Date()): Promise<AccountView[]> {
   const accounts = await listUsers(db);
+  const marked = accounts.find((u) => u.certification);
+  const certification = marked ? certificationView(marked) : null;
   return accounts.map((u) => ({
     userId: u.id,
     username: u.username,
@@ -335,6 +368,7 @@ export async function listAccountViews(db: Db, now: Date = new Date()): Promise<
     avatarUrl: avatarUrl(u.id, u.avatarVersion),
     teamMember: u.teamMember,
     keptAutomatically: isVerificationAccount(u),
+    certification: u.certification ? certification : null,
   }));
 }
 
@@ -343,7 +377,7 @@ export async function resetPasswordToTemporary(db: Db, actorId: string | null, u
   const target = await getUser(db, userId);
   if (!target) throw new UserError("Account not found.");
   if (actorId && actorId === userId) throw new UserError("Change your own password under Settings instead.");
-  guardVerificationAccount(actorId, target, "reset the password of");
+  guardKeptAccount(actorId, target, "reset the password of");
   await guardHierarchy(db, actorId, target, "reset the password of");
   if (!target.isActive) throw new UserError("This account is deactivated. Reactivate it first.");
   return setTemporaryPassword(db, userId);
@@ -364,7 +398,7 @@ export async function withdrawTemporaryPassword(db: Db, actorId: string | null, 
   const target = await getUser(db, userId);
   if (!target) throw new UserError("Account not found.");
   if (actorId && actorId === userId) throw new UserError("Change your own password under Settings instead.");
-  guardVerificationAccount(actorId, target, "withdraw the password of");
+  guardKeptAccount(actorId, target, "withdraw the password of");
   await guardHierarchy(db, actorId, target, "withdraw the password of");
   if (target.hasPassword && !target.mustChangePassword) throw new UserError("They chose their own password, so there is no temporary password to withdraw. Nothing was changed.");
   if (target.hasPassword) await guardLastAdmin(db, target, "withdraw the password of");
@@ -392,7 +426,7 @@ export async function setAdministrator(db: Db, actorId: string | null, userId: s
   const target = await getUser(db, userId);
   if (!target) throw new UserError("Account not found.");
   guardSelf(actorId, userId, "change the administrator access of");
-  guardVerificationAccount(actorId, target, "change the administrator access of");
+  guardKeptAccount(actorId, target, "change the administrator access of");
   if (target.role === "owner") throw new UserError("The Owner is always an administrator.");
   if (target.isAdmin === on) return { user: target, changed: false };
   // Only the Owner grants or removes it (OD8b, OD8c): an administrator makes no administrators, and changes none.

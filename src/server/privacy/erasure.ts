@@ -2,11 +2,13 @@ import { eq, inArray, sql, type SQL } from "drizzle-orm";
 import type { Db } from "@/server/db/types";
 import { activationCodes, appSettings, auditEvents, dataRefreshStatus, invites, jobRuns, lastKnownRanks, matchDetails, matchupNotes, players, privacyErasures, riotAccounts, users, type MatchParticipantDetail } from "@/server/db/schema";
 import { pruneAuthFailures } from "@/server/auth/throttle";
+import { endAccountSessions } from "@/server/auth/sessions";
 import { accountSyncLeaseKey, figuresCatchUpLeaseKey, viewRefreshLeaseKey } from "@/server/jobs/background";
 import { summariseMatches } from "@/server/accounts/match-summary";
 import { clearMultikillRates } from "@/server/leaderboards/multikill-rates-row";
 import type { AccessRole } from "@/server/auth/permissions";
 import { isVerificationAccount } from "@/server/auth/verification-account";
+import { CERTIFICATION_KEPT } from "@/server/auth/certification-account";
 import { getUser, UserError } from "@/server/repositories/users";
 import { forgetErasureCache, newReference } from "./ledger";
 import { redactParticipants } from "./redact";
@@ -15,7 +17,9 @@ import { keyCheckOf, normaliseRiotId, tagged } from "./tokens";
 /*
   PERMANENT ERASURE of one person's personal data (Admin Mode → Users & Permissions → Personal
   data). Distinct from the other three account actions:
-    deactivate  blocks sign-in, keeps everything;
+    deactivate  blocks sign-in, keeps everything on the server; the desktop app removes its data
+                for the member from their PCs at its next contact with the server (the account's
+                sessions end with notes of its desktop sessions: auth/sessions.ts);
     delete      removes the account (and optionally the profile), keeps shared history as it was;
     archive     hides a profile, keeps everything;
     erase       removes the person: account, profile, customisation, the records kept from the
@@ -30,6 +34,10 @@ import { keyCheckOf, normaliseRiotId, tagged } from "./tokens";
     banner, social links, notes), Riot accounts, their games, mastery, rank history and the records
     kept from the retired Ranked Development (objectives, If–Then plans, sessions, games and
     reviews) are deleted;
+  - the account's desktop sessions leave notes (auth/sessions.ts: each token's hash and when the
+    session ended, with no account id once the account is gone), so the desktop app removes its data
+    for the member from their PCs at its next contact; the daily housekeeping deletes each note once
+    its session ended longer ago than a hidden copy may last (30 days);
   - Riot games only they played (no other linked account, bookmark or team record uses them) are
     deleted with their timelines; games shared with others keep the others and replace the person
     with a "Removed player" (server/privacy/redact.ts), their timeline entries removed, and other
@@ -520,8 +528,8 @@ export async function previewErasure(db: Db, subject: ErasureSubject): Promise<E
 
 /**
  * The rules that protect the site: nobody erases themselves, the Owner account is never erased,
- * nor the Production check's account, an administrator only by the Owner, and never the last
- * administrator able to sign in.
+ * nor the Production check's account or the certification account, an administrator only by the
+ * Owner, and never the last administrator able to sign in.
  */
 export async function guardErasure(db: Db, actorUserId: string | null, s: ErasureSubject): Promise<void> {
   if (!s.userId) return;
@@ -531,6 +539,10 @@ export async function guardErasure(db: Db, actorUserId: string | null, s: Erasur
   // (jobs/verify-account.ts): deactivate or delete it instead. Never refused for a re-application
   // (no actor), which only finds erased people.
   if (actorUserId && isVerificationAccount({ username: s.username, playerId: s.playerId, role: s.role })) throw new UserError("The Production check's account is kept automatically and holds no one's personal data: you cannot erase it. Deactivate it to turn the signed-in checks off, or delete it.");
+  // Nor the certification account, whoever asks: it holds no one's personal data, and is managed in its
+  // own panel, where it is switched off or deleted (auth/certification-account.ts).
+  const [marked] = await db.select({ certification: users.certification }).from(users).where(eq(users.id, s.userId));
+  if (marked?.certification === true) throw new UserError(CERTIFICATION_KEPT);
   if (s.isAdmin) {
     const actor = actorUserId ? await getUser(db, actorUserId) : null;
     if (actorUserId && actor?.role !== "owner") throw new UserError("Only the Owner can erase an administrator. Remove their administrator access first, or ask the Owner.");
@@ -679,7 +691,11 @@ async function applyPlan(tx: Db, plan: Plan): Promise<void> {
   // 5. The account and the profile: sessions, picture, pools, card, banner, Riot accounts with their
   //    games, mastery and rank history, and the retired Ranked Development records all go with
   //    them (foreign keys cascade).
-  if (s.userId) await tx.delete(users).where(eq(users.id, s.userId));
+  if (s.userId) {
+    // The account's sessions end first, noting its desktop sessions (they lose the account's id with its row).
+    await endAccountSessions(tx, s.userId);
+    await tx.delete(users).where(eq(users.id, s.userId));
+  }
   if (s.playerId) await tx.delete(players).where(eq(players.id, s.playerId));
   // Failed sign-ins are kept as keyed hashes for 15 minutes; older ones are pruned now.
   await pruneAuthFailures(tx);

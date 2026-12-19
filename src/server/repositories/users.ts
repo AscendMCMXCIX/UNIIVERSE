@@ -1,9 +1,9 @@
 import { and, asc, desc, eq, gt, isNull, sql } from "drizzle-orm";
 import type { Db } from "@/server/db/types";
-import { invites, players, users } from "@/server/db/schema";
+import { certificationWindows, invites, players, users } from "@/server/db/schema";
 import { hashPassword, randomToken, temporaryPassword, verifyPassword } from "@/server/auth/password";
 import { sanitiseAccessGroups, sanitiseCapabilities, STANDARD_PLAYER, withAccessGroups, type AccessGroupKey, type AccessRole, type Capability } from "@/server/auth/permissions";
-import { revokeAllSessions } from "@/server/auth/sessions";
+import { endAccountSessions, revokeAllSessions, type SessionClient } from "@/server/auth/sessions";
 
 export interface UserRecord {
   id: string;
@@ -36,6 +36,20 @@ export interface UserRecord {
   teamMember: boolean;
   /** Administrator (users.is_admin): may open Admin Mode. The Owner is one whatever this says. */
   isAdmin: boolean;
+  /** The certification account (users.certification; ADR 0021's D2, auth/certification-account.ts). */
+  certification: boolean;
+  /**
+   * The certification account's window (certification_windows), never its password's hash: its id, its
+   * end, and whether it is open now by the database's clock. Null for every other account, and for this
+   * one while it is off.
+   */
+  certificationWindow: CertificationWindowRecord | null;
+}
+
+export interface CertificationWindowRecord {
+  windowId: string;
+  endsAt: Date;
+  open: boolean;
 }
 
 /** Public URL of a profile picture; the version makes it safe to cache forever. */
@@ -64,10 +78,22 @@ export function validateUsername(username: string): string | null {
 /** The user's effective capabilities: custom set, else their preset, else the default preset (one correlated subquery). */
 const effectiveCapabilities = sql<unknown>`coalesce(${users.customCapabilities}, (select p.capabilities from permission_presets p where p.id = ${users.permissionPresetId} or p.is_default order by (p.id = ${users.permissionPresetId}) desc nulls last limit 1))`;
 
-function toRecord(row: typeof users.$inferSelect, playerName: string | null, capabilities: unknown, teamMember: boolean | null = null): UserRecord {
+/**
+ * The account's certification window, read with the account in one LEFT JOIN (only the certification
+ * account ever has one): its id, its end and whether it is open now, never its hash.
+ */
+const windowColumns = { windowId: certificationWindows.windowId, windowEndsAt: certificationWindows.endsAt, windowOpen: sql<boolean | null>`${certificationWindows.endsAt} > now()` };
+
+function windowRecord(row: { windowId: string | null; windowEndsAt: Date | null; windowOpen: boolean | null }): CertificationWindowRecord | null {
+  return row.windowId && row.windowEndsAt ? { windowId: row.windowId, endsAt: row.windowEndsAt, open: row.windowOpen === true } : null;
+}
+
+function toRecord(row: typeof users.$inferSelect, playerName: string | null, capabilities: unknown, teamMember: boolean | null = null, window: CertificationWindowRecord | null = null): UserRecord {
   const base = capabilities === null || capabilities === undefined ? [...STANDARD_PLAYER] : sanitiseCapabilities(capabilities);
   const accessGroups = sanitiseAccessGroups(row.accessGroups);
   return {
+    certification: row.certification === true,
+    certificationWindow: row.certification === true ? window : null,
     capabilities: withAccessGroups(base, accessGroups),
     baseCapabilities: base,
     accessGroups,
@@ -98,13 +124,23 @@ export async function countUsers(db: Db): Promise<number> {
 }
 
 export async function listUsers(db: Db): Promise<UserRecord[]> {
-  const rows = await db.select({ user: users, playerName: players.displayName, teamMember: players.teamMember, capabilities: effectiveCapabilities }).from(users).leftJoin(players, eq(players.id, users.playerId)).orderBy(asc(users.createdAt));
-  return rows.map((r) => toRecord(r.user, r.playerName ?? null, r.capabilities, r.teamMember));
+  const rows = await db
+    .select({ user: users, playerName: players.displayName, teamMember: players.teamMember, capabilities: effectiveCapabilities, ...windowColumns })
+    .from(users)
+    .leftJoin(players, eq(players.id, users.playerId))
+    .leftJoin(certificationWindows, eq(certificationWindows.userId, users.id))
+    .orderBy(asc(users.createdAt));
+  return rows.map((r) => toRecord(r.user, r.playerName ?? null, r.capabilities, r.teamMember, windowRecord(r)));
 }
 
 export async function getUser(db: Db, id: string): Promise<UserRecord | null> {
-  const [row] = await db.select({ user: users, playerName: players.displayName, teamMember: players.teamMember, capabilities: effectiveCapabilities }).from(users).leftJoin(players, eq(players.id, users.playerId)).where(eq(users.id, id));
-  return row ? toRecord(row.user, row.playerName ?? null, row.capabilities, row.teamMember) : null;
+  const [row] = await db
+    .select({ user: users, playerName: players.displayName, teamMember: players.teamMember, capabilities: effectiveCapabilities, ...windowColumns })
+    .from(users)
+    .leftJoin(players, eq(players.id, users.playerId))
+    .leftJoin(certificationWindows, eq(certificationWindows.userId, users.id))
+    .where(eq(users.id, id));
+  return row ? toRecord(row.user, row.playerName ?? null, row.capabilities, row.teamMember, windowRecord(row)) : null;
 }
 
 /** Case-insensitive username lookup (raw row, for authentication). */
@@ -168,25 +204,41 @@ function standInHash(): Promise<string> {
   return standIn;
 }
 
+/** The hash of the certification account's window while it is open, by the database's clock; null otherwise. */
+async function openWindowHash(db: Db, userId: string): Promise<string | null> {
+  const [row] = await db
+    .select({ passwordHash: certificationWindows.passwordHash })
+    .from(certificationWindows)
+    .where(and(eq(certificationWindows.userId, userId), sql`${certificationWindows.endsAt} > now()`));
+  return row?.passwordHash ?? null;
+}
+
 /**
  * Username + password. An account without a password can never sign in: there is deliberately
  * no username-only login. A temporary password stops working when it expires (and, being
  * replaced by the permanent one, as soon as the player has chosen theirs).
+ *
+ * The certification account (auth/certification-account.ts) has no password of its own: on the
+ * desktop, its open window's alone; on the website, none, so it is refused as an inactive account
+ * is, whatever the password. The row returned carries the hash that was verified.
  */
-export async function authenticate(db: Db, login: string, password: string, now: Date = new Date()) {
+export async function authenticate(db: Db, login: string, password: string, now: Date = new Date(), client: SessionClient = "web") {
   const user = await findUserByLogin(db, login);
-  if (!user || !user.isActive || !user.passwordHash || !password) {
+  const hash = !user ? null : user.certification === true ? (client === "desktop" ? await openWindowHash(db, user.id) : null) : user.passwordHash;
+  if (!user || !user.isActive || !hash || !password) {
     // Check against a stand-in hash, so a wrong username takes as long as a wrong password and the
     // time taken does not tell which usernames exist.
     if (password) await verifyPassword(password, await standInHash());
     return null;
   }
   // The password is checked before the expiry for the same reason.
-  const right = await verifyPassword(password, user.passwordHash);
+  const right = await verifyPassword(password, hash);
   if (user.mustChangePassword && user.temporaryPasswordExpiresAt && user.temporaryPasswordExpiresAt <= now) return null;
   if (!right) return null;
   await db.update(users).set({ lastLoginAt: new Date() }).where(eq(users.id, user.id));
-  return user;
+  // The account's row, as before, with the hash checked: the certification account's is its window's.
+  const checked: typeof user = { ...user, passwordHash: hash };
+  return checked;
 }
 
 export async function updateUser(db: Db, id: string, patch: Partial<{ role: AccessRole; isActive: boolean; isAdmin: boolean; displayName: string; playerId: string | null; username: string; setupCompletedAt: Date | null }>) {
@@ -202,8 +254,16 @@ export async function updateUser(db: Db, id: string, patch: Partial<{ role: Acce
     if (other && other.id !== id) throw new UserError("That username is already taken.");
     patch = { ...patch, username };
   }
+  if (patch.isActive === false) {
+    // A deactivation ends the account's sessions in the same transaction, noting its desktop sessions
+    // (docs/2.0/PLAN.md, phase 8, K3), as setAccountActive does.
+    await db.transaction(async (tx) => {
+      await tx.update(users).set({ ...patch, updatedAt: new Date() }).where(eq(users.id, id));
+      await endAccountSessions(tx, id);
+    });
+    return;
+  }
   await db.update(users).set({ ...patch, updatedAt: new Date() }).where(eq(users.id, id));
-  if (patch.isActive === false) await revokeAllSessions(db, id);
 }
 
 /** Sets (or replaces) the user's own permanent password, ends any temporary-password state, and signs the user out of every other device. */
@@ -226,10 +286,6 @@ export async function setTemporaryPassword(db: Db, id: string, options: { now?: 
   await db.update(users).set({ passwordHash: await hashPassword(password), mustChangePassword: true, temporaryPasswordExpiresAt: expiresAt, updatedAt: now }).where(eq(users.id, id));
   await revokeAllSessions(db, id);
   return { password, expiresAt };
-}
-
-export async function deleteUser(db: Db, id: string) {
-  await db.delete(users).where(eq(users.id, id));
 }
 
 export interface InviteRecord {

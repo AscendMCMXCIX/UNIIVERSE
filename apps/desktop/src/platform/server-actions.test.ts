@@ -1,9 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { encodeWire } from "@/lib/action-wire";
+import { desktopAction, NATIVE_ON_DESKTOP } from "@/lib/desktop-actions";
 import { registerRouter, type DesktopRouter } from "../router/context";
+import { loadDocument } from "../router/document";
 import { NotFoundSignal, RedirectSignal } from "../router/signals";
-import { NativeError, serverRequest, type ServerReply } from "./native";
-import { ACTION_ENDPOINT, callServerAction, DesktopActionError, notOnDesktop, SERVER_ERROR_MESSAGE } from "./server-actions";
+import { NativeError, serverRequest, sessionStatus, type ServerReply } from "./native";
+import { ACTION_ENDPOINT, callServerAction, DesktopActionError, notOnDesktop, ON_DEVICE, onDevice, SERVER_ERROR_MESSAGE, SESSION_ACTIONS } from "./server-actions";
+import { desktopLoginAction } from "./sign-in";
 
 /*
   The action call on the device (src/platform/server-actions.ts), against a stand-in for the shell:
@@ -12,8 +15,14 @@ import { ACTION_ENDPOINT, callServerAction, DesktopActionError, notOnDesktop, SE
   endpoint, with real actions, is tests/db/desktop-action-client.test.ts.
 */
 
-vi.mock("./native", async (original) => ({ ...(await original<typeof import("./native")>()), serverRequest: vi.fn() }));
+vi.mock("./native", async (original) => ({ ...(await original<typeof import("./native")>()), serverRequest: vi.fn(), sessionStatus: vi.fn() }));
 const request = vi.mocked(serverRequest);
+const status = vi.mocked(sessionStatus);
+// A new document: the page goes away, so the call never settles (router/document.ts).
+vi.mock("../router/document", () => ({ loadDocument: vi.fn(() => new Promise<never>(() => {})) }));
+const load = vi.mocked(loadDocument);
+// The sign-in itself is sign-in.test.ts's; here only which function the build's stub reaches.
+vi.mock("./sign-in", () => ({ desktopLoginAction: vi.fn(async () => ({ error: "stand-in" })) }));
 
 const WRITE = "setTeamBookmarkAction"; // a write
 const READ = "personActivityAction"; // a read
@@ -21,14 +30,17 @@ const READ = "personActivityAction"; // a read
 let order: string[];
 let router: DesktopRouter;
 
-function answers(reply: ServerReply | NativeError) {
+/** An answer as the server gives it; the shell adds whether it ended the session and whether it may be kept on the drive (8ab), neither of which the action call reads. */
+type Reply = Omit<ServerReply, "ended" | "disk">;
+
+function answers(reply: Reply | NativeError) {
   request.mockImplementation(async () => {
     if (reply instanceof NativeError) throw reply;
-    return reply;
+    return { ...reply, ended: reply.status === 401, disk: false };
   });
 }
 
-const ok = (fields: Record<string, unknown>): ServerReply => ({ status: 200, body: { ok: true, refresh: false, ...fields } });
+const ok = (fields: Record<string, unknown>): Reply => ({ status: 200, body: { ok: true, refresh: false, ...fields } });
 
 /** What a call rejects with. */
 async function failure(name: string, args: unknown[] = []): Promise<unknown> {
@@ -42,6 +54,9 @@ async function failure(name: string, args: unknown[] = []): Promise<unknown> {
 
 beforeEach(() => {
   request.mockReset();
+  status.mockReset();
+  load.mockReset();
+  load.mockImplementation(() => new Promise<never>(() => {}));
   order = [];
   router = {
     push: vi.fn((href: string) => void order.push(`push ${href}`)),
@@ -135,7 +150,7 @@ describe("the call", () => {
 });
 
 describe("the failures the web has no counterpart for", () => {
-  const cases: [string, ServerReply | NativeError, string][] = [
+  const cases: [string, Reply | NativeError, string][] = [
     ["no session", { status: 401, body: { ok: false, error: "signed-out" } }, "signed-out"],
     ["no session stored on the device", new NativeError("signedOut", "not signed in"), "signed-out"],
     ["an action the server does not know", { status: 404, body: { ok: false, error: "unknown-action" } }, "outdated"],
@@ -217,6 +232,124 @@ describe("the failures the web has no counterpart for", () => {
   }
 });
 
+describe("a 401: signed out only when native ended the session (K3)", () => {
+  it("is signed-out when the answer ended the session native holds (ended)", async () => {
+    request.mockResolvedValue({ status: 401, body: { ok: false, error: "signed-out" }, ended: true, disk: false });
+    const error = await failure(WRITE);
+    expect(error).toMatchObject({ name: "DesktopActionError", failure: "signed-out", action: WRITE });
+    expect((error as Error).message).toBe("Your session has ended. Sign in again to continue.");
+  });
+
+  it("is a failure the member can retry when it was for a session native had already replaced (ended false): nothing was done, and the same call goes through after it", async () => {
+    request.mockResolvedValueOnce({ status: 401, body: { ok: false, error: "signed-out" }, ended: false, disk: false });
+    const error = await failure(WRITE);
+    expect(error).toMatchObject({ name: "DesktopActionError", failure: "stale", action: WRITE });
+    expect((error as Error).message).toBe("This was sent with an earlier sign-in, so nothing was done. Try again.");
+    expect(((await failure(READ)) as Error | undefined)?.message).not.toMatch(/Sign in again/);
+    request.mockResolvedValueOnce({ ...ok({ result: encodeWire(7) }), ended: false, disk: false });
+    await expect(callServerAction(WRITE, [])).resolves.toBe(7);
+    expect(order).toEqual([]);
+  });
+
+  it("reads an answer without ended as not ended: never signed out on a bare 401", async () => {
+    request.mockResolvedValue({ status: 401, body: null } as ServerReply);
+    expect(await failure(WRITE)).toMatchObject({ failure: "stale" });
+  });
+});
+
+describe("the certification account's refusal (403 certification; ADR 0021's D2)", () => {
+  it("is its own failure, with the write's message: the account can only view, and nothing was changed", async () => {
+    answers({ status: 403, body: { ok: false, error: "certification" } });
+    const error = await failure(WRITE);
+    expect(error).toMatchObject({ name: "DesktopActionError", failure: "certification", action: WRITE });
+    expect((error as Error).message).toBe("This account can only view. Nothing was changed.");
+    expect(order).toEqual([]);
+  });
+
+  it("has the read's message for a read: it is not available to this account", async () => {
+    answers({ status: 403, body: { ok: false, error: "certification" } });
+    const error = await failure(READ);
+    expect(error).toMatchObject({ failure: "certification", action: READ });
+    expect((error as Error).message).toBe("This isn't available to this account.");
+  });
+
+  it("names no product and no member in either message", async () => {
+    answers({ status: 403, body: { ok: false, error: "certification" } });
+    for (const name of [WRITE, READ]) {
+      const message = ((await failure(name)) as Error).message;
+      expect(message).not.toMatch(/UNIIVERSE|League|Riot|member|Microsoft|Store/i);
+    }
+  });
+
+  it.each([
+    ["another error", { ok: false, error: "forbidden" }],
+    ["no error", { ok: false }],
+    ["no body", null],
+    ["the word in another field", { ok: false, reason: "certification" }],
+  ])("leaves a 403 with %s a refusal, as before", async (_name, body) => {
+    answers({ status: 403, body });
+    expect(await failure(WRITE)).toMatchObject({ failure: "refused" });
+  });
+});
+
+describe("the session's own actions (SESSION_ACTIONS; desktop-session.md §3.14)", () => {
+  /** Whether a promise settles while the microtasks run out: a call that loads a new document never does. */
+  async function settles(promise: Promise<unknown>): Promise<boolean> {
+    let settled = false;
+    promise.then(
+      () => (settled = true),
+      () => (settled = true),
+    );
+    for (let i = 0; i < 50; i++) await Promise.resolve();
+    return settled;
+  }
+
+  it("are setPermanentPasswordAction and finishSetupAction, both catalogued writes", () => {
+    expect([...SESSION_ACTIONS].sort()).toEqual(["finishSetupAction", "setPermanentPasswordAction"]);
+    expect(Object.isFrozen(SESSION_ACTIONS)).toBe(true);
+    for (const name of SESSION_ACTIONS) expect(desktopAction(name), name).toMatchObject({ kind: "write" });
+  });
+
+  it.each([...SESSION_ACTIONS])("%s: after its redirect, the session is refreshed, then the redirect loads as a new document, never pushed", async (name) => {
+    answers(ok({ redirect: { url: "/welcome", type: "push" }, refresh: true, cursor: "906.0" }));
+    status.mockImplementation(async () => {
+      order.push("refresh the session");
+      return { state: "live" } as never;
+    });
+    load.mockImplementation((path: string) => (order.push(`load ${path}`), new Promise<never>(() => {})));
+    const call = callServerAction(name, [{ next: "A-new-password-7", confirm: "A-new-password-7" }]);
+    expect(await settles(call)).toBe(false);
+    expect(status).toHaveBeenCalledTimes(1);
+    expect(status).toHaveBeenCalledWith({ refresh: true });
+    // The new document renders everything again: no push, and no refresh of this one.
+    expect(order).toEqual(["refresh the session", "load /welcome"]);
+    expect(router.push).not.toHaveBeenCalled();
+  });
+
+  it("loads the redirect as a new document even when the refresh fails: the new document's start checks the session itself", async () => {
+    answers(ok({ redirect: { url: "/", type: "push" } }));
+    status.mockRejectedValue(new NativeError("unreachable", "no connection"));
+    const call = callServerAction("setPermanentPasswordAction", [{ next: "A-new-password-7", confirm: "A-new-password-7" }]);
+    expect(await settles(call)).toBe(false);
+    expect(load).toHaveBeenCalledWith("/");
+    expect(order).toEqual([]);
+  });
+
+  it("gives the action's own refusal back as it came, with no refresh and no new document", async () => {
+    answers(ok({ result: encodeWire({ error: "Passwords do not match." }) }));
+    await expect(callServerAction("setPermanentPasswordAction", [{ next: "a", confirm: "b" }])).resolves.toEqual({ error: "Passwords do not match." });
+    expect(status).not.toHaveBeenCalled();
+    expect(load).not.toHaveBeenCalled();
+  });
+
+  it("leaves every other action's redirect to the router, pushed, with no refresh of the session", async () => {
+    answers(ok({ redirect: { url: "/teams", type: "push" } }));
+    expect(await failure(WRITE)).toMatchObject({ url: "/teams", mode: "push", handled: true });
+    expect(status).not.toHaveBeenCalled();
+    expect(load).not.toHaveBeenCalled();
+  });
+});
+
 describe("what is never sent", () => {
   it("an action outside the catalogue", async () => {
     for (const name of ["setAdministratorAction", "loginAction", "constructor", "toString", "__proto__"]) {
@@ -233,7 +366,29 @@ describe("what is never sent", () => {
   });
 
   it("an action the desktop does not use", () => {
-    expect(() => notOnDesktop("loginAction")).toThrow(DesktopActionError);
-    expect(() => notOnDesktop("loginAction")).toThrow("loginAction is not used by the desktop app.");
+    expect(() => notOnDesktop("setupOwnerAction")).toThrow(DesktopActionError);
+    expect(() => notOnDesktop("setupOwnerAction")).toThrow("setupOwnerAction is not used by the desktop app.");
+  });
+});
+
+describe("what the desktop does on the device (NATIVE_ON_DESKTOP)", () => {
+  it("is a fixed map whose names are NATIVE_ON_DESKTOP's: the sign-in, through the shell's sign_in", () => {
+    expect(Object.keys(ON_DEVICE).sort()).toEqual(Object.keys(NATIVE_ON_DESKTOP).sort());
+    expect(ON_DEVICE.loginAction).toBe(desktopLoginAction);
+    expect(Object.isFrozen(ON_DEVICE)).toBe(true);
+  });
+
+  it("runs the action's own function with every argument, and sends nothing through the action call", async () => {
+    const form = new FormData();
+    await expect(onDevice("loginAction", [undefined, form])).resolves.toEqual({ error: "stand-in" });
+    expect(vi.mocked(desktopLoginAction)).toHaveBeenCalledWith(undefined, form);
+    expect(request).not.toHaveBeenCalled();
+  });
+
+  it("refuses every other name, a catalogued action or a property every object has among them", async () => {
+    for (const name of ["setTeamBookmarkAction", "setupOwnerAction", "constructor", "toString", "__proto__", "hasOwnProperty"]) {
+      await expect(onDevice(name, [])).rejects.toMatchObject({ name: "DesktopActionError", failure: "refused", action: name });
+    }
+    expect(request).not.toHaveBeenCalled();
   });
 });

@@ -6,17 +6,19 @@
       (copy-files.ts), opened again by the next start;
     - "memory": in memory, for this session alone: made at the start, never sealed, never kept, and
       nothing of it is written to the disk.
-  The release build keeps it on disk. A test build may ask for memory (?store=memory: the native
-  check's test mode, on a web view with no private file system).
-
-  Phase 8 adds here the check that this computer protects what it stores, before anything a member
-  may see is written to its disk (the owner's decision of 11 Dec 2026, ADR 0021, D4): where that
-  cannot be confirmed, the copy is kept in memory.
+  The status decides (8s; ADR 0021's D4, K17; encryption-gate.md §3.5): the copy is kept on disk only
+  when native's status says "disk", the answer of its check that this PC protects what it stores; any
+  other answer, a missing one included, keeps it in memory. A test build may ask for memory besides
+  (?store=memory: the native check's test mode, on a web view with no private file system), never for
+  the disk where the status did not give it.
 */
 
 export type CopyStore = "opfs" | "memory";
 
-/** The store for this start: the flavor's request, when it makes one (test builds), else the disk. */
-export function chooseStore(requested: CopyStore | undefined): CopyStore {
-  return requested ?? "opfs";
+/** The status's mode (start-status.ts): "disk" only when native said so. */
+export type CopyMode = "disk" | "memory";
+
+/** The store for this start: the disk only when the status gave it and the flavor did not ask for memory. */
+export function chooseStore(mode: CopyMode, requested?: CopyStore): CopyStore {
+  return mode === "disk" && requested !== "memory" ? "opfs" : "memory";
 }

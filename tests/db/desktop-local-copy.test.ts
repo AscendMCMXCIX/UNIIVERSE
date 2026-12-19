@@ -1,9 +1,13 @@
+import { randomUUID } from "node:crypto";
 import { cp, mkdtemp, open as openFile, readFile, rm, truncate, unlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { messages, PGlite } from "@electric-sql/pglite";
+import { drizzle } from "drizzle-orm/pglite";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { EMBEDDED_MIGRATIONS, type EmbeddedMigration } from "@/server/db/migrations.generated";
+import { runMigrations } from "@/server/db/migrator";
+import type { Db } from "@/server/db/types";
 import { CONTROL_NAME, COPY_FORMAT, COPY_NAME, COPY_PG_MAJOR, SEAL_NAME, type Seal } from "../../apps/desktop/src/platform/copy-files";
 import { classify, CopyStop, type Classification, type CopyFailure, type StopCopy, type StopReason } from "../../apps/desktop/src/platform/copy-lifecycle";
 import { StageError } from "../../apps/desktop/src/platform/db-check";
@@ -11,7 +15,7 @@ import { CopyStuckError, WorkerLoadError } from "../../apps/desktop/src/platform
 import { prepareLocalDatabase } from "../../apps/desktop/src/platform/db-prepare";
 import { reasonFor, screenFor } from "../../apps/desktop/src/platform/start-screen-model";
 import { TEST_FIXTURES, testMigrationList } from "../../apps/desktop/src/testing/test-migrations";
-import { newDevice, removeFolders, type Device, type StartOptions } from "./desktop-copy-harness";
+import { DEVICE_ACCOUNT, newDevice, removeFolders, type Device, type StartOptions } from "./desktop-copy-harness";
 
 /*
   The desktop's local copy (apps/desktop/src/platform), on real PGlite over real files: each copy is
@@ -134,8 +138,12 @@ beforeAll(async () => {
   current = await pg.dumpDataDir("none");
   await pg.close();
 
+  // The previous release made its copy with its own migrations, this build's but the last, and checked
+  // it against its own catalogue. This build's opening check holds a copy to this build's catalogue,
+  // which lists the tables the last migration adds (0077 adds two), so it runs on this copy only when
+  // this build opens it, once the copy is upgraded.
   const older = new PGlite();
-  await prepareLocalDatabase(older, { migrations: EMBEDDED_MIGRATIONS.slice(0, -1) });
+  await runMigrations(drizzle(older as never) as unknown as Db, { useAdvisoryLock: false }, EMBEDDED_MIGRATIONS.slice(0, -1));
   await older.exec(`BEGIN READ WRITE; ${SYNTHETIC_PATCHES}; COMMIT`);
   previous = await older.dumpDataDir("none");
   await older.close();
@@ -402,7 +410,7 @@ describe("what a start does with the copy it finds (part 2)", { timeout: 60_000 
     expect(d.workers).toEqual(["create"]);
     expect(d.stages).toEqual(["creating"]);
     expect(first.report).toMatchObject({ mode: "create", applied: [] });
-    expect(first.seal).toEqual({ format: COPY_FORMAT, copyId: expect.stringMatching(UUID), createdAt: "2026-12-10T12:00:00.000Z", createdBy: "image", pgMajor: COPY_PG_MAJOR, app: "2.0.0-test" });
+    expect(first.seal).toEqual({ format: COPY_FORMAT, copyId: expect.stringMatching(UUID), createdAt: "2026-12-10T12:00:00.000Z", createdBy: "image", pgMajor: COPY_PG_MAJOR, app: "2.0.0-test", account: DEVICE_ACCOUNT });
     expect(first.persisted).toBe(true);
     expect(first.repaired).toBeUndefined();
     expect(d.root.seal()).toEqual(first.seal);
@@ -419,6 +427,45 @@ describe("what a start does with the copy it finds (part 2)", { timeout: 60_000 
     expect(d.root.removals()).toEqual([]);
     expect(d.root.calls).not.toContain(`getFileHandle ${SEAL_NAME} create`);
     expect(d.stored()).toEqual({ rebuilds: [] });
+  });
+
+  it("a Memory start's worker: this build's schema in memory, from the image in a test build and from the migrations in a release one, with nothing on the private file system (8s, K17)", async () => {
+    const d = await device();
+    const fromImage = await d.memory(testBuild());
+    expect(fromImage.report).toMatchObject({ mode: "memory", applied: [] });
+    expect(d.stages).toEqual(["creating"]);
+    expect(d.root.calls).toEqual(["hideDisk"]);
+    const release = await d.memory();
+    expect(release.report).toMatchObject({ mode: "memory", applied: EMBEDDED_MIGRATIONS.map((migration) => migration.tag) });
+    expect(d.root.calls).toEqual(["hideDisk"]);
+    // The same schema either way, and nothing of either on disk: no copy, no seal, no control check.
+    const tables = async (pg: PGlite) => (await pg.query("SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' ORDER BY table_name")).rows;
+    expect(await tables(release.client)).toEqual(await tables(fromImage.client));
+    expect(d.root.entries()).toEqual([]);
+    await d.quit();
+  });
+
+  it("refuses a copy sealed for another account, and one sealed before 8s for none: nothing opened, nothing deleted, the seal as it was (8s)", async () => {
+    const { device: d, seal } = await sealedDevice();
+    const sealText = d.root.files.get(SEAL_NAME);
+    const stop = await d.stop(testBuild({ deps: { account: "00000000-0000-4000-8000-0000000000ff" } }));
+    expect(stop).toMatchObject({ reason: "foreign", copy: "kept" });
+    expect(d.workers).toEqual([]);
+    expect(d.root.removals()).toEqual([]);
+    expect(d.root.entries()).toEqual([COPY_NAME, SEAL_NAME]);
+    expect(d.root.files.get(SEAL_NAME)).toBe(sealText);
+
+    const { account: _account, ...before8s } = seal;
+    d.root.files.set(SEAL_NAME, JSON.stringify(before8s));
+    expect(await d.stop(testBuild())).toMatchObject({ reason: "foreign", copy: "kept" });
+    expect(d.workers).toEqual([]);
+    expect(d.root.removals()).toEqual([]);
+    // The record's own account opens it as it was.
+    d.root.files.set(SEAL_NAME, sealText as string);
+    const opened = await d.start(testBuild());
+    expect(d.workers).toEqual(["open"]);
+    expect(opened.seal).toEqual(seal);
+    await d.quit();
   });
 
   it("opens a copy as the app leaves it when it quits: its worker ended with no checkpoint and no shutdown, its committed rows found (M1-LC-3)", async () => {
@@ -447,14 +494,21 @@ describe("what a start does with the copy it finds (part 2)", { timeout: 60_000 
   });
 
   it("upgrades a sealed copy in place: the pending migration applied, its rows and its seal kept, nothing rebuilt", async () => {
+    // The previous release's copy, as its test build's start left it: made from its image, sealed and
+    // closed. This build's start cannot make it, since its opening check holds every copy to this
+    // build's catalogue (beforeAll), so its files and its seal are written here as that start wrote them.
     const d = await device();
-    const older = await d.start({ image: previous, testList: testMigrationList, migrations: { upto: EMBEDDED_MIGRATIONS.length - 1 } });
-    await d.quit();
+    const made = new PGlite(d.root.copyDir, { loadDataDir: previous });
+    await made.waitReady;
+    await closeCopy(made);
+    // Sealed for the device's account, as every build since 8s seals a copy (a seal for none is foreign).
+    const older: Seal = { format: COPY_FORMAT, copyId: randomUUID(), createdAt: new Date(d.now).toISOString(), createdBy: "image", pgMajor: COPY_PG_MAJOR, app: "2.0.0-test", account: DEVICE_ACCOUNT };
+    d.root.files.set(SEAL_NAME, JSON.stringify(older));
     const upgraded = await d.start(testBuild());
     expect(d.workers).toEqual(["open"]);
     expect(d.stages).toEqual(["opening", "updating"]);
     expect(upgraded.report.applied).toEqual([last.tag]);
-    expect(upgraded.seal).toEqual(older.seal);
+    expect(upgraded.seal).toEqual(older);
     expect(upgraded.repaired).toBeUndefined();
     expect(d.root.removals()).toEqual([]);
     expect((await upgraded.client.query("SELECT count(*)::int AS n FROM patches WHERE id LIKE '99.%'")).rows).toEqual([{ n: 3 }]);
