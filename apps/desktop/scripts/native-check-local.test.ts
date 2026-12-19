@@ -1212,6 +1212,15 @@ describe("8p's identity checks (LM13-LM17, LM21-LM21c), against a model of the s
     const menu = nativeCheck.slice(nativeCheck.indexOf("menuSignOut: async () => {"), nativeCheck.indexOf("interruptSignOut: async (how, after) => {"));
     expect(menu).toMatch(/^menuSignOut: async \(\) => \{/);
     expect(menu).toContain('[data-testid="account-menu-button"]');
+    // The page first: the start settled (a Disk start makes its copy after the notice's Continue), then the frame's
+    // trigger waited for until it shows (run 50540987292's LM13 looked once, before the page had rendered).
+    const settled = menu.indexOf("await settledStart()");
+    const waited = menu.indexOf(`await until("the account menu's trigger", `);
+    expect(settled).toBeGreaterThan(0);
+    expect(waited).toBeGreaterThan(settled);
+    expect(menu.indexOf('[data-testid="account-menu-button"]')).toBeGreaterThan(waited);
+    expect(menu).toMatch(/MENU_SHOWS_WITHIN\)\.catch\(\(\) => false\);/);
+    expect(menu).toContain("no account menu trigger showed within ${MENU_SHOWS_WITHIN / 1000} s");
     expect(menu).toContain(`await click('[data-native-check="account-menu"]');`);
     expect(menu).toContain(`await click('[data-testid="account-menu"] [data-testid="sign-out"]').catch(() => undefined);`);
     expect(menu).toContain("const restart = await awaitRestart(before);");

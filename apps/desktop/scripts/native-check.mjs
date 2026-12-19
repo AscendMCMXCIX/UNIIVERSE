@@ -1533,6 +1533,8 @@ async function endSession({ keepProfile = false } = {}) {
 const RESTART_WITHIN = 15_000;
 /** Why a restart is not followed off Windows: what LM18 says when it cannot check the next process. */
 const LAUNCH_MODE_RESTART = "launch mode: tauri-driver started this app and cannot attach to the process its restart starts (K8 is Windows' attach mode)";
+/** How long LM13's sign-out through the account menu waits for the menu's trigger once the start has settled (it renders with the page's frame). */
+const MENU_SHOWS_WITHIN = 30_000;
 /**
  * The build's app processes now, each with a name a new one cannot share: on Windows its id and
  * creation time (ids are reused), on Linux its id (the app's own binary alone, not its web view's).
@@ -2333,10 +2335,16 @@ async function runLocalMode() {
     menuSignOut: async () => {
       const before = await appProcesses();
       try {
-        const marked = await inPage(`const trigger = [...document.querySelectorAll('[data-testid="account-menu-button"]')].find((button) => button.getClientRects().length > 0);
+        // The page first: the start settled (a Disk start makes its copy after the notice's Continue), then the frame's
+        // trigger, waited for until it shows (it renders with the page).
+        const settled = await settledStart();
+        const shown = await until("the account menu's trigger", async () => (await inPage(`const trigger = [...document.querySelectorAll('[data-testid="account-menu-button"]')].find((button) => button.getClientRects().length > 0);
           if (trigger) trigger.setAttribute("data-native-check", "account-menu");
-          return Boolean(trigger);`);
-        if (!(marked.ok && marked.value === true)) return { problem: "no account menu trigger shows", restart: null };
+          return Boolean(trigger);`)).value === true, MENU_SHOWS_WITHIN).catch(() => false);
+        if (!shown) {
+          const now = (await readStart()) ?? settled;
+          return { problem: `no account menu trigger showed within ${MENU_SHOWS_WITHIN / 1000} s (the page at ${now?.path ?? "no page"}${now?.screen ? `, its ${now.screen} screen` : ""})`, restart: null };
+        }
         await click('[data-native-check="account-menu"]');
         await until("the account menu's Sign out", async () => (await inPage(`return document.querySelector('[data-testid="account-menu"] [data-testid="sign-out"]') !== null;`)).value === true, 10_000);
       } catch (error) {
