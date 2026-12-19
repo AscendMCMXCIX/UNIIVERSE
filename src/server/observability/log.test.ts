@@ -75,6 +75,15 @@ describe("structured logging", () => {
     expect(inProduction).toEqual({ name: "Error", message: "lookup failed for [redacted]", stack: undefined });
   });
 
+  it("redacts a long value in time linear in its length (no backtracking on a long run)", () => {
+    const long = "eyJ".repeat(40_000); // 120,000 characters, one run of the token alphabet with no dot
+    const started = performance.now();
+    const out = redact({ text: long, error: new Error(long) }) as { text: string; error: { message: string } };
+    expect(performance.now() - started).toBeLessThan(1000);
+    expect(out.text.length).toBeLessThanOrEqual(2001);
+    expect(out.error.message.length).toBeLessThanOrEqual(2001);
+  });
+
   it("sums timings per step and reports a total", () => {
     const t = new Timings();
     t.add("db", 12.3);

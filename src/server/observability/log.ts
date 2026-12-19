@@ -14,7 +14,7 @@ const SECRET_VALUE = /^(RGAPI-[0-9a-f-]{20,}|postgres(ql)?:\/\/|[sd]1\.[A-Za-z0-
  * goes, the rest of the text stays. Riot keys, connection strings to their end, session tokens (the
  * website's s1. and the desktop's d1.) and JSON web tokens with all their parts.
  */
-const SECRET_ANYWHERE = /RGAPI-[0-9a-f-]{20,}|postgres(?:ql)?:\/\/[^\s"'<>]*|[sd]1\.[A-Za-z0-9_-]{30,}|eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_.-]*/gi;
+const SECRET_ANYWHERE = /RGAPI-[0-9a-f-]{20,}|postgres(?:ql)?:\/\/[^\s"'<>]*|[sd]1\.[A-Za-z0-9_-]{30,}|eyJ[A-Za-z0-9_-]{10,}(?:\.[A-Za-z0-9_.-]*)?/gi;
 
 /** A text as it may be written: "[redacted]" if it starts like a secret, else every secret in it replaced, then cut at 2,000 characters. */
 function redactText(value: string): string {
