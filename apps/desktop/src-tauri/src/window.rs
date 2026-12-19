@@ -118,6 +118,12 @@ pub fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
             window_config,
             &app.state::<Shell>().protection.check,
         )?;
+        // THE CALIBRATION'S THROWAWAY BUILD (never merged): "off" and "enforce" run without InPrivate.
+        let mode = if webview_env::win::calibration_without_inprivate() {
+            Mode::Disk
+        } else {
+            mode
+        };
         builder = builder
             .with_environment(prepared.environment)
             .incognito(mode == Mode::Memory);

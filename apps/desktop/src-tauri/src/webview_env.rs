@@ -698,6 +698,28 @@ pub mod win {
     use crate::protection::Item;
     use crate::web_folder::{self, note, Mode};
 
+    /// THE CALIBRATION'S THROWAWAY BUILD (PLAN-phase8 8w; 2.0/windows-check/p8-calibration-memory,
+    /// never merged): UNIIVERSE_CALIBRATION, read at each use. "off" turns off InPrivate, the
+    /// InPrivate check's enforcement (its log line kept) and the crash deletion; "enforce" turns off
+    /// InPrivate only; "on", or nothing, leaves everything on.
+    pub fn calibration() -> String {
+        std::env::var("UNIIVERSE_CALIBRATION").unwrap_or_default()
+    }
+
+    /// The calibration's throwaway build: whether its web view runs without InPrivate.
+    pub fn calibration_without_inprivate() -> bool {
+        matches!(calibration().as_str(), "off" | "enforce")
+    }
+
+    /// The calibration's throwaway build: UNIIVERSE_CALIBRATION_ARGS added to the window's
+    /// arguments (the crash switches it measures).
+    fn calibration_arguments(arguments: String) -> String {
+        match std::env::var("UNIIVERSE_CALIBRATION_ARGS") {
+            Ok(extra) if !extra.trim().is_empty() => format!("{arguments} {}", extra.trim()),
+            _ => arguments,
+        }
+    }
+
     /// What the builder gets: the environment, and the crash-report folder where the start may go
     /// on with it (inside the web folder, or, in Disk, on a confirmed volume); none where it blocks.
     pub struct Prepared {
@@ -718,6 +740,7 @@ pub mod win {
         check: &ProtectionCheck,
     ) -> Result<Prepared, String> {
         let arguments = browser_args(window)?;
+        let arguments = calibration_arguments(arguments);
         let names = policy_value_names(executable_name().as_deref(), aumid().as_deref());
         let found = read_policies(&names, read_value);
         note(&policies_line(&found));
@@ -773,7 +796,7 @@ pub mod win {
         reports: Option<PathBuf>,
     ) -> Result<(), String> {
         let deletes = match (mode, reports) {
-            (Mode::Memory, Some(folder)) => {
+            (Mode::Memory, Some(folder)) if calibration() != "off" => {
                 guards.delete_reports_in(folder);
                 true
             }
@@ -826,6 +849,12 @@ pub mod win {
         if let Err(guard) = verdict {
             note(&format!("[webview] blocked: {}", guard.name()));
         }
+        // The calibration's throwaway build: "off" keeps the log line, and does not enforce it.
+        let verdict = if calibration() == "off" {
+            Ok(())
+        } else {
+            verdict
+        };
         app.state::<Shell>().protection.check.set(verdict);
     }
 

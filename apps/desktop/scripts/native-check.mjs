@@ -1866,7 +1866,7 @@ function readGate(temp) {
  * protection.CALIBRATION_VARIABLE and protection.CALIBRATION_ARGUMENTS and which sets this to true:
  * the run then checks the calibration's own rows (protection.calibrationChecksOf) and skips the rest.
  */
-const CALIBRATION_BUILD = false;
+const CALIBRATION_BUILD = true;
 if (CALIBRATION_BUILD && server === "local" && step) for (const name of protection.calibrationChecksOf(step)) ofThisMode.add(name);
 /** The picture the rows' members are given: a size of its own, so that the one drawn is told from any other. */
 const ROW_PICTURE = Object.freeze({ width: 6, height: 5 });
