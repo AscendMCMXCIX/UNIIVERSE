@@ -1,10 +1,12 @@
-import { Fragment, isValidElement, type ReactElement } from "react";
+import { createElement, Fragment, isValidElement, type ReactElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { linesOfAQuickStart, QUICK_START_MS, type SeenEntry } from "../../e2e/start-marks";
 import type { StartView } from "./start-screen";
 import { START_SCREEN_DELAY_MS } from "./start-screen-model";
 import { NativeError } from "./native";
-import { CONNECTION_MESSAGES, sessionScreen, type ConnectionReason } from "./session-screens";
+import { PROTECTION_ADVICE, PROTECTION_REASONS } from "./device-advice";
+import { CHANGED_LINES, CONNECTION_MESSAGES, sessionScreen, type ConnectionReason } from "./session-screens";
 
 /*
   The desktop's start (start.ts), the same in both flavors, on inputs given here in place of
@@ -15,7 +17,11 @@ import { CONNECTION_MESSAGES, sessionScreen, type ConnectionReason } from "./ses
   prepared; nothing is rendered before there is something to show (K6); a stop shows its screen; a
   failure is left to showStartFailure until something was rendered, and shown in React's root after
   (K21); and the copy's notices render beside the app. The browser tests run it on both flavors'
-  real inputs (e2e/).
+  real inputs (e2e/). Before anything else, the start takes the sign-out forms' submits (sign-out.ts,
+  8u): a form's sign-out is the start's own, through native's sign_out, with the watch and the retries
+  stopped first; and each status the start, its check and the watch read tells the page what it knows
+  of the drive's protection (protection-state.ts), for the line under the page header and the panel
+  rendered beside the app.
 */
 
 const { log, nodes, inputs, element, held, reportCaught, windowLog, opening, shell, folder, windowSide, watching } = vi.hoisted(() => {
@@ -68,7 +74,7 @@ const { log, nodes, inputs, element, held, reportCaught, windowLog, opening, she
   /** The window's side: its restore and online listeners, and whether it knows of a network. */
   const windowSide = { listeners: [] as Array<() => void>, online: true };
   /** The session's watch (session-watch.ts) the start began, and native's ended-session listeners. */
-  const watching = { started: [] as Array<{ session: unknown; deps: Record<string, (...args: unknown[]) => unknown> }>, checks: 0, signedOut: [] as Array<() => void> };
+  const watching = { started: [] as Array<{ session: unknown; deps: Record<string, (...args: unknown[]) => unknown> }>, checks: 0, stops: 0, signedOut: [] as Array<() => void> };
   return { log, nodes, inputs, element, held, reportCaught, windowLog, opening, shell, folder, windowSide, watching };
 });
 
@@ -117,7 +123,7 @@ vi.mock("../router/document", () => ({
 vi.mock("./session-watch", () => ({
   watchSession: (session: unknown, deps: Record<string, (...args: unknown[]) => unknown>) => {
     watching.started.push({ session, deps });
-    return { check: () => void (watching.checks += 1), stop: () => {} };
+    return { check: () => void (watching.checks += 1), stop: () => void (watching.stops += 1, log.push(["stopWatch"])) };
   },
 }));
 vi.mock(import("./native"), async (importOriginal) => ({
@@ -147,7 +153,7 @@ function describeNode(node: unknown): unknown {
     return children.map((child) => {
       const name = (child.type as { name: string }).name;
       if (name === "DesktopApp") return [name, Object.keys(child.props).sort(), child.props.initial];
-      if (name === "ChangedLine") return [name, child.props.change];
+      if (name === "ProtectionNotices") return [name, child.props];
       const { notices: _notices, restart, ...rest } = child.props;
       return [name, { ...rest, restart: typeof restart }];
     });
@@ -159,9 +165,35 @@ function describeNode(node: unknown): unknown {
 const { start, showStartFailure } = await import("./start");
 const { openCopy, CopyStop } = await import("./copy-lifecycle");
 const { chooseStore } = await import("./copy-store");
+const { openProtectionPanel, protectionNow, resetProtection } = await import("./protection-state");
+const { ProtectionNotices } = await import("./protection-line");
 
 const original = { ...inputs };
-const page = { body: { textContent: "" }, getElementById: (id: string) => (id === "app" ? element : null) };
+/** The document's listeners, each with the number of steps the start had logged when it was added. */
+const listeners: Array<{ type: string; listener: (event: unknown) => void; capture: unknown; at: number }> = [];
+const page = {
+  body: { textContent: "" },
+  URL: "tauri://localhost/",
+  baseURI: "tauri://localhost/",
+  getElementById: (id: string) => (id === "app" ? element : null),
+  addEventListener: (type: string, listener: (event: unknown) => void, capture: unknown) => void listeners.push({ type, listener, capture, at: log.length }),
+  removeEventListener: (type: string, listener: (event: unknown) => void) => {
+    const at = listeners.findIndex((entry) => entry.type === type && entry.listener === listener);
+    if (at >= 0) listeners.splice(at, 1);
+  },
+};
+/** A submit of a form that posts to `action` (the form's own attributes, no submitter), through the document's submit listeners. */
+const submit = (action: string) => {
+  const form = { localName: "form", ownerDocument: page, getAttribute: (name: string) => ({ method: "post", action })[name] ?? null };
+  const event = { target: form, submitter: null, prevented: 0, preventDefault: () => void (event.prevented += 1) };
+  for (const { type, listener } of [...listeners]) if (type === "submit") listener(event);
+  return event;
+};
+/** The web view's session storage, kept for a test: the panel's one opening by itself in a process (protection-state.ts). */
+const storage = () => {
+  const kept = new Map<string, string>();
+  return { getItem: (key: string) => kept.get(key) ?? null, setItem: (key: string, value: string) => void kept.set(key, String(value)), removeItem: (key: string) => void kept.delete(key), clear: () => kept.clear() };
+};
 const steps = () => log.map(([step]) => step as string);
 /** Lets the start's promises settle, without moving the clock. */
 const settle = async () => {
@@ -183,9 +215,13 @@ beforeEach(() => {
   windowSide.online = true;
   watching.started.length = 0;
   watching.checks = 0;
+  watching.stops = 0;
   watching.signedOut.length = 0;
   page.body.textContent = "";
+  listeners.length = 0;
+  resetProtection();
   vi.stubGlobal("document", page);
+  vi.stubGlobal("sessionStorage", storage());
 });
 afterEach(() => {
   vi.useRealTimers();
@@ -214,7 +250,7 @@ describe("the start", () => {
       ["setDesktopSession", "session"],
       ["setServerFacts", FACTS],
       ["prepareInitial"],
-      ["render", [["DesktopApp", ["RootLayout", "initial", "rootMetadata"], "initial"], ["CopyNotices", { restart: "function" }]]],
+      ["render", [["DesktopApp", ["RootLayout", "initial", "rootMetadata"], "initial"], ["CopyNotices", { restart: "function" }], ["ProtectionNotices", {}]]],
       ["started", { marks: expect.objectContaining({ fetched: expect.any(Number), opened: expect.any(Number), prepared: expect.any(Number) }), copy: { store: "opfs", created: false, applied: [], checkMs: 3.5, copyId: "copy-1" } }],
     ]);
   });
@@ -250,7 +286,7 @@ describe("the start", () => {
     expect(renders()).toEqual([]);
     ready("initial");
     await started;
-    expect(renders()).toEqual([[["DesktopApp", ["RootLayout", "initial", "rootMetadata"], "initial"], ["CopyNotices", { restart: "function" }]]]);
+    expect(renders()).toEqual([[["DesktopApp", ["RootLayout", "initial", "rootMetadata"], "initial"], ["CopyNotices", { restart: "function" }], ["ProtectionNotices", {}]]]);
     // The start screen's timers ended with the start.
     await vi.advanceTimersByTimeAsync(60_000);
     expect(renders()).toHaveLength(1);
@@ -288,7 +324,7 @@ describe("the start", () => {
     expect(renders().at(-1)).toEqual(["StartScreen", { kind: "stage", stage: "updating", slow: false }]);
     opened({ ...OPENED, report: { ...OPENED.report, applied: ["0076_x"] } });
     await started;
-    expect(renders().at(-1)).toEqual([["DesktopApp", ["RootLayout", "initial", "rootMetadata"], "initial"], ["CopyNotices", { restart: "function" }]]);
+    expect(renders().at(-1)).toEqual([["DesktopApp", ["RootLayout", "initial", "rootMetadata"], "initial"], ["CopyNotices", { restart: "function" }], ["ProtectionNotices", {}]]);
   });
 
   it("tells the notices why the copy was replaced, for the toast once the app has rendered, and the inputs how long the replacement's steps took", async () => {
@@ -296,7 +332,7 @@ describe("the start", () => {
     opening.run = async () => ({ ...OPENED, report: { ...OPENED.report, mode: "create" }, repaired: "damaged", rebuildMs });
     await start();
     // The page is told why, and nothing of the times: they go to the inputs' report alone.
-    expect(renders().at(-1)).toEqual([["DesktopApp", ["RootLayout", "initial", "rootMetadata"], "initial"], ["CopyNotices", { replaced: "damaged", restart: "function" }]]);
+    expect(renders().at(-1)).toEqual([["DesktopApp", ["RootLayout", "initial", "rootMetadata"], "initial"], ["CopyNotices", { replaced: "damaged", restart: "function" }], ["ProtectionNotices", {}]]);
     expect(log.at(-1)).toEqual(["started", { marks: expect.any(Object), copy: { store: "opfs", created: true, applied: [], checkMs: 3.5, copyId: "copy-1", repaired: "damaged", rebuildMs } }]);
   });
 
@@ -376,6 +412,8 @@ describe("a start that fails", () => {
   });
 });
 
+/** A text as React's server renderer writes it. */
+const escapeHtml = (text: string) => text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#x27;");
 /** The session screen last drawn: its kind and reason. */
 const lastSession = () => {
   const view = (renders().at(-1) as [string, StartView] | undefined)?.[1];
@@ -482,7 +520,11 @@ describe("the start's decision (K1), from the status", () => {
   it("shows the mid-session line under the page in a Disk process whose reading refused (§5.4)", async () => {
     shell.checked = live({ refreshed: true, changed: true, reason: "suspended" });
     await start();
-    expect((renders().at(-1) as unknown[]).at(-1)).toEqual(["ChangedLine", "suspended"]);
+    expect((renders().at(-1) as unknown[]).at(-1)).toEqual(["ProtectionNotices", {}]);
+    expect(protectionNow()?.changed).toBe("suspended");
+    const html = renderToStaticMarkup(createElement(ProtectionNotices));
+    expect(html).toContain('data-testid="protection-changed" data-change="suspended"');
+    expect(html).toContain(escapeHtml(CHANGED_LINES.suspended));
   });
 });
 
@@ -546,6 +588,129 @@ describe("the session while the app is open (8v)", () => {
     await start();
     expect(watching.started).toEqual([]);
     expect(watching.signedOut).toEqual([]);
+  });
+});
+
+describe("the sign-out on the page (8u; K2)", () => {
+  it("takes the sign-out forms' submits before anything else: one listener on the document, in the capture phase, added before the root", async () => {
+    await start();
+    expect(listeners.map(({ type, capture, at }) => ({ type, capture, at }))).toEqual([{ type: "submit", capture: true, at: 0 }]);
+    expect(log[0]?.[0]).toBe("createRoot");
+  });
+
+  it("signs out through native when a sign-out form posts: the watch stopped, signingOut, then native's sign_out, with nothing before it; still here 15 s later, signOutUnfinished, whose button signs out again", async () => {
+    vi.useFakeTimers();
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    shell.signOut = { restarting: true };
+    await start();
+    expect(watching.started).toHaveLength(1);
+    const before = log.length;
+    const event = submit("/api/auth/logout");
+    await settle();
+    expect(event.prevented).toBe(1);
+    expect(log.slice(before)).toEqual([["stopWatch"], ["render", ["StartScreen", { kind: "session", screen: "signingOut" }]], ["signOut"]]);
+    // One at a time: a second submit while it runs changes nothing.
+    expect(submit("/api/auth/logout").prevented).toBe(1);
+    await settle();
+    expect(steps().filter((step) => step === "signOut")).toHaveLength(1);
+    // Native restarts the app (K2): the screen stays until it does.
+    await vi.advanceTimersByTimeAsync(14_999);
+    expect(lastSession()).toEqual({ screen: "signingOut" });
+    await vi.advanceTimersByTimeAsync(1);
+    expect(lastSession()).toEqual({ screen: "signOutUnfinished" });
+    expect(logged).toHaveBeenCalledWith("[desktop] sign-out: the app did not restart within 15 s");
+    sessionActions().signOut!();
+    await settle();
+    expect(steps().filter((step) => step === "signOut")).toHaveLength(2);
+    expect(lastSession()).toEqual({ screen: "signingOut" });
+    expect(steps()).not.toContain("loadDocument");
+  });
+
+  it("goes to the sign-in, in a new document, when the shell does not restart (the test flavor's stand-in)", async () => {
+    await start();
+    const before = log.length;
+    submit("/api/auth/logout");
+    await settle();
+    expect(log.slice(before).filter(([step]) => step !== "render")).toEqual([["stopWatch"], ["signOut"], ["loadDocument", "/login"]]);
+  });
+
+  it("prevents a form's POST to another of the app's /api addresses, with no sign-out; leaves a page's own form and another origin's alone", async () => {
+    await start();
+    const before = log.length;
+    expect(submit("/api/auth/sign-in").prevented).toBe(1);
+    expect(submit("tauri://localhost/api").prevented).toBe(1);
+    expect(submit("/settings").prevented).toBe(0);
+    expect(submit("https://elsewhere.invalid/api/auth/logout").prevented).toBe(0);
+    await settle();
+    expect(log.slice(before)).toEqual([]);
+  });
+});
+
+describe("the drive's protection on the page (8u; encryption-gate.md §5.2-5.4)", () => {
+  const MEMORY_COPY = { store: "memory", client: "client", report: { type: "uniiverse:db-ready", mode: "memory", applied: [], checkMs: 2 } };
+  const OPENS = PROTECTION_REASONS.filter((reason) => PROTECTION_ADVICE.removedOpensPanel(reason));
+
+  it("opens the panel by itself for off and decrypting alone", () => {
+    expect(OPENS).toEqual(["off", "decrypting"]);
+  });
+
+  it.each(OPENS)("a Memory start that removed the copy for %s opens the panel once the app is mounted, reading native's status again for its text; a later document of the process does not", async (reason) => {
+    shell.status = live({ copy: undefined, removed: true, reason, drive: "D" });
+    shell.checked = live({ copy: undefined, refreshed: true, removed: true, reason, drive: "D" });
+    opening.run = async () => MEMORY_COPY;
+    await start();
+    await settle();
+    const rendered = log.findIndex(([step]) => step === "render");
+    expect(log.slice(rendered + 1).filter(([step]) => step === "sessionStatus")).toEqual([["sessionStatus", false]]);
+    expect(protectionNow()).toMatchObject({ mode: "memory", removed: true, removedReason: reason, removedDrive: "D", panel: { open: true, read: { reason, drive: "D" } } });
+    // The sign-in's new document, or a reload, in the same process: the panel stays closed.
+    resetProtection();
+    await start();
+    await settle();
+    expect(protectionNow()).toMatchObject({ removed: true, removedReason: reason, panel: { open: false } });
+  });
+
+  it.each<[string, Record<string, unknown>]>([
+    ...PROTECTION_REASONS.filter((reason) => !OPENS.includes(reason)).map((reason): [string, Record<string, unknown>] => [`a Memory start that removed the copy for ${reason}`, { copy: undefined, removed: true, reason }]),
+    ["a Memory start that removed nothing", { copy: undefined, reason: "off" }],
+    ["a Disk start", {}],
+  ])("%s leaves the panel closed", async (_name, fields) => {
+    shell.status = live(fields);
+    shell.checked = live({ ...fields, refreshed: true });
+    if ("copy" in fields) opening.run = async () => MEMORY_COPY;
+    await start();
+    await settle();
+    expect(protectionNow()?.panel.open).toBe(false);
+    expect(log.filter(([step, refresh]) => step === "sessionStatus" && !refresh)).toHaveLength(1);
+  });
+
+  it("hears of a change mid-session from each status the watch reads, and keeps its line; the panel reads native's status again as it opens, never the server", async () => {
+    await start();
+    expect(protectionNow()).toMatchObject({ mode: "disk", changed: null, panel: { open: false } });
+    shell.checked = live({ refreshed: true, changed: true, reason: "locked", drive: "D" });
+    await watching.started[0]!.deps.status!({ refresh: true });
+    expect(protectionNow()).toMatchObject({ mode: "disk", changed: "notConfirmed", reason: "locked", drive: "D" });
+    // A later reading without it: the line stays, as native keeps the change until the app restarts.
+    shell.status = live();
+    await watching.started[0]!.deps.status!({ refresh: false });
+    expect(protectionNow()).toMatchObject({ changed: "notConfirmed", reason: null, drive: null });
+    log.length = 0;
+    openProtectionPanel();
+    await settle();
+    expect(log).toEqual([["sessionStatus", false]]);
+    expect(protectionNow()?.panel).toEqual({ open: true, read: { reason: null, drive: null } });
+  });
+
+  it.each([
+    ["the protection (8ab)", "protection"],
+    ["its data folder (8o)", "dataFolder"],
+  ])("row 3, a start blocked by %s: its stop screen; no copy, no check, nothing watched", async (_name, reason) => {
+    shell.status = { ...COMMON, state: "blocked", reason };
+    await start();
+    expect(lastSession()).toEqual({ screen: reason });
+    expect(steps().filter((step) => [...COPY_STEPS, "refusingDb", "prepareInitial"].includes(step))).toEqual([]);
+    expect(log.filter(([step, refresh]) => step === "sessionStatus" && refresh)).toEqual([]);
+    expect(watching.started).toEqual([]);
   });
 });
 
@@ -673,7 +838,7 @@ describe("connectionNeeded (ADR 0022 decisions 1 and 2)", () => {
     fail = false;
     await vi.advanceTimersByTimeAsync(5_000);
     expect(steps()).toContain("openCopy");
-    expect(renders().at(-1)).toEqual([["DesktopApp", ["RootLayout", "initial", "rootMetadata"], "initial"], ["CopyNotices", { restart: "function" }]]);
+    expect(renders().at(-1)).toEqual([["DesktopApp", ["RootLayout", "initial", "rootMetadata"], "initial"], ["CopyNotices", { restart: "function" }], ["ProtectionNotices", {}]]);
     const asked = log.filter(([step, refresh]) => step === "sessionStatus" && refresh).length;
     await vi.advanceTimersByTimeAsync(30 * 60_000);
     expect(log.filter(([step, refresh]) => step === "sessionStatus" && refresh).length).toBe(asked);
@@ -705,13 +870,22 @@ describe("connectionNeeded (ADR 0022 decisions 1 and 2)", () => {
     expect(checksAt).toEqual([0, 5_000]);
   });
 
-  it("Sign out on this PC: a restart leaves the screen to native", async () => {
+  it("Sign out on this PC: a restart leaves the screen to native; still here 15 s later, signOutUnfinished, whose action signs out again (K2)", async () => {
     shell.signOut = { restarting: true };
     await failingStart(new NativeError("unreachable", "x"));
     sessionActions().signOut!();
     await settle();
     expect(lastSession()).toEqual({ screen: "signingOut" });
     expect(steps()).not.toContain("loadDocument");
+    await vi.advanceTimersByTimeAsync(14_999);
+    expect(lastSession()).toEqual({ screen: "signingOut" });
+    await vi.advanceTimersByTimeAsync(1);
+    expect(lastSession()).toEqual({ screen: "signOutUnfinished" });
+    sessionActions().signOut!();
+    await settle();
+    expect(steps().filter((step) => step === "signOut")).toHaveLength(2);
+    expect(lastSession()).toEqual({ screen: "signingOut" });
+    expect(checksAt).toEqual([0]);
   });
 
   it("Sign out on this PC: a failure says so, and its action tries again", async () => {
@@ -760,7 +934,7 @@ describe("the browser tests' rule for a start's line (e2e/start-marks.ts)", () =
     // The start had not ended at 1.5 s, so its screen drew the line while the first page was
     // prepared, as K6 wants; the app followed once the page was.
     expect(lines).toEqual([{ kind: "start-stage", detail: "opening", at: 1500 }]);
-    expect(renders().at(-1)).toEqual([["DesktopApp", ["RootLayout", "initial", "rootMetadata"], "initial"], ["CopyNotices", { restart: "function" }]]);
+    expect(renders().at(-1)).toEqual([["DesktopApp", ["RootLayout", "initial", "rootMetadata"], "initial"], ["CopyNotices", { restart: "function" }], ["ProtectionNotices", {}]]);
     expect(linesOfAQuickStart(marks, lines)).toEqual([]);
   });
 

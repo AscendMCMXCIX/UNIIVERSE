@@ -10,7 +10,9 @@ import { needsSetup } from "@/server/auth/session-record";
 
      1  storeError            stop credentialStore: nothing opened, nothing deleted
      2  newer                 stop updateNeeded: nothing deleted
-     3  blocked (dataFolder)  stop dataFolder, with Sign out on this PC
+     3  blocked               stop dataFolder (its web folder: 8o), with Sign out on this PC; or stop
+                              protection (its web view could not keep the team's data off the
+                              drive: 8ab; encryption-gate.md §5.7), with no action
      4  restarting            signingOut, with no actions
      5  none                  signed out; with the notice accountEnded (K3), its stop comes first
      6  ended                 signed out; the copy stays, hidden (ADR 0006), for the same member's next
@@ -37,7 +39,7 @@ import { needsSetup } from "@/server/auth/session-record";
 export type StartStatus =
   | { state: "storeError" }
   | { state: "newer" }
-  | { state: "blocked"; reason: "dataFolder" }
+  | { state: "blocked"; reason: "dataFolder" | "protection" }
   | { state: "restarting" }
   | { state: "none"; notice?: "accountEnded" }
   | { state: "ended"; userId: string }
@@ -80,7 +82,7 @@ type WaitingRow = 10 | 11 | 12 | 13 | 14;
 export type StartDecision =
   | { row: 1; kind: "stop"; stop: "credentialStore" }
   | { row: 2; kind: "stop"; stop: "updateNeeded" }
-  | { row: 3; kind: "stop"; stop: "dataFolder" }
+  | { row: 3; kind: "stop"; stop: "dataFolder" | "protection" }
   | { row: 4; kind: "signingOut" }
   | { row: 5; kind: "signedOut" }
   | { row: 5; kind: "stop"; stop: "accountEnded" }
@@ -110,7 +112,7 @@ export function decideStart({ status, copy, noticeShown }: StartFacts): StartDec
     case "newer":
       return { row: 2, kind: "stop", stop: "updateNeeded" };
     case "blocked":
-      return { row: 3, kind: "stop", stop: "dataFolder" };
+      return { row: 3, kind: "stop", stop: status.reason };
     case "restarting":
       return { row: 4, kind: "signingOut" };
     case "none":

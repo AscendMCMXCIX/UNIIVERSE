@@ -148,6 +148,8 @@ const ADDRESS_READERS: Record<string, string> = {
   "router/": "the router: it follows the address, keeps its history and gives each page its location",
   "shims/next-link.tsx": "the web's links: whether a link stays in the app is decided against the page's address",
   "platform/copy-window.ts": "the start screen's Try again, Repair and Restart now reload the page (location.reload()); it reads nothing of the address",
+  "platform/sign-out.ts":
+    "the sign-out forms' listener (8u) resolves a submit's address as the browser does, against the document's address and base, to tell a POST to the app's own /api/auth/logout or /api; whatever the address names, it only prevents the submit or signs out on this PC",
 };
 const listedReader = (reader: string, file: string) => (reader.endsWith("/") ? file.startsWith(reader) : file === reader);
 

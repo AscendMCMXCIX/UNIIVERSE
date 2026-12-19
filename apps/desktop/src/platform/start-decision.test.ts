@@ -56,6 +56,10 @@ describe("the start's decision, row by row", () => {
     for (const copy of Object.values(COPIES)) expect(decide({ state: "blocked", reason: "dataFolder" }, copy)).toEqual({ row: 3, kind: "stop", stop: "dataFolder" });
   });
 
+  it("3: a web view that could not keep the team's data off the drive stops the start (protection; 8ab, 8u, encryption-gate.md §5.7)", () => {
+    for (const copy of Object.values(COPIES)) expect(decide({ state: "blocked", reason: "protection" }, copy)).toEqual({ row: 3, kind: "stop", stop: "protection" });
+  });
+
   it("4: a start while the app restarts for a sign-out or a switch shows signingOut", () => {
     for (const copy of Object.values(COPIES)) expect(decide({ state: "restarting" }, copy)).toEqual({ row: 4, kind: "signingOut" });
   });
@@ -155,6 +159,7 @@ function everyInput(): StartFacts[] {
     { state: "storeError" },
     { state: "newer" },
     { state: "blocked", reason: "dataFolder" },
+    { state: "blocked", reason: "protection" },
     { state: "restarting" },
     { state: "none" },
     { state: "none", notice: "accountEnded" },

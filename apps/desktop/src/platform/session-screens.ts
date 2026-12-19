@@ -11,8 +11,14 @@
       gives the same answer;
     - encryptionNotice (D4 #1; row 13, Disk only): encryption-gate.md §5.5's text, with Continue and
       Sign out on this PC; Memory shows §5.1's line instead (MEMORY_LINE);
-    - foreignCopy (row 9): the copy on disk is sealed for another account, or for none.
+    - foreignCopy (row 9): the copy on disk is sealed for another account, or for none;
+    - protection (row 3, 8ab): the web view could not be set up to keep the team's data off the
+      drive, in encryption-gate.md §5.7's words, with no action: only reopening the app can change
+      it, and nothing of the session was read (8u);
+    - signingOut and signOutUnfinished (8u, sign-out.ts): the sign-out's own screens; the second's
+      one button, Sign out on this PC, is its Retry, which signs out again.
 */
+import { PROTECTION_ADVICE } from "./device-advice";
 
 /** Why the check failed, as ADR 0022 decision 2 names it. */
 export type ConnectionReason = "noConnection" | "noAnswer" | "notServer";
@@ -42,6 +48,7 @@ export type SessionScreenKind =
   | "credentialStore"
   | "updateNeeded"
   | "dataFolder"
+  | "protection"
   | "storage"
   | "connectionNeeded"
   | "encryptionNotice"
@@ -71,6 +78,7 @@ const SCREENS: Record<Exclude<SessionScreenKind, "connectionNeeded">, SessionScr
   credentialStore: { title: "Your sign-in could not be read", body: ["Windows' credential store did not answer, so nothing was opened. Restart the PC if this happens again."], actions: ["tryAgain"] },
   updateNeeded: { title: "An update is needed", body: ["This version of the app does not match the server's, or the data on this PC. Update the app to continue."], actions: [] },
   dataFolder: { title: "The app's folder on this PC could not be prepared", body: ["Sign out on this PC to start again with a new, empty folder."], actions: ["signOut"] },
+  protection: { title: "The app could not start safely", body: [PROTECTION_ADVICE.stop], actions: [] },
   storage: { title: "The data on this PC could not be read", body: ["Something on this PC is blocking the app's files. Try again, or sign out on this PC."], actions: ["tryAgain", "signOut"] },
   encryptionNotice: {
     title: "Your team's data on this PC",

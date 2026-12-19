@@ -103,6 +103,7 @@ const SWAPS: Record<string, string> = {
   [`${webSrc}/server/riot/api/client`]: `${platform}/riot-client.ts`,
   [`${webSrc}/server/jobs/index`]: `${platform}/jobs.ts`,
   [`${webSrc}/lib/image-src`]: `${platform}/image-src.ts`,
+  [`${webSrc}/components/account-menu-line`]: `${platform}/protection-line.tsx`,
 };
 
 /**

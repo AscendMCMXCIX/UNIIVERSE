@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { DEFAULT_INSTALLATION_NAME } from "../../build/installation-name";
+import { PROTECTION_ADVICE } from "./device-advice";
 import {
   ACTION_LABELS,
   CHANGED_LINES,
@@ -21,7 +22,7 @@ import {
   since the first failure, then every 5 minutes.
 */
 
-const KINDS: SessionScreenKind[] = ["credentialStore", "updateNeeded", "dataFolder", "storage", "connectionNeeded", "encryptionNotice", "setupOnWebsite", "signingOut", "signOutUnfinished", "accountEnded", "foreignCopy"];
+const KINDS: SessionScreenKind[] = ["credentialStore", "updateNeeded", "dataFolder", "protection", "storage", "connectionNeeded", "encryptionNotice", "setupOnWebsite", "signingOut", "signOutUnfinished", "accountEnded", "foreignCopy"];
 const REASONS: ConnectionReason[] = ["noConnection", "noAnswer", "notServer"];
 
 describe("the session screens", () => {
@@ -53,6 +54,18 @@ describe("the session screens", () => {
     for (const kind of ["connectionNeeded", "dataFolder", "storage", "encryptionNotice", "setupOnWebsite", "signOutUnfinished", "foreignCopy"] as const) expect(sessionScreen(kind).actions, kind).toContain("signOut");
     for (const kind of KINDS) for (const action of sessionScreen(kind).actions) expect(ACTION_LABELS[action]).toBeTruthy();
     expect(ACTION_LABELS.signOut).toBe("Sign out on this PC");
+  });
+
+  it("stops a start blocked by its protection with encryption-gate.md §5.7's text, and offers nothing: only reopening the app can change it (8ab, 8u)", () => {
+    const stop = sessionScreen("protection");
+    expect(stop.body).toEqual([PROTECTION_ADVICE.stop]);
+    expect(stop.actions).toEqual([]);
+    expect(stop.title).toBe("The app could not start safely");
+  });
+
+  it("signs out again from signOutUnfinished: its one button is the sign-out's Retry (8u)", () => {
+    expect(sessionScreen("signOutUnfinished").actions).toEqual(["signOut"]);
+    expect(sessionScreen("signingOut").actions).toEqual([]);
   });
 
   it("shows encryption-gate.md §5.5's notice, with Continue first", () => {
