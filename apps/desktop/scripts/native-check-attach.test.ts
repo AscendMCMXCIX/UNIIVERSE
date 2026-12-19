@@ -18,8 +18,10 @@ import {
   attachEnvironment,
   browserOf,
   cdpEvaluate,
+  claimedState,
   describeFolder,
   folderInUse,
+  ownerTag,
   pageTarget,
   parsePortFile,
   readText,
@@ -195,6 +197,37 @@ describe("the folder in use", () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+});
+
+describe("the claim the native check plants in web-folder.json (N14: 8p's claim, until 8p)", () => {
+  /** A fresh folder's state as web_folder.rs writes it: serde's field order, no owner, no notice. */
+  const fresh = '{"format":1,"origin":"https://uniiverse.example","folder":"0123456789abcdef","owner":null,"disk":false,"notice":null}';
+  const tag = "ebf09fba9407307b69578979c07202f4";
+
+  it("derives the owner's tag as web_folder.rs's owner_tag does (its owner_tag_vector)", () => {
+    expect(ownerTag("00000000-0000-4000-8000-000000000001")).toBe("ebf09fba9407307b69578979c07202f4");
+    expect(ownerTag("00000000-0000-4000-8000-000000000002")).toBe("6e6ea2d25dbcae335224da357802fe03");
+    expect(ownerTag("")).toBe("cb727a5dcbbdfe2835643ea006fca3c9");
+  });
+
+  it("claims a fresh folder's state for the tag, in the shell's field order, changing nothing else", () => {
+    const claimed = claimedState(fresh, tag);
+    expect(claimed).toBe('{"format":1,"origin":"https://uniiverse.example","folder":"0123456789abcdef","owner":"ebf09fba9407307b69578979c07202f4","disk":false,"notice":null}');
+    expect(webFolderState(claimed ?? "")).toEqual({ folder: "0123456789abcdef", newer: false });
+    expect(claimedState(fresh.replace('"disk":false', '"disk":true'), tag)).toBe(
+      '{"format":1,"origin":"https://uniiverse.example","folder":"0123456789abcdef","owner":"ebf09fba9407307b69578979c07202f4","disk":true,"notice":null}',
+    );
+  });
+
+  it("claims nothing but a fresh folder's state (F1: a folder is claimed once, and never beside a notice), and only for a tag", () => {
+    expect(claimedState(claimedState(fresh, tag) ?? "", tag)).toBeNull();
+    expect(claimedState(fresh.replace('"notice":null', '"notice":"accountEnded"'), tag)).toBeNull();
+    expect(claimedState('{"format":2,"folder":"0123456789abcdef"}', tag)).toBeNull();
+    expect(claimedState('{"format":1,"origin":"https://uniiverse.example","folder":"0123456789abcdef","owner":null}', tag)).toBeNull();
+    expect(claimedState("{", tag)).toBeNull();
+    expect(claimedState(fresh, tag.toUpperCase())).toBeNull();
+    expect(claimedState(fresh, tag.slice(0, 16))).toBeNull();
   });
 });
 

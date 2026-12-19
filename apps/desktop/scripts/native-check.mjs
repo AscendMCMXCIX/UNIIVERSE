@@ -243,9 +243,12 @@ import {
   BROWSER_FOLDER,
   browserOf,
   cdpEvaluate,
+  claimedState,
   describeFolder,
   folderInUse,
+  ownerTag,
   PORT_FILE,
+  readText,
   retryUntil,
   sameWindowsFolder,
   waitForPort,
@@ -281,6 +284,7 @@ import {
   gateReading,
   LAUNCH_TEMP,
   lm0,
+  lm19,
   LOCAL_CHECKS,
   localChecksOf,
   localStep,
@@ -290,7 +294,7 @@ import {
   reset as resetMachine,
   serverMode,
 } from "./native-check-local.mjs";
-import { buildMode, CHECK, CHECKS, copyFound, copyNames, diskStoreWithoutOpfs, NO_OPFS, ownCopy, refusalLayer, requestKind, runsIn, shellOf, showsSignIn, signedOutStart, undecided, userAgentOf, userAgentProblems } from "./native-check-modes.mjs";
+import { buildMode, CHECK, CHECKS, connectionNeededStart, copyFound, copyNames, diskStoreWithoutOpfs, NO_OPFS, ownCopy, refusalLayer, requestKind, runsIn, shellOf, showsSignIn, signedOutStart, undecided, userAgentOf, userAgentProblems } from "./native-check-modes.mjs";
 import { buildWin32Tool, centreOn, defaultPlacement, describeEnd, endProcessTree, fitOn, identity, normalOnScreen, outerRect, placedFromWin32, primaryMonitor, processTree, runWin32Tool, webViewDataFolders } from "./native-check-win32.mjs";
 import { describeHandOff, judgeFirstAppearance, noteLook, notSeenYet, onInterrupt, pageStayed, putBack, setAside } from "./native-check-window.mjs";
 
@@ -888,13 +892,24 @@ const lastToken = () => issued.at(-1) ?? null;
 /** A session's lifetime as the server grants it (the shell takes at most 24 h and 5 min). */
 const SESSION_LIFETIME = 24 * 60 * 60 * 1000;
 /**
+ * The synthetic member's session as the web's Session, which the real server's sign-in and refresh
+ * carry (server.md §3.9) and the page reads strictly (src/platform/session-snapshot.ts). The other
+ * checks' sign-ins carry the synthetic snapshot below, which the page does not read: a signed-in
+ * start or reload there stops at the start's row 8 (updateNeeded) before its check, so the image
+ * checks, which count every request the server sees after their reload, meet no start of the app's.
+ * N14 signs in with this one (webSnapshot), so that its start goes on to the check.
+ */
+const webSession = () => ({ userId: MEMBER, role: "player", label: "Check User", playerId: null, username: USER.username, hasPassword: true, mustChangePassword: false, setupComplete: true });
+/** While set, a sign-in's or a refresh's grant carries webSession (N14). */
+let webSnapshot = false;
+/**
  * A sign-in's or a refresh's grant, as the server sends it (server.md §3.9, §3.10): the session's
  * snapshot, the facts and the times in milliseconds since the epoch (K5).
  */
 const grant = () => {
   const now = Date.now();
   return {
-    session: { userId: MEMBER, username: USER.username, label: "Check User", role: "member" },
+    session: webSnapshot ? webSession() : { userId: MEMBER, username: USER.username, label: "Check User", role: "member" },
     facts: { riotConfigured: false, publicRiotData: false, timeZone: "UTC", defaultRiotPlatform: "EUW1", changeLogRetentionDays: 30 },
     serverTime: now,
     expiresAt: now + SESSION_LIFETIME,
@@ -1005,6 +1020,17 @@ const mock = createServer(async (req, res) => {
     }
   }
   return send(404, { ok: false, error: "not-found" });
+});
+/**
+ * While set, the server is absent (phase 8's N14): every connection to it is closed as it is made,
+ * before a request is read, as a server that is down would leave it; each one counted.
+ */
+let serverAbsent = false;
+let closedWhileAbsent = 0;
+mock.on("connection", (socket) => {
+  if (!serverAbsent) return;
+  closedWhileAbsent += 1;
+  socket.destroy();
 });
 /** The requests the server saw since `from` (an index into `seen`): how many, then each one's method, path and what a browser said it was for. Only the check's own synthetic paths reach it, never a token or a password. */
 const sawSince = (from) => {
@@ -1234,7 +1260,8 @@ async function wd(method, path, body, ms = 90_000) {
  * On Windows the launch is the check's own and the session attaches to it (K8; startAttachedSession).
  */
 const SESSION_STARTS_WITHIN = 180_000;
-const startSession = () => (windows ? startAttachedSession() : wd("POST", "/session", { capabilities: { alwaysMatch: { "tauri:options": { application: app } } } }, SESSION_STARTS_WITHIN));
+const startSession = ({ keepProfile = false } = {}) =>
+  windows ? startAttachedSession({ keepProfile }) : wd("POST", "/session", { capabilities: { alwaysMatch: { "tauri:options": { application: app } } } }, SESSION_STARTS_WITHIN);
 /** `promise`'s value, or `fallback` once `ms` have passed (the promise is then left to settle unread). */
 function within(promise, ms, fallback) {
   let timer;
@@ -1375,7 +1402,7 @@ async function signOutAtEnd() {
  * (endAttached); any other process of the build under test still running is ended too, and the web
  * view profile the session ran on is removed.
  */
-async function endSession() {
+async function endSession({ keepProfile = false } = {}) {
   if (!session) return true;
   if (windows) {
     // The app's every launch shares one instance lock there: the next launch must not find it held.
@@ -1386,7 +1413,8 @@ async function endSession() {
     const closed = launch?.root ? await endAttached(launch.root) : { clean: true, said: "" };
     if (!closed.clean) info(`a session's app did not end as a member ends it: ${closed.said}`);
     const rest = await endAppsOnWindows(await appProcessesOnWindows().catch(() => []), "the build under test, still running once its session ended");
-    removeProfile("once its session ended");
+    // Kept only for a relaunch on the same web folder (N14), whose session removes it as it ends.
+    if (!keepProfile) removeProfile("once its session ended");
     return closed.clean && rest;
   }
   const pid = youngestApp();
@@ -1474,8 +1502,8 @@ function removeProfile(when) {
  * tauri-driver attaches a session to it (attachCapabilities). tauri-driver's answer to POST
  * /session. When the session does not start, the launch is ended and the error thrown.
  */
-async function startAttachedSession() {
-  removeProfile("before an attached start");
+async function startAttachedSession({ keepProfile = false } = {}) {
+  if (!keepProfile) removeProfile("before an attached start");
   const launch = await startAttached();
   attachedLaunch = launch;
   try {
@@ -1862,9 +1890,10 @@ async function runLocalMode() {
         sleep,
       }),
     signInRefused: async () => {
-      const answer = await invoke("sign_in", { username: members.normal.username, password: `wrong-${randomBytes(12).toString("hex")}` });
+      // Each sign-in names its attempt (8k, K11), and the status names the record's state: signed in is a live record.
+      const answer = await invoke("sign_in", { attempt: randomUUID(), username: members.normal.username, password: `wrong-${randomBytes(12).toString("hex")}` });
       const after = await invoke("session_status");
-      return { status: answer.ok && answer.value ? (answer.value.status ?? null) : null, signedIn: after.ok && after.value ? (after.value.signedIn ?? null) : null };
+      return { status: answer.ok && answer.value ? (answer.value.status ?? null) : null, signedIn: after.ok && after.value && typeof after.value.state === "string" ? after.value.state === "live" : null };
     },
     requests: () => local.requests(),
     plant: async () => {
@@ -1878,6 +1907,52 @@ async function runLocalMode() {
     },
     end: async () => {
       await endSession();
+    },
+  };
+  /** LM19's own web view folder (WEBVIEW2_USER_DATA_FOLDER), in the run's folder, removed as its launch ends. */
+  const elsewhere = join(scratch, "lm19-web-view");
+  /** LM19's harness (native-check-local.mjs, Lm19Context), on Windows. */
+  const lm19Context = {
+    reset: context.reset,
+    // As startAttached launches, with WEBVIEW2_USER_DATA_FOLDER added: WebView2 then keeps its profile, and its DevTools port file, in EBWebView under that folder.
+    startElsewhere: async () => {
+      rmSync(elsewhere, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+      mkdirSync(elsewhere, { recursive: true });
+      const env = withVariable(attachEnvironment(process.env, refusingProxy), "WEBVIEW2_USER_DATA_FOLDER", elsewhere);
+      const child = spawn(app, [], { env: launchTemp ? withVariable(withVariable(env, "TEMP", launchTemp), "TMP", launchTemp) : env, stdio: "ignore" });
+      child.on("error", () => {});
+      const root = child.pid === undefined ? null : await identifiedOnWindows(child.pid);
+      attachedLaunch = { child, root };
+      if (!root) return { attached: false, why: "the app did not start" };
+      const found = await waitForPort({ where: () => ({ folder: join(elsewhere, BROWSER_FOLDER), from: "top-level" }), previous: null, gone: () => child.exitCode !== null });
+      if (!found.ok) return { attached: false, why: attachError(found.why) };
+      session = (await wd("POST", "/session", attachCapabilities(found.port), ATTACH_WITHIN)).sessionId;
+      await wd("POST", `/session/${session}/timeouts`, { script: 30000 });
+      await until("the page", async () => (await inPage("return document.readyState === 'complete' && typeof window.__TAURI_INTERNALS__ === 'object';")).value, 60_000);
+      return { attached: true, why: null };
+    },
+    start: context.start,
+    ownFolder: () => {
+      const found = folderInUse(localDataFolder);
+      return found.folder !== null && found.from === "web-folder.json" && existsSync(found.folder);
+    },
+    // The sign-in's error comes back by its kind (inPage's own catch says the message alone); the password is passed apart from the script, never printed.
+    signIn: async () => {
+      const answer = await inPage(
+        `try { const reply = await window.__TAURI_INTERNALS__.invoke("sign_in", arguments[0]); return { status: typeof reply?.status === "number" ? reply.status : null, kind: null }; }
+        catch (error) { return { status: null, kind: error && typeof error === "object" && typeof error.kind === "string" ? error.kind : "unknown" }; }`,
+        [{ attempt: randomUUID(), username: members.normal.username, password: members.normal.password }],
+      );
+      return answer.ok && answer.value ? answer.value : { status: null, kind: null };
+    },
+    requests: () => local.requests(),
+    end: async () => {
+      await ops.endProcesses();
+      try {
+        rmSync(elsewhere, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+      } catch (error) {
+        info(`LM19's own web view folder was not removed (${fileError(error)})`);
+      }
     },
   };
   /** A local check's outcome, as record and skip take it. */
@@ -1922,6 +1997,15 @@ async function runLocalMode() {
         // Once LM0's last reset has ended the app: its folder and TEMP as its launches had them.
         const verdict = diskOnVerdict(readGate(diskPass.temp));
         record(LOCAL_CHECKS.diskOn.name, verdict.pass, verdict.detail);
+      }
+      // LM19 (F1, 8o): a launch whose web view runs elsewhere, then one on the app's own folder.
+      if (!windows) skip(LOCAL_CHECKS.lm19.name, "WEBVIEW2_USER_DATA_FOLDER and the folder check are WebView2's (ICoreWebView2Environment7's UserDataFolder): elsewhere the shell's check answers its own folder, and WebKitGTK reads no such variable");
+      else {
+        try {
+          decide(LOCAL_CHECKS.lm19.name, await lm19(lm19Context));
+        } catch (error) {
+          failUndecided([LOCAL_CHECKS.lm19.name], error);
+        }
       }
     } else {
       const first = await context.reset();
@@ -3458,6 +3542,81 @@ try {
     const teamSaid = `/team: ${describeOutcome(plain)}; ${asking}: ${describeOutcome(asked)}; the origin-private file system, read outside the app after them: ${rootSaid(afterTeam)}`;
     if (kept === "unsupported" && !windows) skip(CHECK.copy, `WebKitGTK has no origin-private file system, so no copy could be kept (${teamSaid}); held on Windows, and by e2e/release.spec.ts in Chromium`);
     else record(CHECK.copy, kept === "none" && showsSignIn(plain) && showsSignIn(asked), teamSaid);
+
+    // ---- Phase 8's N14 (8o; ADR 0022 decision 1): a live record's start with the server absent ----
+    // Signed in, the app ends without a sign-out (on Windows its web view profile kept), and the check
+    // claims its web folder for the member as 8p's sign-in will write the claim (claimedState: until 8p
+    // a sign-in claims nothing, and the next start then ends the record, the start's table's row 7).
+    // With every connection to the server closed as it is made, the next launch on the same folder
+    // keeps the record (row 8) and its early check meets no server: the page shows connectionNeeded,
+    // its document holding none of the member's username, label and id (counted in the check, never
+    // printed), and native's record is still live. Then the server is back and the session signed out.
+    try {
+      let signedIn = null;
+      webSnapshot = true;
+      try {
+        signedIn = await signIn();
+      } finally {
+        webSnapshot = false;
+      }
+      const token = lastToken();
+      const exited = await endSession({ keepProfile: true });
+      const stateFile = join(localDataFolder, WEB_FOLDER_STATE);
+      const fresh = readText(stateFile);
+      const claim = fresh === null ? null : claimedState(fresh, ownerTag(MEMBER));
+      if (claim !== null) writeFileSync(stateFile, claim);
+      const closedBefore = closedWhileAbsent;
+      let shown = null;
+      let memberTexts = null;
+      let native = null;
+      serverAbsent = true;
+      try {
+        session = (await startSession({ keepProfile: true })).sessionId;
+        await wd("POST", `/session/${session}/timeouts`, { script: 30000 });
+        await pageReady();
+        shown = await until(
+          "the start's session screen",
+          async () => (await inPage(`const screen = document.querySelector('[data-testid="start-session"]'); return screen ? { kind: screen.getAttribute("data-kind"), reason: screen.getAttribute("data-reason") } : null;`)).value,
+          30_000,
+        ).catch(() => null);
+        const html = (await inPage("return document.documentElement.outerHTML;")).value;
+        const { username, label } = grant().session;
+        memberTexts = typeof html === "string" ? [username, label, MEMBER].filter((text) => html.includes(text)).length : null;
+        native = await invoke("session_status");
+      } finally {
+        serverAbsent = false;
+      }
+      const closed = closedWhileAbsent - closedBefore;
+      const signedOut = await invoke("sign_out");
+      await until("N14's session's end at the server", () => !liveTokens.has(token), 10_000).catch(() => null);
+      sessionApp = windows ? await youngestAppOnWindows().catch(() => null) : youngestApp();
+      webViewFolders = null;
+      const state = native?.ok ? (native.value?.state ?? null) : null;
+      record(
+        CHECK.connectionNeeded,
+        connectionNeededStart({ signedIn: signedIn.ok ? (signedIn.value?.status ?? null) : null, claimed: claim !== null, closed, screen: shown?.kind ?? null, memberTexts, state }),
+        [
+          `sign-in ${signedIn.ok ? signedIn.value?.status : `failed (${signedIn.kind ?? "no kind"})`}; the app ${exited ? "exited" : "still ran"} once its session ended, with no sign-out`,
+          `web-folder.json ${fresh === null ? "was not there" : claim === null ? "did not read as a fresh folder's state" : "claimed for the member, as 8p's sign-in will"}`,
+          `with the server absent ${closed} connection(s) to it closed`,
+          `the page showed ${shown ? `the ${shown.kind} screen${shown.reason ? ` (${shown.reason})` : ""}` : "no session screen within 30 s"}, its document holding ${memberTexts === null ? "(not read)" : memberTexts} of the member's 3 texts`,
+          `native's record then ${state ?? (native?.ok === false ? `unread (${native.kind ?? "no kind"})` : "unread")}`,
+          `then, the server back, sign-out ${signedOut.ok ? "answered" : `failed (${signedOut.kind ?? "no kind"})`} and the server ${liveTokens.has(token) ? "still held" : "no longer held"} the session`,
+        ].join("; "),
+      );
+    } catch (error) {
+      serverAbsent = false;
+      failUndecided([CHECK.connectionNeeded], error);
+      // The checks after it need a session: a new one, on a profile of its own.
+      if (!session) {
+        session = (await startSession()).sessionId;
+        await wd("POST", `/session/${session}/timeouts`, { script: 30000 });
+        await pageReady();
+      }
+      await invoke("sign_out").catch(() => {});
+      sessionApp = windows ? await youngestAppOnWindows().catch(() => null) : youngestApp();
+      webViewFolders = null;
+    }
   } else {
     // The test shell embeds the test flavor (src/testing/start-inputs.ts): the web app's synthetic
     // demo database, ?as= and ?store=memory, and the hooks the checks read. At launch its start makes

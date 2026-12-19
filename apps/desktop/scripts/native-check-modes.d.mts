@@ -40,6 +40,7 @@ export declare const NO_OPFS: string;
 export declare function showsSignIn(outcome: StartOutcome | null): boolean;
 export declare function copyFound(root: RootRead): "none" | "kept" | "unsupported" | "unread";
 export declare function signedOutStart(seen: { windows: boolean; outcome: StartOutcome | null; reach: string | null; appScripts: number; workers: number; root: RootRead }): boolean;
+export declare function connectionNeededStart(seen: { signedIn: number | null; claimed: boolean; closed: number; screen: string | null; memberTexts: number | null; state: string | null }): boolean;
 export declare const CHECKS: Readonly<Record<string, Readonly<Check>>>;
 export declare const CHECK: Readonly<Record<string, string>>;
 export declare function runsIn(check: Readonly<Check>, mode: Mode): boolean;

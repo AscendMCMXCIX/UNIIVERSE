@@ -194,6 +194,23 @@ export function signedOutStart({ windows, outcome, reach, appScripts, workers, r
 }
 
 /**
+ * Phase 8's N14 (CHECK.connectionNeeded; 8o, ADR 0022 decision 1): signed in, the app ended without
+ * a sign-out and its web folder claimed for the member, the next start, with the server absent,
+ * keeps the record (the start's row 8) and sends its early check, which meets no server; the page
+ * shows connectionNeeded, its document holding nothing of the member; and native's record is still
+ * live.
+ * @param {{ signedIn: number | null, claimed: boolean, closed: number, screen: string | null, memberTexts: number | null, state: string | null }} seen
+ *   the sign-in's status; whether the check claimed the folder (web-folder.json read as a fresh
+ *   folder's state); how many connections the absent server closed; the session screen the page
+ *   showed (data-kind); how many of the member's texts the document held (null when not read);
+ *   native's state for the record then
+ * @returns {boolean}
+ */
+export function connectionNeededStart({ signedIn, claimed, closed, screen, memberTexts, state }) {
+  return signedIn === 200 && claimed && closed > 0 && screen === "connectionNeeded" && memberTexts === 0 && state === "live";
+}
+
+/**
  * @typedef {{ name: string, mode: "release" | "test" | "both", hooks: boolean }} Check
  */
 
@@ -283,6 +300,11 @@ export const CHECKS = Object.freeze({
   addressParameters: { name: "the address parameters change nothing: /team?as=member&store=memory&riot=on ends where /team does", mode: "release", hooks: false },
   noDemoImage: { name: "the release build holds no demo image and asks for none, nor for a source map", mode: "release", hooks: false },
   copy: { name: "signed out, the release build keeps no copy: /team and its address-parameter twin ask for a sign-in, and after their starts the origin's private file system still holds nothing", mode: "release", hooks: false },
+  connectionNeeded: {
+    name: "with the server absent, the start of a live record the start keeps (its folder claimed for the member) shows connectionNeeded, with nothing of the member in the document, and the record stays live (phase 8's N14)",
+    mode: "release",
+    hooks: false,
+  },
   // The test build in the shell: test mode, with the hooks.
   hooks: { name: "the test build has the test flavor's four hooks, well formed once its first page renders", mode: "test", hooks: true },
   diskStore: { name: "the test build starts on its disk store at launch, in a copy of its own, made from the demo image as its seal says", mode: "test", hooks: true },

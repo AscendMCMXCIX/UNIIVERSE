@@ -33,6 +33,7 @@
   socket whatever happens; every step has a deadline. What F0 prints is kinds, counts and booleans:
   never a path (a path names the Windows account; withoutPaths), a browser's id or a page's content.
 */
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -50,6 +51,8 @@ export const STATE_AT_MOST = 1024;
 const FOLDER_ID = /^[0-9a-f]{16}$/;
 /** An owner's tag (web_folder.rs's OwnerTag): 16 bytes of SHA-256, in lowercase hex. */
 const OWNER_TAG = /^[0-9a-f]{32}$/;
+/** What the owner's tag is derived under (web_folder.rs's OWNER_LABEL). */
+const OWNER_LABEL = "uniiverse-device-owner";
 
 /** By when the launch's DevTools port must be in its port file and answer: msedgedriver's own wait for the file, in launch mode, is a minute. */
 export const PORT_FILE_WITHIN = 60_000;
@@ -170,6 +173,35 @@ export function webFolderState(text) {
     return { folder: null, why: "does not read as format 1" };
   }
   return { folder, newer: false };
+}
+
+/**
+ * The owner's tag for the account `userId`, as web_folder.rs's owner_tag derives it: the first 16
+ * bytes of SHA-256 over "uniiverse-device-owner", a zero byte and the id, in lowercase hex.
+ * @param {string} userId
+ */
+export function ownerTag(userId) {
+  return createHash("sha256").update(OWNER_LABEL).update(Buffer.from([0])).update(userId, "utf8").digest().subarray(0, 16).toString("hex");
+}
+
+/**
+ * web-folder.json's text with its folder claimed for the owner `tag`, as 8p's sign-in will write it
+ * (local-protection.md §3.4, the claim: the state with owner = tag): the same format, origin, folder
+ * and disk, no notice, in the shell's field order. Until 8p a sign-in claims nothing, so the native
+ * check plants the claim where it needs a relaunch to keep a live record (N14). Null unless `text` is
+ * a fresh folder's format 1 state (no owner and no notice: F1, a folder is claimed once) and `tag` a
+ * tag.
+ * @param {string} text
+ * @param {string} tag
+ * @returns {string | null}
+ */
+export function claimedState(text, tag) {
+  if (!OWNER_TAG.test(tag)) return null;
+  const read = webFolderState(text);
+  if (read.folder === null || read.newer) return null;
+  const state = JSON.parse(text);
+  if (state.owner !== null || state.notice !== null) return null;
+  return JSON.stringify({ format: 1, origin: state.origin, folder: state.folder, owner: tag, disk: state.disk, notice: null });
 }
 
 /**
