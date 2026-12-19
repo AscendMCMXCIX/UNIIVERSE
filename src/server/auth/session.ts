@@ -10,7 +10,7 @@
  *   - auth/session-record.ts: a session from an account, and whether it still needs setup.
  */
 export type { AuthMode, AuthState } from "./session-state";
-export { SESSION_COOKIE, GUEST_COOKIE, isProductionDeployment, missingProductionSetup, signIn, signOut, clearSessionCookie, sessionForToken, currentSessionToken, getAuthState, ensureLocalOwnerAccount, getSession, authMode } from "./session-state";
+export { SESSION_COOKIE, GUEST_COOKIE, isProductionDeployment, missingProductionSetup, signIn, signInChecked, signOut, clearSessionCookie, sessionForToken, currentSessionToken, getAuthState, ensureLocalOwnerAccount, getSession, authMode } from "./session-state";
 export { NotAuthorizedError, isOwner, requireSession, requireSessionForSetup, requireTeamMember, requirePermission, requireOwner, requireRiotAccountEditor, requirePlayerEditor, requireOpenableProfile } from "./guards";
 export { sessionFromUser, needsSetup } from "./session-record";
 export type { AccessRole, Session } from "./permissions";

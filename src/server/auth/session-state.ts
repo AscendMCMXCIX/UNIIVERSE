@@ -13,6 +13,7 @@ import { signOutOfAll } from "./account-jar";
 import { clearRemembered, readJarState, writeIdentity } from "./browser-accounts";
 import { desktopRequest } from "./desktop-request";
 import { sessionFromUser } from "./session-record";
+import { createSessionForSignIn, type SignedInUser } from "./sign-in";
 import type { Session } from "./permissions";
 
 /**
@@ -70,6 +71,28 @@ export async function signIn(db: Db, user: Pick<UserRecord, "id">): Promise<stri
   clearRemembered(store);
   writeIdentity(store, user.id);
   return token;
+}
+
+/**
+ * The website's sign-in after a checked password (auth/sign-in.ts): the session opens only if that
+ * password is still the account's and the account may still sign in, under the account's row lock
+ * (createSessionForSignIn), so a password change, a withdrawn temporary password, a deactivation or a
+ * deletion racing the sign-in either refuses it or ends the new session. Null when it may not: then
+ * nothing changes, the browser's own sessions and cookies included. Otherwise as signIn: the browser's
+ * earlier sessions end and the cookies are set; returns the token. signIn stays for the requests that
+ * set the password themselves (first-owner setup, owner recovery).
+ */
+export async function signInChecked(db: Db, user: Pick<SignedInUser, "id" | "passwordHash">): Promise<string | null> {
+  if (desktopRequest()) throw new Error("A desktop request cannot start a browser session.");
+  const h = await headers();
+  const opened = await createSessionForSignIn(db, user, { client: "web", userAgent: h.get("user-agent") });
+  if (!opened) return null;
+  await signOutOfAll(db, await readJarState());
+  const store = await cookies();
+  store.set(SESSION_COOKIE, opened.token, sessionCookieOptions());
+  clearRemembered(store);
+  writeIdentity(store, user.id);
+  return opened.token;
 }
 
 /** Ends every session this browser holds, on the server and in its cookies. */
