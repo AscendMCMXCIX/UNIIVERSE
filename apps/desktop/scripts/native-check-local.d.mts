@@ -173,8 +173,12 @@ export interface ProtectionContext {
   picture(): Promise<{ loaded: boolean; ms: number | null }>;
   pictureFiles(): Promise<{ private: number; tmp: number }>;
   hasSnapshot(): Promise<boolean | null>;
-  keys(): Promise<{ foreground: boolean; sent: number; dialogs: number } | null>;
-  menu(): Promise<{ foreground: boolean; opened: boolean; items: string[] } | null>;
+  /** `page`: how many of the keys the page received (its keydown, counted), when it could be read. */
+  keys(): Promise<{ foreground: boolean; sent: number; dialogs: number; page?: number | null } | null>;
+  /** `requested`: whether the page received the menu's request (its contextmenu event), when it could be read. */
+  menu(): Promise<{ foreground: boolean; opened: boolean; items: string[]; requested?: boolean | null } | null>;
+  /** web-folder.json claimed for the row's member once its app has ended, as 8p's sign-in will write it; `owned` when it already named an owner (the sign-in's claim), null when it could not be read. */
+  claimFolder(): Promise<{ planted: boolean; owned: boolean | null }>;
   observe(): Promise<Observed>;
   /** The web folder web-folder.json names now (its id), or null. */
   webFolder(): string | null;
@@ -208,8 +212,8 @@ export interface Lm23Seen {
   opened: Opened | null;
   written: MarkersWritten | null;
   picture: { loaded: boolean; ms: number | null } | null;
-  keys: { foreground: boolean; sent: number; dialogs: number } | null;
-  menu: { foreground: boolean; opened: boolean; items: string[] } | null;
+  keys: { foreground: boolean; sent: number; dialogs: number; page?: number | null } | null;
+  menu: { foreground: boolean; opened: boolean; items: string[]; requested?: boolean | null } | null;
   during: Observed | null;
   closed: { exited: boolean } | null;
   after: Observed | null;
@@ -241,6 +245,7 @@ export interface Lm25Seen {
   kept: { loaded: boolean; ms: number | null } | null;
   keptFiles: { private: number; tmp: number } | null;
   folder: string | null;
+  claim: { planted: boolean; owned: boolean | null } | null;
   suspended: DiskPassDone | null;
   relaunched: Launched | null;
   status: ProtectionStatus | null;

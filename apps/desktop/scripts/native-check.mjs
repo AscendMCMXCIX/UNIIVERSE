@@ -1880,14 +1880,16 @@ const WIDE_SCAN_FOR = 8 * 60_000;
 const LOCAL_STEP_LIMIT = 15 * 60_000;
 const LOCAL_STEP_END = 60_000;
 /**
- * What each row is expected to take at most in a run that goes as it should: its own waits at their
- * usual lengths, about doubled, and their longest where a wait has a limit (estimates: each row's time
- * is printed, and 8w sets the steps' limits from those times; in the calibration run 50530357965,
- * LM23 took about 29 s and LM24 about 56 s, its Memory dump gone after 5.1 s of the 2 minutes it may
- * take). A row is begun only while the step's limit can hold this much of it; one begun later could
- * be cut by the step's limit, its outcome and the run's tally lost.
+ * What each row is expected to take at most in a run that goes as it should: its fixed waits in full,
+ * a wait a good run may still reach at its limit (LM24's dump deletion, up to 2 minutes), and the
+ * rest about doubled, with room to spare. Measured on Windows (each row's time is
+ * printed, and 8w sets the steps' limits from those times): in the lane's run 50538638294, LM28 9 s,
+ * LM23 30 s, LM27 21 s, LM25 24 s, LM26 89 s (65 s of it the stale reading's wait) and LM24 55 s (its
+ * Memory dump gone after 5.1 s of the 2 minutes it may take); in the calibration run 50530357965,
+ * LM23 29 s and LM24 56 s. A row is begun only while the step's limit can hold this much of it; one
+ * begun later could be cut by the step's limit, its outcome and the run's tally lost.
  */
-const ROW_TAKES = Object.freeze({ lm28: 90_000, lm23: 2 * 60_000, lm27: 90_000, lm25: 3 * 60_000, lm26: 4 * 60_000, lm24: 4 * 60_000 });
+const ROW_TAKES = Object.freeze({ lm28: 45_000, lm23: 90_000, lm27: 60_000, lm25: 150_000, lm26: 3 * 60_000, lm24: 210_000 });
 /** The encryption notice's screen (src/platform/session-screens.ts) and its Continue. */
 const NOTICE_KIND = "encryptionNotice";
 const NOTICE_BUTTON = '[data-testid="start-continue"]';
@@ -2216,30 +2218,66 @@ function protectionHarness({ reset, inPage, invoke, outcomeNow, settledOutcome, 
     picture,
     pictureFiles,
     hasSnapshot,
-    keys: async () =>
-      attachedLaunch?.root
-        ? win(["keys", identity(attachedLaunch.root), IDENTIFIER, "ctrl+s", "ctrl+p", "ctrl+shift+s"], { timeout: 60_000 }).catch((error) => {
-            info(`the keys were not sent: ${attachError(error)}`);
-            return null;
-          })
-        : null,
+    // The shell takes only the browser's action away from these keys (IsBrowserAcceleratorKeyEnabled),
+    // so the page still receives them: its keydown events for them are counted (never their text), to
+    // tell keys that reached the web view from keys that never did.
+    keys: async () => {
+      if (!attachedLaunch?.root) return null;
+      await inPage(
+        `window.__nativeCheckKeys = 0; if (!window.__nativeCheckKeysOn) { window.__nativeCheckKeysOn = true; window.addEventListener("keydown", (event) => { const key = String(event.key).toLowerCase(); if (event.ctrlKey && !event.altKey && (key === "s" || key === "p")) window.__nativeCheckKeys += 1; }, true); } return true;`,
+      ).catch(() => null);
+      const sent = await win(["keys", identity(attachedLaunch.root), IDENTIFIER, "ctrl+s", "ctrl+p", "ctrl+shift+s"], { timeout: 60_000 }).catch((error) => {
+        info(`the keys were not sent: ${attachError(error)}`);
+        return null;
+      });
+      if (sent === null) return null;
+      await sleep(500);
+      const page = await inPage(`return typeof window.__nativeCheckKeys === "number" ? window.__nativeCheckKeys : null;`).catch(() => null);
+      return { ...sent, page: page?.ok && typeof page.value === "number" ? page.value : null };
+    },
     // The shell keeps only editing items (MENU_ITEMS_KEPT): over the page, with nothing editable
     // focused, the menu is empty, WebView2 shows none and nothing can be read (calibration run
-    // 50530357965). An empty field of the check's own, focused first, gives it its editing items.
+    // 50530357965). An empty field of the check's own, focused first, gives it its editing items. The
+    // page's contextmenu events are counted, to tell a menu asked for from a key that never arrived
+    // (run 50538638294 read no item with the field focused).
     menu: async () => {
       if (!attachedLaunch?.root) return null;
       const focused = await inPage(
-        `const field = document.createElement("textarea"); field.dataset.nativeCheck = "menu"; field.style.position = "fixed"; field.style.left = "16px"; field.style.top = "16px"; document.body.append(field); field.focus(); return document.activeElement === field;`,
+        `const field = document.createElement("textarea"); field.dataset.nativeCheck = "menu"; field.style.position = "fixed"; field.style.left = "16px"; field.style.top = "16px"; document.body.append(field); window.__nativeCheckMenus = 0; if (!window.__nativeCheckMenusOn) { window.__nativeCheckMenusOn = true; window.addEventListener("contextmenu", () => { window.__nativeCheckMenus += 1; }, true); } field.focus(); return document.activeElement === field;`,
       ).catch(() => null);
       if (focused?.value !== true) info("the context menu: no field of the check's own could be focused, so it opens over the page");
       try {
-        return await win(["menu", identity(attachedLaunch.root), IDENTIFIER, 3000], { timeout: 60_000 }).catch((error) => {
+        const opened = await win(["menu", identity(attachedLaunch.root), IDENTIFIER, 3000], { timeout: 60_000 }).catch((error) => {
           info(`the context menu was not opened: ${attachError(error)}`);
           return null;
         });
+        if (opened === null) return null;
+        const requested = await inPage(`return typeof window.__nativeCheckMenus === "number" ? window.__nativeCheckMenus > 0 : null;`).catch(() => null);
+        return { ...opened, requested: requested?.ok && typeof requested.value === "boolean" ? requested.value : null };
       } finally {
         await inPage(`for (const field of document.querySelectorAll('textarea[data-native-check="menu"]')) field.remove(); return true;`).catch(() => null);
       }
+    },
+    // web-folder.json claimed for the row's member once its app has ended, as 8p's sign-in will write
+    // the claim (claimedState, N14's way): until 8p a sign-in claims nothing, and the next start then
+    // ends the record and condemns no owned folder (start row 7; run 50538638294). A folder that
+    // already names an owner is the sign-in's, and is left as it is. The owner is never printed.
+    claimFolder: async () => {
+      const file = join(memberDataFolder, WEB_FOLDER_STATE);
+      const text = readText(file);
+      if (text === null || row.member === null) return { planted: false, owned: null };
+      let owned = null;
+      try {
+        const owner = JSON.parse(text)?.owner;
+        owned = typeof owner === "string" ? true : owner === null ? false : null;
+      } catch {
+        owned = null;
+      }
+      if (owned !== false) return { planted: false, owned };
+      const claim = claimedState(text, ownerTag(row.member.id));
+      if (claim === null) return { planted: false, owned: false };
+      writeFileSync(file, claim);
+      return { planted: true, owned: false };
     },
     observe: async () => {
       const scanned = places();

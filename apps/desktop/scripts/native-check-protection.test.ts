@@ -346,6 +346,22 @@ describe("LM23: a Memory session leaves no member data on disk", () => {
     expect(shut.detail).toContain("no menu item could be read");
   });
 
+  it("says what the page received: how many of the three keys (the shell takes only the browser's action away from them), and, when no menu item could be read, whether the menu's request reached it (run 50538638294: none read with a field focused)", () => {
+    const heard = lm23Verdict({ ...good(), keys: { foreground: true, sent: 3, dialogs: 0, page: 3 } });
+    expect(heard.status, heard.detail).toBe("pass");
+    expect(heard.detail).toContain("Ctrl+S, Ctrl+P and Ctrl+Shift+S sent: no dialog; the page received 3 of them (the shell takes only the browser's action away)");
+    const deaf = lm23Verdict({ ...good(), keys: { foreground: true, sent: 3, dialogs: 0, page: 0 } });
+    expect(deaf.status, deaf.detail).toBe("pass");
+    expect(deaf.detail).toContain("the page received none of them, so whether they reached the web view is not shown");
+    expect(lm23Verdict({ ...good(), keys: { foreground: true, sent: 3, dialogs: 0, page: null } }).detail).toContain("what the page received not read");
+    expect(lm23Verdict(good()).detail).toContain("what the page received not read");
+    const asked = lm23Verdict({ ...good(), menu: { foreground: true, opened: false, items: [], requested: true } });
+    expect(asked.status, asked.detail).toBe("pass");
+    expect(asked.detail).toContain("no menu item could be read (the menu did not open, or its items have no names); the page received the menu's request (contextmenu)");
+    expect(lm23Verdict({ ...good(), menu: { foreground: true, opened: false, items: [], requested: false } }).detail).toContain("the page received no request for a menu");
+    expect(lm23Verdict({ ...good(), menu: { foreground: true, opened: false, items: [] } }).detail).toContain("whether the page received the menu's request not read");
+  });
+
   it("fails on member data on disk during the session or after exit: a marker, a picture's file, a snapshot, a log, a new file, a dump", () => {
     for (const when of ["during", "after"] as const) {
       const at = (over: Partial<Observed>) => lm23Verdict({ ...good(), [when]: observed(over) });
@@ -408,7 +424,7 @@ describe("LM27: Memory to Disk", () => {
     status: diskStatus({ state: "none" }),
     signedIn: { status: 200, kind: null },
     first: { path: "/settings", screen: "encryptionNotice", opened: false },
-    before: { fileSystem: false, copy: null, onVolume: false },
+    before: { fileSystem: true, copy: false, onVolume: true },
     after: { path: "/settings", screen: null, opened: true },
     made: { fileSystem: true, copy: true, onVolume: true },
   });
@@ -430,11 +446,25 @@ describe("LM27: Memory to Disk", () => {
     expect(lm27Verdict({ ...good(), signedIn: { status: 401, kind: null } }).status).toBe("fail");
   });
 
-  it("empties the plain folder, adds the access path back, then launches, signs in, reads the copy before and after Continue", async () => {
+  it("judges the copy itself before Continue, read through the page: the start reads the copy's seal (copy-window.ts, readCopyFinding, 8s), which makes the origin's file system, so its File System folder may be there already (run 50538638294)", () => {
+    const sealRead = lm27Verdict(good());
+    expect(sealRead.status, sealRead.detail).toBe("pass");
+    expect(sealRead.detail).toContain("before Continue: no copy in the origin's private file system (its File System folder there, as the start's reading of the copy's seal makes it)");
+    const untouched = lm27Verdict({ ...good(), before: { fileSystem: false, copy: false, onVolume: false } });
+    expect(untouched.status, untouched.detail).toBe("pass");
+    expect(untouched.detail).toContain("before Continue: no copy in the origin's private file system (no File System folder yet)");
+    const early = lm27Verdict({ ...good(), before: { fileSystem: true, copy: true, onVolume: true } });
+    expect(early.status).toBe("fail");
+    expect(early.detail).toContain("before Continue: the copy already in the origin's private file system");
+    expect(lm27Verdict({ ...good(), before: { fileSystem: false, copy: null, onVolume: false } }).status).toBe("fail");
+    expect(lm27Verdict({ ...good(), before: null }).status).toBe("fail");
+  });
+
+  it("empties the plain folder, adds the access path back, then launches, signs in, reads the copy before and after Continue, through the page both times", async () => {
     const calls: string[] = [];
     const verdict = await lm27(stand({ calls }));
     expect(verdict.status, verdict.detail).toBe("pass");
-    expect(calls).toEqual(["reset", "diskPass AddPath", "launch {}", "status", "signIn", "openApp", "copyOnDisk false", "continueNotice", "copyOnDisk true", "close"]);
+    expect(calls).toEqual(["reset", "diskPass AddPath", "launch {}", "status", "signIn", "openApp", "copyOnDisk true", "continueNotice", "copyOnDisk true", "close"]);
   });
 });
 
@@ -454,6 +484,7 @@ describe("LM25: Disk to Memory at a start", () => {
     kept: { loaded: true, ms: 50 },
     keptFiles: { private: 1, tmp: 0 },
     folder: "0123456789abcdef0123456789abcdef",
+    claim: { planted: true, owned: false },
     suspended: done,
     relaunched: attached,
     status: status({ reason: "suspended", drive: "Q", removed: true }),
@@ -493,6 +524,20 @@ describe("LM25: Disk to Memory at a start", () => {
     expect(lm25Verdict({ ...good(), resumed: failed }).status).toBe("fail");
   });
 
+  it("claims the folder for the member once the Disk session has ended, as 8p's sign-in will (until 8p a sign-in claims nothing, so the next start ends the record and condemns no owned folder, start row 7: removed no, run 50538638294); a folder the sign-in claimed is said so", () => {
+    const planted = lm25Verdict(good());
+    expect(planted.status, planted.detail).toBe("pass");
+    expect(planted.detail).toContain("the folder claimed for the member once the session ended, as 8p's sign-in will");
+    const bySignIn = lm25Verdict({ ...good(), claim: { planted: false, owned: true } });
+    expect(bySignIn.status, bySignIn.detail).toBe("pass");
+    expect(bySignIn.detail).toContain("the folder claimed by the sign-in (8p)");
+    const unclaimed = lm25Verdict({ ...good(), claim: { planted: false, owned: false } });
+    expect(unclaimed.status).toBe("fail");
+    expect(unclaimed.detail).toContain("the folder could not be claimed for the member");
+    expect(lm25Verdict({ ...good(), claim: { planted: false, owned: null } }).status).toBe("fail");
+    expect(lm25Verdict({ ...good(), claim: null }).status).toBe("fail");
+  });
+
   it("closes the Disk session, suspends, relaunches on the same profile, reads, closes, scans the volume, and resumes even after a failure", async () => {
     const calls: string[] = [];
     const verdict = await lm25(stand({ calls }));
@@ -509,6 +554,7 @@ describe("LM25: Disk to Memory at a start", () => {
       "pictureFiles",
       "webFolder",
       "close",
+      "claimFolder",
       "diskPass Suspend",
       "launch keep {}",
       "status",
@@ -837,7 +883,7 @@ function stand({ calls, ...over }: Partial<ProtectionContext> & { calls: string[
     },
     writeMarkers: async () => (calls.push("writeMarkers"), written()),
     markCopy: async () => (calls.push("markCopy"), { written: true, found: true }),
-    copyOnDisk: async ({ page }) => (calls.push(`copyOnDisk ${page}`), noticed ? { fileSystem: true, copy: true, onVolume: true } : { fileSystem: false, copy: null, onVolume: false }),
+    copyOnDisk: async ({ page }) => (calls.push(`copyOnDisk ${page}`), noticed ? { fileSystem: true, copy: true, onVolume: true } : { fileSystem: page, copy: page ? false : null, onVolume: page }),
     picture: async () => {
       calls.push("picture");
       if (suspended && mounted) changed = true;
@@ -849,6 +895,7 @@ function stand({ calls, ...over }: Partial<ProtectionContext> & { calls: string[
     menu: async () => (calls.push("menu"), { foreground: true, opened: true, items: ["Copy"] }),
     observe: async () => (calls.push("observe"), observed()),
     webFolder: () => (calls.push("webFolder"), "0123456789abcdef0123456789abcdef"),
+    claimFolder: async () => (calls.push("claimFolder"), { planted: true, owned: false }),
     folderThere: () => (calls.push("folderThere"), true),
     folderGone: async () => (calls.push("folderGone"), { gone: true, ms: 500 }),
     quiet: async (ms) => (calls.push(`quiet ${ms}`), { quiet: true, ms }),

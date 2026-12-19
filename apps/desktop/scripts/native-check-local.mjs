@@ -780,10 +780,18 @@ export function lm23Verdict(seen) {
         if (keys === null) problems.push("Ctrl+S, Ctrl+P and Ctrl+Shift+S: not sent");
         else if (!keys.foreground || keys.sent !== 3) problems.push(`Ctrl+S, Ctrl+P and Ctrl+Shift+S: ${keys.foreground ? `${keys.sent} of 3 sent` : "the window was not the foreground window"}`);
         else if (typeof keys.dialogs !== "number" || keys.dialogs > 0) problems.push(`Ctrl+S, Ctrl+P and Ctrl+Shift+S: ${typeof keys.dialogs === "number" ? `${keys.dialogs} dialog(s) opened` : "the dialogs could not be counted"}`);
-        else notes.push("Ctrl+S, Ctrl+P and Ctrl+Shift+S sent: no dialog");
+        else {
+          // The shell takes only the browser's action away (IsBrowserAcceleratorKeyEnabled), so the page still receives the keys it was sent.
+          const page = typeof keys.page === "number" ? keys.page : null;
+          const received = page === null ? "what the page received not read" : page === 0 ? "the page received none of them, so whether they reached the web view is not shown" : `the page received ${page} of them (the shell takes only the browser's action away)`;
+          notes.push(`Ctrl+S, Ctrl+P and Ctrl+Shift+S sent: no dialog; ${received}`);
+        }
         const menu = seen.menu;
         if (menu === null || !menu.foreground) problems.push(`the context menu: ${menu === null ? "not opened" : "the window was not the foreground window"}`);
-        else if (!menu.opened) notes.push("the context menu: no menu item could be read (the menu did not open, or its items have no names)");
+        else if (!menu.opened) {
+          const request = menu.requested === true ? "the page received the menu's request (contextmenu)" : menu.requested === false ? "the page received no request for a menu" : "whether the page received the menu's request not read";
+          notes.push(`the context menu: no menu item could be read (the menu did not open, or its items have no names); ${request}`);
+        }
         else (savesOrPrints(menu.items) === 0 ? notes : problems).push(`the context menu: ${menu.items.length} item(s), ${savesOrPrints(menu.items)} saving or printing`);
       }
       const during = observedProblems(seen.during, "during the session", { running: true });
@@ -854,9 +862,13 @@ export function lm27Verdict(seen) {
     else {
       const notice = seen.first?.screen === NOTICE && !seen.first.opened;
       (notice ? notes : problems).push(`before the first copy: ${describeWindow(seen.first)}`);
+      // The start reads the copy's seal through the origin's private file system (copy-window.ts,
+      // readCopyFinding, 8s), which makes it: its File System folder may be there before Continue,
+      // with no copy in it. The copy itself is judged, read through the page.
       const before = seen.before;
-      if (before === null || before.fileSystem) problems.push(`before Continue: ${before === null ? "the web folder not read" : "the web folder holds a File System folder already"}`);
-      else notes.push("before Continue: no File System folder in the web folder");
+      if (before === null || before.copy === null) problems.push(`before Continue: ${before === null ? "not read" : "the origin's private file system not read"}`);
+      else if (before.copy) problems.push("before Continue: the copy already in the origin's private file system");
+      else notes.push(`before Continue: no copy in the origin's private file system (${before.fileSystem ? "its File System folder there, as the start's reading of the copy's seal makes it" : "no File System folder yet"})`);
       (seen.after?.opened ? notes : problems).push(`after Continue: ${describeWindow(seen.after)}`);
       const made = seen.made;
       if (made === null || made.copy !== true || !made.fileSystem || !made.onVolume) {
@@ -873,8 +885,9 @@ export function lm27Verdict(seen) {
  * LM27 (8ab, 8s): Memory to Disk, after LM23. From a reset (the plain folder emptied): the plain
  * folder removed and the access path added back to an empty folder of the same name; a launch, its
  * status read; a new member signed in; the app's page opened, where the encryption notice must show
- * before the first copy; the web folder read for a copy (never through the page, whose reading
- * would make the origin's file system); Continue; then the copy read in the page and on disk.
+ * before the first copy; the copy read through the page and on disk (the start has already made the
+ * origin's file system, reading the copy's seal: 8s; run 50538638294); Continue; then the copy read
+ * again.
  * @param {import("./native-check-local.d.mts").ProtectionContext} context
  */
 export async function lm27(context) {
@@ -891,7 +904,7 @@ export async function lm27(context) {
       seen.signedIn = await context.signIn();
       if (seen.signedIn.status === 200) {
         seen.first = await context.openApp();
-        seen.before = await context.copyOnDisk({ page: false });
+        seen.before = await context.copyOnDisk({ page: true });
         if (seen.first?.screen === NOTICE) {
           seen.after = await context.continueNotice();
           seen.made = await context.copyOnDisk({ page: true });
@@ -953,6 +966,15 @@ export function lm25Verdict(seen) {
     else notes.push(`the control: the picture kept (${describeFiles(seen.keptFiles)})`);
     if (seen.folder === null) problems.push("the Disk session's web folder could not be told");
   }
+  if (seen.claim !== null || seen.suspended !== null) {
+    const claim = seen.claim;
+    if (claim?.owned === true) notes.push("the folder claimed by the sign-in (8p)");
+    else if (claim?.planted) notes.push("the folder claimed for the member once the session ended, as 8p's sign-in will (N14's way: until 8p a sign-in claims nothing)");
+    else {
+      const why = claim === null ? "not tried" : claim.owned === null ? "web-folder.json not read" : "web-folder.json did not read as a fresh folder's state";
+      problems.push(`the folder could not be claimed for the member (${why}), so the next start would end the record and condemn no owned folder (start row 7)`);
+    }
+  }
   if (seen.suspended === null) {
     if (problems.length === 0) problems.push("the volume was not suspended");
   } else {
@@ -980,7 +1002,9 @@ export function lm25Verdict(seen) {
 /**
  * LM25 (8ab, 8u): Disk to Memory at a start. From a reset: a Disk session (diskSessionOf); a marker
  * written into its copy, and found in the web folder's files (the control); the member's picture
- * shown and kept (the control); the web folder told; the app closed. Then Suspend-BitLocker on the
+ * shown and kept (the control); the web folder told; the app closed; the folder claimed for the
+ * member as 8p's sign-in will (until 8p a sign-in claims nothing, and the next start would then end
+ * the record and condemn no owned folder, start row 7: run 50538638294). Then Suspend-BitLocker on the
  * VHDX; a launch on the same folder: Memory for "suspended" with removed; the old folder gone within
  * OLD_FOLDER_GONE_WITHIN; no kept picture; no snapshot in the record; the app closed, and the
  * VHDX's files scanned for the marker. Resume-BitLocker at the end, whatever happened.
@@ -990,7 +1014,7 @@ export async function lm25(context) {
   const cleared = await context.reset();
   if (!cleared.ok) return { status: /** @type {const} */ ("fail"), detail: resetSaid(cleared) };
   /** @type {import("./native-check-local.d.mts").Lm25Seen} */
-  const seen = { session: await diskSessionOf(context), marked: null, kept: null, keptFiles: null, folder: null, suspended: null, relaunched: null, status: null, gone: null, pictures: null, snapshot: null, volume: null, resumed: null };
+  const seen = { session: await diskSessionOf(context), marked: null, kept: null, keptFiles: null, folder: null, claim: null, suspended: null, relaunched: null, status: null, gone: null, pictures: null, snapshot: null, volume: null, resumed: null };
   try {
     if (diskSessionOpened(seen.session)) {
       seen.marked = await context.markCopy();
@@ -1000,6 +1024,7 @@ export async function lm25(context) {
     }
     await context.close();
     if (seen.folder !== null && seen.marked?.found) {
+      seen.claim = await context.claimFolder();
       seen.suspended = await context.diskPass("Suspend");
       if (seen.suspended.ok) {
         seen.relaunched = await context.launch({ keep: true });
