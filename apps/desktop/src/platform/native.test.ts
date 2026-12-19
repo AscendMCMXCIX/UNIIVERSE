@@ -44,10 +44,12 @@ describe("the native wrapper", () => {
     };
     const calls = shell(async (command) => answers[command] ?? null);
     expect(inShell()).toBe(true);
-    expect(await serverRequest("POST", "/api/desktop/actions/run", { action: "a", args: [] })).toEqual({ status: 200, body: { ok: true }, ended: false });
+    // A reply without `disk` may not be stored on the disk (8ab).
+    expect(await serverRequest("POST", "/api/desktop/actions/run", { action: "a", args: [] })).toEqual({ status: 200, body: { ok: true }, ended: false, disk: false });
     await serverRequest("GET", "/api/desktop/sync/pull?cursor=1.0");
-    // A status without the copy's mode reads as Memory (K17).
-    expect(await sessionStatus()).toEqual({ ...status, copy: "memory" });
+    // A status without the copy's mode reads as Memory (K17), and without the protection's fields
+    // as nothing changed, nothing removed and no residual place (8ab).
+    expect(await sessionStatus()).toEqual({ ...status, copy: "memory", changed: false, removed: false, residual: [] });
     await sessionStatus({ refresh: true });
     const attempt = "0d6f4a52-8c1b-4e7a-9f3d-2b5c6e7f8a90";
     expect(await signIn(attempt, "pat", "a password")).toEqual({ status: 200, body: { ok: true }, restarting: false });
@@ -118,14 +120,14 @@ describe("the native wrapper", () => {
   });
 
   it("knows the shell's every error kind, the sign-in's invalid attempt among them, and the four the sign-in's message names from 8o and 8p", async () => {
-    for (const kind of ["origin", "path", "method", "invalid", "signedOut", "credentialStore", "unreachable", "noAnswer", "badResponse", "tooLarge", "update", "dataFolder", "sessionChanged", "storage", "restarting"]) {
+    for (const kind of ["origin", "path", "method", "invalid", "signedOut", "credentialStore", "unreachable", "noAnswer", "badResponse", "tooLarge", "update", "dataFolder", "sessionChanged", "storage", "restarting", "protection", "protectionChanged", "protectionUnread"]) {
       shell(async () => Promise.reject({ kind, message: "m" }));
       await expect(signIn("not-a-uuid", "pat", "pw")).rejects.toMatchObject({ name: "NativeError", kind, message: "m" });
     }
   });
 
   it("reads the copy's mode as the shell gives it, and anything else as Memory (K17)", async () => {
-    const base = { state: "none", server: "https://uniiverse.example", updates: false, reason: "off", drive: "C" };
+    const base = { state: "none", server: "https://uniiverse.example", updates: false, reason: "off", drive: "C", changed: false, removed: false, residual: [] };
     for (const [copy, read] of [
       ["disk", "disk"],
       ["memory", "memory"],
@@ -141,12 +143,59 @@ describe("the native wrapper", () => {
     }
   });
 
-  it("passes a blocked status on with its own reason, and nothing of the record (8o)", async () => {
-    const blocked = { state: "blocked", reason: "dataFolder", server: "https://uniiverse.example", updates: false, copy: "memory", drive: null };
-    shell(async () => blocked);
-    const status = await sessionStatus({ refresh: true });
-    expect(status).toEqual(blocked);
-    expect(status.state === "blocked" && status.reason).toBe("dataFolder");
+  it("passes a blocked status on with its own reason, and nothing of the record (8o, 8ab)", async () => {
+    for (const reason of ["dataFolder", "protection"] as const) {
+      const blocked = { state: "blocked", reason, server: "https://uniiverse.example", updates: false, copy: "memory", drive: null, changed: false, removed: false, residual: [] };
+      shell(async () => blocked);
+      const status = await sessionStatus({ refresh: true });
+      expect(status).toEqual(blocked);
+      expect(status.state === "blocked" && status.reason).toBe(reason);
+    }
+  });
+
+  it("reads the protection's fields as the shell gives them, and anything missing or malformed as nothing to report (8ab)", async () => {
+    const base = { state: "live", userId: "u", signedInAt: 1, expiresAt: 2, snapshot: null, facts: null, server: "https://uniiverse.example", updates: false, copy: "disk", reason: null, drive: null };
+    const given = { changed: true, removed: true, residual: [{ kind: "pagingFile", drive: "D" }, { kind: "crashDump", drive: null }] };
+    shell(async () => ({ ...base, ...given }));
+    expect(await sessionStatus()).toEqual({ ...base, ...given });
+    for (const odd of [{}, { changed: "true", removed: 1, residual: null }, { changed: null, removed: undefined, residual: "pagingFile" }]) {
+      shell(async () => ({ ...base, ...odd }));
+      expect(await sessionStatus(), JSON.stringify(odd)).toEqual({ ...base, changed: false, removed: false, residual: [] });
+    }
+    // Only the entries the shell can give: a known kind with a drive letter or none.
+    shell(async () => ({
+      ...base,
+      residual: [{ kind: "hibernation", drive: "C" }, { kind: "swapFile", drive: "C" }, { kind: "pagingFile", drive: 4 }, null, "crashDump", { kind: "crashDump" }],
+    }));
+    expect((await sessionStatus()).residual).toEqual([{ kind: "hibernation", drive: "C" }]);
+  });
+
+  it("reads a reply's disk mark as the shell gives it, anything else as false, and keeps the rest of the reply (8ab)", async () => {
+    for (const [disk, read] of [
+      [true, true],
+      [false, false],
+      [undefined, false],
+      ["true", false],
+      [1, false],
+      [null, false],
+    ] as const) {
+      const answer = disk === undefined ? { status: 200, body: { ok: true }, ended: false } : { status: 200, body: { ok: true }, ended: false, disk };
+      shell(async () => answer);
+      expect(await serverRequest("GET", "/api/desktop/sync/pull"), String(disk)).toEqual({ status: 200, body: { ok: true }, ended: false, disk: read });
+    }
+    // A field beside it, as phase 9's `stamp` will be (X9), is passed on as it is.
+    shell(async () => ({ status: 200, body: null, ended: false, disk: true, stamp: "s" }));
+    expect(await serverRequest("GET", "/api/desktop/sync/pull")).toEqual({ status: 200, body: null, ended: false, disk: true, stamp: "s" });
+  });
+
+  it("refuses a copy-only route with the kinds the protection gives, and reports no sign-out (8ab)", async () => {
+    const ended = vi.fn();
+    onSignedOut(ended);
+    for (const kind of ["protectionChanged", "protectionUnread"] as const) {
+      shell(async () => Promise.reject({ kind, message: "m" }));
+      await expect(serverRequest("GET", "/api/desktop/sync/pull")).rejects.toMatchObject({ name: "NativeError", kind });
+    }
+    expect(ended).not.toHaveBeenCalled();
   });
 
   it("refuses a sign-in in a folder that is not the app's own as dataFolder, and reports no sign-out", async () => {

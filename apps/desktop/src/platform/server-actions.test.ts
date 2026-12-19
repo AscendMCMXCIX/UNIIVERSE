@@ -25,13 +25,13 @@ const READ = "personActivityAction"; // a read
 let order: string[];
 let router: DesktopRouter;
 
-/** An answer as the server gives it; the shell adds whether it ended the session, which the action call does not read. */
-type Reply = Omit<ServerReply, "ended">;
+/** An answer as the server gives it; the shell adds whether it ended the session and whether it may be kept on the drive (8ab), neither of which the action call reads. */
+type Reply = Omit<ServerReply, "ended" | "disk">;
 
 function answers(reply: Reply | NativeError) {
   request.mockImplementation(async () => {
     if (reply instanceof NativeError) throw reply;
-    return { ...reply, ended: reply.status === 401 };
+    return { ...reply, ended: reply.status === 401, disk: false };
   });
 }
 
