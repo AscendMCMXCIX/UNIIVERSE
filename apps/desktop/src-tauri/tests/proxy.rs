@@ -195,5 +195,9 @@ async fn a_loopback_origin_is_never_proxied_even_with_all_http_and_https_set() {
         }
     }
 
-    assert_eq!(proxy.connections(), 0, "a loopback request reached the proxy");
+    assert_eq!(
+        proxy.connections(),
+        0,
+        "a loopback request reached the proxy"
+    );
 }

@@ -26,7 +26,11 @@ import { describe, expect, it } from "vitest";
   - the native check runs in both of its modes, each in a step of its own with its own limit, driver
     log and screenshot (which the failure upload takes), on the same condition, so that neither's
     failure skips the other: the test shell's (--build test), then the release shell's (its default
-    mode), inside the WebDriver builds of both shells (one step, scripts/build-shells.mjs --webdriver).
+    mode), inside the WebDriver builds of both shells (one step, scripts/build-shells.mjs --webdriver);
+  - the registry proxy tests (src-tauri/tests/proxy_windows.rs, PLAN-phase8.md 8l) run on every
+    Windows run, in a step right after the shell's tests that alone sets UNIIVERSE_REGISTRY_PROXY_TEST,
+    their consent to change the current user's proxy settings; the step after it puts those settings
+    back whatever happened (if: always()).
 */
 
 const repo = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
@@ -321,7 +325,7 @@ describe("the Desktop workflow", () => {
     const shellTests = order.indexOf("      - name: Shell tests (cargo test; Credential Manager for real)");
     expect(shellTests).toBeGreaterThan(-1);
     expect(REGISTRY_PROXY.map((first) => order.indexOf(first))).toEqual([shellTests + 1, shellTests + 2]);
-    const [run, restore] = REGISTRY_PROXY.map((first) => steps.find((step) => step.first === first)!.lines);
+    const [run, restore] = REGISTRY_PROXY.map((first) => steps.find((step) => step.first === first)!.lines) as [string[], string[]];
     // On every run, on the shell tests' own condition: no input and no event gates it.
     expect(run).toContain("        if: ${{ !cancelled() && steps.typecheck.outcome == 'success' }}");
     expect(run).toContain("        working-directory: apps/desktop/src-tauri");
@@ -342,8 +346,8 @@ describe("the Desktop workflow", () => {
       expect(limit).toBeGreaterThan(0);
       expect(limit).toBeLessThanOrEqual(10);
     }
-    // The consent is that step's alone: no other step, job or the workflow sets it.
-    expect(LINES.filter((line) => line.includes("UNIIVERSE_REGISTRY_PROXY_TEST"))).toEqual([REGISTRY_CONSENT]);
+    // The consent is that step's alone: no other step, job or the workflow sets it (comments aside).
+    expect(LINES.filter(isContent).filter((line) => line.includes("UNIIVERSE_REGISTRY_PROXY_TEST"))).toEqual([REGISTRY_CONSENT]);
     // The tests: Windows only, each ignored, and each refusing to run without the consent.
     const source = read("apps/desktop/src-tauri/tests/proxy_windows.rs");
     expect(source).toContain("\n#![cfg(windows)]\n");

@@ -6,9 +6,10 @@
 //!   - a static proxy ("127.0.0.1:<port>", turned on) routes an https origin through a CONNECT to
 //!     it, which names the server's address and the app's version and carries no credential, and
 //!     nothing reaches the server itself; a loopback origin still goes straight to its server;
-//!   - a per-protocol value ("http=…;https=…"), which hyper-util does not read, leaves the request
-//!     direct: it reaches the server itself, and the proxy the value names sees nothing. Neither PAC
-//!     (AutoConfigURL) nor WPAD (AutoDetect) is read at all (PLAN.md §8, phases 16 and 18).
+//!   - a per-protocol value ("http=…;https=…"), which does not parse as a proxy's address, leaves
+//!     the request direct: it reaches the server itself, and the proxy the value names sees nothing.
+//!     Neither PAC (AutoConfigURL) nor WPAD (AutoDetect) is read at all (PLAN.md §8, phases 16 and
+//!     18).
 //!
 //! The https origin is this PC's own IPv4 address on its default route, not a loopback one, so the
 //! proxy rules apply to it and a request sent straight there is seen arriving.
@@ -201,14 +202,21 @@ async fn a_static_proxy_in_windows_settings_routes_https_and_never_loopback() {
     // Built now, so each client reads the settings as the test set them.
     let remote = client(&format!("https://{target}"));
     let sign_in = remote.sign_in("demo", PASSWORD).await.unwrap_err();
-    let check = remote.session(&Token::parse(TOKEN).unwrap()).await.unwrap_err();
+    let check = remote
+        .session(&Token::parse(TOKEN).unwrap())
+        .await
+        .unwrap_err();
     let loopback = client(&server.origin).sign_in("demo", PASSWORD).await;
     drop(saved);
 
     // The https origin's requests went to the proxy, and were refused there: not sent.
     assert!(matches!(sign_in, Error::Unreachable), "{sign_in:?}");
     assert!(matches!(check, Error::Unreachable), "{check:?}");
-    assert_eq!(reached.load(Ordering::SeqCst), 0, "a request went past the proxy");
+    assert_eq!(
+        reached.load(Ordering::SeqCst),
+        0,
+        "a request went past the proxy"
+    );
     let seen = of(&proxy.recorded(), &target);
     assert_eq!(seen.len(), 2);
     for request in &seen {
@@ -229,7 +237,11 @@ async fn a_static_proxy_in_windows_settings_routes_https_and_never_loopback() {
     // The loopback origin's went straight to its server.
     assert_eq!(loopback.unwrap().status, 200);
     assert_eq!(server.recorded().len(), 1);
-    assert!(of(&proxy.recorded(), server.origin.trim_start_matches("http://")).is_empty());
+    assert!(of(
+        &proxy.recorded(),
+        server.origin.trim_start_matches("http://")
+    )
+    .is_empty());
 }
 
 #[tokio::test]
@@ -254,6 +266,10 @@ async fn a_per_protocol_proxy_value_in_windows_settings_goes_direct() {
     // Straight to the address: the listener there closed the connection, so the request failed;
     // the proxy the value names saw nothing of it.
     assert!(sent.is_err());
-    assert_eq!(reached.load(Ordering::SeqCst), 1, "the request did not go direct");
+    assert_eq!(
+        reached.load(Ordering::SeqCst),
+        1,
+        "the request did not go direct"
+    );
     assert!(of(&proxy.recorded(), &target).is_empty());
 }

@@ -4016,6 +4016,7 @@ dependencies = [
  "webview2-com",
  "windows-core",
  "windows-native-keyring-store",
+ "windows-registry",
  "windows-sys 0.61.2",
 ]
 
