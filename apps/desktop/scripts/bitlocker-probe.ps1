@@ -18,8 +18,9 @@
     1. every fixed drive, read every way, by each reader;
     2. on Windows Server without BitLocker: Install-WindowsFeature BitLocker, no restart; then C:
        again;
-    3. a VHDX of up to 16 GB (Get-VhdSize: large enough to stay converting while the encrypting
-       and decrypting states are read) with a password protector, taken through BitLocker's
+    3. a VHDX of up to 16 GB (Get-VhdSize: as large as the drive allows, so that the encrypting
+       and decrypting states last as long as they can while they are read; in run 50453379580
+       14 GB still ended within both rows) with a password protector, taken through BitLocker's
        states: off, encryption paused, encrypting, on, locked, on (unlocked), decryption paused,
        decrypting, off (decrypted), on (used space only), suspended, clear key without protectors,
        on (password protector added, resumed); read every way at each;
@@ -1033,12 +1034,14 @@ function Get-FreeGb {
   catch { return $null }
 }
 
-# The VHDX's size in MB, from the free space Get-FreeGb gives: large enough that its full-volume
-# encryption, and its decryption, are still converting when the last reader of the "encrypting" and
-# "decrypting" rows reads. In run 48912658378 the 2 GB VHDX converted in about 2 s once resumed,
-# within both rows, whose readers took about 3 s; at that pace 16 GB convert for about 16 s. At most
-# 16 GB, leaving the drive 10 GB, and never under the 2 GB of the earlier runs (nor without a reading
-# of the free space).
+# The VHDX's size in MB, from the free space Get-FreeGb gives: as large as the drive allows, so that
+# its full-volume encryption, and its decryption, are converting for as long as they can while the
+# "encrypting" and "decrypting" rows are read. Size alone does not hold them there: in run
+# 48912658378 the 2 GB VHDX converted in about 2 s once resumed, and in run 50453379580 the 14 GB
+# one still finished within both rows ("encrypting" reached as two of the three readers,
+# "decrypting" as the administrator alone), so the gate pass said NOT passed. At most 16 GB,
+# leaving the drive 10 GB, and never under the 2 GB of the earlier runs (nor without a reading of
+# the free space).
 function Get-VhdSize($FreeGb) {
   if ($null -eq $FreeGb) { return 2048 }
   return [int][math]::Max(2048, [math]::Min(16384, [math]::Floor(([double]$FreeGb - 10) * 1024)))

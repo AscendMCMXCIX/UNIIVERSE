@@ -848,8 +848,9 @@ ConvertTo-Json -Compress -Depth 5 -InputObject $result`;
       // state to count as reached (Get-VhdStates, RV-G1-1).
       const classes = ["off", "converting", "converting", "on", "locked", "on", "decrypting", "decrypting", "off", "on", "suspended", "clearKey", "on"];
       expect(answer.vhdStates).toEqual(states.map((state, k) => [state, classes[k]]));
-      // The VHDX's size (Get-VhdSize): large enough to stay converting through the encrypting and
-      // decrypting rows, at most 16 GB, leaving the work folder's drive 10 GB, and at least 2 GB.
+      // The VHDX's size (Get-VhdSize): as large as the drive allows for the encrypting and
+      // decrypting rows (which 14 GB still did not outlast in run 50453379580), at most 16 GB,
+      // leaving the work folder's drive 10 GB, and at least 2 GB.
       expect(answer.diskpart).toMatch(/^create vdisk file=".*probe\.vhdx" maximum=16384 type=expandable$/);
       expect(answer.sized).toEqual({ freeGb: 74, sizeMb: 16384 });
       expect(answer.sizes).toEqual([2048, 2048, 2048, 2560, 10240, 16384, 16384]);
