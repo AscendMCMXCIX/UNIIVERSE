@@ -217,6 +217,18 @@ describe("the reset's refusals", () => {
     };
     return { ops, calls, state };
   };
+  /**
+   * The app's last writes as it is ended (RV-H-1): a sign-in that lands, or a launch's first files,
+   * as the reset ends its processes. Its folder and one credential, there only once it has ended.
+   */
+  const writesAsItEnds = (ops: ResetOperations, state: { folder: boolean; credentials: number }) => {
+    const end = ops.endProcesses;
+    ops.endProcesses = async () => {
+      await end();
+      state.folder = true;
+      state.credentials += 1;
+    };
+  };
 
   it("ends the app's processes first, then removes its folder, deletes its credentials and clears the throttle's rows, and says so in counts", async () => {
     const { ops, calls } = machine({ processes: 3, folder: true, credentials: 2, failures: 4 });
@@ -243,6 +255,36 @@ describe("the reset's refusals", () => {
       const result = await reset(ops, { ci: true, first: false });
       expect(result.ok, fault).toBe(false);
     }
+  });
+
+  it("reads the folder and the credentials again once the app has ended, and clears what the app wrote as it ended (RV-H-1)", async () => {
+    const { ops, state } = machine({ processes: 2, folder: false, credentials: 0, failures: 0 });
+    writesAsItEnds(ops, state);
+    const result = await reset(ops, { ci: true, first: false });
+    expect(state).toEqual({ processes: 0, folder: false, credentials: 0, failures: 0 });
+    expect(result).toMatchObject({ ok: true, refused: null, processes: { before: 2, after: 0 }, folder: { before: true, after: false }, credentials: { before: 1, deleted: 1, after: 0 } });
+  });
+
+  it("is not ok when what the app wrote as it ended is left (RV-H-1)", async () => {
+    for (const fault of ["folder", "credentials"] as const) {
+      const { ops, state } = machine({ processes: 1, folder: false, credentials: 0, failures: 0 }, { [fault]: true });
+      writesAsItEnds(ops, state);
+      const result = await reset(ops, { ci: true, first: false });
+      expect(result.ok, fault).toBe(false);
+      expect(fault === "folder" ? result.folder : result.credentials, fault).toMatchObject(fault === "folder" ? { before: true, after: true } : { before: 1, deleted: 0, after: 1 });
+    }
+  });
+
+  it("outside CI, refuses at its first run when the folder or a credential appears as it ends the app, and keeps them (RV-H-1)", async () => {
+    // At the first reset the check has started nothing: an app that writes as it is ended is not the check's.
+    const { ops, calls, state } = machine({ processes: 1, folder: false, credentials: 0, failures: 1 });
+    writesAsItEnds(ops, state);
+    const result = await reset(ops, { ci: false, first: true });
+    expect(result.ok).toBe(false);
+    expect(result.refused).toMatch(/data folder/);
+    expect(calls.filter((call) => ["clearFolder", "deleteCredentials", "clearAuthFailures"].includes(call))).toEqual([]);
+    expect(state).toEqual({ processes: 0, folder: true, credentials: 1, failures: 1 });
+    expect(describeReset(result)).toMatch(/^the reset refused: /);
   });
 
   it("keeps the throttle's rows inside LM20, which counts them", async () => {
