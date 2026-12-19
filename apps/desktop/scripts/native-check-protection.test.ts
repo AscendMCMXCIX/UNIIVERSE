@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import {
   BROWSER_LOGGING,
@@ -763,6 +764,20 @@ describe("the calibration of LM23 and LM24 (a throwaway build: InPrivate off, th
     expect(calibrationEnforcedVerdict({ ...blocked, removed: failed }).status).toBe("fail");
   });
 
+  it("with no record (C2's fresh start, run 50530357965), the status stays none, as the shell gives it without waiting for the checks, and the block shows at the sign-in: refused as protection, nothing sent", () => {
+    const fresh = { removed: done, launched: attached, status: status({ state: "none" }), signedIn: { status: null, kind: "protection" }, sent: 0 };
+    const verdict = calibrationEnforcedVerdict(fresh);
+    expect(verdict.status, verdict.detail).toBe("pass");
+    expect(verdict.detail).toContain("no record, so no blocked state: the block shows at the sign-in");
+    // A record must read blocked; a fresh start still fails when its copy is on disk, the sign-in goes through or is refused otherwise, or anything is sent.
+    expect(calibrationEnforcedVerdict({ ...fresh, status: status({ state: "ended" }) }).status).toBe("fail");
+    expect(calibrationEnforcedVerdict({ ...fresh, status: diskStatus({ state: "none" }) }).status).toBe("fail");
+    expect(calibrationEnforcedVerdict({ ...fresh, signedIn: { status: 200, kind: null } }).status).toBe("fail");
+    expect(calibrationEnforcedVerdict({ ...fresh, signedIn: { status: null, kind: "dataFolder" } }).status).toBe("fail");
+    expect(calibrationEnforcedVerdict({ ...fresh, sent: 1 }).status).toBe("fail");
+    expect(calibrationEnforcedVerdict({ ...fresh, status: null }).status).toBe("fail");
+  });
+
   it("records the wide scan's holders by marker and place, and fails only when it read nothing", () => {
     const verdict = wideScanVerdict({ files: 5000, older: 900000, unreadable: 12, unfinished: false, holders: { local: [{ place: "C:", path: "Users\\%USERNAME%\\x.log" }], name: [] } });
     expect(verdict.status, verdict.detail).toBe("pass");
@@ -894,5 +909,23 @@ describe("watching a renderer crash's dumps inside the web folder (LM24's harnes
     expect(stayed.polls()).toBe(CRASH_STAYS_FOR / CRASH_POLL_EVERY + 2);
     const went = polled([0, 1, 1, 0]);
     expect(await watchCrash(went.io, { until: "stays", within: CRASH_STAYS_FOR })).toEqual({ appeared: CRASH_POLL_EVERY, gone: 3 * CRASH_POLL_EVERY, most: 1 });
+  });
+});
+
+describe("LM23's context menu in native-check.mjs (8ab's harness)", () => {
+  const nativeCheck = readFileSync(new URL("./native-check.mjs", import.meta.url), "utf8");
+
+  it("opens on an empty field of the check's own, focused first: the shell keeps only editing items (MENU_ITEMS_KEPT), so over the page with nothing editable focused the menu is empty and nothing can be read (run 50530357965); the field is removed after", () => {
+    const from = "    menu: async () =>";
+    const start = nativeCheck.indexOf(from);
+    expect(start, from).toBeGreaterThan(-1);
+    expect(nativeCheck.indexOf(from, start + 1), `${from} once`).toBe(-1);
+    const menu = nativeCheck.slice(start, nativeCheck.indexOf("\n    observe: async", start));
+    const focused = menu.indexOf("field.focus();");
+    const opened = menu.indexOf('win(["menu", identity(attachedLaunch.root), IDENTIFIER, 3000]');
+    expect(focused, "the field focused").toBeGreaterThan(-1);
+    expect(opened, "the menu opened after it").toBeGreaterThan(focused);
+    expect(menu.indexOf("finally", opened), "the field removed whatever the menu did").toBeGreaterThan(opened);
+    expect(menu.indexOf("field.remove();", opened), "the field removed").toBeGreaterThan(opened);
   });
 });

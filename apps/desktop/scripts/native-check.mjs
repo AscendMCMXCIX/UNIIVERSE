@@ -1881,9 +1881,11 @@ const LOCAL_STEP_LIMIT = 15 * 60_000;
 const LOCAL_STEP_END = 60_000;
 /**
  * What each row is expected to take at most in a run that goes as it should: its own waits at their
- * usual lengths, about doubled (estimates, not measured: each row's time is printed, and 8w sets the
- * steps' limits from those times). A row is begun only while the step's limit can hold this much of
- * it; one begun later could be cut by the step's limit, its outcome and the run's tally lost.
+ * usual lengths, about doubled, and their longest where a wait has a limit (estimates: each row's time
+ * is printed, and 8w sets the steps' limits from those times; in the calibration run 50530357965,
+ * LM23 took about 29 s and LM24 about 56 s, its Memory dump gone after 5.1 s of the 2 minutes it may
+ * take). A row is begun only while the step's limit can hold this much of it; one begun later could
+ * be cut by the step's limit, its outcome and the run's tally lost.
  */
 const ROW_TAKES = Object.freeze({ lm28: 90_000, lm23: 2 * 60_000, lm27: 90_000, lm25: 3 * 60_000, lm26: 4 * 60_000, lm24: 4 * 60_000 });
 /** The encryption notice's screen (src/platform/session-screens.ts) and its Continue. */
@@ -2221,13 +2223,24 @@ function protectionHarness({ reset, inPage, invoke, outcomeNow, settledOutcome, 
             return null;
           })
         : null,
-    menu: async () =>
-      attachedLaunch?.root
-        ? win(["menu", identity(attachedLaunch.root), IDENTIFIER, 3000], { timeout: 60_000 }).catch((error) => {
-            info(`the context menu was not opened: ${attachError(error)}`);
-            return null;
-          })
-        : null,
+    // The shell keeps only editing items (MENU_ITEMS_KEPT): over the page, with nothing editable
+    // focused, the menu is empty, WebView2 shows none and nothing can be read (calibration run
+    // 50530357965). An empty field of the check's own, focused first, gives it its editing items.
+    menu: async () => {
+      if (!attachedLaunch?.root) return null;
+      const focused = await inPage(
+        `const field = document.createElement("textarea"); field.dataset.nativeCheck = "menu"; field.style.position = "fixed"; field.style.left = "16px"; field.style.top = "16px"; document.body.append(field); field.focus(); return document.activeElement === field;`,
+      ).catch(() => null);
+      if (focused?.value !== true) info("the context menu: no field of the check's own could be focused, so it opens over the page");
+      try {
+        return await win(["menu", identity(attachedLaunch.root), IDENTIFIER, 3000], { timeout: 60_000 }).catch((error) => {
+          info(`the context menu was not opened: ${attachError(error)}`);
+          return null;
+        });
+      } finally {
+        await inPage(`for (const field of document.querySelectorAll('textarea[data-native-check="menu"]')) field.remove(); return true;`).catch(() => null);
+      }
+    },
     observe: async () => {
       const scanned = places();
       const scan = row.markers.length > 0 ? markerScan.scanForMarkers(scanned, row.markers, { caseless: true }) : null;
@@ -2416,8 +2429,9 @@ async function calibrationSwitches(harness) {
 }
 /**
  * C2 (the calibration, step B): InPrivate off and its enforcement on (the throwaway build's
- * "enforce"), in Memory: the start blocked for protection, the sign-in refused as protection, and no
- * sign-in sent (protection.calibrationEnforcedVerdict). The access path is added back after it.
+ * "enforce"), in Memory: the start blocked for protection (with no record, none: the block shows at
+ * the sign-in), the sign-in refused as protection, and no sign-in sent
+ * (protection.calibrationEnforcedVerdict). The access path is added back after it.
  */
 async function calibrationEnforced(harness, requests) {
   const cleared = await harness.reset();

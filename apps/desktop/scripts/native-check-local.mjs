@@ -1315,7 +1315,7 @@ export const CALIBRATION_CHECKS = Object.freeze({
     step: /** @type {const} */ ("A"),
   }),
   enforced: Object.freeze({
-    name: "the calibration, C2 (InPrivate off, its enforcement on): the start blocked for protection, the sign-in refused as protection, nothing sent and no marker written",
+    name: "the calibration, C2 (InPrivate off, its enforcement on): the start blocked for protection (with no record the status stays none, and the block shows at the sign-in), the sign-in refused as protection, nothing sent and no marker written",
     step: /** @type {const} */ ("B"),
   }),
 });
@@ -1412,7 +1412,9 @@ export function calibrationSwitchesVerdict(seen) {
 /**
  * C2's verdict: with InPrivate off and its enforcement on, the start is blocked (protection), the
  * sign-in refused as protection, and no sign-in reaches the server: nothing of a member comes, so
- * no marker is written.
+ * no marker is written. The shell's status waits for the start's checks only when a live or ended
+ * record exists (commands.rs, status); with none it answers none at once, so a fresh start reads
+ * none with copy "memory" and the block shows at the sign-in (calibration run 50530357965).
  * @param {import("./native-check-local.d.mts").CalibrationEnforcedSeen} seen
  * @returns {ProtectionVerdict}
  */
@@ -1424,7 +1426,11 @@ export function calibrationEnforcedVerdict(seen) {
   (seen.removed.ok ? notes : problems).push(acted(seen.removed, "the access path removed"));
   if (!seen.launched?.attached) problems.push(`the launch: ${describeLaunch(seen.launched)}`);
   else {
-    (seen.status?.blocked === "protection" ? notes : problems).push(`the start: ${describeProtection(seen.status)}`);
+    const status = seen.status;
+    const fresh = status !== null && status.state === "none" && status.blocked === null && status.copy === "memory";
+    if (status?.blocked === "protection") notes.push(`the start: ${describeProtection(status)}`);
+    else if (fresh) notes.push(`the start: ${describeProtection(status)}; no record, so no blocked state: the block shows at the sign-in`);
+    else problems.push(`the start: ${describeProtection(status)}, where blocked (protection), or with no record none and copy "memory", was expected`);
     (seen.signedIn !== null && seen.signedIn.status === null && seen.signedIn.kind === "protection" ? notes : problems).push(describeSignIn(seen.signedIn));
     (seen.sent === 0 ? notes : problems).push(`${seen.sent} sign-in request(s) reached the server`);
   }
