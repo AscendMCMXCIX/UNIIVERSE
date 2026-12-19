@@ -356,6 +356,54 @@ describe("the recording proxy", () => {
     }
   });
 
+  it("outlives a client that leaves before the server answers (LM15's interrupted sign-outs): the late answer goes nowhere, nothing is thrown, and the next request goes through", async () => {
+    // A server that answers /held only once released, after the client has gone.
+    let release = () => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    let arrived = () => {};
+    const reached = new Promise<void>((resolve) => (arrived = resolve));
+    const slow = createServer((req, res) => {
+      req.resume();
+      req.on("end", () => {
+        const answer = () => {
+          res.writeHead(200, { "Content-Type": "text/plain" });
+          res.end(req.url === "/held" ? "late" : "on time");
+        };
+        if (req.url !== "/held") return answer();
+        arrived();
+        void held.then(answer);
+      });
+    });
+    await new Promise<void>((resolve) => slow.listen(0, "127.0.0.1", resolve));
+    const slowPort = (slow.address() as AddressInfo).port;
+    const proxy = await startRecordingProxy({ host: "127.0.0.1", port: 0, upstream: { host: "127.0.0.1", port: slowPort } });
+    const thrown: unknown[] = [];
+    const caught = (error: unknown) => thrown.push(error);
+    process.on("uncaughtException", caught);
+    try {
+      // The whole request sent, then the client gone before the answer, as an app ended mid-request is.
+      const client = httpRequest({ host: "127.0.0.1", port: proxy.port, method: "POST", path: "/held", agent: false });
+      client.on("error", () => undefined);
+      client.end("x");
+      await reached;
+      client.destroy();
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      release();
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      expect(thrown.map((error) => (error instanceof Error ? error.message : String(error)))).toEqual([]);
+      const next = await send(proxy.port, "GET", "/after", ["Host", `127.0.0.1:${proxy.port}`]);
+      expect(next).toMatchObject({ status: 200, body: "on time" });
+      expect(proxy.requests().map((r) => [r.method, r.path, r.status])).toEqual([
+        ["POST", "/held", 200],
+        ["GET", "/after", 200],
+      ]);
+    } finally {
+      process.off("uncaughtException", caught);
+      await proxy.close();
+      await new Promise<void>((resolve) => slow.close(() => resolve()));
+    }
+  });
+
   it("answers nothing itself: when the server does not answer, the client's connection is closed, and the request is recorded with no status", async () => {
     const closed = createServer();
     await new Promise<void>((resolve) => closed.listen(0, "127.0.0.1", resolve));

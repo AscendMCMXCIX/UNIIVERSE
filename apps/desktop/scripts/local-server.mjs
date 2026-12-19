@@ -464,7 +464,8 @@ const originOf = (host, port) => `http://${host.includes(":") ? `[${host}]` : ho
  * it came, its raw headers and body as they are, with no header added; each answer comes back as
  * the server gave it. It records only the method, the path without its query, the request's and
  * the answer's header names and the status (null when the server gave no answer: the client's
- * connection is then closed, and nothing is answered in the server's place). `records`, when given,
+ * connection is then closed, and nothing is answered in the server's place; a client gone before
+ * the answer is recorded with the server's status, and the answer goes nowhere). `records`, when given,
  * is where it records: a proxy started again on the same port with them goes on where the one
  * before it stopped (the harness's halt and resume, LM18).
  * @param {{ host?: string, port?: number, upstream: { host: string, port: number }, records?: Array<{ method: string, path: string, requestHeaders: string[], responseHeaders: string[], status: number | null }> }} options
@@ -482,6 +483,12 @@ export async function startRecordingProxy({ host = "127.0.0.1", port = RECORD_PO
     forward.once("response", (answer) => {
       entry.status = answer.statusCode ?? null;
       entry.responseHeaders = namesOf(answer.rawHeaders);
+      // The client gone before the answer (an app ended mid-request, LM15): the answer goes nowhere.
+      // Node 24's pipeline throws on a destroyed stream, which would end the whole harness.
+      if (response.destroyed) {
+        answer.destroy();
+        return;
+      }
       response.writeHead(answer.statusCode ?? 502, answer.statusMessage, answer.rawHeaders);
       pipeline(answer, response, failed);
     });
