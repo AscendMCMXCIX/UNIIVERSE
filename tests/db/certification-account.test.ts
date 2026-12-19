@@ -22,7 +22,8 @@ import type { DbHandle } from "@/server/db/create";
       switching on over an ended window tells the old token account-ended, and the old password fails;
     - Admin → People's view of it, and the account audit's two counts;
     - the password: in the opening's answer alone, never in a log line, the activity log or any table;
-    - no request to Riot.
+    - no request to Riot, from the Owner's side and along the account's own path on the desktop: its
+      sign-in, the refresh, every action the desktop may call, both pictures and its sign-out.
   The accounts are synthetic, their passwords random per run, and nothing printed holds a password:
   checks compare, and report booleans and counts.
 */
@@ -57,7 +58,7 @@ vi.mock("@/server/auth/session-state", async (orig) => {
   return { ...real, getSession: async () => (state.session === undefined ? real.getSession() : state.session) };
 });
 
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { eq, sql } from "drizzle-orm";
 import type { Db } from "@/server/db/types";
 import { auditEvents, certificationWindows, endedDesktopSessions, sessions, users } from "@/server/db/schema";
@@ -78,6 +79,13 @@ import { eraseSubject } from "@/server/privacy/erasure";
 import { closeCertificationWindowAction, createCertificationAccountAction, extendCertificationWindowAction, openCertificationWindowAction } from "@/server/actions/certification";
 import { changeDisplayNameAction, changeUsernameAction } from "@/server/actions/account";
 import { changeOwnPasswordAction } from "@/server/actions/users";
+import { GET as refreshRoute, POST as signInRoute } from "@/app/api/desktop/session/route";
+import { POST as signOutRoute } from "@/app/api/desktop/session/end/route";
+import { POST as actionRoute } from "@/app/api/desktop/actions/run/route";
+import { GET as avatarRoute } from "@/app/api/desktop/images/avatars/[userId]/route";
+import { GET as bannerRoute } from "@/app/api/desktop/images/card-banners/[playerId]/route";
+import { encodeWire } from "@/lib/action-wire";
+import { DESKTOP_ACTIONS } from "@/lib/desktop-actions";
 import { runJob } from "@/server/jobs";
 
 /** Synthetic passwords, random per run and never printed. */
@@ -611,6 +619,56 @@ describe("the password", () => {
     await closeCertificationWindowAction();
     expect(lines.some((line) => line.includes(password))).toBe(false);
     expect(fetches).toBe(0);
+  });
+});
+
+describe("its own path on the desktop (the design's last row: no request to Riot)", () => {
+  it("signs in with its window's password, refreshes, is refused every action and both pictures, and signs out, with no request leaving the server", async () => {
+    const kept = Object.fromEntries(["UNIIVERSE_REQUIRE_AUTH", "DATABASE_URL", "UNIIVERSE_AUTH_SECRET"].map((key) => [key, process.env[key]]));
+    // As deployed: accounts required and set up.
+    process.env.UNIIVERSE_REQUIRE_AUTH = "true";
+    process.env.DATABASE_URL = process.env.DATABASE_URL || "postgres://test-only";
+    process.env.UNIIVERSE_AUTH_SECRET = "test-secret-0123456789abcdef0123456789";
+    try {
+      // Every request the server would make, to Riot or anywhere: counted, and none leaves.
+      let fetches = 0;
+      vi.stubGlobal("fetch", async () => {
+        fetches++;
+        throw new Error("No request leaves this test.");
+      });
+      await freshAccount();
+      const { password } = await openCertificationWindow(db, OWNER);
+      await resetThrottle(db);
+      const shell = { "user-agent": "UNIIVERSE-Desktop/2.0.0 (Windows NT 10.0; Win64; x64) WebView2/131", "x-forwarded-for": "192.0.2.78" };
+      const signedIn = await signInRoute(new Request("http://localhost/api/desktop/session", { method: "POST", headers: { ...shell, "content-type": "application/json" }, body: JSON.stringify({ username: CERTIFICATION_USERNAME, password }) }));
+      const opened = (await signedIn.json()) as { ok?: boolean; token?: string; session?: { certification?: boolean } };
+      expect({ status: signedIn.status, ok: opened.ok, certification: opened.session?.certification }, "the sign-in").toEqual({ status: 200, ok: true, certification: true });
+      const bearer = { ...shell, authorization: `Bearer ${opened.token}` };
+      const refreshed = await refreshRoute(new Request("http://localhost/api/desktop/session", { headers: bearer }));
+      expect(refreshed.status, "the refresh").toBe(200);
+      // Every action the desktop may call, each refused as the certification account's before anything of it runs.
+      const names = Object.keys(DESKTOP_ACTIONS);
+      expect(names.length).toBeGreaterThan(0);
+      const notRefused: Record<string, unknown> = {};
+      for (const name of names) {
+        const answer = await actionRoute(new Request("http://localhost/api/desktop/actions/run", { method: "POST", headers: { ...bearer, "content-type": "application/json" }, body: JSON.stringify({ action: name, args: encodeWire([]) }) }));
+        const body = (await answer.json()) as { ok?: boolean; error?: string };
+        if (answer.status !== 403 || body.ok !== false || body.error !== "certification") notRefused[name] = [answer.status, body.error ?? null];
+      }
+      expect(notRefused, "actions not refused as the certification account's").toEqual({});
+      const playerId = randomUUID();
+      const avatar = await avatarRoute(new Request(`http://localhost/api/desktop/images/avatars/${memberId}?v=1`, { headers: bearer }), { params: Promise.resolve({ userId: memberId }) });
+      const banner = await bannerRoute(new Request(`http://localhost/api/desktop/images/card-banners/${playerId}`, { headers: bearer }), { params: Promise.resolve({ playerId }) });
+      expect({ avatar: avatar.status, banner: banner.status }, "the pictures").toEqual({ avatar: 403, banner: 403 });
+      const ended = await signOutRoute(new Request("http://localhost/api/desktop/session/end", { method: "POST", headers: bearer }));
+      expect(ended.status, "the sign-out").toBe(200);
+      expect(fetches, "requests made along the account's own path").toBe(0);
+    } finally {
+      for (const [key, value] of Object.entries(kept)) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+    }
   });
 });
 
