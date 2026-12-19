@@ -414,7 +414,7 @@ fn the_window_s_size_and_position_are_saved_before_an_update_installs() {
 
 /// Every print in the shell: the file under src/, the line, and why it holds no address. A print
 /// that is not here fails the_shell_prints_no_address until it is listed with its reason.
-const PRINTS: [(&str, &str, &str); 10] = [
+const PRINTS: [(&str, &str, &str); 11] = [
     (
         "links.rs",
         "eprintln!(\"{}\", describe(request, kind, opened, url));",
@@ -470,6 +470,13 @@ const PRINTS: [(&str, &str, &str); 10] = [
         "images/store.rs",
         "eprintln!(\"skipped: no folder here refuses changes to this account\");",
         "the same note in a second unit test",
+    ),
+    (
+        "web_folder.rs",
+        "eprintln!(\"{}\", sweep_line(swept));",
+        "the sweep's note in development builds: counts only, never a path or a folder's name \
+         (src/web_folder.rs, sweep_line, and its test \
+         sweep_runs_on_its_own_thread_and_notes_counts_only)",
     ),
 ];
 
@@ -786,16 +793,19 @@ fn the_server_client_is_given_the_app_s_package_version() {
 
 #[test]
 fn the_session_is_stored_under_the_running_build_s_identifier() {
-    // Each build keeps its own session token (src/secure.rs): the release shell's identifier, or the
-    // test shell's own from tauri.test.conf.json, names its entry in the credential store, as it
-    // names its data folder, lock and window class (K24). So the two shells never share a session
-    // on a machine that runs both against one server, as the Desktop workflow's Windows job does.
-    // run() is held by text, as above; the entries themselves are tested in src/secure.rs.
+    // Each build keeps its own session (src/secure.rs): the release shell's identifier, or the test
+    // shell's own from tauri.test.conf.json, names its credentials in the store, as it names its
+    // data folder, lock and window class (K24), and so does the server's authority, its host and
+    // any port its origin names. So the two shells never share a session on a machine that runs
+    // both against one server, as the Desktop workflow's Windows job does, and neither do two
+    // servers on one host. run() is held by text, as above; the names themselves are tested in
+    // src/secure.rs and tests/windows_store.rs.
     let lib =
         std::fs::read_to_string(format!("{}/src/lib.rs", env!("CARGO_MANIFEST_DIR"))).unwrap();
     assert!(lib.contains("let identifier = context.config().identifier.clone();"));
     assert!(lib.contains("server: server_client(&identifier, &version),"));
-    assert!(lib.contains("secure::platform_token_store(identifier, &host)"));
+    assert!(lib.contains("let authority = secure::authority(&origin);"));
+    assert!(lib.contains("secure::platform_token_store(identifier, &authority)"));
 }
 
 #[test]

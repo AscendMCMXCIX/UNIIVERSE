@@ -59,6 +59,23 @@
 # minutes inside the step's 25) and never fails the job. The Windows job's limit leaves room for both
 # inputs at once (its comment has the measured times).
 #
+# The local server's checks (PLAN-phase8 8b, which applies K9 and D7's local harness) run the same
+# way, only with their own input local_server ticked, as three steps of the Windows job right after
+# the native checks (so a failure of theirs costs the native checks nothing) and before the package
+# checks, which turn Defender's real-time protection on. They start the image's PostgreSQL 17 (its
+# service, postgresql-x64-17, which the image leaves stopped and disabled), build the website as it
+# is deployed (pnpm build: next build), and run the server check (apps/desktop/scripts/server-check.mjs)
+# against it through the harness (apps/desktop/scripts/local-server.mjs): next start, run by Node
+# itself with no shell, on a database the harness creates on that service and drops at the end (it
+# refuses any host but loopback), with synthetic members whose passwords are random per run and
+# never printed, its processes ended by id and creation time as the native check ends the app's.
+# Every step that runs pnpm build, the server check or a local mode of the native check is one of
+# them (desktop-workflow.test.ts holds this), so a pull request's run never builds the website; each
+# has a limit of its own, 15 minutes at most. They print counts and booleans only: no database URL,
+# username, password or token, no migration's tag or statement (ADR 0026), and the server's output
+# only with those left out. The database URL in the server check's step is the image's documented
+# account on loopback (runner-images' Windows Server 2025 readme), not a secret.
+#
 # In each job the cheap checks come first. Once the code type-checks, each later check runs even when
 # another failed (it names what it needs), so one run reports every failure.
 #
@@ -105,7 +122,8 @@ on:
       - ".github/workflows/desktop.yml"
   # By hand: the branch as it stands. Each input is off unless ticked: package_checks adds D2's and
   # A7's package checks to the Windows job (gh workflow run desktop.yml --ref <branch> -f
-  # package_checks=true), bitlocker_probe D4's BitLocker probe (-f bitlocker_probe=true).
+  # package_checks=true), bitlocker_probe D4's BitLocker probe (-f bitlocker_probe=true), local_server
+  # the local server's checks (-f local_server=true; through the REST API, -f 'inputs[local_server]=true').
   workflow_dispatch:
     inputs:
       package_checks:
@@ -114,6 +132,10 @@ on:
         default: false
       bitlocker_probe:
         description: "Also run the D4 BitLocker probe at the end of the Windows job (up to 25 more minutes)"
+        type: boolean
+        default: false
+      local_server:
+        description: "Also build the website and run the server check against next start on the Windows runner's PostgreSQL 17 (about 1 more minute)"
         type: boolean
         default: false
 
@@ -225,14 +247,19 @@ jobs:
     # of them the browser specs (28 the local copy's lifecycle spec, before it was made cheaper); about
     # 3 more for the package checks (all conclusive), and up to 25 more for the BitLocker probe (its
     # step's limit; it took 6). A run with the package checks, about 67 minutes, has 33 to spare (the
-    # same specs took 11.5 and 14.4 minutes on two runners), and a run with both inputs fits too.
+    # same specs took 11.5 and 14.4 minutes on two runners), and a run with both inputs fits too. The
+    # local server's checks (8b) took 66 seconds (run 48914236729: PostgreSQL's start 3 s, the build
+    # 47 s, the server check 16 s; that job took 66 minutes, its specs 45), so a run with all three
+    # inputs, the probe at its limit, comes to about 95.
     timeout-minutes: 100
     env:
-      # The package checks (D2 and A7) and the BitLocker probe (D4): each only on a run started by hand
-      # with its input ticked; false on a pull request's run, which has no inputs. Each of their steps
-      # names its variable first in its if, and nothing else reads the inputs.
+      # The package checks (D2 and A7), the BitLocker probe (D4) and the local server's checks (8b):
+      # each only on a run started by hand with its input ticked; false on a pull request's run, which
+      # has no inputs. Each of their steps names its variable first in its if, and nothing else reads
+      # the inputs.
       PACKAGE_CHECKS: ${{ github.event_name == 'workflow_dispatch' && inputs.package_checks }}
       BITLOCKER_PROBE: ${{ github.event_name == 'workflow_dispatch' && inputs.bitlocker_probe }}
+      LOCAL_SERVER: ${{ github.event_name == 'workflow_dispatch' && inputs.local_server }}
     steps:
       # The image as it is, before anything changes it: its version, Windows, the WebView2 runtime
       # (installed silently from Microsoft's Evergreen bootstrapper, its signature checked, if the image
@@ -453,6 +480,45 @@ jobs:
         working-directory: apps/desktop
         shell: pwsh
         run: node scripts/native-check.mjs --native-driver "$env:EDGE_DRIVER" --driver-log "$env:RUNNER_TEMP\msedgedriver.log" --screenshot "$env:RUNNER_TEMP\native-check.png"
+      # The local server's checks (8b, only when LOCAL_SERVER is true), first the image's PostgreSQL
+      # 17: its service, which the image leaves stopped and disabled (runner-images' Windows Server
+      # 2025 readme: postgresql-x64-17, PGBIN, user postgres), started for this job, then awaited on
+      # 127.0.0.1:5432.
+      - id: postgres
+        name: "Local server: the image's PostgreSQL 17, started (by hand only)"
+        if: ${{ !cancelled() && env.LOCAL_SERVER == 'true' }}
+        timeout-minutes: 5
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Set-Service -Name postgresql-x64-17 -StartupType Manual
+          Start-Service -Name postgresql-x64-17
+          $bin = if ($env:PGBIN) { $env:PGBIN } else { 'C:\Program Files\PostgreSQL\17\bin' }
+          & (Join-Path $bin 'pg_isready.exe') -h 127.0.0.1 -p 5432 -t 60
+          if ($LASTEXITCODE -ne 0) { throw "PostgreSQL 17 did not accept connections on 127.0.0.1:5432 within 60 s (pg_isready exited $LASTEXITCODE)." }
+          "- PostgreSQL: the image's service postgresql-x64-17, $((Get-Service -Name postgresql-x64-17).Status)" >> $env:GITHUB_STEP_SUMMARY
+      # The website's production build (next build), as CI builds it, for next start to serve.
+      - id: web-build
+        name: "Local server: the website's production build (pnpm build, by hand only)"
+        if: ${{ !cancelled() && env.LOCAL_SERVER == 'true' && steps.typecheck.outcome == 'success' }}
+        timeout-minutes: 15
+        env:
+          NEXT_TELEMETRY_DISABLED: "1"
+        run: pnpm build
+      # The server check against next start on that PostgreSQL, through the harness: the harness's own
+      # checks (the database migrated as this checkout's migrations, compared by idx and hash; the four
+      # synthetic members; the recording proxy; a restart; what the server printed; the processes
+      # ended and the database dropped) and SC1, phase 7's server checks (the action call through the
+      # website's proxy, the members' pictures, the 426 for an outdated app), each check's requests from
+      # an address of its own in 198.51.100.0/24, the throttle checks last (P8-ATK-6). Its database
+      # URL is the image's documented account on loopback, not a secret.
+      - id: server-check
+        name: "Server check (next start on the image's PostgreSQL 17, by hand only)"
+        if: ${{ !cancelled() && env.LOCAL_SERVER == 'true' && steps.postgres.outcome == 'success' && steps.web-build.outcome == 'success' }}
+        timeout-minutes: 15
+        env:
+          CHECK_DATABASE_URL: postgres://postgres:root@127.0.0.1:5432/postgres
+        run: node --no-warnings apps/desktop/scripts/server-check.mjs
       # D2 (only when PACKAGE_CHECKS is true): both builds packed as MSIX with the Windows SDK's
       # makeappx, signed with its signtool and a certificate made on this runner and trusted here only.
       # pwsh starts powershell.exe directly, so pwsh's module paths are dropped for it; the Node script

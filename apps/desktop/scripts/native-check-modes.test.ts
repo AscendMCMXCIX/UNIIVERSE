@@ -139,7 +139,14 @@ describe("the checks each mode runs", () => {
       "throttle",
       "placement",
       "roundTrip",
+      "attach",
     ]);
+  });
+
+  it("attach mode's probe (F0, K8) runs last in release mode: it starts the app on its own data folder once every session has ended", () => {
+    expect(ids.at(-1)).toBe("attach");
+    expect(CHECKS.attach).toMatchObject({ mode: "release", hooks: false });
+    expect(CHECK.attach).toMatch(/^F0, attach mode: /);
   });
 
   it("the shell's own checks run in both: the session, the policy, the IPC, the commands, the server calls and the User-Agent", () => {

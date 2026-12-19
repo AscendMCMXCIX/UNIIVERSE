@@ -7,7 +7,7 @@
   is updated by the Microsoft Store (its own updater is off in Store builds, ADR 0021).
 */
 import type { ReactNode } from "react";
-import { DEFAULT_BRANDING } from "@/domain/branding";
+import { fallbackProductName } from "@/lib/fallback-name";
 import { getBranding } from "@/server/repositories/branding";
 import { Toaster } from "@/components/ui/toast";
 import { LegacyStorageCleanup } from "@/components/legacy-storage";
@@ -23,13 +23,17 @@ export default function DesktopRootLayout({ children }: { children: ReactNode })
   );
 }
 
-/** Every window title ends with the app's own name (Admin → Branding), as on the web. */
+/**
+ * Every window title ends with the app's own name (Admin → Branding), as on the web; the
+ * installation's name while Branding cannot be read, as when nobody is signed in (Q2, Q4).
+ */
 export async function rootMetadata(): Promise<{ title: { default: string; template: string } }> {
-  let name = DEFAULT_BRANDING.productName;
+  let name: string;
   try {
     name = (await getBranding(await getAppDb())).productName;
   } catch {
     // The window still gets a title when the database cannot be read.
+    name = fallbackProductName();
   }
   return { title: { default: name, template: `%s · ${name}` } };
 }

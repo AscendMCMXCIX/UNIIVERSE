@@ -1,0 +1,44 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { DEFAULT_INSTALLATION_NAME } from "../../build/installation-name.ts";
+
+/*
+  The name the desktop shows where Branding cannot be read (Q2, Q4): the installation's, which the
+  build writes in (__UNIIVERSE_INSTALLATION_NAME__: vite.config.ts, and vitest.config.ts here), never
+  the web's neutral "Team Hub". The window's title is the first place it shows: rootMetadata, the
+  desktop's root layout, reads Branding from the copy, which a signed-out start refuses. The flag is
+  "desktop" here, as the desktop's build swaps it in (src/platform/platform.ts).
+*/
+
+const branding = vi.hoisted(() => ({ name: null as string | null }));
+
+vi.mock("@/lib/platform", () => ({ PLATFORM: "desktop" }));
+vi.mock("./bootstrap", () => ({ getAppDb: async () => ({}) }));
+vi.mock("@/server/repositories/branding", () => ({
+  getBranding: async () => {
+    if (branding.name === null) throw new Error("the copy refuses every read while signed out");
+    return { productName: branding.name };
+  },
+}));
+
+const { rootMetadata } = await import("./root-layout");
+const { fallbackProductName } = await import("@/lib/fallback-name");
+
+beforeEach(() => {
+  branding.name = null;
+});
+
+describe("the installation's name in the desktop's build", () => {
+  it("is the build's define: the default the shell is named by", () => {
+    expect(__UNIIVERSE_INSTALLATION_NAME__).toBe(DEFAULT_INSTALLATION_NAME);
+    expect(fallbackProductName()).toBe(DEFAULT_INSTALLATION_NAME);
+  });
+
+  it("titles the window when Branding cannot be read", async () => {
+    expect(await rootMetadata()).toEqual({ title: { default: DEFAULT_INSTALLATION_NAME, template: `%s · ${DEFAULT_INSTALLATION_NAME}` } });
+  });
+
+  it("gives way to Branding's own name once Branding can be read, as on the web", async () => {
+    branding.name = "Northwind Esports";
+    expect(await rootMetadata()).toEqual({ title: { default: "Northwind Esports", template: "%s · Northwind Esports" } });
+  });
+});

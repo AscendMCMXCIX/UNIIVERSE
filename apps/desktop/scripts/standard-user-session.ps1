@@ -211,7 +211,7 @@ try {
           if ($left.dataFolder.present) { $dataText = "$($left.dataFolder.files) file(s)" }
           $aliasLeft = 'gone'
           if ($left.alias) { $aliasLeft = 'left' }
-          Info ("after the test user's Remove-AppxPackage: its own folder under %LOCALAPPDATA%\Packages: {0}; the app's data folder under %LOCALAPPDATA%: {1}; its execution alias: {2}; Credential Manager: {3} entr(ies) named desktop-session@* (nobody signed in)" -f `
+          Info ("after the test user's Remove-AppxPackage: its own folder under %LOCALAPPDATA%\Packages: {0}; the app's data folder under %LOCALAPPDATA%: {1}; its execution alias: {2}; Credential Manager: {3} entr(ies) named desktop-session* (nobody signed in)" -f `
               $packageText, $dataText, $aliasLeft, $left.credentials)
         }
       } finally {
@@ -332,7 +332,7 @@ try {
     if ($left.programFolder.present) { $programText = "$($left.programFolder.files) file(s)" }
     $dataText = 'none'
     if ($left.dataFolder.present) { $dataText = "$($left.dataFolder.files) file(s)" }
-    Info ("after the test user's uninstall: the program folder under %LOCALAPPDATA%: {0}; the app's data folder under %LOCALAPPDATA%: {1}; the HKCU uninstall entry: {2}; Credential Manager: {3} entr(ies) named desktop-session@* (nobody signed in)" -f `
+    Info ("after the test user's uninstall: the program folder under %LOCALAPPDATA%: {0}; the app's data folder under %LOCALAPPDATA%: {1}; the HKCU uninstall entry: {2}; Credential Manager: {3} entr(ies) named desktop-session* (nobody signed in)" -f `
         $programText, $dataText, $(if ($entryLeft) { 'left' } else { 'gone' }), $left.credentials)
   }
 } catch {

@@ -67,7 +67,7 @@ const DATA_FOLDER = "app.uniiverse.desktop";
 // page is looked for under any of Tauri's origins, so that a different one is reported, not missed.
 const APP_ORIGIN = "https://tauri.localhost";
 const ORIGINS = [APP_ORIGIN, "http://tauri.localhost", "tauri://localhost"];
-const SESSION_TARGET = "desktop-session@127.0.0.1.app.uniiverse.desktop";
+const SESSION_TARGET = "desktop-session:app.uniiverse.desktop@127.0.0.1:3000.UNIIVERSE";
 // Kept in step with native-check.mjs (the release start's outcome) and src/testing/start-inputs.ts.
 const HOOK_NAMES = ["__desktopDb", "__desktopRouter", "__desktopNavTimings", "__desktopBoot"];
 const RELEASE_ALERT = "Something went wrong while opening this page.";
@@ -265,7 +265,7 @@ function describeLeftovers(removed, sessionStored) {
     `its own folder under %LOCALAPPDATA%\\Packages: ${folder(left.packageFolder)}`,
     `the app's data folder under %LOCALAPPDATA%: ${folder(left.dataFolder)}`,
     `its execution alias: ${left.alias ? "left" : "gone"}`,
-    `Credential Manager: ${left.credentials} entr${left.credentials === 1 ? "y" : "ies"} named desktop-session@*${session}`,
+    `Credential Manager: ${left.credentials} entr${left.credentials === 1 ? "y" : "ies"} named desktop-session*${session}`,
   ].join("; ");
 }
 function removeAndReport(pkg, family, sessionStored) {
@@ -494,7 +494,7 @@ async function checkBuild() {
   record(
     D2.stored,
     stored.found && stored.persist === 2 && stored.blobBytes > 0,
-    stored.found ? `persist ${stored.persist} (2: this machine); ${stored.blobBytes} bytes` : `not found (error ${stored.error}); ${stored.similar} credential(s) named desktop-session@*`,
+    stored.found ? `persist ${stored.persist} (2: this machine); ${stored.blobBytes} bytes` : `not found (error ${stored.error}); ${stored.similar} credential(s) named desktop-session*`,
   );
   const update = await invoke(page, "update_check");
   record(

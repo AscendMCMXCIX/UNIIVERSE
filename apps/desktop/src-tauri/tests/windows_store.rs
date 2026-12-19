@@ -1,18 +1,114 @@
-//! Windows Credential Manager, for real (Windows only; runs on a Windows machine or runner): the
-//! token is read back through a new handle, is kept with Local persistence (on this computer only,
-//! never roaming with a profile), and is gone after delete; and each build keeps its own. Made-up
-//! hosts and tokens.
+//! The session's credentials in the platform's store, for real: Windows Credential Manager on a
+//! Windows machine or runner, where `cargo test` runs them all; and the kernel's keyring on Linux,
+//! which needs a session keyring, so there they are ignored unless asked for:
+//! `keyctl session - cargo test --test windows_store -- --include-ignored`. W7's target names, the
+//! Local persistence and the store's own size limit are Windows only. Made-up hosts and tokens,
+//! under names unique to each run, deleted when each test ends, a failed one included.
+//!
+//! On the Windows runner all eleven passed against the real Credential Manager in Desktop run
+//! 48900248620 (11 Dec 2026, at 84bd68e: `cargo test --locked` with MSVC and Rust 1.100.1,
+//! Defender's real-time protection off): W1 to W9 and phase 7's two, among them W7's exact target
+//! names (`desktop-session:<identifier>@<host>:<port>.UNIIVERSE` and its `desktop-session-end:`
+//! twin, both Local) and the Windows halves of W1 (Local) and W2 (2,560 bytes stored, 2,561
+//! refused). src/session.rs's 32 units, the clock rules among them, passed in the same run.
 
-#![cfg(windows)]
+#![cfg(any(windows, target_os = "linux"))]
 
-use uniiverse_desktop::secure::platform_token_store;
+use std::sync::Arc;
+
+use serde_json::json;
+use uniiverse_desktop::error::Error;
+use uniiverse_desktop::secure::{platform_session_store, platform_token_store, SessionStore};
+use uniiverse_desktop::session::{
+    decode, encode, Decoded, Facts, Found, Keep, Live, Moved, Record, Sessions, Taken, Token,
+    MAX_RECORD_BYTES,
+};
 
 /// The release shell's identifier (tauri.conf.json).
 const RELEASE_SHELL: &str = "app.uniiverse.desktop";
 /// The test shell's (tauri.test.conf.json).
 const TEST_SHELL: &str = "app.uniiverse.desktop.test";
+const USER: &str = "3f2a6c1e-9b4d-4e8f-a1b2-c3d4e5f60718";
+const HOUR: i64 = 3_600_000;
+/// A device time (1 Dec 2026, in milliseconds since the epoch).
+const T0: i64 = 1_796_083_200_000;
+
+/// A host no other test or run uses.
+fn unique_host(label: &str) -> String {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .subsec_nanos();
+    format!("{label}-{}-{nanos}.invalid", std::process::id())
+}
+
+/// Deletes the credentials of each build and server it names when it is dropped, so a test that
+/// fails leaves nothing behind either.
+struct Cleanup(Vec<(&'static str, String)>);
+
+impl Drop for Cleanup {
+    fn drop(&mut self) {
+        for (identifier, authority) in &self.0 {
+            if let Ok(store) = platform_session_store(identifier, authority) {
+                let _ = store.record.delete();
+                let _ = store.pending.delete();
+            }
+        }
+    }
+}
+
+fn store(identifier: &str, authority: &str) -> SessionStore {
+    platform_session_store(identifier, authority).unwrap()
+}
+
+fn sessions(identifier: &str, authority: &str) -> Sessions {
+    Sessions::start(store(identifier, authority)).unwrap()
+}
+
+fn token(n: usize) -> Token {
+    Token::parse(&format!("d1.synthetic-{n:0>40}")).unwrap()
+}
+
+fn live(token: Token) -> Live {
+    Live::new(
+        token,
+        USER,
+        T0,
+        T0 + 24 * HOUR,
+        30,
+        Some(json!({ "userId": USER })),
+        Facts::default(),
+    )
+    .unwrap()
+}
+
+/// A live session whose record is exactly `bytes` long, with non-ASCII text in its snapshot.
+fn live_of(bytes: usize) -> Live {
+    let make = |pad: usize| {
+        let snapshot =
+            json!({ "userId": USER, "displayName": format!("Zoë 名前 ✓{}", "x".repeat(pad)) });
+        Live::new(
+            token(1),
+            USER,
+            T0,
+            T0 + 24 * HOUR,
+            30,
+            Some(snapshot),
+            Facts::default(),
+        )
+        .unwrap()
+    };
+    let base = encode(&Record::Live(make(0))).unwrap().len();
+    make(bytes - base)
+}
+
+/// UTF-16LE, as phase 7's set_password stored text on Windows.
+fn utf16(text: &str) -> Vec<u8> {
+    text.encode_utf16().flat_map(u16::to_le_bytes).collect()
+}
 
 #[test]
+#[cfg_attr(not(windows), ignore = "needs a session keyring (keyctl session -)")]
 fn the_session_token_is_kept_on_this_computer_and_removed_on_sign_out() {
     let host = format!("check-{}.invalid", std::process::id());
     let tokens = platform_token_store(RELEASE_SHELL, &host).unwrap();
@@ -24,6 +120,7 @@ fn the_session_token_is_kept_on_this_computer_and_removed_on_sign_out() {
         again.get().unwrap().as_deref(),
         Some("synthetic-session-token")
     );
+    #[cfg(windows)]
     assert_eq!(again.persistence().unwrap().as_deref(), Some("Local"));
 
     tokens.delete().unwrap();
@@ -32,6 +129,7 @@ fn the_session_token_is_kept_on_this_computer_and_removed_on_sign_out() {
 }
 
 #[test]
+#[cfg_attr(not(windows), ignore = "needs a session keyring (keyctl session -)")]
 fn each_build_keeps_its_own_session_token() {
     // The release shell and the test shell on one computer, against one server, as in the Desktop
     // workflow's Windows job: two entries, so neither starts signed in with the other's session
@@ -54,4 +152,312 @@ fn each_build_keeps_its_own_session_token() {
 
     release.delete().unwrap();
     assert_eq!(release.get().unwrap(), None);
+}
+
+#[tokio::test]
+#[cfg_attr(not(windows), ignore = "needs a session keyring (keyctl session -)")]
+async fn w1_a_record_of_2400_bytes_round_trips_through_a_new_handle() {
+    let authority = unique_host("w1");
+    let _cleanup = Cleanup(vec![(RELEASE_SHELL, authority.clone())]);
+    let session = live_of(MAX_RECORD_BYTES);
+    let first = sessions(RELEASE_SHELL, &authority);
+    assert_eq!(
+        first.replace(session.clone(), T0).await.unwrap(),
+        Moved::Nothing
+    );
+    drop(first);
+
+    // A new handle reads the same bytes: all 2,400 of them, the snapshot kept.
+    let raw = store(RELEASE_SHELL, &authority)
+        .record
+        .get()
+        .unwrap()
+        .unwrap();
+    assert_eq!(raw.len(), MAX_RECORD_BYTES);
+    assert_eq!(decode(&raw), Decoded::Record(Record::Live(session.clone())));
+    let again = sessions(RELEASE_SHELL, &authority);
+    let Found::Live(view) = again.load(T0).await.unwrap().found else {
+        panic!("the session was not read back live");
+    };
+    assert_eq!(view.snapshot, session.snapshot);
+    assert_eq!(
+        again.live_token(T0).await.unwrap(),
+        Some((token(1), USER.to_owned()))
+    );
+
+    // Kept on this computer only, never roaming with a profile.
+    #[cfg(windows)]
+    {
+        let credentials = store(RELEASE_SHELL, &authority);
+        assert_eq!(
+            credentials.record.persistence().unwrap().as_deref(),
+            Some("Local")
+        );
+    }
+}
+
+#[tokio::test]
+#[cfg_attr(not(windows), ignore = "needs a session keyring (keyctl session -)")]
+async fn w2_a_record_over_2400_bytes_is_refused_before_the_store() {
+    let authority = unique_host("w2");
+    let _cleanup = Cleanup(vec![(RELEASE_SHELL, authority.clone())]);
+    let over = live_of(MAX_RECORD_BYTES + 1);
+    match encode(&Record::Live(over.clone())) {
+        Err(Error::CredentialStore(message)) => assert!(message.contains("2401 bytes")),
+        other => panic!("2,401 bytes were not refused: {:?}", other.map(|b| b.len())),
+    }
+    // A sign-in whose record would not fit keeps the session, without its snapshot.
+    let sessions = sessions(RELEASE_SHELL, &authority);
+    sessions.replace(over, T0).await.unwrap();
+    let Found::Live(view) = sessions.load(T0).await.unwrap().found else {
+        panic!("the session was not stored");
+    };
+    assert_eq!(view.snapshot, None);
+
+    // The store's own limit, which MAX_RECORD_BYTES stays under: 2,560 bytes.
+    #[cfg(windows)]
+    {
+        let credentials = store(RELEASE_SHELL, &authority);
+        credentials.record.set(&[b'x'; 2_560]).unwrap();
+        assert!(matches!(
+            credentials.record.set(&[b'x'; 2_561]),
+            Err(Error::CredentialStore(_))
+        ));
+        assert_eq!(
+            credentials.record.get().unwrap().map(|b| b.len()),
+            Some(2_560)
+        );
+    }
+}
+
+#[tokio::test]
+#[cfg_attr(not(windows), ignore = "needs a session keyring (keyctl session -)")]
+async fn w3_utf16_under_the_new_name_is_garbage_and_deleted() {
+    let authority = unique_host("w3");
+    let _cleanup = Cleanup(vec![(RELEASE_SHELL, authority.clone())]);
+    let credentials = store(RELEASE_SHELL, &authority);
+    let sessions = sessions(RELEASE_SHELL, &authority);
+    let record = String::from_utf8(encode(&Record::Live(live(token(3)))).unwrap()).unwrap();
+    for blob in [
+        utf16("d1.synthetic-token-from-phase-7-0000000000000"),
+        utf16(&record),
+    ] {
+        credentials.record.set(&blob).unwrap();
+        let loaded = sessions.load(T0).await.unwrap();
+        assert_eq!((loaded.found, loaded.unsaved), (Found::None, false));
+        assert_eq!(credentials.record.get().unwrap(), None);
+    }
+}
+
+#[tokio::test]
+#[cfg_attr(not(windows), ignore = "needs a session keyring (keyctl session -)")]
+async fn w4_two_builds_and_two_ports_on_one_host_keep_four_credentials() {
+    let host = unique_host("w4");
+    let names: Vec<(&'static str, String)> = [RELEASE_SHELL, TEST_SHELL]
+        .into_iter()
+        .flat_map(|identifier| [3000, 3299].map(|port| (identifier, format!("{host}:{port}"))))
+        .collect();
+    let _cleanup = Cleanup(names.clone());
+    let all: Vec<Sessions> = names
+        .iter()
+        .map(|(identifier, authority)| sessions(identifier, authority))
+        .collect();
+    for (n, sessions) in all.iter().enumerate() {
+        sessions.replace(live(token(40 + n)), T0).await.unwrap();
+    }
+    for (n, sessions) in all.iter().enumerate() {
+        for m in 0..all.len() {
+            assert_eq!(sessions.holds(&token(40 + m)).await.unwrap(), n == m);
+        }
+    }
+    // Deleting one leaves the other three.
+    assert!(matches!(all[1].take().await.unwrap(), Found::Live(_)));
+    assert_eq!(all[1].load(T0).await.unwrap().found, Found::None);
+    for n in [0, 2, 3] {
+        assert!(all[n].holds(&token(40 + n)).await.unwrap(), "{n}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[cfg_attr(not(windows), ignore = "needs a session keyring (keyctl session -)")]
+async fn w5_stale_401s_never_end_a_newer_session() {
+    // 32 tasks, each 200 times signs in anew, then gets a 401 for the token it replaced. Every such
+    // 401 is stale by then, so none may end the stored session, and the last sign-in survives.
+    let authority = unique_host("w5");
+    let _cleanup = Cleanup(vec![(RELEASE_SHELL, authority.clone())]);
+    let shared = Arc::new(sessions(RELEASE_SHELL, &authority));
+    let tasks: Vec<_> = (0..32)
+        .map(|task| {
+            let sessions = shared.clone();
+            tokio::spawn(async move {
+                let mut ended = 0;
+                for round in 0..200 {
+                    sessions
+                        .replace(live(token(task * 1000 + round)), T0)
+                        .await
+                        .unwrap();
+                    if round > 0
+                        && sessions
+                            .forget_if(&token(task * 1000 + round - 1), T0, Keep::Token)
+                            .await
+                            .unwrap()
+                    {
+                        ended += 1;
+                    }
+                }
+                ended
+            })
+        })
+        .collect();
+    for task in tasks {
+        assert_eq!(task.await.unwrap(), 0);
+    }
+    let (last, _) = shared
+        .live_token(T0)
+        .await
+        .unwrap()
+        .expect("a live session");
+    assert!((0..32).any(|task| last == token(task * 1000 + 199)));
+}
+
+#[tokio::test]
+#[cfg_attr(not(windows), ignore = "needs a session keyring (keyctl session -)")]
+async fn w6_deleting_nothing_is_no_error() {
+    let authority = unique_host("w6");
+    let _cleanup = Cleanup(vec![(RELEASE_SHELL, authority.clone())]);
+    let credentials = store(RELEASE_SHELL, &authority);
+    for _ in 0..2 {
+        credentials.record.delete().unwrap();
+        credentials.pending.delete().unwrap();
+    }
+    let sessions = sessions(RELEASE_SHELL, &authority);
+    assert_eq!(sessions.take().await.unwrap(), Found::None);
+    assert_eq!(
+        sessions.take_to_pending(T0).await.unwrap(),
+        Taken {
+            found: Found::None,
+            moved: Moved::Nothing
+        }
+    );
+    // And a record taken twice: the second finds nothing.
+    sessions.replace(live(token(6)), T0).await.unwrap();
+    assert!(matches!(sessions.take().await.unwrap(), Found::Live(_)));
+    assert_eq!(sessions.take().await.unwrap(), Found::None);
+}
+
+#[cfg(windows)]
+#[tokio::test]
+async fn w7_the_target_names_are_the_build_s_and_the_server_s() {
+    use std::collections::HashMap;
+
+    use keyring_core::{CredentialStore, Entry};
+
+    // A credential's attributes, read by its exact target name, if there is one by that name.
+    fn by_target(target: &str) -> Option<HashMap<String, String>> {
+        let store: Arc<CredentialStore> = windows_native_keyring_store::Store::new().unwrap();
+        let modifiers = HashMap::from([("target", target)]);
+        let entry =
+            Entry::new_in_store_with_modifiers(&store, "unused", "unused", &modifiers).unwrap();
+        match entry.get_attributes() {
+            Ok(attributes) => Some(attributes),
+            Err(keyring_core::Error::NoEntry) => None,
+            Err(e) => panic!("the store refused: {e}"),
+        }
+    }
+
+    let authority = format!("{}:3299", unique_host("w7"));
+    let _cleanup = Cleanup(vec![(TEST_SHELL, authority.clone())]);
+    let record = format!("desktop-session:{TEST_SHELL}@{authority}.UNIIVERSE");
+    let pending = format!("desktop-session-end:{TEST_SHELL}@{authority}.UNIIVERSE");
+    assert_eq!(by_target(&record), None);
+
+    let sessions = sessions(TEST_SHELL, &authority);
+    sessions.replace(live(token(70)), T0).await.unwrap();
+    sessions
+        .push_pending(token(71), T0 + HOUR, T0)
+        .await
+        .unwrap();
+    for target in [&record, &pending] {
+        let attributes = by_target(target).expect("no credential by that exact name");
+        assert_eq!(&attributes["target_name"], target);
+        assert_eq!(attributes["persistence"], "Local");
+    }
+
+    sessions.take().await.unwrap();
+    assert!(sessions.drop_pending(&token(71)).await.unwrap());
+    assert_eq!(by_target(&record), None);
+    assert_eq!(by_target(&pending), None);
+}
+
+#[tokio::test]
+#[cfg_attr(not(windows), ignore = "needs a session keyring (keyctl session -)")]
+async fn w8_the_pending_end_keeps_four_tokens_across_handles() {
+    let authority = unique_host("w8");
+    let _cleanup = Cleanup(vec![(RELEASE_SHELL, authority.clone())]);
+    let first = sessions(RELEASE_SHELL, &authority);
+    for (n, hours) in [(80, 2), (81, 3), (82, 4), (83, 5)] {
+        assert!(first
+            .push_pending(token(n), T0 + hours * HOUR, T0)
+            .await
+            .unwrap());
+    }
+    drop(first);
+
+    let again = sessions(RELEASE_SHELL, &authority);
+    assert_eq!(
+        again.pending(T0).await.unwrap(),
+        vec![token(80), token(81), token(82), token(83)]
+    );
+    // A fifth: the one that expires soonest goes.
+    assert!(again
+        .push_pending(token(84), T0 + 9 * HOUR, T0)
+        .await
+        .unwrap());
+    assert_eq!(
+        again.pending(T0).await.unwrap(),
+        vec![token(81), token(82), token(83), token(84)]
+    );
+    // Expired ones are dropped, and stay dropped for the next handle.
+    assert_eq!(
+        again.pending(T0 + 3 * HOUR).await.unwrap(),
+        vec![token(82), token(83), token(84)]
+    );
+    drop(again);
+    let raw = store(RELEASE_SHELL, &authority)
+        .pending
+        .get()
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&raw).unwrap()["items"]
+            .as_array()
+            .map(Vec::len),
+        Some(3)
+    );
+}
+
+#[tokio::test]
+#[cfg_attr(not(windows), ignore = "needs a session keyring (keyctl session -)")]
+async fn w9_the_record_and_the_pending_end_are_two_credentials() {
+    let authority = unique_host("w9");
+    let _cleanup = Cleanup(vec![(RELEASE_SHELL, authority.clone())]);
+    let credentials = store(RELEASE_SHELL, &authority);
+    let sessions = sessions(RELEASE_SHELL, &authority);
+    sessions.replace(live(token(90)), T0).await.unwrap();
+    sessions
+        .push_pending(token(91), T0 + HOUR, T0)
+        .await
+        .unwrap();
+
+    // Deleting the record leaves the pending end.
+    assert!(matches!(sessions.take().await.unwrap(), Found::Live(_)));
+    assert_eq!(credentials.record.get().unwrap(), None);
+    assert_eq!(sessions.pending(T0).await.unwrap(), vec![token(91)]);
+
+    // Emptying the pending end deletes its credential and leaves the record.
+    sessions.replace(live(token(92)), T0).await.unwrap();
+    assert!(sessions.drop_pending(&token(91)).await.unwrap());
+    assert_eq!(credentials.pending.get().unwrap(), None);
+    assert!(sessions.holds(&token(92)).await.unwrap());
+    assert!(credentials.record.get().unwrap().is_some());
 }

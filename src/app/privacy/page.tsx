@@ -1,12 +1,12 @@
 import { PAGE_TITLE } from "@/components/ui/page-header";
 import { cn } from "@/lib/cn";
+import { fallbackProductName } from "@/lib/fallback-name";
 import Link from "next/link";
 import type { Metadata } from "next";
 import type { ReactNode } from "react";
 import { BrandFrame } from "@/components/auth/brand-frame";
 import { BrandIcon } from "@/components/brand-icons";
 import { CopyDiscordUsername } from "@/components/privacy/copy-contact";
-import { DEFAULT_BRANDING } from "@/domain/branding";
 import { BACKUP_RETENTION_DAYS, PRIVACY_DISCORD, PRIVACY_UPDATED } from "@/domain/privacy";
 import { getAppDb } from "@/server/bootstrap";
 import { getBranding } from "@/server/repositories/branding";
@@ -135,8 +135,9 @@ async function productName(): Promise<string> {
   try {
     return (await getBranding(await getAppDb())).productName;
   } catch {
-    // The notice must render even when the database is unreachable.
-    return DEFAULT_BRANDING.productName;
+    // The notice must render even when the database is unreachable, or, on the desktop, when nobody
+    // is signed in: it then names the installation (src/lib/fallback-name.ts).
+    return fallbackProductName();
   }
 }
 
