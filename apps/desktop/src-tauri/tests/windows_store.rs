@@ -12,7 +12,9 @@
 //! twin, both Local) and the Windows halves of W1 (Local) and W2 (2,560 bytes stored, 2,561
 //! refused). src/session.rs's 32 units, the clock rules among them, passed in the same run. W5 took
 //! its present form after that run (RV-N2-1: each 401 now races the sign-in that replaces its token,
-//! where it used to come after it), and has passed on Linux's keyring.
+//! where it used to come after it). In that form, with RV-N2-4's pending end, it passed on Linux's
+//! keyring, and with all eleven against the real Credential Manager in Desktop run 50469843791 (19
+//! Dec 2026, at 0098258: `cargo test --locked` with MSVC and Rust 1.100.1).
 
 #![cfg(any(windows, target_os = "linux"))]
 
