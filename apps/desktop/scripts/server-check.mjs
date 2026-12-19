@@ -17,14 +17,16 @@
   start answers again after a restart; and its stop ends its processes and drops the run's database.
 
   The order: the harness's checks, SC1–SC12, SC15–SC17, then SC13 and SC14, the throttle and the
-  password-change limit, last (P8-ATK-6; their checks come with 8e to 8z), and SC12 on everything the
-  server printed. SC2 is 8d's (migration 0077 applied), SC3–SC5 8e's (the two kinds of token,
-  browsers refused, "Sign out of other devices"), SC6–SC9, SC12 and SC13 8g's (the desktop's sign-in,
-  its refusals, the refresh, the sign-out; the server's output holds no token, password or username;
-  the throttle), and SC4 covers the session's paths since 8g. A member's desktop sessions are opened
-  through the sign-in (POST /api/desktop/session), as the shell opens them; a website session for
-  its cookie, and the rows a check makes by hand (SC3's, and the inactive member's, which cannot
-  sign in), are written with SQL.
+  password-change limit, last (P8-ATK-6; SC15–SC17 come with 8z), and SC12 on everything the server
+  printed. SC2 is 8d's (migration 0077 applied), SC3–SC5 8e's (the two kinds of token, browsers
+  refused, "Sign out of other devices"), SC6–SC9, SC12 and SC13 8g's (the desktop's sign-in, its
+  refusals, the refresh, the sign-out; the server's output holds no token, password or username; the
+  throttle), SC10, SC11 and SC14 8h's (a password change through the action call; a deactivation
+  between two calls, through SQL and by an administrator; the password-change limit), and SC4 covers
+  the session's paths since 8g. A member's desktop sessions are opened through the sign-in (POST
+  /api/desktop/session), as the shell opens them; a website session for its cookie, and the rows a
+  check makes by hand (SC3's, and the inactive member's, which cannot sign in), are written with SQL,
+  as are SC11's deactivation through SQL and its administrator (a normal member made one: is_admin).
 
   Each check's requests carry an x-forwarded-for of their own from 198.51.100.0/24 (TEST-NET-2,
   RFC 5737): next start keeps the one a client sends, and the website's throttles key on it, so no
@@ -72,7 +74,10 @@ const ADDRESS = {
   SC7: "198.51.100.7",
   SC8: "198.51.100.8",
   SC9: "198.51.100.9",
+  SC10: "198.51.100.10",
+  SC11: "198.51.100.11",
   SC13: "198.51.100.13",
+  SC14: "198.51.100.14",
 };
 /** A desktop token anywhere in a text (src/server/auth/token-shape.ts). */
 const DESKTOP_TOKEN_TEXT = /d1\.[A-Za-z0-9_-]{43}/;
@@ -608,11 +613,134 @@ async function sc9({ sql, client, member }) {
   return [signedIn, refreshed, ended, afterRefresh, afterAction, again];
 }
 
+/** A desktop session opened through the sign-in: its bearer token and its row's hash (the token itself is hidden as it is read). */
+async function desktopSession(client, member) {
+  const signedIn = await client.signIn(member);
+  if (signedIn.status !== 200 || typeof signedIn.body?.token !== "string") throw new Error(`a check's sign-in answered ${signedIn.status}`);
+  return { tokenHash: hashOf(signedIn.body.token), bearer: { authorization: `Bearer ${signedIn.body.token}` } };
+}
+/** An action call's result as the action returned it, or null for a call refused before the action. */
+const resultOf = (answer) => (answer.status === 200 && answer.body?.ok === true ? decodeWire(answer.body.result) : null);
+/** A password, random per run, hidden before anything can print it. */
+function newPassword() {
+  const password = randomBytes(18).toString("base64url");
+  hidden.add(password);
+  return password;
+}
+
 /**
- * SC13 (8g), the last check before the output's search: the sign-in's throttle, the website's own
- * (src/server/auth/throttle.ts), on a member and an address of its own. 8 wrong passwords get 401
- * credentials; the 9th attempt gets 429 throttled, with a Retry-After in whole seconds, within the
- * 15 minutes, that the body repeats; and the right password then gets 429 too, opening nothing.
+ * SC10 (8h): a password change through the action call, with desktop session A (server.md §3.13; the
+ * keep-fix, PLAN-phase8 8e). A stays; the member's other desktop session B and the website session
+ * end, B noted with the account's id (K3), and neither A nor the website session noted, all by their
+ * rows' hashes. A answers on; B is signed out, not told its account ended (the account is active).
+ * The new password signs in, and the old one gets 401 credentials.
+ */
+async function sc10({ sql, client, member }) {
+  const a = await sessionFor(sql, client, member);
+  const b = await desktopSession(client, member);
+  const next = newPassword();
+  const answer = await client.call("changeOwnPasswordAction", [{ current: member.password, next, confirm: next }], a.bearer);
+  const result = resultOf(answer);
+  const rowsOf = (hash) => countOf(sql`SELECT count(*)::int AS n FROM sessions WHERE token_hash = ${hash}`);
+  const notesOf = (hash) => countOf(sql`SELECT count(*)::int AS n FROM ended_desktop_sessions WHERE token_hash = ${hash}`);
+  const rows = { a: await rowsOf(a.tokenHash), b: await rowsOf(b.tokenHash), web: await rowsOf(a.webTokenHash), member: await countOf(sql`SELECT count(*)::int AS n FROM sessions WHERE user_id = ${member.id}`) };
+  const notes = {
+    a: await notesOf(a.tokenHash),
+    b: await countOf(sql`SELECT count(*)::int AS n FROM ended_desktop_sessions WHERE token_hash = ${b.tokenHash} AND user_id = ${member.id}`),
+    web: await notesOf(a.webTokenHash),
+  };
+  check(
+    "SC10 a password change through the action call with desktop session A keeps A, and ends desktop session B and the website session (by their rows' hashes); B is noted with the account's id, A and the website session are not",
+    result?.ok === true && rows.a === 1 && rows.b === 0 && rows.web === 0 && rows.member === 1 && notes.a === 0 && notes.b === 1 && notes.web === 0,
+    JSON.stringify({ status: answer.status, ok: result?.ok ?? null, rows, notes }),
+  );
+
+  const kept = await client.call("ownSocialLinksAction", [], a.bearer);
+  const keptRefresh = await client.refresh(a.bearer);
+  const endedRefresh = await client.refresh(b.bearer);
+  const endedAction = await client.call("ownSocialLinksAction", [], b.bearer);
+  const endedPicture = await client.picture(`/api/desktop/images/avatars/${member.id}?v=1`, b.bearer);
+  check(
+    "SC10 then A answers, at the action call and the refresh; B gets 401 signed-out at the refresh and the action call, and an empty 401 for a member's picture",
+    kept.status === 200 && kept.body.ok === true && keptRefresh.status === 200 && endedRefresh.status === 401 && endedRefresh.body?.error === "signed-out" && endedAction.status === 401 && endedAction.body?.error === "signed-out" && endedPicture.status === 401 && endedPicture.bytes.length === 0,
+    JSON.stringify({ a: { action: kept.status, refresh: keptRefresh.status }, b: { refresh: endedRefresh.status, error: endedRefresh.body?.error, action: endedAction.status, actionError: endedAction.body?.error, picture: endedPicture.status, length: endedPicture.bytes.length } }),
+  );
+
+  const withNew = await client.signIn({ username: member.username, password: next });
+  const withOld = await client.signIn(member);
+  check(
+    "SC10 the new password signs in (200), and the old one gets 401 credentials",
+    withNew.status === 200 && typeof withNew.body?.token === "string" && withOld.status === 401 && withOld.body?.error === "credentials",
+    JSON.stringify({ new: withNew.status, old: { status: withOld.status, error: withOld.body?.error } }),
+  );
+  return [answer, kept, keptRefresh, endedRefresh, endedAction, endedPicture, withNew, withOld];
+}
+
+/**
+ * SC11 (8h): a deactivation between two calls (server.md P4, §3.13), on members of its own. Through
+ * SQL, as an operator might: the account's is_active is read on every request, so the device's next
+ * call gets 401 at once, signed out (an SQL change writes no note), and its row is left as it was.
+ * Through the application, as an administrator deactivates an account (setAccountActiveAction, through
+ * the action call with the administrator's own desktop session): the account's sessions of both kinds
+ * end in the same transaction, the desktop one noted with the account's id and the website one not,
+ * so the device's next call is told its account ended (PLAN-phase8 K3), at the action call and the
+ * refresh, and a member's picture gets an empty 401. The administrator is a normal member made one
+ * with SQL (is_admin), as Admin's "administrator" switch stores it.
+ */
+async function sc11({ sql, client, bySql, byAdmin, administrator }) {
+  const avatarOf = (member) => `/api/desktop/images/avatars/${member.id}?v=1`;
+  const first = await desktopSession(client, bySql);
+  const before = await client.call("ownSocialLinksAction", [], first.bearer);
+  await sql`UPDATE users SET is_active = false WHERE id = ${bySql.id}`;
+  const action = await client.call("ownSocialLinksAction", [], first.bearer);
+  const refreshed = await client.refresh(first.bearer);
+  const picture = await client.picture(avatarOf(bySql), first.bearer);
+  const left = await countOf(sql`SELECT count(*)::int AS n FROM sessions WHERE token_hash = ${first.tokenHash}`);
+  const noted = await countOf(sql`SELECT count(*)::int AS n FROM ended_desktop_sessions WHERE token_hash = ${first.tokenHash}`);
+  check(
+    "SC11 a deactivation through SQL between two calls: the first answers 200, the next gets 401 signed-out at once, at the action call and the refresh, and an empty 401 for a member's picture; the row is left, and nothing is noted",
+    before.status === 200 && before.body.ok === true && action.status === 401 && action.body?.error === "signed-out" && refreshed.status === 401 && refreshed.body?.error === "signed-out" && picture.status === 401 && picture.bytes.length === 0 && left === 1 && noted === 0,
+    JSON.stringify({ before: before.status, action: { status: action.status, error: action.body?.error }, refresh: { status: refreshed.status, error: refreshed.body?.error }, picture: { status: picture.status, length: picture.bytes.length }, left, noted }),
+  );
+
+  await sql`UPDATE users SET is_admin = true WHERE id = ${administrator.id}`;
+  const admin = await desktopSession(client, administrator);
+  const member = await sessionFor(sql, client, byAdmin);
+  const live = await client.call("ownSocialLinksAction", [], member.bearer);
+  const answer = await client.call("setAccountActiveAction", [byAdmin.id, false], admin.bearer);
+  const result = resultOf(answer);
+  const [{ active }] = await sql`SELECT is_active AS active FROM users WHERE id = ${byAdmin.id}`;
+  const rows = await countOf(sql`SELECT count(*)::int AS n FROM sessions WHERE user_id = ${byAdmin.id}`);
+  const desktopNoted = await countOf(sql`SELECT count(*)::int AS n FROM ended_desktop_sessions WHERE token_hash = ${member.tokenHash} AND user_id = ${byAdmin.id}`);
+  const webNoted = await countOf(sql`SELECT count(*)::int AS n FROM ended_desktop_sessions WHERE token_hash = ${member.webTokenHash}`);
+  check(
+    "SC11 an administrator's deactivation through the action call, between two of the member's calls: the account is inactive, its desktop and website sessions are gone, and the desktop one is noted with the account's id, the website one not",
+    live.status === 200 && live.body.ok === true && result?.ok === true && active === false && rows === 0 && desktopNoted === 1 && webNoted === 0,
+    JSON.stringify({ live: live.status, status: answer.status, ok: result?.ok ?? null, active, rows, desktopNoted, webNoted }),
+  );
+  const endedAction = await client.call("ownSocialLinksAction", [], member.bearer);
+  const endedRefresh = await client.refresh(member.bearer);
+  const endedPicture = await client.picture(avatarOf(byAdmin), member.bearer);
+  check(
+    "SC11 then the member's device is told its account ended: 401 account-ended at the action call and the refresh, and an empty 401 for a member's picture",
+    endedAction.status === 401 && endedAction.body?.error === "account-ended" && endedRefresh.status === 401 && endedRefresh.body?.error === "account-ended" && endedPicture.status === 401 && endedPicture.bytes.length === 0,
+    JSON.stringify({ action: { status: endedAction.status, error: endedAction.body?.error }, refresh: { status: endedRefresh.status, error: endedRefresh.body?.error }, picture: { status: endedPicture.status, length: endedPicture.bytes.length } }),
+  );
+  return [before, action, refreshed, picture, live, answer, endedAction, endedRefresh, endedPicture];
+}
+
+/** A sign-in's Retry-After header, as text ("" when there is none). */
+const retryAfter = (answer) => answer.headers.get("retry-after") ?? "";
+/** A sign-in refused by the throttle: 429 throttled, with a Retry-After in whole seconds, within the 15 minutes, that the body repeats, and the session paths' plain headers. */
+const throttled = (answer) =>
+  answer.status === 429 && answer.body?.ok === false && answer.body?.error === "throttled" && typeof answer.body?.message === "string" && /^[1-9][0-9]*$/.test(retryAfter(answer)) && Number(retryAfter(answer)) === answer.body?.retryAfter && answer.body.retryAfter <= 900 && plainHeaders(answer);
+
+/**
+ * SC13 (8g), with SC14 the last checks before the output's search: the sign-in's throttle, the
+ * website's own (src/server/auth/throttle.ts), on a member and an address of its own. 8 wrong
+ * passwords get 401 credentials; the 9th attempt gets 429 throttled, with a Retry-After in whole
+ * seconds, within the 15 minutes, that the body repeats; and the right password then gets 429 too,
+ * opening nothing.
  */
 async function sc13({ sql, client, member }) {
   const wrongs = [];
@@ -620,9 +748,6 @@ async function sc13({ sql, client, member }) {
   const ninth = await client.signIn({ username: member.username, password: WRONG });
   const right = await client.signIn(member);
   const rows = await countOf(sql`SELECT count(*)::int AS n FROM sessions WHERE user_id = ${member.id}`);
-  const retryAfter = (answer) => answer.headers.get("retry-after") ?? "";
-  const throttled = (answer) =>
-    answer.status === 429 && answer.body?.ok === false && answer.body?.error === "throttled" && typeof answer.body?.message === "string" && /^[1-9][0-9]*$/.test(retryAfter(answer)) && Number(retryAfter(answer)) === answer.body?.retryAfter && answer.body.retryAfter <= 900 && plainHeaders(answer);
   check(
     "SC13 8 wrong passwords from one address get 401 credentials; the 9th attempt gets 429 throttled, with a Retry-After in seconds, within 15 minutes, that the body repeats",
     wrongs.every((answer) => answer.status === 401 && answer.body?.error === "credentials") && throttled(ninth),
@@ -630,6 +755,47 @@ async function sc13({ sql, client, member }) {
   );
   check("SC13 the right password then gets 429 too, and no session is opened", throttled(right) && rows === 0, JSON.stringify({ status: right.status, error: right.body?.error, rows }));
   return [...wrongs, ninth, right];
+}
+
+/**
+ * SC14 (8h), last before the output's search: the password-change limit (server.md P15, §3.14;
+ * PLAN-phase8 8f). Checking the current password draws on the sign-in's budget, the account's at the
+ * address and the address's, so the two entrances share one: on a member and an address of its own,
+ * signed in first, 4 wrong passwords at the sign-in (401 credentials) and 4 wrong current passwords at
+ * the password change (each refused as incorrect) leave the 9th attempt refused on either entrance,
+ * the right password notwithstanding. The password change answers the throttle's "Too many failed
+ * attempts" and changes nothing; the sign-in gets 429 throttled and opens nothing.
+ */
+async function sc14({ sql, client, member }) {
+  const device = await desktopSession(client, member);
+  const passwordHash = async () => (await sql`SELECT password_hash AS hash FROM users WHERE id = ${member.id}`)[0].hash;
+  const sessionsOf = () => countOf(sql`SELECT count(*)::int AS n FROM sessions WHERE user_id = ${member.id}`);
+  const hashBefore = await passwordHash();
+  const sessionsBefore = await sessionsOf();
+  const next = newPassword();
+  const change = (current) => client.call("changeOwnPasswordAction", [{ current, next, confirm: next }], device.bearer);
+
+  const wrongSignIns = [];
+  for (let attempt = 0; attempt < 4; attempt += 1) wrongSignIns.push(await client.signIn({ username: member.username, password: WRONG }));
+  const wrongChanges = [];
+  for (let attempt = 0; attempt < 4; attempt += 1) wrongChanges.push(await change(WRONG));
+  check(
+    "SC14 4 wrong passwords at the sign-in get 401 credentials, and 4 wrong current passwords at the password change, through the action call, are each refused as incorrect",
+    wrongSignIns.every((answer) => answer.status === 401 && answer.body?.error === "credentials") && wrongChanges.every((answer) => resultOf(answer)?.ok === false && resultOf(answer)?.error === "Current password is incorrect."),
+    JSON.stringify({ signIn: wrongSignIns.map((answer) => answer.status), change: wrongChanges.map((answer) => ({ status: answer.status, ok: resultOf(answer)?.ok ?? null, error: resultOf(answer)?.error ?? null })) }),
+  );
+
+  const ninthChange = await change(member.password);
+  const ninthResult = resultOf(ninthChange);
+  const ninthSignIn = await client.signIn(member);
+  const unchanged = (await passwordHash()) === hashBefore;
+  const sessionsAfter = await sessionsOf();
+  check(
+    "SC14 then the 9th attempt is refused on either entrance, with the right password: the password change answers the throttle's refusal and changes nothing, and the sign-in gets 429 throttled and opens no session",
+    ninthResult?.ok === false && /^Too many failed attempts\./.test(String(ninthResult?.error)) && unchanged && throttled(ninthSignIn) && sessionsAfter === sessionsBefore,
+    JSON.stringify({ change: { status: ninthChange.status, ok: ninthResult?.ok ?? null, throttled: /^Too many failed attempts\./.test(String(ninthResult?.error)) }, unchanged, signIn: { status: ninthSignIn.status, error: ninthSignIn.body?.error, retryAfter: retryAfter(ninthSignIn) }, sessions: sessionsAfter - sessionsBefore }),
+  );
+  return [...wrongSignIns, ...wrongChanges, ninthChange, ninthSignIn];
 }
 
 /** The four synthetic members as the database stores them: each kind's flags, a player with a profile, its password as the website's hash. */
@@ -678,8 +844,9 @@ try {
   const deactivated = await harness.call("ownSocialLinksAction", [], inactiveSession.bearer);
   check("harness: the inactive member is the website's deactivated account: its session is signed out at the action call", deactivated.status === 401 && deactivated.body.error === "signed-out", JSON.stringify(deactivated));
 
-  // SC1, for the normal member; SC2–SC5 (8d, 8e); SC6–SC9 (8g). (SC10, SC11 and SC14 come with 8h,
-  // SC15–SC17 with 8z; SC13 and SC14, the throttles, last; then SC12, the search of the server's output.)
+  // SC1, for the normal member; SC2–SC5 (8d, 8e); SC6–SC9 (8g); SC10 and SC11 (8h). (SC15–SC17 come
+  // with 8z; SC13 and SC14, the throttle and the password-change limit, last; then SC12, the search of
+  // the server's output.)
   const normal = byKind.normal;
   const sc1Client = clientOf(server.origin, ADDRESS.SC1);
   await sc1({ sql, client: sc1Client, member: normal, session: await sessionFor(sql, sc1Client, normal) });
@@ -699,6 +866,16 @@ try {
   const sessionAnswers = [...signedIn.answers, ...sc7Answers, ...sc8Answers, ...sc9Answers];
   const crossing = sessionAnswers.map((a) => ({ cookie: a.setCookie !== null, cors: !headersOf(a).noCors }));
   check("SC6 to SC9: no answer on the session's paths sets a cookie or carries an access-control-* header", crossing.every((a) => !a.cookie && !a.cors), JSON.stringify(crossing));
+
+  // SC10 and SC11 on members of their own, so their counts are those members' sessions alone.
+  const sc10Answers = await sc10({ sql, client: clientOf(server.origin, ADDRESS.SC10), member: await syntheticMember(sql, "normal") });
+  const sc11Answers = await sc11({
+    sql,
+    client: clientOf(server.origin, ADDRESS.SC11),
+    bySql: await syntheticMember(sql, "normal"),
+    byAdmin: await syntheticMember(sql, "normal"),
+    administrator: await syntheticMember(sql, "normal"),
+  });
 
   // What the recording proxy kept of every request so far: its status, and names, never a value.
   const records = server.requests();
@@ -725,8 +902,11 @@ try {
     JSON.stringify({ status: again.status, ok: again.body?.ok }),
   );
 
-  // SC13, the throttle, last, on a member and an address of its own.
+  // SC13 and SC14, the throttle and the password-change limit, last, each on a member and an address of its own.
   await sc13({ sql, client: clientOf(server.origin, ADDRESS.SC13), member: await syntheticMember(sql, "normal") });
+  const sc14Answers = await sc14({ sql, client: clientOf(server.origin, ADDRESS.SC14), member: await syntheticMember(sql, "normal") });
+  const revocationAnswers = [...sc10Answers, ...sc11Answers, ...sc14Answers];
+  check("SC10, SC11 and SC14: no answer sets a cookie", revocationAnswers.every((a) => a.setCookie === null), JSON.stringify(revocationAnswers.map((a) => a.setCookie !== null)));
 
   // SC12 on everything the server printed, from its start to here.
   const output = server.output();
