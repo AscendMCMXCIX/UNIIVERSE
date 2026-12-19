@@ -18,17 +18,34 @@
   The start loads this module only when it is asked for (prototype-hook.ts), so the test flavor's
   first chunk holds none of it.
 */
-import { PGlite } from "@electric-sql/pglite";
+import { PGlite, type PGliteOptions } from "@electric-sql/pglite";
 import { drizzle } from "drizzle-orm/pglite";
 import type { Db } from "@/server/db/types";
 import { applyChanges, applySnapshotPage, enforceScope } from "@/sync/apply";
 import type { ScopeView, SnapshotPage, TableChanges } from "@/sync/protocol";
 import { prepareLocalDatabase } from "../platform/db-prepare";
 
-import type { PrototypeWay } from "./prototype-hook";
+import type { PrototypeSettings, PrototypeWay } from "./prototype-hook";
 
 /** PGlite's effective settings the prototype reads (lever 1 of 8ac: the WAL sizes and the buffers). */
 export const PROTOTYPE_SETTINGS = ["shared_buffers", "min_wal_size", "max_wal_size", "wal_segment_size"] as const;
+
+/**
+ * Lever 1 (?settings=lean): smaller buffers and WAL bounds, on PGlite's command line after its own
+ * start parameters (never in postgresql.conf, which PGlite's postgresqlconf option replaces whole),
+ * and WAL segments of 1 MB, which only initdb sets: so "image" needs an image made with them
+ * (scripts/make-scale-data.ts writes both), and refuses one of 16 MB segments (min_wal_size must be at
+ * least two segments). The heap cannot start below 128 MiB, the least PGlite's WebAssembly module
+ * declares, so nothing sets initialMemory.
+ */
+export const LEAN = { settings: ["shared_buffers=16MB", "min_wal_size=2MB", "max_wal_size=16MB"], initdb: ["--wal-segsize=1"] } as const;
+
+/** PGlite's options for a way and its settings. */
+function pgliteOptions(way: PrototypeWay, image: Blob | null, settings: PrototypeSettings): PGliteOptions {
+  const lean: PGliteOptions =
+    settings === "lean" ? { startParams: [...PGlite.defaultStartParams, ...LEAN.settings.flatMap((setting) => ["-c", setting])], ...(way === "initdb" ? { initDbStartParams: [...LEAN.initdb] } : {}) } : {};
+  return way === "image" ? { loadDataDir: image!, ...lean } : lean;
+}
 
 /** What the driver hands the page: the empty-schema image (for "image"), and the member's first sync as scripts/make-scale-data.ts wrote it. */
 export interface PrototypeFeed {
@@ -87,16 +104,21 @@ const pgData = () => (PGlite as unknown as { paths?: { PGDATA?: string } }).path
 const dbOf = (client: PGlite) => drizzle(client as never) as unknown as Db;
 
 /**
- * Makes the prototype's database and fills it: PGlite in memory, from the image or by initdb, the
- * embedded migrations (none to apply on the image, whose schema they made), then the member's first
- * sync, each timed. The database is closed when any part fails.
+ * Makes the prototype's database and fills it: PGlite in memory, from the image or by initdb, with
+ * PGlite's defaults or lever 1's settings, the embedded migrations (none to apply on the image, whose
+ * schema they made), then the member's first sync, each timed. The database is closed when any part
+ * fails.
  */
-export async function openPrototype(way: PrototypeWay, feed: PrototypeFeed): Promise<{ client: PGlite; times: PrototypeTimes; checkMs: number; applied: string[] }> {
+export async function openPrototype(
+  way: PrototypeWay,
+  feed: PrototypeFeed,
+  settings: PrototypeSettings = "defaults",
+): Promise<{ client: PGlite; times: PrototypeTimes; checkMs: number; applied: string[] }> {
   if (way === "image" && !feed.image) throw new Error("the prototype was asked to start from the image, and was given none");
   let client: PGlite | undefined;
   try {
     const t0 = performance.now();
-    client = new PGlite(way === "image" ? { loadDataDir: feed.image! } : {});
+    client = new PGlite(pgliteOptions(way, feed.image, settings));
     await client.waitReady;
     const t1 = performance.now();
     const prepared = await prepareLocalDatabase(client, { sealed: false });

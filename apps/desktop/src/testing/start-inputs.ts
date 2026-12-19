@@ -16,8 +16,9 @@
       native check's test mode on WebKitGTK); ?migrations= does not apply to it;
       ?prototype=image or ?prototype=initdb asks for the memory-only prototype's copy instead
       (prototype-hook.ts and memory-prototype.ts, PLAN-phase8 8ac): in memory, made from the empty-schema image or by
-      initdb, filled with the synthetic data at production's volume that its driver hands the page
-      (scripts/memory-prototype.mjs), and signed in as the member that data was served to;
+      initdb, with PGlite's defaults or ?settings=lean (lever 1), filled with the synthetic data at
+      production's volume that its driver hands the page (scripts/memory-prototype.mjs), and signed
+      in as the member that data was served to;
     - who is signed in: ?as=<username>, the local owner by default; ?as=member is the web demo's
       member (src/server/auth/demo-viewer.ts);
     - what the server says: ?riot=on stands for a server that holds a Riot API key, and
@@ -46,7 +47,7 @@ import { readServerFacts } from "../platform/server-facts";
 import type * as Release from "../platform/start-inputs";
 import type { StartInputs } from "../platform/start-inputs";
 import { navTimings } from "../router/app";
-import { prototypeHook, prototypeWay } from "./prototype-hook";
+import { prototypeHook, prototypeSettings, prototypeWay } from "./prototype-hook";
 import { currentRouter } from "../router/context";
 import type * as Self from "./start-inputs";
 import { parseMigrations } from "./test-migrations";
@@ -118,7 +119,7 @@ export const startInputs: StartInputs = {
   copy() {
     const way = prototypeWay(param("prototype"));
     if (way) {
-      prototype = prototypeHook(way);
+      prototype = prototypeHook(way, prototypeSettings(param("settings")));
       (window as unknown as { __desktopPrototype: unknown }).__desktopPrototype = prototype.hook;
       return { release: false, startWorker, store: "memory" as const, openMemory: openPrototypeMemory };
     }

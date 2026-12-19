@@ -14,14 +14,23 @@ import type { PrototypeFeed, PrototypeTimes } from "./memory-prototype";
 export type PrototypeWay = "image" | "initdb";
 export const prototypeWay = (value: string | null): PrototypeWay | null => (value === "image" || value === "initdb" ? value : null);
 
+/**
+ * How PGlite is set (?settings=): its defaults when none is named, or "lean", lever 1 of 8ac (PGlite's
+ * WAL sizes and buffers: memory-prototype.ts, LEAN). A name it does not have is null, and the start
+ * refuses it rather than measure the defaults under its name.
+ */
+export type PrototypeSettings = "defaults" | "lean";
+export const prototypeSettings = (value: string | null): PrototypeSettings | null => (value === null || value === "defaults" ? "defaults" : value === "lean" ? value : null);
+
 /** The hook (window.__desktopPrototype) and the start's side of it. */
-export function prototypeHook(way: PrototypeWay) {
+export function prototypeHook(way: PrototypeWay, settings: PrototypeSettings | null) {
   let fed: (feed: PrototypeFeed) => void = () => {};
   const feeding = new Promise<PrototypeFeed>((resolve) => (fed = resolve));
   let client: PGlite | null = null;
   const open = () => (client ? import("./memory-prototype").then((prototype) => ({ prototype, client: client! })) : Promise.reject(new Error("the prototype's database is not open")));
   const hook = {
     way,
+    settings,
     times: null as PrototypeTimes | null,
     /** performance.now() when the data arrived, and when the first page was rendered. */
     fedAt: null as number | null,
@@ -41,8 +50,9 @@ export function prototypeHook(way: PrototypeWay) {
     hook,
     /** Waits for the driver's data, then makes and fills the database. */
     async open() {
+      if (!settings) throw new Error("the prototype was asked for settings it does not have");
       const [{ openPrototype }, feed] = await Promise.all([import("./memory-prototype"), feeding]);
-      const opened = await openPrototype(way, feed);
+      const opened = await openPrototype(way, feed, settings);
       client = opened.client;
       hook.times = opened.times;
       return opened;

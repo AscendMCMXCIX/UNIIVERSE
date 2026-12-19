@@ -1,7 +1,7 @@
 import { PGlite } from "@electric-sql/pglite";
 import { afterAll, describe, expect, it } from "vitest";
-import { applyPull, measure, memfsUsage, openPrototype, PROTOTYPE_SETTINGS, type MemFs } from "./memory-prototype";
-import { prototypeWay } from "./prototype-hook";
+import { applyPull, LEAN, measure, memfsUsage, openPrototype, PROTOTYPE_SETTINGS, type MemFs } from "./memory-prototype";
+import { prototypeSettings, prototypeWay } from "./prototype-hook";
 
 /*
   The memory-only prototype's page side (memory-prototype.ts; PLAN-phase8 8ac), on PGlite in Node:
@@ -36,6 +36,15 @@ describe("the memory-only prototype's database", () => {
     expect(prototypeWay("initdb")).toBe("initdb");
     expect(prototypeWay(null)).toBeNull();
     expect(prototypeWay("opfs")).toBeNull();
+  });
+
+  it("reads only the settings it has: PGlite's defaults when none is named, or lever 1's", () => {
+    expect(prototypeSettings(null)).toBe("defaults");
+    expect(prototypeSettings("defaults")).toBe("defaults");
+    expect(prototypeSettings("lean")).toBe("lean");
+    // A name it does not have is refused, not measured as the defaults.
+    expect(prototypeSettings("small")).toBeNull();
+    expect(prototypeSettings("")).toBeNull();
   });
 
   it("reads PGlite's memory file system: its files, their bytes and the memory they take, with pg_wal's and base's parts", async () => {
@@ -81,6 +90,35 @@ describe("the memory-only prototype's database", () => {
     expect(read.wasmBytes).toBeGreaterThan(0);
     expect(read.pgliteBytes).toBe(read.wasmBytes + read.fs.allocated);
     expect(read.fs.walBytes).toBeGreaterThan(0);
+  }, 120_000);
+
+  it("takes lever 1's settings by initdb and from an image made with them: smaller buffers, 1 MB WAL segments and the WAL's bounds", async () => {
+    const lean = { shared_buffers: "16MB", min_wal_size: "2MB", max_wal_size: "16MB", wal_segment_size: "1MB" };
+    expect(LEAN.settings).toEqual(["shared_buffers=16MB", "min_wal_size=2MB", "max_wal_size=16MB"]);
+    const byInitdb = await quietly(() => openPrototype("initdb", { image: null, snapshot: snapshot([]) }, "lean"));
+    opened.push(byInitdb.client);
+    expect((await measure(byInitdb.client)).settings).toEqual(lean);
+    const image = await byInitdb.client.dumpDataDir("gzip");
+
+    const fromImage = await quietly(() => openPrototype("image", { image, snapshot: snapshot([["16.20", "16.20.1", true, 1620]]) }, "lean"));
+    opened.push(fromImage.client);
+    expect(fromImage.times).toMatchObject({ applied: 0, rows: 1 });
+    const read = await measure(fromImage.client);
+    expect(read.settings).toEqual(lean);
+    // Below one segment of PGlite's default 16 MB.
+    expect(read.fs.walBytes).toBeLessThan(16 * 1024 * 1024);
+  }, 120_000);
+
+  it("refuses lever 1's settings on an image made without them: its 16 MB WAL segments cannot meet min_wal_size 2MB", async () => {
+    const byInitdb = await quietly(() => openPrototype("initdb", { image: null, snapshot: snapshot([]) }));
+    opened.push(byInitdb.client);
+    const image = await byInitdb.client.dumpDataDir("gzip");
+    // A boolean, so that a failure prints no opened database (whose applied list holds migrations' tags).
+    const refused = await openPrototype("image", { image, snapshot: snapshot([]) }, "lean").then(
+      (wrong) => (opened.push(wrong.client), false),
+      () => true,
+    );
+    expect(refused).toBe(true);
   }, 120_000);
 
   it("refuses to start from the image without one", async () => {

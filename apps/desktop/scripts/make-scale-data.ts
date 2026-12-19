@@ -8,7 +8,8 @@
  *                           src/server/sync/pull.ts makes them) and the hour's pulls, one every
  *                           3 minutes, each after one account's refresh as the account sync writes it;
  *   empty-schema.tar.gz     the empty-schema image: a database in memory made by initdb, prepared
- *                           with the embedded migrations (src/platform/db-prepare.ts), dumped.
+ *                           with the embedded migrations (src/platform/db-prepare.ts), dumped;
+ *   empty-schema-wal1.tar.gz the same, made with lever 1's WAL segments of 1 MB (?settings=lean).
  *
  * The volume: 4,951 account games of 3,670 distinct games over 11 accounts (the demo's 7 and 4 more
  * of their players'), copied from the demo's games and spread over 300 days, with the history folded
@@ -54,6 +55,7 @@ async function main() {
   const { pullChanges, snapshotPage, startSync } = await import("@/server/sync/pull");
   const { DEMO_MEMBER_PLAYER } = await import("@/server/auth/demo-viewer");
   const { prepareLocalDatabase } = await import("../src/platform/db-prepare");
+  const { LEAN } = await import("../src/testing/memory-prototype");
   type Db = import("@/server/db/types").Db;
   type Session = import("@/server/auth/permissions").Session;
 
@@ -255,22 +257,30 @@ async function main() {
   }
   await pg.close();
 
+  // PGlite's own, and lever 1's (memory-prototype.ts, LEAN): WAL segments of 1 MB, which only initdb sets.
+  const makeImage = async (initDbStartParams: string[]) => {
+    const empty = new PGlite(initDbStartParams.length ? { initDbStartParams } : {});
+    try {
+      await prepareLocalDatabase(empty, { sealed: false });
+    } catch (error) {
+      // Never the migration's tag or statement (ADR 0026): the stage alone.
+      throw new Error(`the embedded migrations failed (${(error as { stage?: string }).stage ?? "unknown stage"})`);
+    }
+    const dumped = Buffer.from(await (await empty.dumpDataDir("gzip")).arrayBuffer());
+    await empty.close();
+    return dumped;
+  };
   step = "make the empty-schema image";
-  const empty = new PGlite();
-  try {
-    await prepareLocalDatabase(empty, { sealed: false });
-  } catch (error) {
-    // Never the migration's tag or statement (ADR 0026): the stage alone.
-    throw new Error(`the embedded migrations failed (${(error as { stage?: string }).stage ?? "unknown stage"})`);
-  }
-  const image = Buffer.from(await (await empty.dumpDataDir("gzip")).arrayBuffer());
-  await empty.close();
+  const image = await makeImage([]);
+  step = "make the empty-schema image with lever 1's WAL segments";
+  const leanImage = await makeImage([...LEAN.initdb]);
 
   step = "write the files";
   mkdirSync(DATA, { recursive: true });
   const payload = JSON.stringify({ format: 1, label: LABEL, start: { scope: start.scope, tables: start.tables }, pages, pulls: pulls.map(({ minute, changes, scope: s }) => ({ minute, changes, scope: s })) });
   writeFileSync(join(DATA, "memory-prototype.json"), payload);
   writeFileSync(join(DATA, "empty-schema.tar.gz"), image);
+  writeFileSync(join(DATA, "empty-schema-wal1.tar.gz"), leanImage);
   const snapshotText = JSON.stringify(pages);
   console.log(
     JSON.stringify({
@@ -281,6 +291,7 @@ async function main() {
       snapshot: { pages: pages.length, rows: perTable, bytes: Buffer.byteLength(snapshotText), gzipBytes: gzipSync(snapshotText).length },
       pulls: { count: pulls.length, rows: pulls.reduce((n, p) => n + p.rows, 0), bytes: Buffer.byteLength(JSON.stringify(pulls.map((p) => p.changes))) },
       emptySchemaImageBytes: image.length,
+      emptySchemaWal1ImageBytes: leanImage.length,
       payloadBytes: Buffer.byteLength(payload),
       seconds: Math.round((performance.now() - started) / 100) / 10,
     }),

@@ -22,8 +22,9 @@
   data. It fails when a start or a pull fails, not when a figure misses its target.
 
     pnpm --dir apps/desktop memory-data && pnpm --dir apps/desktop build:test
-    node scripts/memory-prototype.mjs --target chromium [--starts 10] [--minutes 60] [--out <file>]
-    node scripts/memory-prototype.mjs --target shell [--starts 7] [--minutes 60] [--out <file>]
+    node scripts/memory-prototype.mjs --target chromium [--starts 10] [--minutes 60] [--settings defaults|lean] [--out <file>]
+    node scripts/memory-prototype.mjs --target shell [--starts 7] [--minutes 60] [--settings defaults|lean] [--out <file>]
+  --settings lean measures lever 1 (PGlite's buffers and WAL: src/testing/memory-prototype.ts, LEAN).
 */
 import { spawn, spawnSync } from "node:child_process";
 import { appendFileSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -49,6 +50,9 @@ const target = args.get("target") ?? "chromium";
 if (target !== "chromium" && target !== "shell") throw new Error("--target chromium|shell");
 if (target === "shell" && process.platform !== "win32") throw new Error("--target shell runs on Windows only");
 const STARTS = Number(args.get("starts") ?? (target === "shell" ? 7 : 10));
+/** PGlite's defaults, or lever 1's settings (src/testing/memory-prototype.ts, LEAN), from the image made with them. */
+const SETTINGS = args.get("settings") ?? "defaults";
+if (SETTINGS !== "defaults" && SETTINGS !== "lean") throw new Error("--settings defaults|lean");
 const MINUTES = Number(args.get("minutes") ?? 60);
 const PULL_EVERY_MS = 3 * 60_000;
 /** PERFORMANCE.md §4: the whole app's memory after an hour of use. */
@@ -64,7 +68,7 @@ const ROUTE = ["/leaderboards", "/matches", "/players", "/lookup", "/resources",
 
 const DATA = join(root, "test-data");
 const payloadFile = join(DATA, "memory-prototype.json");
-const imageFile = join(DATA, "empty-schema.tar.gz");
+const imageFile = join(DATA, SETTINGS === "lean" ? "empty-schema-wal1.tar.gz" : "empty-schema.tar.gz");
 for (const file of [payloadFile, imageFile]) if (!existsSync(file)) throw new Error(`${file} is missing: run pnpm memory-data (after pnpm demo-image)`);
 const payload = JSON.parse(readFileSync(payloadFile, "utf8"));
 const snapshotText = JSON.stringify({ start: payload.start, pages: payload.pages });
@@ -272,7 +276,7 @@ const launch = () => (target === "shell" ? launchShell() : launchChromium());
 async function startPrototype(running, way) {
   const { page } = running;
   const origin = target === "shell" ? new URL(page.url()).origin : base;
-  await page.goto(`${origin}/team?store=memory&prototype=${way}&riot=on`, { waitUntil: "commit", timeout: 60_000 });
+  await page.goto(`${origin}/team?store=memory&prototype=${way}&settings=${SETTINGS}&riot=on`, { waitUntil: "commit", timeout: 60_000 });
   await page.waitForFunction(() => "__desktopPrototype" in window, null, { timeout: 60_000 });
   await page.evaluate(({ image, snapshot }) => /** @type {any} */ (window).__desktopPrototype.feed({ image, snapshot }), { image: way === "image" ? imageBase64 : null, snapshot: snapshotText });
   const outcome = await page
@@ -338,10 +342,10 @@ async function navigate(/** @type {import("@playwright/test").Page} */ page, /**
 }
 
 // ---- The run -----------------------------------------------------------------------------------------
-const results = { label: LABEL, target, starts: /** @type {Record<string, any[]>} */ ({}), hour: /** @type {any} */ (null), imageBytes: image.length };
+const results = { label: LABEL, target, settings: SETTINGS, starts: /** @type {Record<string, any[]>} */ ({}), hour: /** @type {any} */ (null), imageBytes: image.length };
 let failed = false;
 const where = target === "shell" ? "the test shell (WebView2, Windows)" : "Chromium (Linux container)";
-say(`# The memory-only prototype (8ac) in ${where}: ${STARTS} start(s) each way${MINUTES > 0 ? `, then ${MINUTES} minute(s) of use` : ""} (${LABEL})`);
+say(`# The memory-only prototype (8ac) in ${where}: ${STARTS} start(s) each way${MINUTES > 0 ? `, then ${MINUTES} minute(s) of use` : ""}, with ${SETTINGS === "lean" ? "lever 1's settings (?settings=lean)" : "PGlite's defaults"} (${LABEL})`);
 if (target === "shell") {
   // Whether Defender scanned what the app wrote and read while it was measured: a boolean, as Windows reports it.
   const defender = spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", "(Get-MpComputerStatus).RealTimeProtectionEnabled"], { encoding: "utf8", timeout: 60_000 });
