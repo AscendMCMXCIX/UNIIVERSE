@@ -7,16 +7,17 @@ import ts from "typescript";
   Where accounts end, and where sessions are deleted (docs/2.0/PLAN.md, phase 8, K3 and its
   correction 9). A desktop PC learns that its member's account ended only from the notes the server
   writes as the account's sessions go (auth/sessions.ts: endAccountSessions, revokeAllSessions,
-  revokeOtherSessions, deleteEndedSessions). A new place that deactivates or deletes an account, or
-  deletes sessions, without them would leave that member's data on their PCs. So, under src/server:
+  revokeOtherSessions, revokeSessionsBegunBefore, deleteEndedSessions). A new place that deactivates
+  or deletes an account, or deletes sessions, without them would leave that member's data on their
+  PCs. So, under src/server:
     - users.is_active is written in setAccountActive and updateUser, and for the certification account
       (auth/certification-account.ts) in openCertificationWindow, which sets it true, and
       closeCertificationWindow, alone; it is set to false only inside a transaction that also runs
       endAccountSessions (updateUser's deactivation branch; closeCertificationWindow);
     - a users row is deleted in deleteAccount and the erasure's applyPlan alone, each after
       endAccountSessions in the same transaction;
-    - every delete from sessions is in auth/sessions.ts, but the verify job's endRacedSessions, with
-      its reason below;
+    - every delete from sessions is in auth/sessions.ts, the verify job's endRacedSessions included
+      (revokeSessionsBegunBefore): its account can hold desktop sessions as any member's can;
     - accountEnded has one caller, the desktop's answer to a token with no live session
       (desktop/session-call.ts: noLiveSession), which the desktop prelude and the refresh's own lookup
       alone use, so nothing changes on the website: an ended account's website token is refused as it
@@ -31,11 +32,11 @@ import ts from "typescript";
 
 const SERVER = path.resolve(__dirname, "..");
 
-/** Deletes from sessions outside auth/sessions.ts, with why each needs no note. */
-const OTHER_SESSION_DELETES: Record<string, string> = {
-  "jobs/verify-account.ts: endRacedSessions":
-    "ends the Production check's own website sessions begun before the verification account's password settled; that account is never a desktop member's",
-};
+/**
+ * Deletes from sessions outside auth/sessions.ts, with why each needs no note: none. The verify job's
+ * endRacedSessions was listed here until RV-S2-1 found that its account's desktop rows went unnoted.
+ */
+const OTHER_SESSION_DELETES: Record<string, string> = {};
 
 const sources = (function walk(dir: string): string[] {
   return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {

@@ -180,9 +180,10 @@ describe("a deactivation", () => {
 
 describe("every other revocation", () => {
   /*
-    Each caller of revokeAllSessions and revokeOtherSessions notes the desktop rows it deletes, with
-    the account's id: a lost device's first step is often one of these, and without a note its PC
-    would never hear of a later deactivation. While the account is active, nothing is ended.
+    Each caller of revokeAllSessions, revokeOtherSessions and revokeSessionsBegunBefore (the verify
+    job's unchanged run) notes the desktop rows it deletes, with the account's id: a lost device's
+    first step is often one of these, and without a note its PC would never hear of a later
+    deactivation. While the account is active, nothing is ended.
   */
   async function expectNoted(id: string, gone: Opened[], kept: Opened[] = []) {
     for (const s of gone) {
@@ -233,6 +234,10 @@ describe("every other revocation", () => {
     const v = await opened(verify!.id, "desktop");
     expect((await ensureVerificationAccount(db, { VERCEL_ENV: "production", CRON_SECRET: `${secret}-rotated` })).summary.state).toBe("password-updated");
     await expectNoted(verify!.id, [v]);
+    // Its next run, unchanged, ends a session begun within a minute of that change (endRacedSessions): noted too (RV-S2-1).
+    const raced = await opened(verify!.id, "desktop", 0);
+    expect((await ensureVerificationAccount(db, { VERCEL_ENV: "production", CRON_SECRET: `${secret}-rotated` })).summary.state).toBe("unchanged");
+    await expectNoted(verify!.id, [raced]);
   });
 
   it("Sign out of other devices, a password change and a finished temporary password, from the desktop: its own row stays", async () => {

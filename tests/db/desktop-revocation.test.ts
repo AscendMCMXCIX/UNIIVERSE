@@ -514,6 +514,12 @@ describe("revocation after phase 8 (the server design §3.13), one test per way 
     // The key works again: the password is set again (setPassword), and every session ends.
     ended.push(await pastDesktop(verify, "before the password set again", HOUR));
     expect((await ensureVerificationAccount(db, production)).summary.state).toBe("password-updated");
+    // Begun within a minute of that change, as a sign-in that checked the old password could have opened it: the next
+    // run, unchanged, ends it (endRacedSessions), and a desktop row it ends is noted as any other (RV-S2-1).
+    const raced = await pastDesktop(verify, "begun as the password settled", 0);
+    ended.push(raced);
+    expect((await ensureVerificationAccount(db, production)).summary.state).toBe("unchanged");
+    expect({ rows: await rowsOf(verify), notes: await notesOf(raced) }, "the verify job's unchanged run").toEqual({ rows: [], notes: each([raced], (o) => noted(verify.id, o)) });
     // The account changed (given administrator) while its password is the derived one: withdrawn, every session ends.
     ended.push(await pastDesktop(verify, "before the change", HOUR));
     await updateUser(db, verify.id, { isAdmin: true });

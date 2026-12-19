@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
-import { and, eq, gt, inArray, isNull, lt, ne, or, sql, type SQL } from "drizzle-orm";
+import { and, eq, gt, inArray, isNull, lt, lte, ne, or, sql, type SQL } from "drizzle-orm";
 import type { Db } from "@/server/db/types";
 import { certificationWindows, endedDesktopSessions, sessions, users } from "@/server/db/schema";
 import { CHANGE_LOG_RETENTION_DAYS, HIDDEN_COPY_MAX_DAYS } from "@/sync/protocol";
@@ -131,6 +131,15 @@ export async function revokeAllSessions(db: Db, userId: string): Promise<number>
 export async function revokeOtherSessions(db: Db, userId: string, keepToken: string | null | undefined): Promise<number> {
   const keep = keepToken && tokenClient(keepToken) ? hashSessionToken(keepToken) : null;
   return deleteNoting(db, keep ? and(eq(sessions.userId, userId), ne(sessions.tokenHash, keep))! : eq(sessions.userId, userId));
+}
+
+/**
+ * Signs the user out of every session begun at or before `before`, of both kinds, noting the desktop
+ * rows it deletes (the verify job's raced sessions: jobs/verify-account.ts, endRacedSessions). Returns
+ * the number of rows deleted.
+ */
+export async function revokeSessionsBegunBefore(db: Db, userId: string, before: Date): Promise<number> {
+  return deleteNoting(db, and(eq(sessions.userId, userId), lte(sessions.createdAt, before))!);
 }
 
 /**
