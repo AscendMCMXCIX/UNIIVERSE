@@ -205,14 +205,45 @@ fn quick() -> Timeouts {
     }
 }
 
+/// RC12's limits: each its own, 600 ms from any other, so that a request given another request's
+/// limit gives up outside its own window (`gave_up_at`).
+fn spaced() -> Timeouts {
+    let ms = Duration::from_millis;
+    Timeouts {
+        sign_in: ms(300),
+        end: ms(900),
+        refresh: ms(1_500),
+        action: ms(2_100),
+        image: ms(2_700),
+        branding: ms(3_300),
+        connect: ms(3_900),
+    }
+}
+
+/// Asserts that `what`, sent after `started`, gave up at `limit`: no sooner (less 50 ms for the
+/// timer's grain), and less than 400 ms after it, short of every other limit of `spaced`.
+fn gave_up_at(what: &str, started: Instant, limit: Duration) {
+    let took = started.elapsed();
+    let window =
+        limit.saturating_sub(Duration::from_millis(50))..limit + Duration::from_millis(400);
+    assert!(
+        window.contains(&took),
+        "{what} gave up after {took:?}, its limit {limit:?}"
+    );
+}
+
 async fn harness() -> Harness {
+    harness_with(quick()).await
+}
+
+async fn harness_with(timeouts: Timeouts) -> Harness {
     let script = Arc::new(Script::default());
     let route = script.clone();
     let server = serve_fn(Arc::new(move |request: &Recorded| route.answer(request))).await;
     let store = keyring_core::mock::Store::new().unwrap();
     let authority = server.origin.trim_start_matches("http://").to_owned();
     let sessions = Sessions::start(SessionStore::new(store.clone(), IDENTIFIER, &authority));
-    let client = ServerClient::new(parse_origin(&server.origin).unwrap(), VERSION, quick());
+    let client = ServerClient::new(parse_origin(&server.origin).unwrap(), VERSION, timeouts);
     let wall = Arc::new(AtomicI64::new(T0));
     let steady = Arc::new(AtomicU64::new(0));
     let clock = {
@@ -1024,20 +1055,22 @@ async fn rc11_every_request_names_the_version_and_a_sign_in_carries_no_credentia
 
 #[tokio::test]
 async fn rc12_every_request_gives_up_at_its_own_limit() {
-    let h = harness().await;
-    let slow = || Answer::untyped(200, Vec::new()).delayed(Duration::from_secs(3));
-    let within = |started: Instant| started.elapsed() < Duration::from_millis(1_500);
+    // RV-N1-1: every limit is its own (`spaced`), so a request given another request's limit gives
+    // up outside its window. Each answer comes after 5 s, past every limit.
+    let limits = spaced();
+    let h = harness_with(limits).await;
+    let slow = || Answer::untyped(200, Vec::new()).delayed(Duration::from_secs(5));
     // The sign-in.
     Script::queue(&h.script.sign_in, slow());
     let started = Instant::now();
     assert_eq!(h.sign_in(1).await.unwrap_err().kind(), "noAnswer");
-    assert!(within(started));
+    gave_up_at("the sign-in", started, limits.sign_in);
     // The action call.
     h.sign_in(2).await.unwrap();
     Script::queue(&h.script.action, slow());
     let started = Instant::now();
     assert_eq!(h.action().await.unwrap_err().kind(), "noAnswer");
-    assert!(within(started));
+    gave_up_at("the action call", started, limits.action);
     // A lost answer ends no session.
     assert_eq!(h.live().await, Some(token(1)));
     // The refresh: no answer is no change.
@@ -1050,14 +1083,27 @@ async fn rc12_every_request_gives_up_at_its_own_limit() {
             ..
         }
     ));
-    assert!(within(started));
-    // The end: kept for later.
+    gave_up_at("the refresh", started, limits.refresh);
+    // The end check, the session check with an ended record's token: no answer changes nothing.
+    Script::queue(&h.script.action, json_answer(401, refused("signed-out")));
+    assert!(h.action().await.unwrap().ended);
+    h.app.settle().await;
+    let stored = h.record();
+    Script::queue(&h.script.session, slow());
+    let started = Instant::now();
+    assert_eq!(
+        end_check(&h.app, Trigger::Start).await,
+        EndCheck::Unanswered
+    );
+    gave_up_at("the end check", started, limits.refresh);
+    assert_eq!(h.record(), stored);
+    // The end, of the token the ended record kept: kept for later.
     Script::queue(&h.script.end, slow());
     sign_out_now(&h.app).await.unwrap();
     let started = Instant::now();
     h.app.settle().await;
-    assert!(within(started));
-    assert_eq!(h.pending().await.len(), 1);
+    gave_up_at("the end", started, limits.end);
+    assert_eq!(h.pending().await, vec![token(1)]);
 }
 
 // ---- RC13: no token in any reply or error --------------------------------------------------------------
