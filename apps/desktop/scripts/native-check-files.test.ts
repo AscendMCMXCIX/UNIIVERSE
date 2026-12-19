@@ -209,9 +209,11 @@ describe("the scan for a member's picture, wherever the app or its web view coul
     expect(sweptFrom(profile, app)).toBe(false);
     rmSync(join(app, "webview", "0123456789abcdef"), { recursive: true });
     expect(sweptFrom(profile, app)).toBe(true);
-    // Windows does not tell cases apart: the app's folder as another case names it.
+    // Windows does not tell cases apart: the app's folder as another case names it. With `caseless`
+    // everywhere; without it only on Windows, whose paths node compares without case (run
+    // 50513749919 failed on the line that said otherwise).
     expect(sweptFrom(profile, app.toUpperCase(), { caseless: true })).toBe(true);
-    expect(sweptFrom(profile, app.toUpperCase())).toBe(false);
+    expect(sweptFrom(profile, app.toUpperCase())).toBe(process.platform === "win32");
     // Outside the app's folder, or the app's folder itself: never taken as gone.
     const elsewhere = join(folder(), "EBWebView");
     expect(sweptFrom(elsewhere, app)).toBe(false);
