@@ -70,11 +70,11 @@
    "why": "S8a (20 Nov 2026): each site's host on a line of its own (UD.R1: beside the title it was cut), a line more on every row; measured 1.81 at i15 and 5.94 at se1 150%."
   },
   "settings@i15-100": {
-   "screens": 2.32,
+   "screens": 2.39,
    "frame": 0.24,
    "frameScrolled": 0.24,
    "small": 0,
-   "why": "Release 6 (S9b): 'Sign out of other devices', 109px; S8a (20 Nov 2026): 'On this device' (DIRECTIVE §7.2c), what this browser remembers with Clear, about 400px (more at large text, where its lines and button wrap); measured 2.27 at i15 and 7.52 at se1 150%."
+   "why": "Release 6 (S9b): 'Sign out of other devices', 109px; S8a (20 Nov 2026): 'On this device' (DIRECTIVE §7.2c), what this browser remembers with Clear, about 400px (more at large text, where its lines and button wrap); measured 2.27 at i15 and 7.52 at se1 150%; 18 Dec 2026 (the cold-launch fix, PR #400): the row for the installed app's remembered screen edges, with its Clear (57px), measured 2.34 at i15 and 7.09 at se1 150%."
   },
   "a-dash@i15-100": {
    "screens": 2.27,
@@ -114,11 +114,11 @@
    "small": 0
   },
   "a-settings@i15-100": {
-   "screens": 2.32,
+   "screens": 2.39,
    "frame": 0.24,
    "frameScrolled": 0.24,
    "small": 0,
-   "why": "Release 6 (S9b): 'Sign out of other devices', 109px; S8a (20 Nov 2026): 'On this device' (DIRECTIVE §7.2c), what this browser remembers with Clear, about 400px (more at large text, where its lines and button wrap); measured 2.27 at i15 and 7.52 at se1 150%."
+   "why": "Release 6 (S9b): 'Sign out of other devices', 109px; S8a (20 Nov 2026): 'On this device' (DIRECTIVE §7.2c), what this browser remembers with Clear, about 400px (more at large text, where its lines and button wrap); measured 2.27 at i15 and 7.52 at se1 150%; 18 Dec 2026 (the cold-launch fix, PR #400): the row for the installed app's remembered screen edges, with its Clear (57px), measured 2.34 at i15 and 7.09 at se1 150%."
   },
   "team@se1-150": {
    "screens": 1.98,

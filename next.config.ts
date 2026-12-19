@@ -34,6 +34,7 @@ const SECURITY_HEADERS = [
   and the routes serving stored images send their own stricter policy (SVG logos are sandboxed).
 */
 const DATA_DRAGON = "https://ddragon.leagueoflegends.com";
+// Every outside host here is named in the privacy notice's services list (docs/PRIVACY.md, "Changing the notice").
 const imageOrigins = [...new Set([DATA_DRAGON, originOf(process.env.DDRAGON_BASE_URL), "https://raw.communitydragon.org"].filter((o): o is string => !!o))];
 const PAGE_CSP = [
   "default-src 'self'",
