@@ -18,7 +18,7 @@ export function SiteBackdrop({ branding: b }: { branding: Branding }) {
       {/* Branding colours: validated hex values only. */}
       {themeCss ? <style dangerouslySetInnerHTML={{ __html: themeCss }} /> : null}
       {backdrop ? (
-        <div aria-hidden className="pointer-events-none fixed inset-0 overflow-hidden" data-testid="brand-backdrop">
+        <div aria-hidden className="pointer-events-none fixed inset-x-0 top-0 bottom-screen overflow-hidden" data-testid="brand-backdrop">
           <style data-testid="backdrop-style">{backdropCss(b.backdropLevel)}</style>
           <BrandImage src={backdrop} still={backdropStill} className="h-full w-full object-cover opacity-[var(--backdrop-art,0.75)]" />
           <div className="absolute inset-0 bg-bg opacity-[var(--backdrop-veil,0.62)]" data-testid="brand-backdrop-veil" />

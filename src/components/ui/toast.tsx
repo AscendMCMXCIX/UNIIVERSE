@@ -184,7 +184,7 @@ export function Toaster() {
   const region = (
     // data-floating: drawn over a window without being part of it, so a finger on a toast never
     // pulls the sheet under it (DetailModal's useSheetDrag).
-    <div aria-live="polite" aria-relevant="additions" className="pointer-events-none fixed bottom-tabbar left-[max(0.75rem,env(safe-area-inset-left))] right-[max(0.75rem,env(safe-area-inset-right))] z-[60] flex flex-col items-end gap-2 md:inset-x-auto md:bottom-5 md:right-5 md:w-96" data-floating="" data-testid="toaster">
+    <div aria-live="polite" aria-relevant="additions" className="pointer-events-none fixed bottom-tabbar left-[max(0.75rem,var(--safe-left))] right-[max(0.75rem,var(--safe-right))] z-[60] flex flex-col items-end gap-2 md:inset-x-auto md:bottom-5 md:right-5 md:w-96" data-floating="" data-testid="toaster">
       {drawn.map(({ toast: t, live }) => {
         const Icon = ICONS[t.tone];
         return (
