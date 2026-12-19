@@ -91,6 +91,31 @@ export const LOCAL_CHECKS = Object.freeze({
     name: 'the disk pass (K18): once the mounted folder\'s access path is removed, the app\'s folder a plain folder on C:, the status reads copy "memory" with reason "off"; with the access path back on an empty folder of the same name, "disk" again',
     step: "B",
   }),
+  // 8ab's: the disk pass's protection rows, in the order they run (encryption-gate.md §7.4).
+  lm28: Object.freeze({
+    name: 'LM28: the gate\'s paths in the disk pass, each case Memory at its launch: the image cache a junction to C:\\gate-j (reason "off", drive C); TEMP and TMP on C:\\gate-t (reason "off", drive C); the second VHDX, unencrypted and with no drive letter, mounted at the launches\' TEMP (reason "off", as the GUID form reads; no drive)',
+    step: "B",
+  }),
+  lm23: Object.freeze({
+    name: 'LM23: a Memory session (the access path removed; WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS set): copy "memory" for "off" on drive C, InPrivate held; markers in local storage, session storage, IndexedDB, Cache Storage and the member\'s name, the page\'s OPFS write refused, a picture shown, Ctrl+S, Ctrl+P, Ctrl+Shift+S and the context menu; during the session and after exit no marker on disk, no picture file, no snapshot, no log, no dialog, no new file and no Save As or Print item',
+    step: "B",
+  }),
+  lm27: Object.freeze({
+    name: 'LM27: Memory to Disk: the plain folder removed and the access path added back; the next launch reads copy "disk", the encryption notice shows before the first copy, and its Continue makes the copy in the web folder on the VHDX',
+    step: "B",
+  }),
+  lm25: Object.freeze({
+    name: 'LM25: Disk to Memory at a start: a Disk session\'s copy holds a marker; Suspend-BitLocker; the next launch reads copy "memory" for "suspended" with removed, the old folder gone within 60 s, no snapshot, no kept picture, and the marker on none of the VHDX\'s files (the panel\'s text is 8u\'s)',
+    step: "B",
+  }),
+  lm26: Object.freeze({
+    name: 'LM26: a change mid-session: in a Disk session whose reading is stale, Suspend-BitLocker, then a picture not yet kept: changed within 10 s for "suspended", no new picture file then or later, no snapshot; after Resume-BitLocker and a relaunch, copy "disk" with the folder kept (the mid-session line is 8u\'s)',
+    step: "B",
+  }),
+  lm24: Object.freeze({
+    name: "LM24: crash reports: on the disk pass's volume a renderer crash's report stays inside the web folder; in Memory one appears and is gone within 2 minutes, none after exit and no marker; the shell's own crash recorded as booleans, never failing the row",
+    step: "B",
+  }),
   lm19: Object.freeze({
     name: "LM19 (F1): a launch with WEBVIEW2_USER_DATA_FOLDER runs its web view elsewhere, so sign_in answers dataFolder and no sign-in reaches the server; an attached launch runs on the folder web-folder.json names (its EBWebView there), and the same sign-in goes to the server, one request",
     step: "A",
@@ -476,6 +501,914 @@ export function diskOffVerdict({ removed, off, added, on }) {
     pass: removed.ok && memory && added.ok && onDisk(on),
     detail: `${step(removed, "the access path removed")}: ${off ? describeReading(off) : "gate_probe gave no reading"}; ${step(added, "the access path added back to an empty folder")}: ${on ? describeReading(on) : "gate_probe gave no reading"}`,
   };
+}
+
+// ---- 8ab: the disk pass's protection rows (LM23-LM28) and their calibration ---------------------
+/*
+  8ab's local-mode rows (PLAN-phase8 8w's table, step B; encryption-gate.md §7.4), written in lane G
+  against the disk pass (K18) and run by 8w: LM28 (the gate's paths), LM23 (a Memory session leaves
+  no member data on disk), LM27 (Memory to Disk), LM25 (Disk to Memory at a start), LM26 (a change
+  mid-session) and LM24 (crash reports), in that order, each from a reset. Each row is a function
+  over its harness (ProtectionContext: native-check.mjs gives Windows' in local mode B), which
+  gathers what it saw, and a verdict over what it saw, which the unit test takes case by case
+  (scripts/native-check-protection.test.ts).
+  - The shell's own lines (the variables removed, the InPrivate check, the attempts stopped) are a
+    debug build's only (web_folder.rs, note), and the WebDriver build is the release profile: the
+    rows show them by what the shell does. A Memory start whose web view reads InPrivate off is
+    blocked (protection), so a start not blocked shows InPrivate held; no web view process ran with
+    the logging switch and no debug.log was written, so the variable was removed; no dialog opened
+    and the menu has no Save As or Print item, so the attempts were stopped.
+  - Phase 8's release build has no hook into its copy, and keeps there only what the start puts in
+    it: the session's own marker is the member's display name, which the server's snapshot carries
+    and the page shows.
+  - The account menu's line and panel (LM25's and LM26's texts) are 8u's: until 8u, each row says so
+    in its detail, and passes on what exists.
+  What a row says is counts, booleans, the shell's words and kinds: never a marker, a member's name,
+  a password, a token or a path. The calibration's record alone names files (each by its place and
+  its path under it, the account's folder hidden), as the plan asks.
+*/
+/** The system drive, where the app's folder is a plain folder once the access path is removed. */
+const SYSTEM_DRIVE = "C";
+/** The start screen's kind for the encryption notice (src/platform/session-screens.ts). */
+const NOTICE = "encryptionNotice";
+/**
+ * Whether a volume with no drive letter reads through its GUID path (8aa's fve_guid_path: Desktop
+ * runs 48903867832 and 48912658378): LM28's third case then reads "off", not "unknown".
+ */
+export const GUID_FORM_READS = true;
+/** LM28's cases, in their order: what each sets up, and the status its launch must read (copy "memory"). */
+export const LM28_CASES = Object.freeze([
+  Object.freeze({ name: /** @type {const} */ ("junction"), label: "the image cache a junction to a folder on drive C", reason: "off", drive: /** @type {string | null} */ (SYSTEM_DRIVE) }),
+  Object.freeze({ name: /** @type {const} */ ("temp"), label: "TEMP and TMP a folder on drive C", reason: "off", drive: /** @type {string | null} */ (SYSTEM_DRIVE) }),
+  Object.freeze({
+    name: /** @type {const} */ ("second"),
+    label: "TEMP the second VHDX's volume, unencrypted and with no drive letter",
+    reason: GUID_FORM_READS ? "off" : "unknown",
+    drive: /** @type {string | null} */ (null),
+  }),
+]);
+/** What LM23's launch sets WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS to: the shell removes it at the top of main (webview_env.rs, REMOVED_VARIABLES). */
+export const BROWSER_LOGGING = "--enable-logging --v=1";
+/** The page's stores LM23 writes a marker into, by the marker's name. */
+export const STORE_MARKERS = Object.freeze(/** @type {const} */ (["local", "sessionstore", "indexed", "cache"]));
+/** The crash switch the calibration adopted (encryption-gate.md §3.4): none until it measures one. */
+export const CRASH_SWITCH = /** @type {string | null} */ (null);
+/** In Memory, a crash's dump is gone within this (the shell deletes at 5, 30 and 120 s: CLEANUP_AFTER_FAILURE). */
+export const CRASH_GONE_WITHIN = 120_000;
+/** How long a row waits for a crash's dump to appear. */
+export const CRASH_SEEN_WITHIN = 30_000;
+/** How often the crash-report folder is read (the plan's 250 ms). */
+export const CRASH_POLL_EVERY = 250;
+/** In the disk pass, how long a dump must stay once it appeared: past the Memory deletion's first (5 s). */
+export const CRASH_STAYS_FOR = 15_000;
+/** LM26: the page's picture to `changed`, at most. */
+export const CHANGED_WITHIN = 10_000;
+/** LM25: the old folder gone after the start, at most. */
+export const OLD_FOLDER_GONE_WITHIN = 60_000;
+/** LM26's wait with no server request, past READING_FRESH_FOR (60 s, src-tauri/src/commands.rs), so that the next write renews the reading. */
+export const STALE_AFTER = 65_000;
+
+/** @typedef {import("./native-check-local.d.mts").ProtectionStatus} ProtectionStatus */
+/** @typedef {import("./native-check-local.d.mts").DiskPassDone} DiskPassDone */
+/** @typedef {import("./native-check-local.d.mts").Observed} Observed */
+/** @typedef {import("./native-check-local.d.mts").Opened} Opened */
+/** @typedef {{ status: "pass" | "fail", detail: string }} ProtectionVerdict */
+
+/**
+ * session_status's protection fields (src-tauri/src/commands.rs, SessionStatus): the copy's mode,
+ * the drive's reason and letter, changed and removed. A blocked status's `reason` is its block's
+ * (protection, dataFolder), and its drive's reason is left out. Null for anything that is not a
+ * status.
+ * @param {unknown} status
+ * @returns {ProtectionStatus | null}
+ */
+export function protectionOf(status) {
+  if (typeof status !== "object" || status === null || Array.isArray(status)) return null;
+  const value = /** @type {Record<string, unknown>} */ (status);
+  if (typeof value.state !== "string" || typeof value.changed !== "boolean" || typeof value.removed !== "boolean") return null;
+  const copy = value.copy === "disk" || value.copy === "memory" ? value.copy : null;
+  const text = (/** @type {unknown} */ field) => (typeof field === "string" ? field : null);
+  const blocked = value.state === "blocked";
+  return { state: value.state, blocked: blocked ? text(value.reason) : null, copy, reason: blocked ? null : text(value.reason), drive: text(value.drive), changed: value.changed, removed: value.removed };
+}
+
+/** @param {boolean} value */
+const flag = (value) => (value ? "yes" : "no");
+
+/**
+ * A status as the rows say it: the copy, the drive's reason and letter, changed and removed; a
+ * blocked status by its block.
+ * @param {ProtectionStatus | null} status
+ */
+export function describeProtection(status) {
+  if (!status) return "no status";
+  const copy = `copy ${status.copy === null ? "not named" : `"${status.copy}"`}`;
+  if (status.blocked !== null) return `blocked (${status.blocked}), ${copy}`;
+  const reason = status.reason === null ? "" : `, reason "${status.reason}" (${status.drive === null ? "no drive" : `drive ${status.drive}`})`;
+  return `${copy}${reason}, changed ${flag(status.changed)}, removed ${flag(status.removed)}`;
+}
+
+/**
+ * How many of a context menu's items save or print, by their names (Active Accessibility's labels).
+ * @param {readonly string[]} items
+ */
+export function savesOrPrints(items) {
+  return items.filter((item) => /save|print/i.test(item)).length;
+}
+
+/** A Memory start on the system drive for "off", not blocked. @param {ProtectionStatus | null} status */
+const memoryOff = (status) => status !== null && status.blocked === null && status.copy === "memory" && status.reason === "off" && status.drive === SYSTEM_DRIVE;
+/** A Disk start: every reading confirmed, not blocked. @param {ProtectionStatus | null} status */
+const diskStart = (status) => status !== null && status.blocked === null && status.copy === "disk" && status.reason === null;
+/** An action's outcome, for a detail. @param {DiskPassDone | null} action @param {string} what */
+const acted = (action, what) => `${what}: ${action === null ? "not done" : action.ok ? "done" : `FAILED (${action.note})`}`;
+/** Why a row stopped at a reset. @param {import("./native-check-local.d.mts").ResetResult} cleared */
+const resetSaid = (cleared) => (cleared.refused ? `the reset refused: ${cleared.refused}` : `the reset left something: ${describeReset(cleared)}`);
+/** A launch, for a detail. @param {import("./native-check-local.d.mts").Launched | null} launched */
+const describeLaunch = (launched) => (launched === null ? "not launched" : launched.attached ? "a session attached" : `no session attached (${launched.why ?? "no reason given"})`);
+/** A sign-in's answer, for a detail. @param {{ status: number | null, kind: string | null } | null} answer */
+const describeSignIn = (answer) => (answer === null ? "no sign-in" : answer.status !== null ? `the sign-in answered ${answer.status}` : `the sign-in refused as ${answer.kind ?? "nothing"}`);
+/** Where a start left the window, for a detail. @param {Opened | null} opened */
+const describeWindow = (opened) =>
+  opened === null ? "nothing within its wait" : `at ${opened.path ?? "no path"}: ${opened.screen !== null ? `the ${opened.screen} screen` : opened.opened ? "the app's page opened" : "the app's page not opened"}`;
+/** A picture drawn by the page, for a detail. @param {{ loaded: boolean, ms: number | null } | null} drawn */
+const describeDrawn = (drawn) => (drawn === null ? "not asked" : drawn.loaded ? `shown${drawn.ms === null ? "" : ` after ${drawn.ms} ms`}` : "NOT shown");
+/** The picture files, for a detail. @param {{ private: number, tmp: number } | null} files */
+const describeFiles = (files) => (files === null ? "not read" : `${files.private} file(s) under image-cache\\v1\\private, ${files.tmp} under its tmp`);
+/** A verdict of problems and notes. @param {string[]} problems @param {string[]} notes @returns {ProtectionVerdict} */
+const protectionVerdict = (problems, notes) => ({ status: problems.length ? "fail" : "pass", detail: [...problems, ...notes].join("; ") });
+
+/**
+ * What a row read of the machine (`when`: during the session, after exit), as problems and notes: a
+ * marker in any place, a picture's file, a snapshot in the credential record, a web view log or a
+ * web view process run with the logging switch, a new file in Downloads or Documents, a crash dump.
+ * While the app runs, its own open files can refuse a read (said); after exit a file that could not
+ * be read may hold a marker (a problem).
+ * @param {Observed | null} seen
+ * @param {string} when
+ * @param {{ running: boolean }} options
+ */
+function observedProblems(seen, when, { running }) {
+  /** @type {string[]} */
+  const problems = [];
+  /** @type {string[]} */
+  const notes = [];
+  if (seen === null) return { problems: [`${when}: nothing was read`], notes };
+  (seen.markers.found === 0 && (running || seen.markers.unreadable === 0) ? notes : problems).push(`${when}: ${seen.markers.said}`);
+  if (seen.pictures.private > 0 || seen.pictures.tmp > 0) problems.push(`${when}: ${describeFiles(seen.pictures)}`);
+  if (seen.snapshot !== false) problems.push(`${when}: ${seen.snapshot === null ? "the credential record could not be read" : "the credential record holds a snapshot"}`);
+  if (seen.logs.files > 0) problems.push(`${when}: ${seen.logs.files} web view log(s) (debug.log) in the app's folder`);
+  if (seen.logs.flagged === true) problems.push(`${when}: a web view process ran with the logging switch`);
+  else if (running && seen.logs.flagged === null) problems.push(`${when}: the web view processes' command lines could not be read`);
+  if (seen.userFiles > 0) problems.push(`${when}: ${seen.userFiles} new file(s) in Downloads or Documents`);
+  if (seen.dumps > 0) problems.push(`${when}: ${seen.dumps} crash dump(s) in the app's folder`);
+  if (problems.length === 0) notes.push(`${when}: no picture file, no snapshot, no log${running ? ", no web view process with the logging switch" : ""}, no new file, no dump`);
+  return { problems, notes };
+}
+
+// ---- LM28 ----
+/**
+ * LM28's verdict: each case set up, launched, read as Memory with its reason and drive (LM28_CASES)
+ * and undone.
+ * @param {readonly import("./native-check-local.d.mts").Lm28Seen[]} cases
+ * @returns {ProtectionVerdict}
+ */
+export function lm28Verdict(cases) {
+  /** @type {string[]} */
+  const problems = [];
+  /** @type {string[]} */
+  const notes = [];
+  for (const spec of LM28_CASES) {
+    const seen = cases.find((each) => each.name === spec.name);
+    if (!seen) {
+      problems.push(`${spec.label}: not run`);
+      continue;
+    }
+    if (seen.problem) problems.push(`${spec.label}: ${seen.problem}`);
+    else if (!seen.set?.ok) problems.push(`${spec.label}: ${acted(seen.set ?? null, "its set-up")}`);
+    else if (!seen.launched?.attached) problems.push(`${spec.label}: ${describeLaunch(seen.launched ?? null)}`);
+    else {
+      const status = seen.status ?? null;
+      const held = status !== null && status.blocked === null && status.copy === "memory" && status.reason === spec.reason && status.drive === spec.drive;
+      if (held) notes.push(`${spec.label}: ${describeProtection(status)}`);
+      else problems.push(`${spec.label}: ${describeProtection(status)}, where copy "memory" for "${spec.reason}" (${spec.drive === null ? "no drive" : `drive ${spec.drive}`}) was expected`);
+    }
+    if (!seen.problem && !seen.undone?.ok) problems.push(`${spec.label}: ${acted(seen.undone ?? null, "its undoing")}`);
+  }
+  return protectionVerdict(problems, notes);
+}
+
+/**
+ * LM28 (8aa, 8ab): the gate's paths. Each case from a reset: set up (gateCase), the app launched
+ * with the case's variables, its status read, the app closed, and the case undone whatever
+ * happened (the second volume is never left at the launches' TEMP).
+ * @param {import("./native-check-local.d.mts").ProtectionContext} context
+ */
+export async function lm28(context) {
+  /** @type {import("./native-check-local.d.mts").Lm28Seen[]} */
+  const cases = [];
+  for (const spec of LM28_CASES) {
+    const cleared = await context.reset();
+    if (!cleared.ok) {
+      cases.push({ name: spec.name, problem: resetSaid(cleared) });
+      continue;
+    }
+    /** @type {import("./native-check-local.d.mts").Lm28Seen} */
+    const seen = { name: spec.name, launched: null, status: null };
+    try {
+      seen.set = await context.gateCase(spec.name, "set");
+      if (seen.set.ok) {
+        seen.launched = await context.launch({ variables: seen.set.variables });
+        if (seen.launched.attached) seen.status = await context.status();
+        await context.close();
+      }
+    } catch (error) {
+      seen.problem = `it stopped: ${error instanceof Error ? error.message : String(error)}`;
+    } finally {
+      seen.undone = await context.gateCase(spec.name, "undo");
+    }
+    cases.push(seen);
+  }
+  return lm28Verdict(cases);
+}
+
+// ---- LM23 ----
+/**
+ * What the page's writes did, as problems and notes: each store's marker, the member's name shown,
+ * the page's own OPFS write refused, and the other document's OPFS write recorded either way.
+ * @param {import("./native-check-local.d.mts").MarkersWritten | null} written
+ */
+function writtenProblems(written) {
+  if (written === null) return { problems: ["the markers: not written"], notes: [] };
+  const problems = [];
+  const notes = [];
+  for (const store of STORE_MARKERS) if (written.stores[store] !== true) problems.push(`the ${store} marker could not be written`);
+  if (!written.name) problems.push("the member's name (the session's marker) not shown");
+  if (written.opfsPage === "written" || written.opfsPage === null) problems.push(`the page's OPFS write ${written.opfsPage === null ? "gave nothing" : "was TAKEN"}, where opfs-guard refuses it`);
+  else notes.push(`the page's OPFS write refused (${written.opfsPage})`);
+  notes.push(
+    `an OPFS write from a document of the origin that runs none of the app's script ${written.opfsOutside === "written" ? "was taken (written)" : written.opfsOutside === null ? "gave nothing" : `was refused (${written.opfsOutside})`}`,
+  );
+  if (problems.length === 0) notes.unshift(`markers written in ${STORE_MARKERS.length} stores, the member's name shown`);
+  return { problems, notes };
+}
+
+/**
+ * LM23's verdict (see lm23).
+ * @param {import("./native-check-local.d.mts").Lm23Seen} seen
+ * @returns {ProtectionVerdict}
+ */
+export function lm23Verdict(seen) {
+  /** @type {string[]} */
+  const problems = [];
+  /** @type {string[]} */
+  const notes = [];
+  (seen.removed.ok ? notes : problems).push(acted(seen.removed, "the access path removed"));
+  if (seen.removed.ok) {
+    if (!seen.launched?.attached) problems.push(`the launch: ${describeLaunch(seen.launched)}`);
+    else {
+      if (memoryOff(seen.status)) notes.push(`the start: ${describeProtection(seen.status)}; InPrivate held: the start was not blocked (an InPrivate reading false blocks a Memory start, protection)`);
+      else problems.push(`the start: ${describeProtection(seen.status)}, where copy "memory" for "off" on drive ${SYSTEM_DRIVE} was expected`);
+      if (seen.signedIn?.status !== 200) problems.push(describeSignIn(seen.signedIn));
+      else if (!seen.opened?.opened) problems.push(`the app's page: ${describeWindow(seen.opened)}`);
+      else {
+        const written = writtenProblems(seen.written);
+        problems.push(...written.problems);
+        notes.push(...written.notes);
+        (seen.picture?.loaded ? notes : problems).push(`the member's picture: ${describeDrawn(seen.picture)}`);
+        const keys = seen.keys;
+        if (keys === null) problems.push("Ctrl+S, Ctrl+P and Ctrl+Shift+S: not sent");
+        else if (!keys.foreground || keys.sent !== 3) problems.push(`Ctrl+S, Ctrl+P and Ctrl+Shift+S: ${keys.foreground ? `${keys.sent} of 3 sent` : "the window was not the foreground window"}`);
+        else if (typeof keys.dialogs !== "number" || keys.dialogs > 0) problems.push(`Ctrl+S, Ctrl+P and Ctrl+Shift+S: ${typeof keys.dialogs === "number" ? `${keys.dialogs} dialog(s) opened` : "the dialogs could not be counted"}`);
+        else notes.push("Ctrl+S, Ctrl+P and Ctrl+Shift+S sent: no dialog");
+        const menu = seen.menu;
+        if (menu === null || !menu.foreground) problems.push(`the context menu: ${menu === null ? "not opened" : "the window was not the foreground window"}`);
+        else if (!menu.opened) notes.push("the context menu: no menu item could be read (the menu did not open, or its items have no names)");
+        else (savesOrPrints(menu.items) === 0 ? notes : problems).push(`the context menu: ${menu.items.length} item(s), ${savesOrPrints(menu.items)} saving or printing`);
+      }
+      const during = observedProblems(seen.during, "during the session", { running: true });
+      problems.push(...during.problems);
+      notes.push(...during.notes);
+    }
+    if (!seen.closed?.exited) problems.push(`the app's exit: ${seen.closed === null ? "not asked" : "not every process exited"}`);
+    const after = observedProblems(seen.after, "after exit", { running: false });
+    problems.push(...after.problems);
+    notes.push(...after.notes);
+  }
+  return protectionVerdict(problems, notes);
+}
+
+/**
+ * LM23 (8ab; encryption-gate.md §3.3, §3.10): a Memory session leaves no member data on disk. From a
+ * reset: the mounted folder's access path removed (the app's folder a plain folder on C:); a launch
+ * with WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=BROWSER_LOGGING; its status read; a new member signed
+ * in (its display name the session's marker, a picture of its own); the app's page opened; markers
+ * written into the page's stores, OPFS tried from the page and from a document of the origin that
+ * runs none of the app's script; the picture shown; Ctrl+S, Ctrl+P and Ctrl+Shift+S sent; the
+ * context menu opened and read; the machine read; the app closed; the machine read again. The access
+ * path stays removed: LM27 adds it back.
+ * @param {import("./native-check-local.d.mts").ProtectionContext} context
+ */
+export async function lm23(context) {
+  const cleared = await context.reset();
+  if (!cleared.ok) return { status: /** @type {const} */ ("fail"), detail: resetSaid(cleared) };
+  /** @type {import("./native-check-local.d.mts").Lm23Seen} */
+  const seen = { removed: await context.diskPass("RemovePath"), launched: null, status: null, signedIn: null, opened: null, written: null, picture: null, keys: null, menu: null, during: null, closed: null, after: null };
+  if (!seen.removed.ok) return lm23Verdict(seen);
+  seen.launched = await context.launch({ variables: { WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: BROWSER_LOGGING } });
+  if (seen.launched.attached) {
+    seen.status = await context.status();
+    seen.signedIn = await context.signIn();
+    if (seen.signedIn.status === 200) {
+      seen.opened = await context.openApp();
+      if (seen.opened?.opened) {
+        seen.written = await context.writeMarkers();
+        seen.picture = await context.picture();
+        seen.keys = await context.keys();
+        seen.menu = await context.menu();
+      }
+    }
+    seen.during = await context.observe();
+  }
+  seen.closed = await context.close();
+  seen.after = await context.observe();
+  return lm23Verdict(seen);
+}
+
+// ---- LM27 ----
+/**
+ * LM27's verdict (see lm27).
+ * @param {import("./native-check-local.d.mts").Lm27Seen} seen
+ * @returns {ProtectionVerdict}
+ */
+export function lm27Verdict(seen) {
+  /** @type {string[]} */
+  const problems = [];
+  /** @type {string[]} */
+  const notes = [];
+  (seen.added.ok ? notes : problems).push(acted(seen.added, "the plain folder removed and the access path added back"));
+  if (!seen.launched?.attached) problems.push(`the launch: ${describeLaunch(seen.launched)}`);
+  else {
+    (diskStart(seen.status) ? notes : problems).push(`the start: ${describeProtection(seen.status)}`);
+    if (seen.signedIn?.status !== 200) problems.push(describeSignIn(seen.signedIn));
+    else {
+      const notice = seen.first?.screen === NOTICE && !seen.first.opened;
+      (notice ? notes : problems).push(`before the first copy: ${describeWindow(seen.first)}`);
+      const before = seen.before;
+      if (before === null || before.fileSystem) problems.push(`before Continue: ${before === null ? "the web folder not read" : "the web folder holds a File System folder already"}`);
+      else notes.push("before Continue: no File System folder in the web folder");
+      (seen.after?.opened ? notes : problems).push(`after Continue: ${describeWindow(seen.after)}`);
+      const made = seen.made;
+      if (made === null || made.copy !== true || !made.fileSystem || !made.onVolume) {
+        problems.push(
+          `the copy: ${made === null ? "not read" : `in the origin's private file system ${made.copy === null ? "not read" : flag(made.copy)}, a File System folder in the web folder ${flag(made.fileSystem)}, the same files through the VHDX's drive letter ${flag(made.onVolume)}`}`,
+        );
+      } else notes.push("the copy made: in the origin's private file system, its File System folder in the web folder, on the VHDX (through its drive letter too)");
+    }
+  }
+  return protectionVerdict(problems, notes);
+}
+
+/**
+ * LM27 (8ab, 8s): Memory to Disk, after LM23. From a reset (the plain folder emptied): the plain
+ * folder removed and the access path added back to an empty folder of the same name; a launch, its
+ * status read; a new member signed in; the app's page opened, where the encryption notice must show
+ * before the first copy; the web folder read for a copy (never through the page, whose reading
+ * would make the origin's file system); Continue; then the copy read in the page and on disk.
+ * @param {import("./native-check-local.d.mts").ProtectionContext} context
+ */
+export async function lm27(context) {
+  const cleared = await context.reset();
+  // The access path goes back whatever the reset said: the rows after this one need it.
+  const added = await context.diskPass("AddPath");
+  if (!cleared.ok) return { status: /** @type {const} */ ("fail"), detail: `${resetSaid(cleared)}; ${acted(added, "the access path added back")}` };
+  /** @type {import("./native-check-local.d.mts").Lm27Seen} */
+  const seen = { added, launched: null, status: null, signedIn: null, first: null, before: null, after: null, made: null };
+  if (added.ok) {
+    seen.launched = await context.launch();
+    if (seen.launched.attached) {
+      seen.status = await context.status();
+      seen.signedIn = await context.signIn();
+      if (seen.signedIn.status === 200) {
+        seen.first = await context.openApp();
+        seen.before = await context.copyOnDisk({ page: false });
+        if (seen.first?.screen === NOTICE) {
+          seen.after = await context.continueNotice();
+          seen.made = await context.copyOnDisk({ page: true });
+        }
+      }
+    }
+    await context.close();
+  }
+  return lm27Verdict(seen);
+}
+
+// ---- LM25 and LM26: a Disk session, then the volume suspended ----
+/**
+ * A Disk session as LM25 and LM26 begin it: a launch, its status, a new member signed in, the app's
+ * page opened at the encryption notice, and Continue, which makes the copy.
+ * @param {import("./native-check-local.d.mts").ProtectionContext} context
+ * @returns {Promise<import("./native-check-local.d.mts").DiskSession>}
+ */
+async function diskSessionOf(context) {
+  /** @type {import("./native-check-local.d.mts").DiskSession} */
+  const session = { launched: await context.launch(), status: null, signedIn: null, notice: null, opened: null };
+  if (!session.launched.attached) return session;
+  session.status = await context.status();
+  session.signedIn = await context.signIn();
+  if (session.signedIn.status !== 200) return session;
+  session.notice = await context.openApp();
+  if (session.notice?.screen === NOTICE) session.opened = await context.continueNotice();
+  return session;
+}
+
+/** A Disk session's problems and notes. @param {import("./native-check-local.d.mts").DiskSession} session */
+function diskSessionProblems(session) {
+  /** @type {string[]} */
+  const problems = [];
+  /** @type {string[]} */
+  const notes = [];
+  if (!session.launched?.attached) return { problems: [`the Disk session's launch: ${describeLaunch(session.launched)}`], notes };
+  (diskStart(session.status) ? notes : problems).push(`the Disk session's start: ${describeProtection(session.status)}`);
+  if (session.signedIn?.status !== 200) problems.push(`the Disk session: ${describeSignIn(session.signedIn)}`);
+  else if (session.notice?.screen !== NOTICE) problems.push(`the Disk session: ${describeWindow(session.notice)}, where the encryption notice was expected`);
+  else (session.opened?.opened ? notes : problems).push(`the Disk session: the encryption notice, then ${describeWindow(session.opened)}`);
+  return { problems, notes };
+}
+
+/** Whether a Disk session opened the app. @param {import("./native-check-local.d.mts").DiskSession} session */
+const diskSessionOpened = (session) => diskSessionProblems(session).problems.length === 0;
+
+/**
+ * LM25's verdict (see lm25).
+ * @param {import("./native-check-local.d.mts").Lm25Seen} seen
+ * @returns {ProtectionVerdict}
+ */
+export function lm25Verdict(seen) {
+  const { problems, notes } = diskSessionProblems(seen.session);
+  if (problems.length === 0) {
+    if (!seen.marked?.written || !seen.marked.found) problems.push(`the control: the copy's marker ${seen.marked === null ? "not written" : !seen.marked.written ? "could not be written" : "was not found in the web folder's files"}, so the scan is not shown to find it`);
+    else notes.push("the control: the copy's marker written, and found in the web folder's files");
+    if (!seen.kept?.loaded || (seen.keptFiles?.private ?? 0) === 0) problems.push(`the control: the picture ${describeDrawn(seen.kept)}, ${describeFiles(seen.keptFiles)}, where the Disk session keeps it`);
+    else notes.push(`the control: the picture kept (${describeFiles(seen.keptFiles)})`);
+    if (seen.folder === null) problems.push("the Disk session's web folder could not be told");
+  }
+  if (seen.suspended === null) {
+    if (problems.length === 0) problems.push("the volume was not suspended");
+  } else {
+    (seen.suspended.ok ? notes : problems).push(acted(seen.suspended, "Suspend-BitLocker on the VHDX"));
+    if (seen.suspended.ok) {
+      if (!seen.relaunched?.attached) problems.push(`the next launch: ${describeLaunch(seen.relaunched)}`);
+      else {
+        const status = seen.status;
+        const held = status !== null && status.blocked === null && status.copy === "memory" && status.reason === "suspended" && status.removed;
+        (held ? notes : problems).push(`the next start: ${describeProtection(status)}${held ? "" : ', where copy "memory" for "suspended" with removed was expected'}`);
+        (seen.gone?.gone ? notes : problems).push(`the old folder: ${seen.gone === null ? "not read" : seen.gone.gone ? `gone after ${(seen.gone.ms / 1000).toFixed(1)} s` : `still there after ${(seen.gone.ms / 1000).toFixed(0)} s`}`);
+        (seen.pictures !== null && seen.pictures.private === 0 && seen.pictures.tmp === 0 ? notes : problems).push(`the pictures: ${describeFiles(seen.pictures)}`);
+        if (seen.snapshot !== false) problems.push(seen.snapshot === null ? "the credential record could not be read" : "the credential record holds a snapshot");
+        else notes.push("the credential record holds no snapshot");
+      }
+      if (seen.volume === null) problems.push("the VHDX's files: not read");
+      else (seen.volume.found === 0 ? notes : problems).push(`the VHDX's files: ${seen.volume.said}`);
+    }
+  }
+  if (seen.suspended !== null) (seen.resumed?.ok ? notes : problems).push(acted(seen.resumed, "Resume-BitLocker"));
+  notes.push("the panel (suspended's removed text, not opening by itself) is 8u's: not read here");
+  return protectionVerdict(problems, notes);
+}
+
+/**
+ * LM25 (8ab, 8u): Disk to Memory at a start. From a reset: a Disk session (diskSessionOf); a marker
+ * written into its copy, and found in the web folder's files (the control); the member's picture
+ * shown and kept (the control); the web folder told; the app closed. Then Suspend-BitLocker on the
+ * VHDX; a launch on the same folder: Memory for "suspended" with removed; the old folder gone within
+ * OLD_FOLDER_GONE_WITHIN; no kept picture; no snapshot in the record; the app closed, and the
+ * VHDX's files scanned for the marker. Resume-BitLocker at the end, whatever happened.
+ * @param {import("./native-check-local.d.mts").ProtectionContext} context
+ */
+export async function lm25(context) {
+  const cleared = await context.reset();
+  if (!cleared.ok) return { status: /** @type {const} */ ("fail"), detail: resetSaid(cleared) };
+  /** @type {import("./native-check-local.d.mts").Lm25Seen} */
+  const seen = { session: await diskSessionOf(context), marked: null, kept: null, keptFiles: null, folder: null, suspended: null, relaunched: null, status: null, gone: null, pictures: null, snapshot: null, volume: null, resumed: null };
+  try {
+    if (diskSessionOpened(seen.session)) {
+      seen.marked = await context.markCopy();
+      seen.kept = await context.picture();
+      seen.keptFiles = await context.pictureFiles();
+      seen.folder = context.webFolder();
+    }
+    await context.close();
+    if (seen.folder !== null && seen.marked?.found) {
+      seen.suspended = await context.diskPass("Suspend");
+      if (seen.suspended.ok) {
+        seen.relaunched = await context.launch({ keep: true });
+        if (seen.relaunched.attached) {
+          seen.status = await context.status();
+          seen.gone = await context.folderGone(seen.folder, OLD_FOLDER_GONE_WITHIN);
+          seen.pictures = await context.pictureFiles();
+          seen.snapshot = await context.hasSnapshot();
+        }
+        await context.close();
+        seen.volume = await context.scanVolume();
+      }
+    }
+  } finally {
+    if (seen.suspended !== null) seen.resumed = await context.diskPass("Resume");
+  }
+  return lm25Verdict(seen);
+}
+
+/**
+ * LM26's verdict (see lm26).
+ * @param {import("./native-check-local.d.mts").Lm26Seen} seen
+ * @returns {ProtectionVerdict}
+ */
+export function lm26Verdict(seen) {
+  const { problems, notes } = diskSessionProblems(seen.session);
+  if (problems.length === 0) {
+    if (!seen.first?.loaded || (seen.before?.private ?? 0) === 0) problems.push(`the control: the first picture ${describeDrawn(seen.first)}, ${describeFiles(seen.before)}, where the Disk session keeps it`);
+    else notes.push(`the control: the first picture kept (${describeFiles(seen.before)})`);
+    if (seen.folder === null) problems.push("the Disk session's web folder could not be told");
+    if (seen.quiet !== null) (seen.quiet.quiet ? notes : problems).push(`${seen.quiet.quiet ? "a stale reading" : "NOT a stale reading"}: ${(seen.quiet.ms / 1000).toFixed(0)} s ${seen.quiet.quiet ? "with no request to the server" : "of waiting, the server asked within each stretch"}`);
+  }
+  if (seen.suspended === null) {
+    if (problems.length === 0) problems.push("the volume was not suspended");
+  } else {
+    (seen.suspended.ok ? notes : problems).push(acted(seen.suspended, "Suspend-BitLocker on the VHDX"));
+    if (seen.suspended.ok) {
+      (seen.second?.loaded ? notes : problems).push(`a picture not yet kept, after the suspension: ${describeDrawn(seen.second)}`);
+      const changed = seen.changed;
+      const at = changed?.ms === null || changed === null ? null : (seen.second?.ms ?? 0) + changed.ms;
+      const held = changed !== null && changed.status !== null && changed.status.changed && changed.status.reason === "suspended" && at !== null && at <= CHANGED_WITHIN;
+      (held ? notes : problems).push(
+        `changed: ${changed === null ? "not read" : `${describeProtection(changed.status)}${at === null ? ", never within its wait" : `, ${(at / 1000).toFixed(1)} s after the picture was asked`}`}${held ? "" : ` (changed for "suspended" within ${CHANGED_WITHIN / 1000} s was expected)`}`,
+      );
+      (seen.third?.loaded ? notes : problems).push(`a later picture: ${describeDrawn(seen.third)}`);
+      const same = seen.after !== null && seen.before !== null && seen.after.private === seen.before.private && seen.after.tmp === 0;
+      (same ? notes : problems).push(`after both: ${describeFiles(seen.after)}${same ? " (no new file)" : `, where ${describeFiles(seen.before)} before them`}`);
+      if (seen.snapshot !== false) problems.push(seen.snapshot === null ? "the credential record could not be read" : "the credential record holds a snapshot");
+      else notes.push("the credential record holds no snapshot");
+    }
+    (seen.resumed?.ok ? notes : problems).push(acted(seen.resumed, "Resume-BitLocker"));
+    if (seen.resumed?.ok) {
+      if (!seen.relaunched?.attached) problems.push(`the relaunch: ${describeLaunch(seen.relaunched)}`);
+      else {
+        (diskStart(seen.back) ? notes : problems).push(`the relaunch: ${describeProtection(seen.back)}`);
+        (seen.kept ? notes : problems).push(`the folder ${seen.kept ? "kept" : "NOT kept"}`);
+      }
+    }
+  }
+  notes.push("the mid-session line (suspended's text) is 8u's: not read here");
+  return protectionVerdict(problems, notes);
+}
+
+/**
+ * LM26 (8ab, 8u): a change mid-session. From a reset: a Disk session (diskSessionOf); the member's
+ * picture shown and kept (the control); the web folder told; a wait past READING_FRESH_FOR with no
+ * request to the server (quiet), so that the next write renews the reading. Then Suspend-BitLocker
+ * on the VHDX; a picture not yet kept, after which `changed` must come for "suspended" within
+ * CHANGED_WITHIN; a later picture; neither leaves a file; no snapshot in the record; the app closed.
+ * Resume-BitLocker, whatever happened; a launch on the same folder: Disk, the folder kept.
+ * @param {import("./native-check-local.d.mts").ProtectionContext} context
+ */
+export async function lm26(context) {
+  const cleared = await context.reset();
+  if (!cleared.ok) return { status: /** @type {const} */ ("fail"), detail: resetSaid(cleared) };
+  /** @type {import("./native-check-local.d.mts").Lm26Seen} */
+  const seen = {
+    session: await diskSessionOf(context),
+    first: null,
+    before: null,
+    folder: null,
+    quiet: null,
+    suspended: null,
+    second: null,
+    changed: null,
+    third: null,
+    after: null,
+    snapshot: null,
+    resumed: null,
+    relaunched: null,
+    back: null,
+    kept: null,
+  };
+  try {
+    if (diskSessionOpened(seen.session)) {
+      seen.first = await context.picture();
+      seen.before = await context.pictureFiles();
+      seen.folder = context.webFolder();
+      if (seen.first.loaded && seen.before.private > 0) {
+        seen.quiet = await context.quiet(STALE_AFTER);
+        seen.suspended = await context.diskPass("Suspend");
+        if (seen.suspended.ok) {
+          seen.second = await context.picture();
+          seen.changed = await context.waitStatus((status) => status.changed && status.reason === "suspended", CHANGED_WITHIN);
+          seen.third = await context.picture();
+          seen.after = await context.pictureFiles();
+          seen.snapshot = await context.hasSnapshot();
+        }
+      }
+    }
+    await context.close();
+  } finally {
+    if (seen.suspended !== null) seen.resumed = await context.diskPass("Resume");
+  }
+  if (seen.resumed?.ok && seen.folder !== null) {
+    seen.relaunched = await context.launch({ keep: true });
+    if (seen.relaunched.attached) {
+      seen.back = await context.status();
+      seen.kept = context.webFolder() === seen.folder && context.folderThere(seen.folder);
+    }
+    await context.close();
+  }
+  return lm26Verdict(seen);
+}
+
+// ---- LM24 ----
+/** A page crash, for a detail. @param {import("./native-check-local.d.mts").PageCrash | null} crash */
+const describeCrash = (crash) =>
+  crash === null
+    ? "not crashed"
+    : !crash.crashed
+      ? "the renderer did not crash"
+      : `a dump ${crash.appeared === null ? "never appeared" : `appeared after ${(crash.appeared / 1000).toFixed(1)} s`}${crash.gone === null ? "" : `, gone after ${(crash.gone / 1000).toFixed(1)} s`}; ${crash.inside} inside the web folder at most, ${crash.outside} outside it`;
+
+/**
+ * LM24's verdict (see lm24).
+ * @param {import("./native-check-local.d.mts").Lm24Seen} seen
+ * @returns {ProtectionVerdict}
+ */
+export function lm24Verdict(seen) {
+  /** @type {string[]} */
+  const problems = [];
+  /** @type {string[]} */
+  const notes = [];
+  const disk = seen.disk;
+  if (disk === null || !disk.launched?.attached) problems.push(`the Disk launch: ${describeLaunch(disk?.launched ?? null)}`);
+  else {
+    (diskStart(disk.status) ? notes : problems).push(`the Disk start: ${describeProtection(disk.status)}`);
+    const crash = disk.crash;
+    const stayed = crash !== null && crash.crashed && crash.appeared !== null && crash.gone === null && crash.inside > 0 && crash.outside === 0;
+    (stayed ? notes : problems).push(`the Disk renderer crash: ${describeCrash(crash)}${stayed ? `; it stayed ${CRASH_STAYS_FOR / 1000} s` : ", where its report stays inside the web folder"}`);
+  }
+  if (seen.removed === null || !seen.removed.ok) problems.push(acted(seen.removed, "the access path removed"));
+  else {
+    const memory = seen.memory;
+    if (memory === null || !memory.launched?.attached) problems.push(`the Memory launch: ${describeLaunch(memory?.launched ?? null)}`);
+    else {
+      (memoryOff(memory.status) ? notes : problems).push(`the Memory start: ${describeProtection(memory.status)}`);
+      if (memory.signedIn?.status !== 200) problems.push(`the Memory session: ${describeSignIn(memory.signedIn)}`);
+      else if (memory.written === null || STORE_MARKERS.some((store) => memory.written?.stores[store] !== true)) problems.push("the Memory session's markers were not all written");
+      const crash = memory.crash;
+      const switched = CRASH_SWITCH !== null;
+      const held =
+        crash !== null && crash.crashed && crash.outside === 0 && (switched ? crash.appeared === null : crash.appeared !== null && crash.gone !== null && crash.gone <= CRASH_GONE_WITHIN);
+      (held ? notes : problems).push(
+        `the Memory renderer crash: ${describeCrash(crash)}${held ? "" : switched ? `, where with ${CRASH_SWITCH} no dump appears` : `, where a dump appears and is gone within ${CRASH_GONE_WITHIN / 1000} s`}`,
+      );
+      if (!memory.closed?.exited) problems.push(`the Memory session's exit: ${memory.closed === null ? "not asked" : "not every process exited"}`);
+      const after = memory.after;
+      if (after === null) problems.push("after exit: nothing was read");
+      else {
+        if (after.dumps > 0) problems.push(`after exit: ${after.dumps} crash dump(s) in the app's folder`);
+        (after.markers.found === 0 && after.markers.unreadable === 0 ? notes : problems).push(`after exit: ${after.markers.said}`);
+      }
+    }
+  }
+  const shell = seen.shell;
+  if (shell === null || shell.crash === null) notes.push(`the shell's crash (recorded, never failing the row): not done${shell === null ? "" : ` (${describeLaunch(shell.launched)}; ${describeSignIn(shell.signedIn)})`}`);
+  else {
+    const crash = shell.crash;
+    notes.push(
+      `the shell's crash (recorded, never failing the row): a thread at address 0 started: ${flag(crash.started)}; the shell exited: ${flag(crash.exited)}; a new file in CrashDumps or the WER queues: ${flag(crash.files > 0)}; a marker in them: ${flag(crash.marker)}`,
+    );
+  }
+  if (seen.added === null || !seen.added.ok) problems.push(acted(seen.added, "the access path added back"));
+  return protectionVerdict(problems, notes);
+}
+
+/**
+ * LM24 (8ab; encryption-gate.md §3.4): crash reports. From a reset, with the access path in place:
+ * a Disk launch, a renderer crash (Page.crash over the DevTools protocol), whose report must stay
+ * inside the web folder (CRASH_STAYS_FOR); the app closed. From a reset, the access path removed: a
+ * Memory launch, a new member signed in, the page's markers written, a renderer crash, the
+ * crash-report folder read every CRASH_POLL_EVERY: a dump appears, then is gone within
+ * CRASH_GONE_WITHIN; the app closed; no dump and no marker after exit. From a reset, a Memory launch
+ * signed in with a picture shown: the shell crashed by a thread at address 0, and what appeared in
+ * CrashDumps and the WER queues recorded. A reset and the access path added back at the end,
+ * whatever happened.
+ * @param {import("./native-check-local.d.mts").ProtectionContext} context
+ */
+export async function lm24(context) {
+  const cleared = await context.reset();
+  if (!cleared.ok) return { status: /** @type {const} */ ("fail"), detail: resetSaid(cleared) };
+  /** @type {import("./native-check-local.d.mts").Lm24Seen} */
+  const seen = { disk: null, removed: null, memory: null, shell: null, added: null };
+  /** Why the row stopped at a reset, if it did. @type {string | null} */
+  let stopped = null;
+  try {
+    const disk = { launched: await context.launch(), status: /** @type {ProtectionStatus | null} */ (null), crash: /** @type {import("./native-check-local.d.mts").PageCrash | null} */ (null) };
+    seen.disk = disk;
+    if (disk.launched.attached) {
+      disk.status = await context.status();
+      disk.crash = await context.crashPage({ until: "stays", within: CRASH_STAYS_FOR });
+    }
+    await context.close();
+    const between = await context.reset();
+    if (!between.ok) stopped = resetSaid(between);
+    else seen.removed = await context.diskPass("RemovePath");
+    if (seen.removed?.ok) {
+      /** @type {NonNullable<import("./native-check-local.d.mts").Lm24Seen["memory"]>} */
+      const memory = { launched: await context.launch(), status: null, signedIn: null, written: null, crash: null, closed: null, after: null };
+      seen.memory = memory;
+      if (memory.launched.attached) {
+        memory.status = await context.status();
+        memory.signedIn = await context.signIn();
+        if (memory.signedIn.status === 200 && (await context.openApp())?.opened) memory.written = await context.writeMarkers();
+        memory.crash = await context.crashPage({ until: "gone", within: CRASH_GONE_WITHIN });
+      }
+      memory.closed = await context.close();
+      memory.after = await context.observe();
+      const again = await context.reset();
+      if (again.ok) {
+        /** @type {NonNullable<import("./native-check-local.d.mts").Lm24Seen["shell"]>} */
+        const shell = { launched: await context.launch(), signedIn: null, crash: null };
+        seen.shell = shell;
+        if (shell.launched.attached) {
+          shell.signedIn = await context.signIn();
+          if (shell.signedIn.status === 200 && (await context.openApp())?.opened) await context.picture();
+          shell.crash = await context.crashShell();
+        }
+        await context.close();
+      }
+    }
+  } finally {
+    await context.reset();
+    seen.added = await context.diskPass("AddPath");
+  }
+  const verdict = lm24Verdict(seen);
+  return stopped === null ? verdict : { status: /** @type {const} */ ("fail"), detail: `${stopped}; ${verdict.detail}` };
+}
+
+// ---- The calibration of LM23 and LM24 (once, from a throwaway build; never merged) ----
+/*
+  PLAN-phase8 8w's calibration (encryption-gate.md §7.4): a throwaway commit on
+  2.0/windows-check/p8-calibration-memory builds a shell that reads CALIBRATION_VARIABLE at its
+  start: "off" turns off `.incognito`, the InPrivate check's enforcement (its log line kept) and the
+  crash deletion; "enforce" turns off `.incognito` only; "on" (or nothing) leaves everything on. It
+  appends CALIBRATION_ARGUMENTS to its web view's browser arguments, for the crash switches. The
+  native check's --calibration runs, in step A, C1 (everything off: LM23's markers must reach the
+  disk, and the file that held each is recorded; LM24's dump must appear and stay), the crash
+  switches' measurements and the wide scan; in step B, C2 (InPrivate off, the enforcement on: the
+  start blocked, no marker) and C3 (everything on: LM23 and LM24 must pass).
+*/
+/** The variable the throwaway build reads: "off", "enforce" or "on". */
+export const CALIBRATION_VARIABLE = /** @type {const} */ ("UNIIVERSE_CALIBRATION");
+/** The variable whose switches the throwaway build appends to its web view's browser arguments. */
+export const CALIBRATION_ARGUMENTS = /** @type {const} */ ("UNIIVERSE_CALIBRATION_ARGS");
+/** The crash switches the calibration measures, in order (encryption-gate.md §3.4). */
+export const CRASH_SWITCHES = Object.freeze(/** @type {const} */ (["--disable-crash-reporter", "--disable-breakpad"]));
+/** The calibration's own checks, by step (LM23 and LM24 run in step B as C3). */
+export const CALIBRATION_CHECKS = Object.freeze({
+  off: Object.freeze({
+    name: "the calibration, C1 (a throwaway build: InPrivate, its enforcement and the crash deletion off): LM23's markers reach the disk, the file that held each recorded, a store whose marker never does recorded; LM24's dump appears and stays",
+    step: /** @type {const} */ ("A"),
+  }),
+  switches: Object.freeze({
+    name: "the calibration, the crash switches (--disable-crash-reporter, then --disable-breakpad, each with a renderer crash): a dump anywhere, and the app still running, recorded",
+    step: /** @type {const} */ ("A"),
+  }),
+  wide: Object.freeze({
+    name: "the calibration, the wide scan: every file on C: and D: written since the run started, except the job's workspace, the page file and the local server's database, its markers' holders recorded",
+    step: /** @type {const} */ ("A"),
+  }),
+  enforced: Object.freeze({
+    name: "the calibration, C2 (InPrivate off, its enforcement on): the start blocked for protection, the sign-in refused as protection, nothing sent and no marker written",
+    step: /** @type {const} */ ("B"),
+  }),
+});
+
+/**
+ * The names of a calibration step's checks, in the order they run: in step B, C2 and then LM23
+ * and LM24 with everything on (C3).
+ * @param {"A" | "B"} step
+ * @returns {string[]}
+ */
+export function calibrationChecksOf(step) {
+  const own = Object.values(CALIBRATION_CHECKS)
+    .filter((check) => check.step === step)
+    .map((check) => check.name);
+  return step === "B" ? [...own, LOCAL_CHECKS.lm23.name, LOCAL_CHECKS.lm24.name] : own;
+}
+
+/**
+ * A scan's holders, by marker: each file as its place and its path under it (at most five).
+ * @param {import("./native-check-local.d.mts").Holders} holders
+ * @param {string} none what a marker held by no file says
+ */
+function describeHolders(holders, none) {
+  return Object.entries(holders)
+    .map(([name, files]) => {
+      if (files.length === 0) return `${name}: ${none}`;
+      const named = files.slice(0, 5).map((file) => `${file.place}\\${file.path}`);
+      return `${name}: ${files.length} file(s): ${named.join(", ")}${files.length > 5 ? `, and ${files.length - 5} more` : ""}`;
+    })
+    .join("; ");
+}
+
+/**
+ * C1's verdict: the throwaway build with everything off must let LM23's markers reach the disk
+ * (else the scan is not shown to find them), each holder recorded, a store held by no file recorded
+ * (the protection record then drops its claim for it); and LM24's dump appears and stays.
+ * @param {import("./native-check-local.d.mts").CalibrationOffSeen} seen
+ * @returns {ProtectionVerdict}
+ */
+export function calibrationOffVerdict(seen) {
+  /** @type {string[]} */
+  const problems = [];
+  /** @type {string[]} */
+  const notes = [];
+  (seen.removed.ok ? notes : problems).push(acted(seen.removed, "the access path removed"));
+  if (!seen.launched?.attached) problems.push(`the launch: ${describeLaunch(seen.launched)}`);
+  else {
+    const status = seen.status;
+    const memory = status !== null && status.blocked === null && status.copy === "memory";
+    (memory ? notes : problems).push(`the start: ${describeProtection(status)}${memory ? "" : ', where copy "memory", not blocked (the enforcement off) was expected'}`);
+    if (seen.signedIn?.status !== 200) problems.push(describeSignIn(seen.signedIn));
+    if (seen.written === null) problems.push("the markers: not written");
+    else notes.push(`markers written: ${STORE_MARKERS.filter((store) => seen.written?.stores[store] === true).join(", ") || "none"}; the page's OPFS write ${seen.written.opfsPage ?? "gave nothing"}, the other document's ${seen.written.opfsOutside ?? "gave nothing"}`);
+    const crash = seen.crash;
+    const stayed = crash !== null && crash.crashed && crash.appeared !== null && crash.gone === null;
+    (stayed ? notes : problems).push(stayed && crash ? `the renderer crash: the dump appeared after ${((crash.appeared ?? 0) / 1000).toFixed(1)} s and stayed` : `the renderer crash: ${describeCrash(crash)}, where its dump appears and stays`);
+  }
+  if (!seen.closed?.exited) problems.push(`the exit: ${seen.closed === null ? "not asked" : "not every process exited"}`);
+  if (seen.dumps === null || seen.dumps === 0) problems.push(`after exit: ${seen.dumps === null ? "the dumps not counted" : "no dump in the app's folder"}`);
+  else notes.push(`after exit: ${seen.dumps} dump(s) in the app's folder`);
+  if (seen.holders === null) problems.push("the holders: not read");
+  else {
+    const reached = STORE_MARKERS.filter((store) => (seen.holders?.[store]?.length ?? 0) > 0);
+    if (reached.length === 0) problems.push("no store's marker reached the disk with InPrivate off: the scan is not shown to find one");
+    notes.push(`the holders: ${describeHolders(seen.holders, "never on disk (the record drops its claim for it)")}`);
+  }
+  return protectionVerdict(problems, notes);
+}
+
+/**
+ * The crash switches' measurements: each launch with its switch and a renderer crash, a dump
+ * anywhere and the app still running, recorded. A switch is a candidate when no dump appeared and
+ * the app kept running. Fails only when a measurement could not be made.
+ * @param {readonly import("./native-check-local.d.mts").CalibrationSwitchSeen[]} seen
+ * @returns {ProtectionVerdict}
+ */
+export function calibrationSwitchesVerdict(seen) {
+  /** @type {string[]} */
+  const problems = [];
+  /** @type {string[]} */
+  const notes = [];
+  for (const each of seen) {
+    if (!each.launched?.attached) problems.push(`${each.name}: ${describeLaunch(each.launched)}`);
+    else if (each.crash === null || !each.crash.crashed || each.dumps === null || each.alive === null) problems.push(`${each.name}: ${describeCrash(each.crash)}; not measured`);
+    else {
+      const candidate = each.dumps === 0 && each.alive;
+      notes.push(`${each.name}: ${each.dumps === 0 ? "no dump anywhere" : `a dump (${each.dumps})`}, the app ${each.alive ? "still running" : "NOT running"}: ${candidate ? "a candidate" : "not a candidate"}`);
+    }
+  }
+  if (seen.length === 0) problems.push("no switch measured");
+  return protectionVerdict(problems, notes);
+}
+
+/**
+ * C2's verdict: with InPrivate off and its enforcement on, the start is blocked (protection), the
+ * sign-in refused as protection, and no sign-in reaches the server: nothing of a member comes, so
+ * no marker is written.
+ * @param {import("./native-check-local.d.mts").CalibrationEnforcedSeen} seen
+ * @returns {ProtectionVerdict}
+ */
+export function calibrationEnforcedVerdict(seen) {
+  /** @type {string[]} */
+  const problems = [];
+  /** @type {string[]} */
+  const notes = [];
+  (seen.removed.ok ? notes : problems).push(acted(seen.removed, "the access path removed"));
+  if (!seen.launched?.attached) problems.push(`the launch: ${describeLaunch(seen.launched)}`);
+  else {
+    (seen.status?.blocked === "protection" ? notes : problems).push(`the start: ${describeProtection(seen.status)}`);
+    (seen.signedIn !== null && seen.signedIn.status === null && seen.signedIn.kind === "protection" ? notes : problems).push(describeSignIn(seen.signedIn));
+    (seen.sent === 0 ? notes : problems).push(`${seen.sent} sign-in request(s) reached the server`);
+  }
+  return protectionVerdict(problems, notes);
+}
+
+/**
+ * The wide scan's verdict: what it read, and its markers' holders by place. Fails only when it read
+ * nothing.
+ * @param {import("./native-check-local.d.mts").WideScanSeen} seen
+ * @returns {ProtectionVerdict}
+ */
+export function wideScanVerdict(seen) {
+  const read = `${seen.files} file(s) written since the run started read (${seen.older} older left out, ${seen.unreadable} could not be read)`;
+  return seen.files > 0 ? { status: "pass", detail: `${read}; the holders: ${describeHolders(seen.holders, "none")}` } : { status: "fail", detail: `${read}: nothing was read` };
 }
 
 // ---- LM0 -----------------------------------------------------------------------------------------
