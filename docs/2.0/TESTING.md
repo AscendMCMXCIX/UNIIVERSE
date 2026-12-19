@@ -28,7 +28,7 @@ The Windows runs this file cites, all on GitHub's windows-2025 runner with WebVi
 - **48732136431**: the package checks at `9771cde`: MSIX as administrator and as a standard user, and the per-user installer for a standard user;
 - **48727364691**: D4's BitLocker probe, an input to phase 8 (it never fails the job).
 
-The Windows 11 Arm job's runs (§5), on GitHub's `windows-11-arm` runner, by hand on the check ref `2.0/windows-check/arm-probe` with `windows_11_arm` ticked: **48924214429** at `889cb35` and **50452794601** at `66e41e9`. The probe passed in both and found the same states (`PLAN.md`'s progress log, 12 and 19 Dec 2026). In the first, the Windows job failed in its unit tests on the new client-OS test alone, under Windows PowerShell 5.1, which `66e41e9` fixes.
+The Windows 11 Arm job's runs (§5), on GitHub's `windows-11-arm` runner, by hand on the check ref `2.0/windows-check/arm-probe` with `windows_11_arm` ticked: **48924214429** at `889cb35` and **50452794601** at `66e41e9`. The probe passed in both and found the same states (`PLAN.md`'s progress log, 12 and 19 Dec 2026). In the first, the Windows job failed in its unit tests on the new client-OS test alone, under Windows PowerShell 5.1, which `66e41e9` fixes. In the second, that test passed under Windows PowerShell 5.1, and the Windows job passed every step but its unit tests, where one test this change does not touch timed out (`PLAN.md` §8): `cargo test` (264), the specs in Playwright's Chromium (72 passed, 2 skipped by design) and both native checks (25 of 25; 45 passed and 4 skipped of 49), in 41 min 44 s. The Linux job passed in both.
 
 ## 1. The layers
 
