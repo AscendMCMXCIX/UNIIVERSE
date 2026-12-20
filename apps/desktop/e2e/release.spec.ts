@@ -95,6 +95,22 @@ async function seal(page: Page): Promise<Record<string, unknown>> {
   }
 }
 
+/** Replaces the seal beside the local copy with `value`, as another build would have written it, from a blank page of the origin. */
+async function replaceSeal(page: Page, value: Record<string, unknown>): Promise<void> {
+  const blank = await page.context().newPage();
+  try {
+    await blank.goto(BLANK);
+    await blank.evaluate(async (text) => {
+      const root = await navigator.storage.getDirectory();
+      const writable = await (await root.getFileHandle("uniiverse-copy.json")).createWritable();
+      await writable.write(text);
+      await writable.close();
+    }, JSON.stringify(value));
+  } finally {
+    await blank.close();
+  }
+}
+
 /** Whether the app's window can reach the private file system: a Memory start takes it away (src/platform/opfs-guard.ts). */
 const opfsReachable = (page: Page) =>
   page.evaluate(async () => {
@@ -245,6 +261,36 @@ test("a copy sealed for another account stops the start: nothing opened, nothing
   expect(workerAsked(seen.requests)).toBe(false);
   expect(await originPrivateRoot(page)).toEqual(["uniiverse-copy", "uniiverse-copy.json"]);
   expect(await seal(page)).toEqual(made);
+});
+
+test("so does one this build cannot open, its seal naming another PostgreSQL major: nothing opened, nothing deleted, the seal as it was (row 9, RV-P-1) @release", async ({ page }) => {
+  const shell = await withSessionShell(page, liveStatus());
+  await page.addInitScript((key) => {
+    try {
+      localStorage.setItem(key, "shown");
+    } catch {
+      // about:blank has no storage.
+    }
+  }, NOTICE_KEY);
+  await page.goto("/privacy");
+  await expect(page.getByRole("heading", { level: 1, name: "Privacy" })).toBeVisible({ timeout: 60_000 });
+  const made = await seal(page);
+  expect(made).toMatchObject({ account: STAND_IN_ACCOUNT, pgMajor: 19 });
+  // A copy from before a PGlite major update: the seal names the major its files were made with.
+  const older = { ...made, pgMajor: 18 };
+  await replaceSeal(page, older);
+
+  const other = "00000000-0000-4000-8000-0000000000b3";
+  shell.status = liveStatus({ userId: other, snapshot: { ...STAND_IN_SESSION, userId: other } });
+  shell.checked = undefined;
+  const seen = watch(page);
+  await page.reload();
+  const stop = page.getByTestId("start-session");
+  await expect(stop).toHaveAttribute("data-kind", "foreignCopy", { timeout: 60_000 });
+  await expect(stop.getByTestId("start-signOut")).toBeVisible();
+  expect(workerAsked(seen.requests)).toBe(false);
+  expect(await originPrivateRoot(page)).toEqual(["uniiverse-copy", "uniiverse-copy.json"]);
+  expect(await seal(page)).toEqual(older);
 });
 
 /** A sign-in attempt's id: a UUID the page makes for each submit (K11). */

@@ -180,6 +180,20 @@ describe("what a Disk start finds of the copy (readCopyFinding, 8s)", () => {
       error.mockRestore();
     }
   });
+
+  it("passes on the account a seal of this format names when this build cannot open its copy, so that row 9 stops another account's before the check; another format's seal names none (RV-P-1)", async () => {
+    const seal = { format: 1, copyId: "copy-1", createdAt: "2026-12-19T00:00:00.000Z", createdBy: "empty", pgMajor: 19, app: version, account: "another-account" };
+    const { account: _account, ...beforeAccounts } = seal;
+    const finds = async (text: unknown, release: boolean) => {
+      vi.stubGlobal("navigator", { storage: { getDirectory: async () => rootWith(JSON.stringify(text)) } });
+      return readCopyFinding(release);
+    };
+    expect(await finds({ ...seal, pgMajor: 18 }, false)).toEqual({ state: "incompatible", account: "another-account" });
+    expect(await finds({ ...beforeAccounts, pgMajor: 18 }, false)).toEqual({ state: "incompatible", account: null });
+    expect(await finds({ ...seal, createdBy: "image" }, true)).toEqual({ state: "incompatible", account: "another-account" });
+    expect(await finds({ ...seal, createdBy: "image", account: handlers.account }, true)).toEqual({ state: "incompatible", account: handlers.account });
+    expect(await finds({ format: 2, copyId: "copy-2", account: "another-account" }, true)).toEqual({ state: "incompatible" });
+  });
 });
 
 describe("the start screen's web actions", () => {

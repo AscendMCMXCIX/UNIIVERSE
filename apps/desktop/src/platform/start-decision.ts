@@ -19,7 +19,7 @@ import { needsSetup } from "@/server/auth/session-record";
                               sign-in, for at most 30 days (ADR 0022)
      7  live: the copy cannot be read                      stop storage (I4)
      8  live: the snapshot does not parse                  stop updateNeeded
-     9  live: the copy is sealed for another account, or for none
+     9  live: the copy is sealed for another account, or for none (also when this build cannot open it)
                                                            stop foreignCopy, with Sign out on this PC
     10  live: no snapshot stored                           the same wait for the check as rows 11-14
     11  live: mustChangePassword                           passwordOnly: only /welcome and /privacy
@@ -64,7 +64,12 @@ export type StartStatus =
 export type CopyFinding =
   | { state: "none" }
   | { state: "incomplete" }
-  | { state: "incompatible" }
+  /**
+   * A copy this build cannot open. A seal of this format (another PostgreSQL major; an image's, in a
+   * release build) gives the account it names, null for none, which row 9 reads as a sealed copy's
+   * (RV-P-1); another format's seal gives none, its account not being read.
+   */
+  | { state: "incompatible"; account?: string | null }
   /** A sealed copy, with the account its seal names: null for a seal that names none. */
   | { state: "sealed"; account: string | null }
   | { state: "unreadable" };
@@ -132,7 +137,9 @@ export function decideStart({ status, copy, noticeShown }: StartFacts): StartDec
   if (snapshot === "unreadable" || (snapshot !== null && snapshot.userId !== account) || (checked && snapshot === null)) {
     return { row: 8, kind: "stop", stop: "updateNeeded" };
   }
-  if (copy.state === "sealed" && copy.account !== account) return { row: 9, kind: "stop", stop: "foreignCopy" };
+  // The account a seal of this format names, whether this build can open its copy or not (RV-P-1).
+  const sealedFor = copy.state === "sealed" || copy.state === "incompatible" ? copy.account : undefined;
+  if (sealedFor !== undefined && sealedFor !== account) return { row: 9, kind: "stop", stop: "foreignCopy" };
 
   const row = waitingRow(snapshot, noticeShown);
   if (!checked) return { row, kind: "awaitCheck", account };

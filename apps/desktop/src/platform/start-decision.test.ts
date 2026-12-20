@@ -33,13 +33,26 @@ const live = (snapshot: Session | null | "unreadable", checked = false): StartSt
 const COPIES: Record<string, CopyFinding> = {
   none: { state: "none" },
   incomplete: { state: "incomplete" },
+  /** Another format's seal: its account is not read. */
   incompatible: { state: "incompatible" },
   own: { state: "sealed", account: OWN },
   another: { state: "sealed", account: OTHER },
   noAccount: { state: "sealed", account: null },
+  // A seal of this format whose copy this build cannot open (another PostgreSQL major; an image's, in a release build), with the account it names (RV-P-1).
+  incompatibleOwn: { state: "incompatible", account: OWN },
+  incompatibleAnother: { state: "incompatible", account: OTHER },
+  incompatibleNoAccount: { state: "incompatible", account: null },
   unreadable: { state: "unreadable" },
 };
-const READABLE_OWN = ["none", "incomplete", "incompatible", "own"] as const;
+const READABLE_OWN = ["none", "incomplete", "incompatible", "own", "incompatibleOwn"] as const;
+
+/** The account a seal of this format names, whether this build can open its copy or not; undefined when no such seal was read. */
+const sealedFor = (copy: CopyFinding): string | null | undefined => (copy.state === "sealed" || copy.state === "incompatible" ? copy.account : undefined);
+/** A copy whose seal names another account than the record's, or none (row 9). */
+const sealedForAnother = (copy: CopyFinding): boolean => {
+  const account = sealedFor(copy);
+  return account !== undefined && account !== OWN;
+};
 
 const decide = (status: StartStatus, copy: CopyFinding = COPIES.own!, noticeShown = true) => decideStart({ status, copy, noticeShown });
 
@@ -101,6 +114,22 @@ describe("the start's decision, row by row", () => {
           if (snapshot) expect(decide(live(snapshot, true), COPIES[name], noticeShown)).toEqual({ row: 9, kind: "stop", stop: "foreignCopy" });
         }
       }
+    }
+  });
+
+  it("9: so does a copy whose seal names another account, or none, when this build cannot open it (another major; an image's, in a release build): before the check, never rebuilt (RV-P-1)", () => {
+    for (const name of ["incompatibleAnother", "incompatibleNoAccount"] as const) {
+      for (const snapshot of [READY, null, TEMPORARY, UNFINISHED, NO_PROFILE]) {
+        for (const noticeShown of [false, true]) {
+          expect(decide(live(snapshot), COPIES[name], noticeShown)).toEqual({ row: 9, kind: "stop", stop: "foreignCopy" });
+          if (snapshot) expect(decide(live(snapshot, true), COPIES[name], noticeShown)).toEqual({ row: 9, kind: "stop", stop: "foreignCopy" });
+        }
+      }
+    }
+    // The account's own, and another format's seal (whose account is not read): the copy's lifecycle rebuilds them, once the check has answered.
+    for (const name of ["incompatibleOwn", "incompatible"] as const) {
+      expect(decide(live(READY), COPIES[name], true)).toEqual({ row: 14, kind: "awaitCheck", account: OWN });
+      expect(decide(live(READY, true), COPIES[name], true)).toEqual({ row: 14, kind: "open", account: OWN });
     }
   });
 
@@ -183,7 +212,7 @@ describe("what no row does", () => {
     const opens = all.filter(({ decision }) => decision.kind === "open");
     expect(opens.length).toBeGreaterThan(0);
     for (const { facts, decision } of opens) {
-      expect(facts.copy.state === "sealed" && facts.copy.account !== OWN, JSON.stringify(facts)).toBe(false);
+      expect(sealedForAnother(facts.copy), JSON.stringify(facts)).toBe(false);
       expect(facts.status).toMatchObject({ state: "live", userId: OWN, checked: true });
       expect(decision).toEqual({ row: 14, kind: "open", account: OWN });
     }
@@ -192,7 +221,7 @@ describe("what no row does", () => {
   it("nothing is opened or prepared for a foreign seal: it never waits for the check either", () => {
     let foreign = 0;
     for (const { facts, decision } of all) {
-      if (facts.status.state !== "live" || facts.copy.state !== "sealed" || facts.copy.account === OWN) continue;
+      if (facts.status.state !== "live" || !sealedForAnother(facts.copy)) continue;
       foreign += 1;
       expect(["open", "awaitCheck"], JSON.stringify(facts)).not.toContain(decision.kind);
     }
