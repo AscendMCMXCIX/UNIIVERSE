@@ -1350,7 +1350,7 @@ describe("8p's identity checks (LM13-LM17, LM21-LM21c), against a model of the s
     for (const [name, check] of [["LM16", lm16], ["LM17", lm17], ["LM21", lm21], ["LM21b", lm21b]] as const) {
       const unread = await check(identityWorld({ unreadableAfterExit: true }).context);
       expect(unread.status, `${name}: ${unread.detail}`).toBe("fail");
-      expect(unread.detail, name).toMatch(/exited, (?:A's |the )?markers? found in 0 place\(s\) \(0 found; 1 could not be read \(EPERM 1\)\)/);
+      expect(unread.detail, name).toMatch(/(?:exited|the exit of every app process), (?:A's |the )?markers? found in 0 place\(s\) \(0 found; 1 could not be read \(EPERM 1\)\)/);
       const unfinished = await check(identityWorld({ unfinishedAfterExit: true }).context);
       expect(unfinished.status, `${name}: ${unfinished.detail}`).toBe("fail");
       expect(unfinished.detail, name).toMatch(/the scan stopped at its deadline, unfinished/);
