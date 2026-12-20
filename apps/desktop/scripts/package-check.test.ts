@@ -1,9 +1,9 @@
-import { spawnSync } from "node:child_process";
 import { readFileSync, readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { type CheckResult, EXIT, POOL, actionAnswer, anonymize, commandMessage, restartPool, settle, storeVerdict, summaryCell, verdict } from "./package-check-verdict.mjs";
+import { spawnPowerShell } from "./powershell-test-env.ts";
 
 /*
   The package checks (D2's MSIX check and A7's standard-user install; .github/workflows/desktop.yml
@@ -372,13 +372,13 @@ describe("the package checks' files, as text", () => {
 const windows = process.platform === "win32";
 const shell = windows ? "powershell.exe" : "pwsh";
 const shellEnv = Object.fromEntries(Object.entries(process.env).filter(([key]) => key.toUpperCase() !== "PSMODULEPATH"));
-const powershell = spawnSync(shell, ["-NoProfile", "-NonInteractive", "-Command", "$PSVersionTable.PSVersion.ToString()"], { encoding: "utf8", env: shellEnv }).status === 0;
+const powershell = spawnPowerShell(shell, ["-NoProfile", "-NonInteractive", "-Command", "$PSVersionTable.PSVersion.ToString()"], { encoding: "utf8", env: shellEnv }).status === 0;
 // Room for what a script prints: Windows PowerShell 5.1 indents ConvertTo-Json's output deeply, and
 // the BitLocker probe's report test prints its JSON seven times, over 1 MiB in run 48903867832.
 // Node's default (1 MiB) stopped that script there (ENOBUFS), with no exit status.
 const POWERSHELL_OUTPUT = 64 * 1024 * 1024;
 function runPowerShell(script: string, env: Record<string, string>) {
-  const result = spawnSync(shell, ["-NoProfile", "-NonInteractive", "-Command", script], { encoding: "utf8", env: { ...shellEnv, ...env }, timeout: 110_000, maxBuffer: POWERSHELL_OUTPUT });
+  const result = spawnPowerShell(shell, ["-NoProfile", "-NonInteractive", "-Command", script], { encoding: "utf8", env: { ...shellEnv, ...env }, timeout: 110_000, maxBuffer: POWERSHELL_OUTPUT });
   const error = result.error ? `${result.error.message}\n` : "";
   return { status: result.status, output: `${error}${result.stdout ?? ""}${result.stderr ?? ""}`.trim(), stdout: (result.stdout ?? "").trim() };
 }

@@ -19,6 +19,17 @@
 //! not confirmed, the volumes' counts, and the reading's own flags. The native check's disk pass
 //! (PLAN-phase8 8c, K18) reads it, with `TEMP` as the app's launches have it, until the app's own
 //! status says it (8ab). It prints no path.
+//!
+//! `gate_probe --start <folder> <executable>` times the start's own reading instead (PLAN-phase8
+//! 8w, ADR 0022's third measurement: the gate's time at start, against K17's limits): the request
+//! the app's start makes for its folder (src/web_folder.rs, begin_reading and request_for: the gate
+//! list, the profile's folders, and the residual places for the app's executable, by its file name),
+//! begun with the start's limits (`Limits::START`), and its mode awaited as the start awaits it; in
+//! a Disk start, the window's folder's own reading (web_folder_confirmed, a second mode before the
+//! web view is made; here over the `webview` folder the start's folder lies in); then the full
+//! reading. It prints one JSON line: `copy`, how long the mode waited (`waitedMs`), when fveapi and
+//! the shell had answered (`fveMs`, `shellMs`, null for one that had not), `webFolderMs` (the second
+//! reading's wait, null in a Memory start), and the full reading's own (`full`). It prints no path.
 
 fn main() {
     #[cfg(windows)]
@@ -36,11 +47,13 @@ mod probe {
 
     use serde_json::{json, Value};
     use uniiverse_desktop::protection::{
-        self, compare_forms, Fve, FveOutcome, Judgement, Protection, Request, Shell, Windows,
+        self, compare_forms, Fve, FveOutcome, Item, Judgement, Protection, Reading, Request, Shell,
+        Windows,
     };
+    use uniiverse_desktop::web_folder::WEB_ROOT;
 
-    const USAGE: &str =
-        "gate_probe: give one drive letter for each argument, such as Q or Q:, or --app <folder>";
+    const USAGE: &str = "gate_probe: give one drive letter for each argument, such as Q or Q:, \
+         or --app <folder>, or --start <folder> <executable>";
 
     fn hex(value: i32) -> String {
         format!("0x{:08X}", value.cast_unsigned())
@@ -105,7 +118,60 @@ mod probe {
         0
     }
 
+    /// A reading's copy and times, for `--start`.
+    fn timed(reading: &Reading) -> Value {
+        json!({
+            "copy": if reading.decision.confirmed { "disk" } else { "memory" },
+            "waitedMs": reading.waited_ms,
+            "fveMs": reading.fve_ms,
+            "shellMs": reading.shell_ms,
+        })
+    }
+
+    /// The start's own reading for the app's folder `app`, timed, with the residual places of the
+    /// app's executable `executable` (its file name): see the module's comment.
+    fn start_timing(app: PathBuf, executable: &str) -> i32 {
+        // As the app's main does, first.
+        let _hardened = protection::harden_dll_search();
+        let reader = Protection::new(Windows::new());
+        // On Windows the app's cache folder is its local data folder, as the start has it.
+        let places = protection::places(app.clone(), app.clone(), None, None);
+        let request = Request {
+            gate: protection::gate_paths(&places)
+                .into_iter()
+                .map(|(_, path)| path)
+                .collect(),
+            profile: protection::profile_paths(),
+            residual: protection::residual_places(executable),
+        };
+        let mut pending = reader.start(request);
+        let mode = pending.mode();
+        let web_folder = mode.decision.confirmed.then(|| {
+            reader
+                .start(Request::gate(vec![(Item::WebFolder, app.join(WEB_ROOT))]))
+                .mode()
+                .waited_ms
+        });
+        let full = pending.complete();
+        let mut line = timed(&mode);
+        line["webFolderMs"] = json!(web_folder);
+        line["full"] = timed(&full);
+        println!("{line}");
+        0
+    }
+
     pub fn run(arguments: Vec<String>) -> i32 {
+        if arguments.first().map(String::as_str) == Some("--start") {
+            return match arguments.as_slice() {
+                [_, folder, executable] if !folder.is_empty() && !executable.is_empty() => {
+                    start_timing(PathBuf::from(folder), executable)
+                }
+                _ => {
+                    eprintln!("{USAGE}");
+                    2
+                }
+            };
+        }
         if arguments.first().map(String::as_str) == Some("--app") {
             return match arguments.as_slice() {
                 [_, folder] if !folder.is_empty() => app_status(PathBuf::from(folder)),

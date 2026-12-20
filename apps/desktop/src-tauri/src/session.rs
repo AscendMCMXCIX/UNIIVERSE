@@ -11,13 +11,15 @@
 //! `account-ended`, the last token: for the end check (GET /api/desktop/session, whose answer tells
 //! the PC when the account has ended), and for the server's end once a sign-out or a sign-in lets
 //! the record go, because the device's clock alone may have ended the session. Times are
-//! milliseconds on the device's clock. The hidden copy's own bound, the smaller of 30 days and the
-//! retention (ADR 0022, decision 5), is applied with the copy's deletion at start, not yet here.
+//! milliseconds on the device's clock.
 //!
 //! **The clock** (`on_status`): a session ends at its expiry, which a refresh never moves later, or
 //! as soon as the clock reads more than `CLOCK_TOLERANCE_MS` before what the record has seen. An
-//! ended record is deleted once it has been hidden for its retention (ADR 0019, D4 addition 6, as
-//! ADR 0022 bounds it), and moving the clock back never lengthens that time.
+//! ended record is deleted once it has been hidden for the hidden bound, the smaller of its
+//! retention and `HIDDEN_COPY_MAX_DAYS` (D4 #4: ADR 0019, D4 addition 6, as ADR 0022, decision 5,
+//! bounds it), and moving the clock back never lengthens that time. `load` deletes it at the start,
+//! before the window exists, and the start then condemns the member's web folder (row 10,
+//! src/web_folder.rs).
 //!
 //! **One thread** (`Sessions`): each read, comparison and write of the two credentials is one job
 //! on the `credentials` thread, so a 401 for an older token cannot end a newer session, and no lock
@@ -61,10 +63,16 @@ pub const MAX_LIFETIME_MS: i64 = 24 * 3_600_000 + CLOCK_TOLERANCE_MS;
 pub const LAST_SEEN_STEP_MS: i64 = 300_000;
 /// A day, the retention's unit.
 pub const DAY_MS: i64 = 86_400_000;
-/// The hidden copy's retention when the server sends none: the change log's, 30 days.
+/// The hidden copy's retention when the server sends none: the change log's, 30 days
+/// (`CHANGE_LOG_RETENTION_DAYS` in src/sync/protocol.ts, which `retention_default_matches_protocol`
+/// requires equal).
 pub const DEFAULT_RETENTION_DAYS: u32 = 30;
 /// The retentions a record keeps. Any other value the server sends leaves the stored one.
 pub const RETENTION_DAYS: RangeInclusive<u32> = 1..=365;
+/// The longest a hidden copy lasts, in days, whatever the server sends (ADR 0022, decision 5;
+/// PLAN-phase8.md K4): `HIDDEN_COPY_MAX_DAYS` in src/sync/protocol.ts, which
+/// `hidden_max_matches_protocol` requires equal. More than 30 days returns to the owner.
+pub const HIDDEN_COPY_MAX_DAYS: u32 = 30;
 /// The server's ENDED_SESSION_KEEP_MS (src/server/auth/sessions.ts): with the owner's "P8-R: a
 /// week", how long of hidden time an ended record keeps its token.
 pub const ENDED_CHECK_MS: i64 = 7 * DAY_MS;
@@ -481,6 +489,13 @@ fn fitted(record: Record) -> Record {
     }
 }
 
+/// The hidden bound (D4 #4; ADR 0022, decision 5; PLAN-phase8.md K4): how long of hidden time an
+/// ended record with `retention_days` lasts, the smaller of its retention and `HIDDEN_COPY_MAX_DAYS`,
+/// in milliseconds.
+pub fn hidden_bound_ms(retention_days: u32) -> i64 {
+    i64::from(retention_days.min(HIDDEN_COPY_MAX_DAYS)) * DAY_MS
+}
+
 /// What a status did to a record.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Change {
@@ -494,8 +509,8 @@ pub struct Change {
 /// (ended then, seen now), or when the clock reads more than `CLOCK_TOLERANCE_MS` before its
 /// sign-in or its last status (ended now: failing closed, the copy stays, hidden); either keeps
 /// the token. An ended record whose clock moved back keeps the time it was seen hidden, and goes
-/// once that time reaches its retention (None: deleted). The last-seen time moves in steps of
-/// `LAST_SEEN_STEP_MS`.
+/// once that time reaches the hidden bound, the smaller of its retention and `HIDDEN_COPY_MAX_DAYS`
+/// (None: deleted; `hidden_bound_ms`). The last-seen time moves in steps of `LAST_SEEN_STEP_MS`.
 pub fn on_status(record: Record, now: i64) -> (Option<Record>, Change) {
     settle(record, now, ENDED_TOKEN_KEEP_MS)
 }
@@ -541,7 +556,7 @@ fn settle(record: Record, now: i64, token_keep: Option<i64>) -> (Option<Record>,
         change.changed = true;
     }
     let hidden = now.saturating_sub(ended.ended_at);
-    if hidden >= i64::from(ended.retention_days).saturating_mul(DAY_MS) {
+    if hidden >= hidden_bound_ms(ended.retention_days) {
         change.changed = true;
         return (None, change);
     }
@@ -1552,10 +1567,19 @@ mod tests {
     }
 
     #[test]
-    fn c4_an_ended_record_goes_once_hidden_for_its_retention() {
-        for days in [1u32, 7, 30, 365] {
+    fn c4_an_ended_record_goes_at_the_hidden_bound() {
+        // Its retention, up to `HIDDEN_COPY_MAX_DAYS`: a longer retention still ends the hidden copy
+        // at 30 days (ADR 0022, decision 5; PLAN-phase8.md K4, 8q).
+        for (days, bound_days) in [
+            (1u32, 1u32),
+            (7, 7),
+            (29, 29),
+            (30, 30),
+            (31, 30),
+            (365, 30),
+        ] {
             let record = ended(T0, T0, days, Some(token(5)));
-            let bound = T0 + i64::from(days) * DAY_MS;
+            let bound = T0 + i64::from(bound_days) * DAY_MS;
             assert!(
                 on_status(Record::Ended(record.clone()), bound - 1)
                     .0
@@ -2281,6 +2305,39 @@ mod tests {
         assert_eq!(retention_days(None), None);
         // Without one, a sign-in keeps the protocol's (K4).
         assert_eq!(DEFAULT_RETENTION_DAYS, 30);
+    }
+
+    /// The days of `export const <name> = <days>;`, once, in the protocol's own file
+    /// (src/sync/protocol.ts), which the server's facts and the sync read.
+    fn protocol_days(name: &str) -> u32 {
+        let source = std::fs::read_to_string(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../src/sync/protocol.ts"
+        ))
+        .unwrap();
+        let declaration = format!("export const {name} = ");
+        let mut values = source
+            .lines()
+            .filter_map(|line| line.strip_prefix(declaration.as_str()));
+        let value = values.next().unwrap_or_else(|| panic!("no {name}"));
+        assert_eq!(values.next(), None, "{name} once");
+        value.strip_suffix(';').unwrap().parse().unwrap()
+    }
+
+    #[test]
+    fn retention_default_matches_protocol() {
+        // K4: a sign-in whose facts carry no retention keeps the change log's own.
+        assert_eq!(
+            DEFAULT_RETENTION_DAYS,
+            protocol_days("CHANGE_LOG_RETENTION_DAYS")
+        );
+    }
+
+    #[test]
+    fn hidden_max_matches_protocol() {
+        // K4's twin: the hidden bound is the protocol's (ADR 0022, decision 5).
+        assert_eq!(HIDDEN_COPY_MAX_DAYS, protocol_days("HIDDEN_COPY_MAX_DAYS"));
+        assert!(RETENTION_DAYS.contains(&HIDDEN_COPY_MAX_DAYS));
     }
 
     // ---- The credential thread ------------------------------------------------------------------

@@ -1,10 +1,10 @@
-import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { diskPassState } from "./native-check-local.mjs";
+import { spawnPowerShell } from "./powershell-test-env.ts";
 
 /*
   The native check's disk pass (scripts/disk-pass.ps1; PLAN-phase8 8c, K18), which the Desktop
@@ -55,16 +55,39 @@ describe("the disk pass's script, as text", () => {
     expect(refusal).toBeGreaterThan(-1);
     expect(refusal).toBeLessThan(source.indexOf("switch ($Action) {"));
   });
+
+  it("offers the actions the protection rows ask for (8ab: LM25 and LM26's Suspend and Resume, LM28's second VHDX), each one run by the switch", () => {
+    const set = /\[ValidateSet\(([^)]*)\)\] \[string\] \$Action/.exec(source)?.[1];
+    expect(set?.split(",").map((name) => name.trim().replace(/'/g, ""))).toEqual(ACTIONS);
+    for (const action of ACTIONS) expect(lines, action).toContain(`'${action}' { Invoke-${action} }`);
+  });
+
+  it("suspends and resumes BitLocker on the run's own volume only, through the state file's letter, and waits for the gate to read each", () => {
+    const body = (name: string) => source.slice(source.indexOf(`function ${name} {`), source.indexOf("\n}\n", source.indexOf(`function ${name} {`)));
+    const suspend = body("Invoke-Suspend");
+    expect(suspend).toContain("$value = Read-State");
+    expect(suspend).toContain('Suspend-BitLocker -MountPoint "$($value.letter):"');
+    expect(suspend).toContain("Wait-GateClass $value.letter 'suspended'");
+    const resume = body("Invoke-Resume");
+    expect(resume).toContain("$value = Read-State");
+    expect(resume).toContain('Resume-BitLocker -MountPoint "$($value.letter):"');
+    expect(resume).toContain("Wait-GateOn $value.letter");
+    // Neither adds, removes or prints a key protector, or takes a password.
+    for (const text of [suspend, resume]) expect(text).not.toMatch(/KeyProtector|-protectors -delete|-Password|\$secure/);
+  });
 });
+
+/** The script's actions, in its ValidateSet's order. */
+const ACTIONS = ["Mount", "RemovePath", "AddPath", "Suspend", "Resume", "MountSecond", "UnmountSecond", "Cleanup"];
 
 // Windows PowerShell itself on Windows (the script's target); pwsh elsewhere, where it is installed.
 // PSModulePath is left out: one inherited from pwsh keeps Windows PowerShell from loading its own modules.
 const windows = process.platform === "win32";
 const shell = windows ? "powershell.exe" : "pwsh";
 const shellEnv = Object.fromEntries(Object.entries(process.env).filter(([key]) => key.toUpperCase() !== "PSMODULEPATH" && key !== "GITHUB_ACTIONS"));
-const powershell = spawnSync(shell, ["-NoProfile", "-NonInteractive", "-Command", "$PSVersionTable.PSVersion.ToString()"], { encoding: "utf8", env: shellEnv }).status === 0;
+const powershell = spawnPowerShell(shell, ["-NoProfile", "-NonInteractive", "-Command", "$PSVersionTable.PSVersion.ToString()"], { encoding: "utf8", env: shellEnv }).status === 0;
 function runPowerShell(script: string, env: Record<string, string> = {}) {
-  const result = spawnSync(shell, ["-NoProfile", "-NonInteractive", "-Command", script], { encoding: "utf8", env: { ...shellEnv, SCRIPT_FILE: SCRIPT, ...env }, timeout: 110_000 });
+  const result = spawnPowerShell(shell, ["-NoProfile", "-NonInteractive", "-Command", script], { encoding: "utf8", env: { ...shellEnv, SCRIPT_FILE: SCRIPT, ...env }, timeout: 110_000 });
   return { status: result.status, output: `${result.error ? `${result.error.message}\n` : ""}${result.stdout ?? ""}${result.stderr ?? ""}`.trim() };
 }
 /** The script's top-level functions defined, its main code left unrun, with its script-wide values as its first lines set them. */
@@ -113,8 +136,8 @@ if ($problems.Count) { $problems } else { 'parsed' }`;
     "refuses every action outside GitHub Actions, before it touches anything",
     () => {
       const state = join(scratch(), "state.json");
-      for (const action of ["Mount", "RemovePath", "AddPath", "Cleanup"]) {
-        const run = spawnSync(shell, ["-NoProfile", "-NonInteractive", "-File", SCRIPT, "-Action", action, "-State", state], { encoding: "utf8", env: shellEnv, timeout: 110_000 });
+      for (const action of ACTIONS) {
+        const run = spawnPowerShell(shell, ["-NoProfile", "-NonInteractive", "-File", SCRIPT, "-Action", action, "-State", state], { encoding: "utf8", env: shellEnv, timeout: 110_000 });
         expect(run.status, action).toBe(2);
         expect(run.stdout, action).toContain("refused: it runs in GitHub Actions only");
       }

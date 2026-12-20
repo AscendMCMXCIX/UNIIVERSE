@@ -24,8 +24,10 @@
     `ledger` gives counts and idx numbers only;
   - with `record`, puts a pass-through proxy on 127.0.0.1:3000, the WebDriver build's own server
     (record: true, or { port }), in front of next start on `port`. For each request it records the
-    method, the path without its query, the request's header names, the answer's header names and
-    the status, and nothing else: no header's value. It adds no header (no X-Forwarded-For, which
+    method, the path without its query, the request's header names, the answer's header names,
+    the status and two booleans (whether its User-Agent is the desktop's, `UNIIVERSE-Desktop/<version>`
+    first as the server reads it, and whether its target, path or query, holds a desktop token's
+    shape in any of its forms: R3, LM5), and nothing else: no header's value. It adds no header (no X-Forwarded-For, which
     next start would keep and the sign-in throttle keys on: P8-ATK-6) and answers nothing itself:
     when the server does not answer, the client's connection is closed, as a stopped server's is.
 
@@ -46,11 +48,19 @@
   gives what it started (processTree), and the tool ends each process still running as itself that
   runs Node. Elsewhere, its process group: SIGTERM, then SIGKILL after a wait.
 
-  createSyntheticMember(sql, { kind }) makes a member as the website makes one, a player with a
-  profile on the team, of one of four kinds: normal; temporary (signed in with a temporary password,
-  which must be replaced, 7 days left); unfinished (first-time setup not finished); inactive
-  (deactivated). Each has a username and a password random per run, kept in memory, left out of
-  anything that prints the member (JSON, inspect) and never printed. hashPasswordLikeTheApp hashes
+  createSyntheticMember(sql, { kind }) makes an account of one of six kinds. Five are members, made as
+  the website makes one, a player with a profile on the team: normal; temporary (signed in with a
+  temporary password, which must be replaced, 7 days left); unfinished (first-time setup not
+  finished); inactive (deactivated); administrator (is_admin, 8w). Each has a username and a password
+  random per run. The sixth, certification (8w), is the certification account (ADR 0021's D2, 8z),
+  switched on as 8z's module does it, by SQL in its format (src/server/auth/certification-account.ts;
+  migration 0077): the account, with the module's username and no profile or password_hash, and an
+  open window of 7 days whose password is random per run, in the module's format, stored as its hash.
+  There is one per database. closeSyntheticWindow(sql) closes its window as the Owner's "Switch off
+  now" does (SC17, LM22). The six kinds, SC15–SC17 and LM22 passed on Windows in Desktop runs
+  50537823650 (the server check) and 50546160029 (both, at a34be94), against the image's PostgreSQL
+  17.12. Every password, and each member's username, is kept in memory, left out of
+  anything that prints the account (JSON, inspect) and never printed. hashPasswordLikeTheApp hashes
   as the website does (src/server/auth/password.ts): scrypt, N = 16384, a 16-byte salt and a 64-byte
   key in base64url, the password normalised to NFKC.
 
@@ -72,7 +82,7 @@
   isolated environment: the same check, 23 of 23, on PostgreSQL 16.15 in the development container.
 */
 import { spawn } from "node:child_process";
-import { randomBytes, scrypt } from "node:crypto";
+import { randomBytes, randomInt, scrypt } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { createServer, request as httpRequest } from "node:http";
 import { createRequire } from "node:module";
@@ -83,6 +93,8 @@ import { pipeline } from "node:stream";
 import { fileURLToPath } from "node:url";
 import postgres from "postgres";
 import { embeddedMigrations } from "../../../scripts/migrations-embedding.ts";
+import { desktopVersion } from "../../../src/server/desktop/client-version.ts";
+import { tokenFormsInText } from "./native-check-scan.mjs";
 import { buildWin32Tool, describeEnd, endProcessTree, identity, processTree, runWin32Tool } from "./native-check-win32.mjs";
 
 /** The repository's root, where the website's production build (.next) is. */
@@ -101,6 +113,20 @@ export const ENDED_WITHIN = 10_000;
 const CI_SERVICE = "postgres";
 /** How long a temporary password lasts (TEMPORARY_PASSWORD_DAYS, src/server/repositories/users.ts). */
 const TEMPORARY_PASSWORD_DAYS = 7;
+/**
+ * The certification account as 8z's module names it and its window (src/server/auth/certification-account.ts:
+ * CERTIFICATION_USERNAME, CERTIFICATION_DISPLAY_NAME, WINDOW_DAYS, CERTIFICATION_PASSWORD_ALPHABET), and a
+ * desktop session's 24 hours (SESSION_MAX_AGE_MS, src/server/auth/config.ts), which a closed window's notes end
+ * at. The harness cannot import the website's modules (their imports are the website's own aliases): its unit
+ * test holds each value to theirs.
+ */
+export const CERTIFICATION_ACCOUNT = Object.freeze({
+  username: "certification",
+  displayName: "Certification",
+  windowDays: 7,
+  alphabet: "23456789ABCDEFGHJKLMNPQRSTUVWXYZ",
+  sessionMaxAgeMs: 24 * 3_600_000,
+});
 /** The check's own database URLs, which the server is never given. */
 const CHECK_URLS = ["CHECK_DATABASE_URL", "TEST_DATABASE_URL"];
 
@@ -406,30 +432,85 @@ export function hashPasswordLikeTheApp(password) {
 }
 
 /**
- * The four kinds of synthetic member (PLAN-phase8 K9), as the website stores each account: active
- * (is_active), signed in with a temporary password that must be replaced (must_change_password, its
- * expiry ahead), and first-time setup finished (setup_completed_at).
+ * The six kinds of synthetic account (PLAN-phase8 K9; 8w adds the last two), as the website stores each:
+ * active (is_active), signed in with a temporary password that must be replaced (must_change_password,
+ * its expiry ahead), first-time setup finished (setup_completed_at), an administrator (is_admin, as
+ * Admin's "administrator" switch stores it), and the certification account (users.certification, 8z).
  */
 export const MEMBER_KINDS = Object.freeze({
-  normal: Object.freeze({ active: true, temporary: false, setUp: true }),
-  temporary: Object.freeze({ active: true, temporary: true, setUp: true }),
-  unfinished: Object.freeze({ active: true, temporary: false, setUp: false }),
-  inactive: Object.freeze({ active: false, temporary: false, setUp: true }),
+  normal: Object.freeze({ active: true, temporary: false, setUp: true, admin: false, certification: false }),
+  temporary: Object.freeze({ active: true, temporary: true, setUp: true, admin: false, certification: false }),
+  unfinished: Object.freeze({ active: true, temporary: false, setUp: false, admin: false, certification: false }),
+  inactive: Object.freeze({ active: false, temporary: false, setUp: true, admin: false, certification: false }),
+  administrator: Object.freeze({ active: true, temporary: false, setUp: true, admin: true, certification: false }),
+  certification: Object.freeze({ active: true, temporary: false, setUp: true, admin: false, certification: true }),
 });
 
+/** The member `member`, its username and password kept out of anything that prints it (not enumerable). */
+function keptOutOfSight(member, username, password) {
+  Object.defineProperties(member, { username: { value: username, enumerable: false }, password: { value: password, enumerable: false } });
+  return member;
+}
+
 /**
- * Makes a synthetic member of `kind` with `sql` (postgres.js's tag on the run's database), as the
- * website makes a player account: on the team (the first, as getOrCreateTeam takes it, or a new one
- * when there is none), with a profile, role player. Its username and password are random per run;
- * the password reaches the database only as its hash. Both are kept on the member out of sight of
- * anything that prints it (not enumerable), to be used and never printed.
+ * A certification window's password as 8z's module makes one (certificationPassword): 20 characters from
+ * its alphabet, in four groups of five joined by dashes (XXXXX-XXXXX-XXXXX-XXXXX), from node:crypto's
+ * randomInt.
+ */
+function certificationPassword() {
+  const { alphabet } = CERTIFICATION_ACCOUNT;
+  const groups = [];
+  for (let g = 0; g < 4; g += 1) {
+    let group = "";
+    for (let i = 0; i < 5; i += 1) group += alphabet[randomInt(alphabet.length)];
+    groups.push(group);
+  }
+  return groups.join("-");
+}
+
+/**
+ * The certification account (8z), switched on: created as createCertificationAccount creates it and
+ * given a window as openCertificationWindow opens one, in one statement. The account is the module's
+ * row (its username and display name, a player with no profile, no password_hash, no preset, no rights
+ * or groups of its own, setup complete, never an administrator: users_certification_plain), active and
+ * marked; the window holds the hash of a password made for it, opened now and ending 7 days after by
+ * the database's clock. The password is random per run, in the module's format, and reaches the
+ * database only as its hash. One per database (users_one_certification_idx refuses a second). The
+ * harness writes no activity-log row: the module's records are the Owner's actions, and none is taken.
+ * @param {(strings: TemplateStringsArray, ...values: unknown[]) => Promise<Array<Record<string, any>>>} sql
+ */
+async function certificationAccount(sql) {
+  const { username, displayName, windowDays } = CERTIFICATION_ACCOUNT;
+  const password = certificationPassword();
+  const hash = await hashPasswordLikeTheApp(password);
+  const [user] = await sql`WITH account AS (
+      INSERT INTO users (username, display_name, password_hash, role, player_id, is_active, must_change_password, temporary_password_expires_at, setup_completed_at, permission_preset_id, custom_capabilities, access_groups, is_admin, certification)
+      VALUES (${username}, ${displayName}, NULL, 'player', NULL, true, false, NULL, now(), NULL, '[]'::jsonb, '[]'::jsonb, false, true) RETURNING id
+    ),
+    opened AS (
+      INSERT INTO certification_windows (user_id, password_hash, opened_at, ends_at) SELECT id, ${hash}, now(), now() + ${windowDays}::double precision * interval '1 day' FROM account
+    )
+    SELECT id FROM account`;
+  return keptOutOfSight({ id: String(user?.id), playerId: null, kind: "certification" }, username, password);
+}
+
+/**
+ * Makes a synthetic account of `kind` with `sql` (postgres.js's tag on the run's database). A member
+ * (each kind but certification) is made as the website makes a player account: on the team (the first,
+ * as getOrCreateTeam takes it, or a new one when there is none), with a profile, role player; the
+ * administrator with is_admin. Its username and password are random per run; the password reaches the
+ * database only as its hash. The certification kind is the certification account, switched on
+ * (certificationAccount): its username is the module's, and its password its window's, random per run.
+ * Both are kept on the account out of sight of anything that prints it (not enumerable), to be used and
+ * never printed.
  * @param {(strings: TemplateStringsArray, ...values: unknown[]) => Promise<Array<Record<string, any>>>} sql
  * @param {{ kind?: keyof typeof MEMBER_KINDS }} [options]
- * @returns {Promise<{ id: string, playerId: string, kind: keyof typeof MEMBER_KINDS, readonly username: string, readonly password: string }>}
+ * @returns {Promise<{ id: string, playerId: string | null, kind: keyof typeof MEMBER_KINDS, readonly username: string, readonly password: string }>}
  */
 export async function createSyntheticMember(sql, { kind = "normal" } = {}) {
   const shape = Object.hasOwn(MEMBER_KINDS, kind) ? MEMBER_KINDS[kind] : null;
   if (!shape) throw new Error(`no synthetic member of kind "${kind}": the kinds are ${Object.keys(MEMBER_KINDS).join(", ")}`);
+  if (shape.certification) return /** @type {any} */ (certificationAccount(sql));
   const username = `member-${randomBytes(6).toString("hex")}`;
   const password = randomBytes(18).toString("base64url");
   const hash = await hashPasswordLikeTheApp(password);
@@ -437,14 +518,53 @@ export async function createSyntheticMember(sql, { kind = "normal" } = {}) {
   const teamId = team?.id ?? (await sql`INSERT INTO teams (name) VALUES ('UNIIVERSE') RETURNING id`)[0]?.id;
   const [player] = await sql`INSERT INTO players (team_id, display_name) VALUES (${teamId}, ${username}) RETURNING id`;
   const expires = shape.temporary ? new Date(Date.now() + TEMPORARY_PASSWORD_DAYS * 86_400_000) : null;
-  const [user] = await sql`INSERT INTO users (username, display_name, password_hash, role, player_id, is_active, must_change_password, temporary_password_expires_at, setup_completed_at)
-    VALUES (${username}, ${username}, ${hash}, 'player', ${player?.id}, ${shape.active}, ${shape.temporary}, ${expires}, ${shape.setUp ? new Date() : null}) RETURNING id`;
-  const member = { id: String(user?.id), playerId: String(player?.id), kind };
-  Object.defineProperties(member, { username: { value: username, enumerable: false }, password: { value: password, enumerable: false } });
-  return /** @type {typeof member & { readonly username: string, readonly password: string }} */ (member);
+  const [user] = await sql`INSERT INTO users (username, display_name, password_hash, role, player_id, is_active, must_change_password, temporary_password_expires_at, setup_completed_at, is_admin)
+    VALUES (${username}, ${username}, ${hash}, 'player', ${player?.id}, ${shape.active}, ${shape.temporary}, ${expires}, ${shape.setUp ? new Date() : null}, ${shape.admin}) RETURNING id`;
+  return /** @type {any} */ (keptOutOfSight({ id: String(user?.id), playerId: String(player?.id), kind }, username, password));
+}
+
+/**
+ * Closes the certification account's window by SQL, as 8z's "Switch off now" does
+ * (closeCertificationWindow, reason owner), in one transaction: the account's row locked first (FOR
+ * NO KEY UPDATE, the lock and the order every path that ends an account's sessions takes: RV-S3-C2);
+ * nothing changes when there is no account, or it is off already (no window, inactive); else the
+ * account inactive, every session of it deleted with each desktop one noted with the account's id and
+ * the end of its 24 hours (sessions.ts, deleteNoting), so its PCs are told account-ended, and the
+ * window's row deleted, its password's hash with it. No activity-log row, as at its making. Returns
+ * whether it closed, and how many sessions ended.
+ * @param {((strings: TemplateStringsArray, ...values: unknown[]) => Promise<Array<Record<string, any>>>) & { begin: <T>(work: (tx: (strings: TemplateStringsArray, ...values: unknown[]) => Promise<Array<Record<string, any>>>) => Promise<T>) => Promise<T> }} sql
+ * @returns {Promise<{ closed: boolean, ended: number }>}
+ */
+export async function closeSyntheticWindow(sql) {
+  return sql.begin(async (tx) => {
+    const [account] = await tx`SELECT id, is_active AS active FROM users WHERE certification = true FOR NO KEY UPDATE`;
+    if (!account) return { closed: false, ended: 0 };
+    const [{ n: windows }] = await tx`SELECT count(*)::int AS n FROM certification_windows WHERE user_id = ${account.id}`;
+    if (!windows && !account.active) return { closed: false, ended: 0 };
+    await tx`UPDATE users SET is_active = false, updated_at = now() WHERE id = ${account.id}`;
+    const [{ deleted }] = await tx`WITH gone AS (
+        DELETE FROM sessions WHERE user_id = ${account.id}
+        RETURNING token_hash, user_id, client, created_at, expires_at
+      ),
+      noted AS (
+        INSERT INTO ended_desktop_sessions (token_hash, user_id, ended_at)
+        SELECT token_hash, user_id, least(expires_at, created_at + ${CERTIFICATION_ACCOUNT.sessionMaxAgeMs}::double precision * interval '1 millisecond') FROM gone WHERE client = 'desktop'
+        ON CONFLICT (token_hash) DO NOTHING
+      )
+      SELECT count(*)::int AS deleted FROM gone`;
+    await tx`DELETE FROM certification_windows WHERE user_id = ${account.id}`;
+    return { closed: true, ended: Number(deleted) };
+  });
 }
 
 // ---- The recording proxy ----
+/** @typedef {{ method: string, path: string, requestHeaders: string[], responseHeaders: string[], status: number | null, desktopAgent: boolean, tokenInTarget: boolean }} Recorded */
+/**
+ * What the recording keeps as the path of a request whose path holds a desktop token's shape, in
+ * place of the path, so the recording, and anything printed from it, never holds a token (R3: the
+ * check then fails on `tokenInTarget`). It starts with no "/", so no check takes it for a path.
+ */
+export const WITHHELD_PATH = "(withheld: the path holds a token's shape)";
 /** @param {string[]} raw a message's raw headers @returns {string[]} their names, in order, in lower case */
 const namesOf = (raw) => raw.filter((_, i) => i % 2 === 0).map((name) => name.toLowerCase());
 /** @param {string} target a request's target @returns {string} its path, without the query */
@@ -463,16 +583,33 @@ const originOf = (host, port) => `http://${host.includes(":") ? `[${host}]` : ho
  * A pass-through proxy on `host`:`port` in front of `upstream` (P8-ATK-6): each request goes on as
  * it came, its raw headers and body as they are, with no header added; each answer comes back as
  * the server gave it. It records only the method, the path without its query, the request's and
- * the answer's header names and the status (null when the server gave no answer: the client's
- * connection is then closed, and nothing is answered in the server's place); an answer whose client
- * has already left (an app that restarts) is let go, recorded with its status. `records`, when given,
+ * the answer's header names, two booleans (`desktopAgent`: the User-Agent starts with the desktop's
+ * product token and a version, as src/server/desktop/client-version.ts reads it; `tokenInTarget`:
+ * the request's whole target, its query included, holds a desktop token's shape as text,
+ * percent-encoded or in base64, as native-check-scan.mjs finds it; a path that holds one is
+ * recorded as WITHHELD_PATH) and the status (null when the server gave no answer: the client's
+ * connection is then closed, and nothing is answered in the server's place; null too when the
+ * client left before the answer came back: the server's side is then ended, as the client's own
+ * connection to it would have been). `records`, when given,
  * is where it records: a proxy started again on the same port with them goes on where the one
  * before it stopped (the harness's halt and resume, LM18).
- * @param {{ host?: string, port?: number, upstream: { host: string, port: number }, records?: Array<{ method: string, path: string, requestHeaders: string[], responseHeaders: string[], status: number | null }> }} options
+ * @param {{ host?: string, port?: number, upstream: { host: string, port: number }, records?: Array<Recorded> }} options
  */
 export async function startRecordingProxy({ host = "127.0.0.1", port = RECORD_PORT, upstream, records = [] }) {
   const server = createServer((request, response) => {
-    const entry = { method: request.method ?? "", path: pathOf(request.url ?? ""), requestHeaders: namesOf(request.rawHeaders), responseHeaders: /** @type {string[]} */ ([]), status: /** @type {number | null} */ (null) };
+    const agent = request.headers["user-agent"];
+    const target = request.url ?? "";
+    const path = pathOf(target);
+    /** @type {Recorded} */
+    const entry = {
+      method: request.method ?? "",
+      path: tokenFormsInText(path).length > 0 ? WITHHELD_PATH : path,
+      requestHeaders: namesOf(request.rawHeaders),
+      responseHeaders: [],
+      status: null,
+      desktopAgent: desktopVersion(typeof agent === "string" ? agent : null) !== null,
+      tokenInTarget: tokenFormsInText(target).length > 0,
+    };
     records.push(entry);
     response.sendDate = false;
     const forward = httpRequest({ host: upstream.host, port: upstream.port, method: request.method, path: request.url, headers: request.rawHeaders, setHost: false, agent: false });
@@ -480,15 +617,20 @@ export async function startRecordingProxy({ host = "127.0.0.1", port = RECORD_PO
     const failed = (/** @type {Error | null | undefined} */ error) => {
       if (error) request.socket.destroy();
     };
+    // The client leaving before its answer is whole (an app ended mid-request: LM15) ends the server's
+    // side too, as the client's own connection to the server would, and an answer that comes back
+    // after it goes nowhere: Node 24's pipeline throws when its destination is already destroyed
+    // (Desktop run 50537823650, where that ended local mode B).
+    response.once("close", () => {
+      if (!response.writableFinished) forward.destroy();
+    });
     forward.once("response", (answer) => {
-      entry.status = answer.statusCode ?? null;
-      entry.responseHeaders = namesOf(answer.rawHeaders);
-      // The client left before the server answered (an app that restarts, K2): the answer is let go. Node 24's
-      // pipeline() throws at a destination already closed, out of this event, which would end the whole check.
-      if (response.closed || response.destroyed) {
-        answer.resume();
+      if (response.destroyed) {
+        answer.destroy();
         return;
       }
+      entry.status = answer.statusCode ?? null;
+      entry.responseHeaders = namesOf(answer.rawHeaders);
       response.writeHead(answer.statusCode ?? 502, answer.statusMessage, answer.rawHeaders);
       pipeline(answer, response, failed);
     });
@@ -566,7 +708,7 @@ export async function startLocalServer({ databaseUrl, port, host = "127.0.0.1", 
   /** @type {Awaited<ReturnType<typeof startRecordingProxy>> | null} */
   let proxy = null;
   /** The recording, kept across the proxy's stops (halt and resume). */
-  /** @type {Array<{ method: string, path: string, requestHeaders: string[], responseHeaders: string[], status: number | null }>} */
+  /** @type {Array<Recorded>} */
   const recorded = [];
   let created = false;
   /** @type {string[]} */

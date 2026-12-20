@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { DEVTOOLS_PORT_ARG, WRY_DEFAULT_ARGS, WRY_VERSION, webdriverConfig } from "./webdriver-build.mjs";
+import { CUT_FEATURE, DEVTOOLS_PORT_ARG, WRY_DEFAULT_ARGS, WRY_VERSION, webdriverArgs, webdriverConfig } from "./webdriver-build.mjs";
 
 /*
   The native check's build on Windows (webdriver-build.mjs) opens WebView2's DevTools port; the release
@@ -50,6 +50,17 @@ describe("the WebDriver build's configuration", () => {
       locked,
       `Cargo.lock locks wry ${locked}: check WRY_DEFAULT_ARGS against wry ${locked}'s src/webview2/mod.rs (the additional browser arguments it builds when a window sets none), then set WRY_VERSION to ${locked}`,
     ).toBe(WRY_VERSION);
+  });
+
+  it("turns on the cut switch's feature, Cargo.toml's one feature, which nothing turns on by default (RV-F2-1)", () => {
+    // The feature comes last: tauri build's --features takes every value after it.
+    expect(webdriverArgs("conf.json")).toEqual(["--config", "conf.json", "--features", CUT_FEATURE]);
+    const cargo = readFileSync(join(tauri, "Cargo.toml"), "utf8");
+    const features = cargo.match(/^\[features\]\r?\n([\s\S]*?)(?=^\[|(?![\s\S]))/m)?.[1] ?? "";
+    const named = features.split(/\r?\n/).filter((line) => line.trim() !== "" && !line.trim().startsWith("#"));
+    expect(named).toEqual([`${CUT_FEATURE} = []`]);
+    // The shell's own switch is compiled only with it (src/commands.rs).
+    expect(readFileSync(join(tauri, "src", "commands.rs"), "utf8")).toContain(`#[cfg(feature = "${CUT_FEATURE}")]\n    fn reached(&self, step: Step) {`);
   });
 
   it("the release configuration opens no DevTools port", () => {

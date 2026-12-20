@@ -1,10 +1,10 @@
-import { spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { databaseHostProblem } from "./local-server.mjs";
+import { spawnPowerShell } from "./powershell-test-env.ts";
 
 /*
   The Desktop workflow (.github/workflows/desktop.yml), read as text:
@@ -604,7 +604,7 @@ describe("the Desktop workflow", () => {
   });
 });
 
-const powershell = process.platform !== "win32" && spawnSync("pwsh", ["-NoProfile", "-NonInteractive", "-Command", "$PSVersionTable.PSVersion.ToString()"], { encoding: "utf8" }).status === 0;
+const powershell = process.platform !== "win32" && spawnPowerShell("pwsh", ["-NoProfile", "-NonInteractive", "-Command", "$PSVersionTable.PSVersion.ToString()"], { encoding: "utf8" }).status === 0;
 
 describe.skipIf(!powershell)("the Edge driver step, run with stand-in drivers (PowerShell; not on Windows)", () => {
   const STEP = script(lineOf("        run: |", lineOf("      - id: edge-driver")));
@@ -631,7 +631,7 @@ describe.skipIf(!powershell)("the Edge driver step, run with stand-in drivers (P
         "function Invoke-WebRequest { throw ('download ' + ($args -join ' ')) }",
         `try { . '${join(dir, "step.ps1")}' } catch { [Console]::Out.WriteLine('step refused: ' + $_.Exception.Message); exit 1 }`,
       ].join("\n");
-      const result = spawnSync("pwsh", ["-NoProfile", "-NonInteractive", "-Command", harness], { encoding: "utf8", env, timeout: 60_000 });
+      const result = spawnPowerShell("pwsh", ["-NoProfile", "-NonInteractive", "-Command", harness], { encoding: "utf8", env, timeout: 60_000 });
       const contents = (file: string) => (existsSync(file) ? readFileSync(file, "utf8") : "");
       return { status: result.status, output: `${result.stdout}${result.stderr}`, env: contents(join(dir, "env")), summary: contents(join(dir, "summary")), driver: join(image, "msedgedriver.exe") };
     } finally {

@@ -26,14 +26,22 @@
       folder on C:, as on a PC whose app folder is not encrypted (local mode B).
     AddPath: that plain folder removed, an empty folder of the same name made, and the access path
       added back to it (LM27's way back).
-    Cleanup: the access path removed, both VHDX files detached and deleted, the work folder and the
-      state file removed; whatever it could not do is said, and it never fails the job.
+    Suspend: BitLocker suspended on the volume (Suspend-BitLocker; manage-bde -protectors -disable if
+      it fails), and a wait until gate_probe reads the drive as suspended (LM25, LM26).
+    Resume: BitLocker resumed on it (Resume-BitLocker; manage-bde -protectors -enable if it fails),
+      and a wait until gate_probe reads it as on, the gate confirming it.
+    MountSecond: the second VHDX mounted at <letter>:\tmp, the launches' TEMP, emptied first: TEMP is
+      then on a volume without BitLocker or a drive letter (LM28's third case).
+    UnmountSecond: its access path removed, and <letter>:\tmp left a plain, empty folder.
+    Cleanup: the second VHDX's access path and the first's removed, both VHDX files detached and
+      deleted, the work folder and the state file removed; whatever it could not do is said, and it
+      never fails the job.
   It prints states, counts and booleans: never the password, a volume GUID, a key protector's ID or
   a path that names the account. Windows PowerShell 5.1.
 #>
 [CmdletBinding()]
 param(
-  [Parameter(Mandatory = $true)] [ValidateSet('Mount', 'RemovePath', 'AddPath', 'Cleanup')] [string] $Action,
+  [Parameter(Mandatory = $true)] [ValidateSet('Mount', 'RemovePath', 'AddPath', 'Suspend', 'Resume', 'MountSecond', 'UnmountSecond', 'Cleanup')] [string] $Action,
   [Parameter(Mandatory = $true)] [string] $State,
   [string] $GateProbe = ''
 )
@@ -173,6 +181,22 @@ function Wait-GateOn([string] $Letter, [int] $Seconds) {
   throw ('gate_probe did not read the drive as on within {0} s (last: {1})' -f $Seconds, $last)
 }
 
+# Until gate_probe reads the drive's class as $Class, $Seconds at most: the seconds it took.
+function Wait-GateClass([string] $Letter, [string] $Class, [int] $Seconds) {
+  if (-not (Test-Path -LiteralPath $GateProbe)) { throw 'gate_probe.exe is not built (the shell tests'' cargo test builds it, src-tauri\examples)' }
+  $watch = [Diagnostics.Stopwatch]::StartNew()
+  $last = 'no reading'
+  while ($watch.Elapsed.TotalSeconds -lt $Seconds) {
+    $reading = Read-Gate $Letter
+    if ($reading) {
+      $last = 'class {0}, confirmed {1}' -f $reading.class, $reading.gate.confirmed
+      if ($reading.class -eq $Class) { return [math]::Round($watch.Elapsed.TotalSeconds) }
+    }
+    Start-Sleep -Seconds 2
+  }
+  throw ('gate_probe did not read the drive as {0} within {1} s (last: {2})' -f $Class, $Seconds, $last)
+}
+
 # Whether the folder is a mount point (a reparse point, as a mounted folder is).
 function Test-Mounted([string] $Folder) {
   if (-not (Test-Path -LiteralPath $Folder)) { return $false }
@@ -187,6 +211,13 @@ function Add-AccessPath([string] $Letter, [string] $Folder) {
 function Remove-AccessPath([string] $Letter, [string] $Folder) {
   Get-Partition -DriveLetter $Letter | Remove-PartitionAccessPath -AccessPath ($Folder.TrimEnd('\') + '\')
   if (Test-Mounted $Folder) { throw 'the access path was removed, but the folder is still a mount point' }
+}
+
+# The second VHDX's partition: the one volume labelled diskpass2 (it has no drive letter).
+function Get-SecondPartition {
+  $volumes = @(Get-Volume | Where-Object { $_.FileSystemLabel -eq 'diskpass2' })
+  if ($volumes.Count -ne 1) { throw ('{0} volume(s) labelled diskpass2, not one' -f $volumes.Count) }
+  return ($volumes[0] | Get-Partition)
 }
 
 # --- The actions -------------------------------------------------------------------------------------
@@ -263,6 +294,53 @@ function Invoke-AddPath {
   Say 'the plain folder removed, and the access path added back to an empty folder of the same name'
 }
 
+function Invoke-Suspend {
+  $value = Read-State
+  $how = 'Suspend-BitLocker'
+  try {
+    $null = Suspend-BitLocker -MountPoint "$($value.letter):" -ErrorAction Stop -WarningAction SilentlyContinue
+  } catch {
+    $how = 'manage-bde -protectors -disable, Suspend-BitLocker having failed (' + (Fail $_) + ')'
+    $run = Invoke-Native 'manage-bde.exe' @('-protectors', '-disable', "$($value.letter):")
+    if ($run.Code -ne 0) { throw ('manage-bde -protectors -disable: exit {0}' -f $run.Code) }
+  }
+  Say ('BitLocker suspended on the volume ({0}): gate_probe read the drive as suspended after {1} s' -f $how, (Wait-GateClass $value.letter 'suspended' 60))
+}
+
+function Invoke-Resume {
+  $value = Read-State
+  $how = 'Resume-BitLocker'
+  try {
+    $null = Resume-BitLocker -MountPoint "$($value.letter):" -ErrorAction Stop -WarningAction SilentlyContinue
+  } catch {
+    $how = 'manage-bde -protectors -enable, Resume-BitLocker having failed (' + (Fail $_) + ')'
+    $run = Invoke-Native 'manage-bde.exe' @('-protectors', '-enable', "$($value.letter):")
+    if ($run.Code -ne 0) { throw ('manage-bde -protectors -enable: exit {0}' -f $run.Code) }
+  }
+  Say ('BitLocker resumed on the volume ({0}): gate_probe read the drive as on, the gate confirming it, after {1} s' -f $how, (Wait-GateOn $value.letter 120))
+}
+
+function Invoke-MountSecond {
+  $value = Read-State
+  $folder = "$($value.letter):\tmp"
+  if (Test-Mounted $folder) { throw 'the launches'' TEMP is a mount point already' }
+  if (Test-Path -LiteralPath $folder) { Remove-Item -LiteralPath $folder -Recurse -Force }
+  New-Item -ItemType Directory -Path $folder -Force | Out-Null
+  Get-SecondPartition | Add-PartitionAccessPath -AccessPath ($folder + '\')
+  if (-not (Test-Mounted $folder)) { throw 'the access path was added, but the launches'' TEMP is not a mount point' }
+  Say 'the second VHDX mounted at the launches'' TEMP: a volume without BitLocker or a drive letter'
+}
+
+function Invoke-UnmountSecond {
+  $value = Read-State
+  $folder = "$($value.letter):\tmp"
+  if (Test-Mounted $folder) { Get-SecondPartition | Remove-PartitionAccessPath -AccessPath ($folder + '\') }
+  if (Test-Mounted $folder) { throw 'the access path was removed, but the launches'' TEMP is still a mount point' }
+  if (Test-Path -LiteralPath $folder) { Remove-Item -LiteralPath $folder -Recurse -Force }
+  New-Item -ItemType Directory -Path $folder -Force | Out-Null
+  Say 'the second VHDX''s access path removed: the launches'' TEMP is a plain, empty folder on the volume again'
+}
+
 # Best effort: each part's outcome is said, and the job goes on whatever it was.
 function Invoke-Cleanup {
   if (-not (Test-Path -LiteralPath $State)) {
@@ -272,6 +350,12 @@ function Invoke-Cleanup {
   $value = $null
   try { $value = Get-Content -LiteralPath $State -Raw | ConvertFrom-Json } catch { Say ('the state file could not be read: ' + (Fail $_)); return }
   $mount = Get-MountFolder
+  if ([string]$value.letter -match '^[D-Z]$' -and (Test-Mounted "$($value.letter):\tmp")) {
+    try {
+      Get-SecondPartition | Remove-PartitionAccessPath -AccessPath "$($value.letter):\tmp\"
+      Say 'the second VHDX''s access path removed'
+    } catch { Say ('the second VHDX''s access path was not removed: ' + (Fail $_)) }
+  }
   if ([string]$value.letter -match '^[D-Z]$' -and (Test-Mounted $mount)) {
     try { Remove-AccessPath $value.letter $mount; Say 'the access path removed' } catch { Say ('the access path was not removed: ' + (Fail $_)) }
   }
@@ -304,6 +388,10 @@ try {
     'Mount' { Invoke-Mount }
     'RemovePath' { Invoke-RemovePath }
     'AddPath' { Invoke-AddPath }
+    'Suspend' { Invoke-Suspend }
+    'Resume' { Invoke-Resume }
+    'MountSecond' { Invoke-MountSecond }
+    'UnmountSecond' { Invoke-UnmountSecond }
     'Cleanup' { Invoke-Cleanup }
   }
 } catch {
