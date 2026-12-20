@@ -151,6 +151,59 @@ fn volume_of(root: &OsStr) -> Option<VolumeName> {
     VolumeName::new(&text(&buffer)?)
 }
 
+/// The volume of what `path` opens now, as this process resolves the path: the mount manager's GUID
+/// name for the volume of the handle (`GetFinalPathNameByHandleW` with `VOLUME_NAME_GUID`), on a
+/// handle opened with `FILE_FLAG_BACKUP_SEMANTICS`, so that a folder opens too. None where it does
+/// not open (a locked volume's root, say) or the name cannot be read.
+fn opened_volume(path: &OsStr) -> Option<VolumeName> {
+    let name = wide(path);
+    // SAFETY: a NUL-terminated path; the handle is closed below.
+    let handle = unsafe {
+        CreateFileW(
+            PCWSTR(name.as_ptr()),
+            FILE_READ_ATTRIBUTES.0,
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+            None,
+            OPEN_EXISTING,
+            // Opens a folder too.
+            FILE_FLAG_BACKUP_SEMANTICS,
+            None,
+        )
+    }
+    .ok()?;
+    let mut buffer = vec![0u16; LONG_PATH];
+    // SAFETY: an open handle and a writable buffer.
+    let length =
+        unsafe { GetFinalPathNameByHandleW(handle, &mut buffer, VOLUME_NAME_GUID) } as usize;
+    // SAFETY: the handle CreateFileW opened.
+    let _ = unsafe { CloseHandle(handle) };
+    if length == 0 || length >= buffer.len() {
+        return None;
+    }
+    // `\\?\Volume{GUID}\the\rest`: the volume is everything up to and including `}\`.
+    let path = &buffer[..length];
+    let end = path
+        .windows(2)
+        .position(|pair| pair == [u16::from(b'}'), u16::from(b'\\')])?;
+    VolumeName::new(&String::from_utf16(&path[..end + 2]).ok()?)
+}
+
+/// The volume a volume's GUID name opens now, in this process (`FveCall::volume_named`, RV-G2-A1):
+/// `GetVolumeNameForVolumeMountPointW` on the name, which opens it as this process resolves it and
+/// asks the mount manager which volume it reached, and the mount manager's volume of the name's
+/// root (`opened_volume`), where the root opens. Each check stands where the other cannot answer: a
+/// locked volume's root does not open, and fveapi still reads its state (`locked`). Where both
+/// answer, they must agree.
+fn named_volume(volume: &VolumeName) -> Option<VolumeName> {
+    let name = OsStr::new(volume.as_str());
+    match (volume_of(name), opened_volume(name)) {
+        (Some(named), Some(opened)) => (named == opened).then_some(named),
+        (Some(named), None) => Some(named),
+        (None, Some(opened)) => Some(opened),
+        (None, None) => None,
+    }
+}
+
 /// A volume's mount names (`GetVolumePathNamesForVolumeNameW`): its drive letters' roots and the
 /// folders it is mounted on, each ending in `\`, never a junction. None if they cannot be read; a
 /// name that is not valid UTF-16 is left out.
@@ -238,6 +291,10 @@ impl FveCall for Windows {
         volume_of(OsStr::new(&format!("{letter}:\\")))
     }
 
+    fn volume_named(&self, volume: &VolumeName) -> Option<VolumeName> {
+        named_volume(volume)
+    }
+
     fn call(&self, name: &str) -> Result<Raw, NoReading> {
         let loaded = loaded()?;
         let name: Vec<u16> = name.encode_utf16().chain(Some(0)).collect();
@@ -302,40 +359,7 @@ impl Platform for Windows {
             // Resolution needs an existing folder; a failure shows below as unresolved.
             let _ = std::fs::create_dir_all(path);
         }
-        let name = wide(path.as_os_str());
-        // SAFETY: a NUL-terminated path; the handle is closed below.
-        let handle = unsafe {
-            CreateFileW(
-                PCWSTR(name.as_ptr()),
-                FILE_READ_ATTRIBUTES.0,
-                FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-                None,
-                OPEN_EXISTING,
-                // Opens a folder too.
-                FILE_FLAG_BACKUP_SEMANTICS,
-                None,
-            )
-        };
-        let Ok(handle) = handle else {
-            return Located::Unresolved;
-        };
-        let mut buffer = vec![0u16; LONG_PATH];
-        // SAFETY: an open handle and a writable buffer.
-        let length =
-            unsafe { GetFinalPathNameByHandleW(handle, &mut buffer, VOLUME_NAME_GUID) } as usize;
-        // SAFETY: the handle CreateFileW opened.
-        let _ = unsafe { CloseHandle(handle) };
-        if length == 0 || length >= buffer.len() {
-            return Located::Unresolved;
-        }
-        // `\\?\Volume{GUID}\the\rest`: the volume is everything up to and including `}\`.
-        let path = &buffer[..length];
-        let end = path
-            .windows(2)
-            .position(|pair| pair == [u16::from(b'}'), u16::from(b'\\')]);
-        end.and_then(|end| String::from_utf16(&path[..end + 2]).ok())
-            .and_then(|name| VolumeName::new(&name))
-            .map_or(Located::Unresolved, Located::Volume)
+        opened_volume(path.as_os_str()).map_or(Located::Unresolved, Located::Volume)
     }
 
     fn letter(&self, volume: &VolumeName) -> Option<char> {

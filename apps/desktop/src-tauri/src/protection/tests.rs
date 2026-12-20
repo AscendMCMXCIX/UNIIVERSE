@@ -465,10 +465,14 @@ fn load_checks_the_module() {
 
 // --- letter_rules ---------------------------------------------------------------------------------
 
-/// fveapi as one volume's reading sees it: the letter's volume, scripted call by call, and the
-/// names it was called with.
+/// fveapi as one volume's reading sees it: the letter's volume and the volume the GUID name opens,
+/// each scripted call by call (the GUID name opens its own volume once its script is used up), and
+/// the names it was called with.
 struct Calls {
     mounts: Mutex<VecDeque<Option<VolumeName>>>,
+    opens: Mutex<VecDeque<Option<VolumeName>>>,
+    /// How many times the GUID name's volume was asked for.
+    opened: Mutex<usize>,
     names: Mutex<Vec<String>>,
     raw: Raw,
 }
@@ -477,19 +481,40 @@ impl Calls {
     fn new(mounts: Vec<Option<VolumeName>>, raw: Raw) -> Self {
         Self {
             mounts: Mutex::new(mounts.into()),
+            opens: Mutex::new(VecDeque::new()),
+            opened: Mutex::new(0),
             names: Mutex::new(Vec::new()),
             raw,
         }
     }
 
+    /// The GUID name's volumes, one per call to `volume_named`.
+    fn opening(self, opens: Vec<Option<VolumeName>>) -> Self {
+        *self.opens.lock().unwrap() = opens.into();
+        self
+    }
+
     fn names(&self) -> Vec<String> {
         self.names.lock().unwrap().clone()
+    }
+
+    fn opened(&self) -> usize {
+        *self.opened.lock().unwrap()
     }
 }
 
 impl FveCall for Calls {
     fn mount_volume(&self, _letter: char) -> Option<VolumeName> {
         self.mounts.lock().unwrap().pop_front().flatten()
+    }
+
+    fn volume_named(&self, volume: &VolumeName) -> Option<VolumeName> {
+        *self.opened.lock().unwrap() += 1;
+        self.opens
+            .lock()
+            .unwrap()
+            .pop_front()
+            .unwrap_or_else(|| Some(volume.clone()))
     }
 
     fn call(&self, name: &str) -> Result<Raw, NoReading> {
@@ -600,6 +625,186 @@ fn letter_rules() {
     for local in [r"C:\Users", r"\\?\C:\Users", r"\\.\C:", r"\\?\Volume{x}\"] {
         assert!(!is_share(local), "{local}");
     }
+}
+
+// --- guid_name_rules (RV-G2-A1) -------------------------------------------------------------------
+
+/// The gate's volume U, unencrypted (the runner's C: reads 0x4004), and E, fully on, of one PC.
+const U_GUID: &str = r"\\?\Volume{00000011-0000-4000-8000-000000000000}\";
+const E_GUID: &str = r"\\?\Volume{00000012-0000-4000-8000-000000000000}\";
+const U_DEVICE: &str = r"\Device\HarddiskVolume3";
+const E_DEVICE: &str = r"\Device\HarddiskVolume5";
+
+/// A model of how Windows resolves the names fveapi and its checks are given (an assumption about
+/// Windows, which tests/protection_name_windows.rs checks there): `\\?\X` and `\\.\X` are `\??\X`,
+/// looked up in the logon session's own DOS devices first (what `DefineDosDeviceW`, `subst` and
+/// `net use` write, no administrator needed), then in `\GLOBAL??`, whose `Volume{…}` entries are the
+/// mount manager's. A check that opens a name and asks the mount manager which volume it reached
+/// (`mount_volume`, `volume_named`) sees a session's definition; the mount manager's volume list
+/// does not.
+struct Namespace {
+    global: HashMap<String, &'static str>,
+    local: Mutex<HashMap<String, &'static str>>,
+    /// fveapi's flags, by device.
+    flags: HashMap<&'static str, u32>,
+    letters_asked: Mutex<Vec<char>>,
+    names_called: Mutex<Vec<String>>,
+}
+
+impl Namespace {
+    /// C: is U, E: is E, each with its GUID name in `\GLOBAL??`.
+    fn new() -> Self {
+        let dos = |guid: &str| guid[4..guid.len() - 1].to_owned();
+        Self {
+            global: HashMap::from([
+                ("C:".to_owned(), U_DEVICE),
+                ("E:".to_owned(), E_DEVICE),
+                (dos(U_GUID), U_DEVICE),
+                (dos(E_GUID), E_DEVICE),
+            ]),
+            local: Mutex::new(HashMap::new()),
+            flags: HashMap::from([(U_DEVICE, 0x0000_4004), (E_DEVICE, 0x0000_1109)]),
+            letters_asked: Mutex::new(Vec::new()),
+            names_called: Mutex::new(Vec::new()),
+        }
+    }
+
+    /// This session defines its own DOS device `name` (`DefineDosDeviceW`).
+    fn define(&self, name: &str, device: &'static str) {
+        self.local.lock().unwrap().insert(name.to_owned(), device);
+    }
+
+    /// `\??\name` as this process resolves it: the session's own entry first.
+    fn device(&self, name: &str) -> Option<&'static str> {
+        self.local
+            .lock()
+            .unwrap()
+            .get(name)
+            .copied()
+            .or_else(|| self.global.get(name).copied())
+    }
+
+    /// The mount manager's GUID name for a device.
+    fn mount_manager_name(&self, device: &str) -> Option<VolumeName> {
+        let (dos, _) = self
+            .global
+            .iter()
+            .find(|(name, at)| name.starts_with("Volume{") && **at == device)?;
+        VolumeName::new(&format!(r"\\?\{dos}\"))
+    }
+}
+
+impl FveCall for Namespace {
+    fn mount_volume(&self, letter: char) -> Option<VolumeName> {
+        self.letters_asked.lock().unwrap().push(letter);
+        self.mount_manager_name(self.device(&format!("{letter}:"))?)
+    }
+
+    fn volume_named(&self, volume: &VolumeName) -> Option<VolumeName> {
+        let dos = volume.device().strip_prefix(r"\\?\")?;
+        self.mount_manager_name(self.device(dos)?)
+    }
+
+    /// `FveGetStatusW(name)`: the name opened as this process resolves it, that device read.
+    fn call(&self, name: &str) -> Result<Raw, NoReading> {
+        self.names_called.lock().unwrap().push(name.to_owned());
+        let dos = name
+            .strip_prefix(r"\\?\")
+            .or_else(|| name.strip_prefix(r"\\.\"))
+            .expect("a device name");
+        let device = self
+            .device(dos)
+            .ok_or(NoReading::Hresult(0x8007_0002_u32 as i32))?;
+        let flags = self.flags[device];
+        let percent = if flags & 0x8 != 0 { 100.0 } else { 0.0 };
+        Ok(answered(flags, percent).raw(0))
+    }
+}
+
+fn confirms(outcome: &FveOutcome) -> bool {
+    matches!(outcome.fve, Fve::Read { flags, .. } if predicate(flags))
+}
+
+#[test]
+fn guid_name_rules() {
+    let u = VolumeName::new(U_GUID).unwrap();
+    let e = VolumeName::new(E_GUID).unwrap();
+    let u_name = u.device().to_owned();
+    // Nothing redefined: U reads off, by its letter and by its GUID.
+    let pc = Namespace::new();
+    for guid_form in [false, true] {
+        let outcome = read_fve(&pc, &u, Some('C'), guid_form);
+        assert_eq!(
+            outcome.fve,
+            Fve::Read {
+                flags: 0x0000_4004,
+                percent: 0.0
+            },
+            "guid form {guid_form}"
+        );
+    }
+    // The session redefines C: as E's device: the letter form gives no reading (§1.5's defence).
+    let pc = Namespace::new();
+    pc.define("C:", E_DEVICE);
+    assert_eq!(
+        read_fve(&pc, &u, Some('C'), false).fve,
+        Fve::Unread(NoReading::Letter)
+    );
+    assert!(pc.names_called.lock().unwrap().is_empty(), "and no call");
+    // The session defines U's GUID name as E's device (RV-G2-A1): fveapi, given U's own GUID name,
+    // would read E. The GUID form, which asks for no letter, binds the name as the letter is bound:
+    // no reading, and no call.
+    let pc = Namespace::new();
+    pc.define(&u_name[4..], E_DEVICE);
+    let outcome = read_fve(&pc, &u, Some('C'), true);
+    assert!(
+        !confirms(&outcome),
+        "U is not confirmed through a GUID name this session redefined: {:?}",
+        outcome.fve
+    );
+    assert_eq!(outcome.fve, Fve::Unread(NoReading::Name));
+    assert!(outcome.guid_form);
+    assert!(pc.names_called.lock().unwrap().is_empty(), "no call");
+    assert!(pc.letters_asked.lock().unwrap().is_empty(), "no letter");
+    // A volume without a letter is read by its GUID either way, and bound the same.
+    assert_eq!(
+        read_fve(&pc, &u, None, false).fve,
+        Fve::Unread(NoReading::Name)
+    );
+    // E's own name still reads E.
+    assert!(confirms(&read_fve(&pc, &e, Some('E'), true)));
+
+    // The name checked just before and just after the call: another volume, or none, either time
+    // gives no reading; before, with no call.
+    let on = answered(ON, 100.0).raw(0);
+    let read = Fve::Read {
+        flags: ON,
+        percent: 100.0,
+    };
+    let calls = Calls::new(Vec::new(), on);
+    assert_eq!(read_fve(&calls, &e, Some('E'), true).fve, read);
+    assert_eq!(calls.opened(), 2, "asked just before and just after");
+    assert_eq!(calls.names(), [e.device()]);
+    for before in [Some(u.clone()), None] {
+        let calls = Calls::new(Vec::new(), on).opening(vec![before, Some(e.clone())]);
+        assert_eq!(
+            read_fve(&calls, &e, Some('E'), true).fve,
+            Fve::Unread(NoReading::Name)
+        );
+        assert!(calls.names().is_empty());
+    }
+    for after in [Some(u.clone()), None] {
+        let calls = Calls::new(Vec::new(), on).opening(vec![Some(e.clone()), after]);
+        let outcome = read_fve(&calls, &e, Some('E'), true);
+        assert_eq!(outcome.fve, Fve::Unread(NoReading::Name));
+        assert_eq!(outcome.raw, Some(on), "the call was made");
+        assert_eq!(calls.names(), [e.device()]);
+    }
+    assert_eq!(NoReading::Name.name(), "name");
+    // A failure leaves the volume not confirmed, as unknown.
+    let judgement = fuse(&Fve::Unread(NoReading::Name), &Shell::NotAsked);
+    assert_eq!(judgement, Judgement::Unread);
+    assert_eq!(judgement.reason(), Some(Reason::Unknown));
 }
 
 // --- written_volume_rules -----------------------------------------------------------------------
@@ -1092,6 +1297,9 @@ struct Fake {
     /// Readers that hang until the test drops the sender.
     hang_fve: Option<Arc<Mutex<Receiver<()>>>>,
     hang_shell: Option<Arc<Mutex<Receiver<()>>>>,
+    /// The volume a GUID name opens (`volume_named`) where this session defined it as another
+    /// device, by the name's `as_str`: any other GUID name opens its own volume (RV-G2-A1).
+    opens: HashMap<String, Option<VolumeName>>,
 }
 
 impl Fake {
@@ -1132,6 +1340,13 @@ impl FveCall for Fake {
             .iter()
             .find(|(_, mounted)| *mounted == letter)
             .map(|(volume, _)| volume.clone())
+    }
+
+    fn volume_named(&self, volume: &VolumeName) -> Option<VolumeName> {
+        self.opens
+            .get(volume.as_str())
+            .cloned()
+            .unwrap_or_else(|| Some(volume.clone()))
     }
 
     fn call(&self, name: &str) -> Result<Raw, NoReading> {
@@ -1635,6 +1850,49 @@ fn guid_form_through_the_reading() {
         "{}",
         names.len()
     );
+}
+
+#[test]
+fn guid_name_redefined_through_the_reading() {
+    // E: holds the app and reads off; F: holds TEMP and is fully on. This session defines E:'s GUID
+    // name as F:'s device (RV-G2-A1): fveapi, given E:'s own GUID name, reads F:. Read end to end
+    // with the shipping readers' form, E: gives no reading, and the gate does not confirm.
+    let (mut fake, request) = two_volumes(0x0000_4004, ON, 0x4);
+    fake.guid_form = GUID_FORM;
+    fake.raws
+        .insert(volume(1).device().to_owned(), answered(ON, 100.0).raw(0));
+    fake.opens
+        .insert(volume(1).as_str().to_owned(), Some(volume(2)));
+    let reader = Protection::new(fake);
+    let reading = reader.read(request);
+    let e = &reading.volumes[0];
+    assert_eq!(e.letter, Some('E'));
+    assert_eq!(
+        e.fve.fve,
+        Fve::Unread(NoReading::Name),
+        "{}",
+        describe(&reading)
+    );
+    assert!(
+        !reading.decision.confirmed,
+        "E: is not confirmed through a GUID name this session redefined"
+    );
+    assert_eq!(
+        (reading.decision.reason, reading.decision.drive),
+        (Some(Reason::Unknown), Some('E'))
+    );
+    assert!(
+        !reader
+            .platform
+            .names
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|name| name == volume(1).device()),
+        "fveapi was not given E:'s GUID name"
+    );
+    // F:'s own name still reads F:.
+    assert_eq!(reading.volumes[1].judgement, Judgement::Confirmed);
 }
 
 /// The shell's letter, checked just before and just after its reading (§1.8), on the shipping

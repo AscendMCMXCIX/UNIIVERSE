@@ -162,7 +162,10 @@ pub const HEADER_AS_GIVEN: bool = true;
 /// 48903867832 and 48912658378), and so did all 60 of `gate_probe`'s readings in the by-hand probe
 /// of run 48912658378: the 13 states of a VHDX, and the fixed drives, as each reader that answered.
 /// A volume without a drive letter is read by GUID either way, and the letter serves the shell
-/// alone (its reading checks the letter's volume, before and after).
+/// alone (its reading checks the letter's volume, before and after). The GUID name is bound to its
+/// volume as the letter was (RV-G2-A1): just before and just after the call, it must open that
+/// volume in this process (`FveCall::volume_named`), since a logon session can define its own
+/// GUID names as it can redefine its drive letters.
 pub const GUID_FORM: bool = true;
 
 /// The 4,096 bytes fveapi writes its answer into: 8-byte aligned, the header filled in, the flags
@@ -253,6 +256,9 @@ pub enum NoReading {
     NotFull,
     /// The drive letter named another volume just before or just after the call.
     Letter,
+    /// The GUID name opened another volume, or none, just before or just after the call
+    /// (`FveCall::volume_named`, RV-G2-A1).
+    Name,
     /// No answer within the time limit (§1.9).
     TimedOut,
     /// The reader panicked; caught on its thread.
@@ -275,6 +281,7 @@ impl NoReading {
             Self::Percent => "percent",
             Self::NotFull => "notFull",
             Self::Letter => "letter",
+            Self::Name => "name",
             Self::TimedOut => "timedOut",
             Self::Panicked => "panicked",
             Self::NoThread => "noThread",
@@ -494,11 +501,21 @@ pub fn fve_name(volume: &VolumeName, letter: Option<char>, guid_form: bool) -> S
     }
 }
 
-/// fveapi as one volume's reading uses it: the letter's volume, asked just before and just after
-/// the call, and the call itself.
+/// fveapi as one volume's reading uses it: what binds the name it is given to the volume, asked
+/// just before and just after the call (the letter's volume, or the volume the GUID name opens),
+/// and the call itself.
 pub trait FveCall {
     /// The volume the mount manager gives `X:\` now (`GetVolumeNameForVolumeMountPointW`).
     fn mount_volume(&self, letter: char) -> Option<VolumeName>;
+    /// The volume `volume`'s GUID name opens now, as this process resolves the name (RV-G2-A1). A
+    /// logon session can define its own DOS device under a volume's GUID name
+    /// (`DefineDosDeviceW`, no administrator needed), and this process's names reach the session's
+    /// own devices before the global ones, while the gate's volumes are the mount manager's. On
+    /// Windows: `GetVolumeNameForVolumeMountPointW` on the name, which opens it and asks the mount
+    /// manager for the volume it reached, and the mount manager's volume of the name's root
+    /// (`GetFinalPathNameByHandleW` with `VOLUME_NAME_GUID`), where it opens; none if the two
+    /// differ, or neither answers.
+    fn volume_named(&self, volume: &VolumeName) -> Option<VolumeName>;
     /// One `FveGetStatusW` call on a fresh `StatusBuffer`: what the buffer holds after it, or no
     /// reading if fveapi is not loaded.
     fn call(&self, name: &str) -> Result<Raw, NoReading>;
@@ -524,9 +541,11 @@ impl FveOutcome {
     }
 }
 
-/// Reads one volume through fveapi (§1.5). Named by its letter, the letter must name the volume
-/// just before and just after the call, or there is no reading: a logon session can redefine its
-/// own drive letters, while the volume list gives the mount manager's.
+/// Reads one volume through fveapi (§1.5). The name fveapi is given must name the volume just
+/// before and just after the call, or there is no reading: by its letter, the mount manager's
+/// volume for `X:\` (`Letter`); by its GUID, the volume the GUID name opens in this process
+/// (`Name`, RV-G2-A1). A logon session can redefine its own drive letters and define its own GUID
+/// names, which this process's names reach first, while the volume list gives the mount manager's.
 pub fn read_fve(
     call: &impl FveCall,
     volume: &VolumeName,
@@ -534,37 +553,38 @@ pub fn read_fve(
     guid_form: bool,
 ) -> FveOutcome {
     let name = fve_name(volume, letter, guid_form);
-    // The letter is checked only when fveapi is given it: in the GUID form it serves the shell
-    // alone, and the shell's reading checks it.
+    // fveapi is given the letter only outside the GUID form; in the GUID form the letter serves
+    // the shell alone, and the shell's reading checks it.
     let checked = letter.filter(|_| !guid_form);
     let by_guid = checked.is_none();
-    let names_volume = |letter: char| call.mount_volume(letter).as_ref() == Some(volume);
-    if let Some(letter) = checked {
-        if !names_volume(letter) {
-            return FveOutcome {
-                raw: None,
-                fve: Fve::Unread(NoReading::Letter),
-                guid_form: by_guid,
-            };
-        }
+    // What binds the name to the volume, asked just before and just after the call.
+    let bound = || match checked {
+        Some(letter) => call.mount_volume(letter).as_ref() == Some(volume),
+        None => call.volume_named(volume).as_ref() == Some(volume),
+    };
+    let unbound = if by_guid {
+        NoReading::Name
+    } else {
+        NoReading::Letter
+    };
+    let unread = |reason, raw| FveOutcome {
+        raw,
+        fve: Fve::Unread(reason),
+        guid_form: by_guid,
+    };
+    if !bound() {
+        return unread(unbound, None);
     }
     let raw = match call.call(&name) {
         Ok(raw) => raw,
-        Err(reason) => {
-            return FveOutcome {
-                raw: None,
-                fve: Fve::Unread(reason),
-                guid_form: by_guid,
-            }
-        }
+        Err(reason) => return unread(reason, None),
     };
-    let fve = match checked {
-        Some(letter) if !names_volume(letter) => Fve::Unread(NoReading::Letter),
-        _ => accept(&raw),
-    };
+    if !bound() {
+        return unread(unbound, Some(raw));
+    }
     FveOutcome {
         raw: Some(raw),
-        fve,
+        fve: accept(&raw),
         guid_form: by_guid,
     }
 }
