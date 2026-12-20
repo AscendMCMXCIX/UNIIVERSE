@@ -1,14 +1,16 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import { CERTIFICATION_NOTES } from "@/lib/certification-notes";
 import { textLiterals } from "../../build/source-scan.ts";
 import { DEVICE_ADVICE, PROTECTION_ADVICE, PROTECTION_REASONS, RESIDUAL_KINDS, type ProtectionReason } from "./device-advice";
+import { ACTION_LABELS, sessionScreen } from "./session-screens";
 
 /*
   The advice about the data the app keeps on this PC (device-advice.ts; PLAN-phase8 8r,
   encryption-gate.md §5): the install instructions carry the same text as the app, but for the one
-  firmware sentence the app does not show (§5.7); every reason has its steps, its removed text and
-  its mid-session text; and no text names the product, or tells the member to do what §5.6 rules
-  out.
+  firmware sentence the app does not show (§5.7); the notes for certification say what each kind of
+  start shows of it (RV-X-B1); every reason has its steps, its removed text and its mid-session text;
+  and no text names the product, or tells the member to do what §5.6 rules out.
 */
 
 const INSTALL = readFileSync(new URL("../../../../docs/2.0/INSTALL.md", import.meta.url), "utf8");
@@ -106,6 +108,59 @@ describe("the install instructions", () => {
       expect(text).not.toMatch(/team hub/i);
       expect(text.toLowerCase()).not.toContain(TAURI_CONFIG.productName.toLowerCase());
     }
+  });
+});
+
+/*
+  The notes for certification (src/lib/certification-notes.ts; docs/2.0/CERTIFICATION.md carries the
+  same text, which certification-notes.test.ts holds equal) tell Microsoft's testers what the app
+  shows about the PC's drive, so they must say what each kind of start does (RV-X-B1). On a drive the
+  app confirms encrypted, a Disk start first shows the notice, DEVICE_ADVICE's title with Continue
+  first, and then keeps the copy on the drive (start.test.ts, "row 13, Disk only"). Any other start
+  is a Memory start: no notice, only §5.1's line under its progress, and nothing to choose
+  (start.test.ts, "a start in Memory (K17)").
+*/
+describe("the notes for certification (RV-X-B1)", () => {
+  const sentences = CERTIFICATION_NOTES.split(/\n+/).flatMap((paragraph) => paragraph.split(/(?<=[.!?])\s+/));
+  const notice = sessionScreen("encryptionNotice");
+  /** The notice as the notes name it: its title, quoted. */
+  const named = `"${DEVICE_ADVICE.title}"`;
+  const chooseContinue = `choose ${ACTION_LABELS.continue}`;
+  /** A sentence about a drive the app cannot confirm encrypted. */
+  const NOT_CONFIRMED = /\b(cannot|can't|could not|does not|doesn't) confirm\b|\bnot confirmed\b/i;
+  const IN_MEMORY = /\bmemory\b/i;
+
+  it("name the notice by its title, in the one sentence that says to choose what it offers first: Continue", () => {
+    expect(notice.title).toBe(DEVICE_ADVICE.title);
+    expect(notice.actions[0]).toBe("continue");
+    const naming = sentences.filter((sentence) => sentence.includes(named));
+    expect(naming, "the sentences that name the notice").toHaveLength(1);
+    expect(naming[0]).toContain(chooseContinue);
+  });
+
+  it("say to choose Continue only for that notice, on a drive the app confirms encrypted, and never with the data in memory", () => {
+    const continuing = sentences.filter((sentence) => sentence.includes(chooseContinue));
+    expect(continuing, "the sentences that say to choose Continue").not.toHaveLength(0);
+    for (const sentence of continuing) {
+      expect(sentence).toContain(named);
+      expect(sentence).toMatch(/\bencrypted\b/);
+      expect(sentence).not.toMatch(NOT_CONFIRMED);
+      expect(sentence).not.toMatch(IN_MEMORY);
+    }
+  });
+
+  it("keep the data in memory only where the drive is not confirmed encrypted, with nothing to choose there", () => {
+    const inMemory = sentences.filter((sentence) => IN_MEMORY.test(sentence));
+    expect(inMemory, "the sentences that keep the data in memory").not.toHaveLength(0);
+    for (const sentence of inMemory) {
+      expect(sentence).toMatch(NOT_CONFIRMED);
+      expect(sentence).not.toMatch(/\bchoose\b/i);
+    }
+  });
+
+  it("say that the start on a confirmed drive keeps a copy on the drive", () => {
+    const onDrive = sentences.filter((sentence) => /\bcopy\b/.test(sentence) && /\bdrive\b/.test(sentence) && !IN_MEMORY.test(sentence) && !NOT_CONFIRMED.test(sentence));
+    expect(onDrive, "the sentences that keep a copy on the drive").not.toHaveLength(0);
   });
 });
 

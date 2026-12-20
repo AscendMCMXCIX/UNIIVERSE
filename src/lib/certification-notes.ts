@@ -9,7 +9,9 @@
   places, and "Changes in this release" stays for the Owner to complete in Partner Center. It holds
   no secret: the password reaches the browser in the panel's answer alone and is never stored. A
   draft until phase 16 checks every screen and message it names against the built app, and its
-  length against the field's limit (about 1,800 characters).
+  length against the field's limit (the notes are about 1,900 characters with their places). What
+  it says the app shows about the PC's drive, apps/desktop/src/platform/device-advice.test.ts holds
+  to the app's own screens (RV-X-B1).
 
   No imports: the panel's browser code and the server both read it.
 */
@@ -24,7 +26,7 @@ UNIIVERSE is a private app for one amateur League of Legends team. It needs an i
 
 Sign-in: use the username and password at the end of these notes. They belong to a restricted account made only for Microsoft Store certification. It works in this desktop app, not on the website, and only while this certification is under way. Paste the password exactly, dashes included. A sign-in lasts 24 hours; then sign in again with the same details. After several wrong attempts, sign-in pauses for up to 15 minutes.
 
-If the app cannot confirm that the PC's drive is encrypted, it first shows advice about device encryption: choose Continue. It then keeps its data in memory only, so each start takes a little longer.
+If the app confirms that the PC's drive is encrypted, it first shows "Your team's data on this PC": choose Continue. It then keeps a copy of its data on the drive. If it cannot confirm the encryption, there is no such screen: it keeps its data in memory only, so each start takes a little longer.
 
 What you will see: the team's real League of Legends data from Riot Games' API: games, ranks, champion statistics, leaderboards and the team's lineup. To protect the members' privacy, their names and Riot IDs are replaced by labels such as "Player K7Q2", pictures are not shown, dates have no times, and some figures (League Points, win and loss counts, mastery points) show "Not shown to this account". Of other players, only the lane opponent's champion is shown.
 
