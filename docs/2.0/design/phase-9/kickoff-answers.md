@@ -8,6 +8,12 @@
 - The sync routes share the prelude's codes and meanings: a sync 401 is `signed-out` or `account-ended`, and `account-ended` triggers the shell's K3 removal exactly as on the action call (`account_ended` in `commands.rs` reads the exact string). A test on each sync route asserts the string the shell matches.
 - A code that would reuse an existing code with another meaning gets its own kebab-case name. 9o's "500 `tooLarge`" (an answer too large to send) is not the action call's 413 `too-large` (a request too large): it is sent as `answer-too-large`. Each new code is listed in the sync record with its status and meaning.
 
+### §5.1, added after 9h (20 Dec 2026)
+
+- **The digest field.** A 500's digest is `digest` on every desktop route, as phase 8's action call sends it and the page reads it (`fields.digest`, `apps/desktop/src/platform/server-actions.ts`). The designs' `errorDigest` (server.md §3.10, and the sync refusals) is not used on the wire. Lane S renames it in `protocol.ts` and its frozen shape in its next commit, before any route writes it. Nothing has shipped at protocol 2, so this is not a removal.
+- **Enum values in requests and answers.** §5.1's kebab-case rule covers the `body.error` codes only. Other values keep the forms phase 8 built. So `MemoryReason` is phase 8's `ProtectionReason`, camelCase (`clearKey`) on the wire, with a desktop-side check that the two stay equal (9s or 9y).
+- **The certification account's `tablesDigest`** (server.md §11.4: a window tag on the digest, which the client cannot derive from K3's state). This is settled when 9m builds the fast path, and stated in its report. Until then the client's `tablesDigestOf` stays as 9s built it.
+
 ## §5.2 The request allowlist
 
 - Phase 9's sync record amends ADR 0030's allowlist statement ("`server_request` allows only `POST /api/desktop/actions/run`") and ADR 0002's "one-entry request allowlist", each with its own "Amended by" line, as built: method and path, with the copy-only kinds in `COPY_ONLY_ROUTES`.
