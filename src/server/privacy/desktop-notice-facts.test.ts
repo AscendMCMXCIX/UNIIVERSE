@@ -15,7 +15,7 @@ import { syncScope } from "@/server/sync/scope";
   leaves on the PC or what it reaches, or that calls built what a later phase builds, promises what the
   app does not do. So each check reads what the code does (the shell's sources, the server's own
   functions and constants) and holds the records to it (RV-X-A3, B2, B5, B6 and B7, and the rechecks'
-  AR1, AR4 and BR2, RV-G2's BR1 and CR1, and RV-E's B3), as certification-notes.test.ts holds CERTIFICATION.md to the panel's text. When
+  AR1, AR4 and BR2, RV-G2's BR1 and CR1, and RV-E's B3 and B4), as certification-notes.test.ts holds CERTIFICATION.md to the panel's text. When
   the code changes, the check's first expectation fails: change the records with it, and this test.
 */
 
@@ -278,6 +278,44 @@ describe("the records of the desktop's data, against the code (Q1a's facts)", ()
     const additionOne = nextStart(lineStarting(REGISTER, "1. **Encryption first, enforced**"));
     expect(additionOne, "D4's addition 1: the next start").toHaveLength(1);
     expect(additionOne[0], "D4's addition 1: the data removed only at a start that still cannot confirm").toMatch(/next start that still cannot confirm the protection/);
+  });
+
+  it("say that on a memory-only PC the web view's crash report reaches the app's files until the app deletes it, wherever the register says the app writes no member data there (RV-E-B4)", () => {
+    // A Memory start's crash reports lie in its web folder, or the start is blocked (judge_crash_folder),
+    // and the window deletes them there (follow_reports): a crash's report is written to the app's files first.
+    const webviewEnv = read("apps/desktop/src-tauri/src/webview_env.rs");
+    expect(rustFn(webviewEnv, "judge_crash_folder"), "a Memory start's crash reports lie in its web folder: if they no longer must, change D4's lines below").toMatch(/Mode::Memory => Err\(Guard::CrashReports\)/);
+    expect(rustFn(webviewEnv, "follow_reports"), "a Memory start deletes them").toMatch(/Mode::Memory => \{\s*guards\.delete_reports_in\(folder\);/);
+    // Every clause of the register that says the app writes no member data, or nothing of it, to its files
+    // names the crash report beside it, as RV-X-AR1's test holds Q1a's Memory item and fact 9.
+    const writesNone = /writes no member data|nothing of (?:that|the) data is written|never written to (?:its|the app's) files/i;
+    const clauses = REGISTER.split("\n").flatMap((line) => line.split(/(?<=[.;])\s+/)).filter((clause) => writesNone.test(clause));
+    const d4 = between(REGISTER, "### D4 · The local copy at rest", "### D5");
+    const needsYou = lineStarting(d4, "**Needs you:**");
+    const ownCopies = lineStarting(d4, "- **Windows' own copies of memory.**");
+    for (const [where, text] of [
+      ["D4's Needs you", needsYou],
+      ["D4's addition 1", lineStarting(d4, "1. **Encryption first, enforced**")],
+      ["D4's Windows' own copies of memory", ownCopies],
+    ] as const) {
+      expect(clauses.filter((clause) => text.includes(clause)), `${where}: its clause that the app writes no member data`).not.toHaveLength(0);
+    }
+    for (const clause of clauses) expect(clause, "a clause that says the app writes no member data to its files").toMatch(/crash report/);
+    // Where D4 says it of a memory-only PC: the deletion while the app runs, and the free space.
+    for (const [where, text] of [
+      ["D4's Needs you", needsYou],
+      ["D4's Windows' own copies of memory", ownCopies],
+    ] as const) {
+      expect(text, where).toContain("within 2 minutes of the crash while it runs");
+      expect(text, where).toContain("free space until overwritten");
+    }
+    // Addition 1's free-space advice covers a deleted report's contents too: the Memory panel gives it
+    // once the app has run on the PC, for every reason (device-advice.ts, RV-X-A2).
+    const advice = read("apps/desktop/src/platform/device-advice.ts");
+    const afterUse = advice.slice(advice.indexOf("afterUse: (reason"), advice.indexOf("removed: (reason"));
+    expect(afterUse, "the panel's after-use line: if it no longer gives the wipe, change D4's addition 1").toContain("Because the app has already run on this PC");
+    expect(afterUse.match(/wipeFreeSpace\(/g), "the wipe, for every reason").toHaveLength(2);
+    expect(lineStarting(d4, "1. **Encryption first, enforced**"), "D4's addition 1").toMatch(/the account menu's panel gives it once the app has run/);
   });
 });
 
