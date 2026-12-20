@@ -1,16 +1,20 @@
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
+import type { Db } from "@/server/db/types";
+import { CERTIFICATION_NOTES } from "@/lib/certification-notes";
 import { sessionFromUser } from "@/server/auth/session-record";
+import { syncScope } from "@/server/sync/scope";
 
 /*
   The facts the owner words the privacy notice's desktop paragraph from (docs/2.0/DECISION_REGISTER.md,
   Q1a, "Phase 8's facts to word"), and the records that say the same: D4's "What is stored, and where"
   and its crash reports. A notice worded from a fact that leaves out what the code keeps, or what it
-  leaves on the PC, promises what the app does not do. So each check reads what the code does (the
-  shell's sources, the server's own functions) and holds the records to it (RV-X-A3, B2), as
-  certification-notes.test.ts holds CERTIFICATION.md to the panel's text. When the code changes, the
-  check's first expectation fails: change the records with it, and this test.
+  leaves on the PC, or that calls built what a later phase builds, promises what the app does not do.
+  So each check reads what the code does (the shell's sources, the server's own functions) and holds
+  the records to it (RV-X-A3, B2, B5), as certification-notes.test.ts holds CERTIFICATION.md to the
+  panel's text. When the code changes, the check's first expectation fails: change the records with
+  it, and this test.
 */
 
 const ROOT = path.resolve(__dirname, "../../..");
@@ -99,5 +103,39 @@ describe("the records of the desktop's data, against the code (Q1a's facts)", ()
     ] as const) {
       expect(text, where).toMatch(/outside the member's web folder/);
     }
+  });
+
+  it("mark as later phases' what the certification testers see and the Memory start's download, which phase 8 does not build (RV-X-B5)", async () => {
+    // Phase 8 gives the certification account no scope at all: syncScope answers before any query.
+    const unused = new Proxy({}, { get: () => { throw new Error("syncScope queried the database"); } }) as unknown as Db;
+    const certification = sessionFromUser({ id: "c", role: "player", displayName: "Certification", playerId: null, username: "certification", hasPassword: false, mustChangePassword: false, setupCompletedAt: new Date(), certification: true });
+    expect(await syncScope(unused, certification), "the certification account syncs nothing: if it now does, change fact 8").toBeNull();
+    // And nothing serves a copy yet: outside the tests, the server's scope and pull are called nowhere.
+    const sources = ["src", "apps/desktop/src"].flatMap((dir) =>
+      readdirSync(path.join(ROOT, dir), { recursive: true, encoding: "utf8" })
+        .filter((file) => /\.tsx?$/.test(file) && !/\.test\.tsx?$/.test(file))
+        .map((file) => path.join(dir, file)),
+    );
+    expect(sources.length).toBeGreaterThan(100);
+    const pull = /\b(syncScope|startSync|snapshotPage|pullChanges)\(/;
+    const served = sources.flatMap((file) =>
+      read(file)
+        .split("\n")
+        .filter((line) => pull.test(line) && !/\bfunction \w+\(/.test(line))
+        .map(() => file),
+    );
+    expect(served, "a call that serves the copy: change facts 8 and 9").toEqual([]);
+
+    const testers = fact(8);
+    expect(testers, "Q1a's fact 8").toMatch(/phases? 9\b/);
+    // What the copy keeps of the other players in members' games (ADR 0030; CERTIFICATION.md).
+    expect(testers, "Q1a's fact 8").toContain("lane opponent's champion");
+    // So do the notes Microsoft's testers read (certification-notes.test.ts holds CERTIFICATION.md's copy equal to them).
+    expect(CERTIFICATION_NOTES, "the notes for certification").toContain("lane opponent's champion");
+    const download = fact(9)
+      .split("\n")
+      .filter((line) => line.includes("downloads"));
+    expect(download).toHaveLength(1);
+    expect(download[0], "Q1a's fact 9").toMatch(/phase 9\b/);
   });
 });
