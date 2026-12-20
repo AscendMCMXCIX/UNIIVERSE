@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 import { getTableColumns, getTableName, is } from "drizzle-orm";
 import { PgTable } from "drizzle-orm/pg-core";
 import * as schema from "@/server/db/schema";
-import { NOT_REPLICATED, REPLICATED } from "@/sync/catalogue";
+import { NOT_REPLICATED } from "@/sync/catalogue";
+import { REPLICATED } from "@/sync/prototype-catalogue";
 import { CAPTURE_RULES, RANKS, RANKS_OWNER, TIER_C } from "./capture-rules";
 import { captureFunctions, captureStatements, captureTables, captureTriggers, type CaptureRules, type CaptureTable } from "./capture";
 
@@ -204,9 +205,9 @@ describe("the capture generator", () => {
     expect(flush).toBe(
       `INSERT INTO public.sync_log (tbl, k, op, owner) SELECT DISTINCT 'rank_snapshots', jsonb_build_array(p."id"), 'u', p.owner FROM new_rows n CROSS JOIN LATERAL (SELECT t."id", (t."account_id") AS owner FROM public."rank_snapshots" t WHERE t."account_id" = n."account_id" AND t."queue" = n."queue" AND t."captured_at" < n."captured_at" AND NOT EXISTS (SELECT 1 FROM new_rows x WHERE x."id" = t."id") ORDER BY t."captured_at" DESC, t."id" DESC LIMIT 1) p`,
     );
-    // A flush on a filtered table reads only rows that pass.
-    const filtered = captureFunctions(captureTables(), { users: { flush: { partition: ["player_id"], order: "created_at" } } }).find((f) => f.name === "sync_capture_users_ins")!.body;
-    expect(statementsOf(filtered)[1]).toContain('t."created_at" < n."created_at" AND coalesce((t.player_id IS NOT NULL), false) AND NOT EXISTS');
+    // A flush on a filtered table reads only rows that pass (its order column one a device holds: users.created_at is never sent).
+    const filtered = captureFunctions(captureTables(), { users: { flush: { partition: ["player_id"], order: "setup_completed_at" } } }).find((f) => f.name === "sync_capture_users_ins")!.body;
+    expect(statementsOf(filtered)[1]).toContain('t."setup_completed_at" < n."setup_completed_at" AND coalesce((t.player_id IS NOT NULL), false) AND NOT EXISTS');
   });
 
   it("refuses a rule or a table it cannot capture exactly", () => {

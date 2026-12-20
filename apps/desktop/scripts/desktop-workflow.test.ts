@@ -1,10 +1,12 @@
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import ts from "typescript";
 import { describe, expect, it } from "vitest";
 import { databaseHostProblem } from "./local-server.mjs";
 import { spawnPowerShell } from "./powershell-test-env.ts";
+import { presentSuites, SYNC_SUITES, VITEST_BIN, vitestLaunch } from "./run-sync-suites.mjs";
 
 /*
   The Desktop workflow (.github/workflows/desktop.yml), read as text:
@@ -21,8 +23,18 @@ import { spawnPowerShell } from "./powershell-test-env.ts";
     run never has them; each has a time limit of its own; a package check that fails fails the run,
     the probe never does and runs last, after the failure upload; and that upload takes the package
     checks' screenshots and logs only, never a package, an installer or a certificate;
-  - the Windows job's limit is 100 minutes, and 180 only on a run by hand with memory_prototype ticked,
-    whose hour of use does not fit in 100: that line and the gates are the only readers of the inputs;
+  - the Windows job's limit is 100 minutes on a pull request's run and on every run by hand but two:
+    180 with memory_prototype ticked, whose hour of use does not fit in 100, and 140 with local_server
+    ticked, whose runs took 97 of their 100 before the sync suites and 98 with them (PLAN-phase9 9a,
+    K7): that line and the gates are the only readers of the inputs;
+  - the sync suites (PLAN-phase9 9a, K7 and K8): "Sync tests on PGlite" on every Windows run, right
+    after the desktop unit tests, with TEST_DATABASE_URL unset, and "Sync tests on PostgreSQL 17" only
+    on a run by hand with local_server ticked, right after the image's PostgreSQL starts, within 15
+    minutes, on loopback: both scripts/run-sync-suites.mjs, which starts the root's vitest with Node
+    itself and no shell. The path filter names each suite of its list (SYNC_SUITES) whether or not it
+    exists yet, and holds the files they read outside its folders (apps/desktop, src/ and the others),
+    found by a walk of the suites' imports at any depth (RV-A-2); every tests/db/sync-*.test.ts is
+    either on the list or one of 1.0's three, which only the website runs;
   - its Edge driver step takes a driver only of the WebView2 runtime's whole version. The step's own
     script runs here with stand-in drivers wherever PowerShell does, except on Windows, where a
     stand-in msedgedriver.exe cannot be a script (there the native check compares the two versions
@@ -109,6 +121,53 @@ function filterMatches(pattern: string, path: string): boolean {
   return new RegExp(`^${source}$`).test(path);
 }
 
+/**
+ * The repository's file that a module's import names: relative to the module, or under src/ for "@/"
+ * (tsconfig.json's paths, which the root's vitest takes), with TypeScript's and Node's endings and a
+ * folder's index; null for a package or a built-in, which the install's files stand for in the filter.
+ * One it cannot find fails the walk: a gap of the walk's, never a file left out of it.
+ */
+function importTarget(root: string, from: string, specifier: string): string | null {
+  // Vite's suffixes (?raw and the like) name the file before them.
+  const name = specifier.split("?")[0]!;
+  const base = name.startsWith("@/") ? join(root, "src", name.slice(2)) : /^\.\.?(\/|$)/.test(name) ? join(dirname(from), name) : null;
+  if (base === null) return null;
+  const endings = [".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs", ".json"];
+  const candidates = [base, base.replace(/\.([mc]?)js(x?)$/, ".$1ts$2"), ...endings.map((ending) => `${base}${ending}`), ...endings.map((ending) => join(base, `index${ending}`))];
+  const found = candidates.find((candidate) => existsSync(candidate) && statSync(candidate).isFile());
+  if (found === undefined) throw new Error(`the import walk cannot resolve ${specifier} in ${relative(root, from)}`);
+  return found;
+}
+/**
+ * The files under `root` that `entries` read through their imports at any depth, the entries among
+ * them, each a path from `root` with /: static and dynamic imports, re-exports and type imports, as
+ * TypeScript's own scan finds them (so none in a comment or a string).
+ */
+function importWalk(root: string, entries: readonly string[]): string[] {
+  const seen = new Set<string>();
+  const queue = entries.map((entry) => join(root, entry));
+  for (let file = queue.pop(); file !== undefined; file = queue.pop()) {
+    if (seen.has(file)) continue;
+    seen.add(file);
+    // JSON and the other files a module can import import nothing themselves.
+    if (!/\.[cm]?[jt]sx?$/.test(file)) continue;
+    for (const { fileName } of ts.preProcessFile(readFileSync(file, "utf8"), true, true).importedFiles) {
+      const target = importTarget(root, file, fileName);
+      if (target !== null) queue.push(target);
+    }
+  }
+  return [...seen].map((file) => relative(root, file).split(sep).join("/")).sort();
+}
+/** Where the sync suites' step's vitest starts: its configuration, and each present entry of the list (a folder's test files, under it). */
+function syncStepEntries(root: string): string[] {
+  const testsUnder = (folder: string) =>
+    readdirSync(join(root, folder), { recursive: true })
+      .map((name) => String(name).split(sep).join("/"))
+      .filter((name) => name.endsWith(".test.ts"))
+      .map((name) => `${folder}${name}`);
+  return ["vitest.config.mts", ...presentSuites(SYNC_SUITES, root).flatMap((suite) => (suite.endsWith("/") ? testsUnder(suite) : [suite]))];
+}
+
 const ON = lineOf("on:");
 const PULL_REQUEST = lineOf("  pull_request:", ON);
 const PATHS = under(lineOf("    paths:", PULL_REQUEST))
@@ -133,13 +192,21 @@ const INPUTS: Record<string, string> = {
   ".npmrc": "the install's settings",
   ".gitattributes": "the line endings of the Windows checkout",
   ".github/workflows/desktop.yml": "the workflow itself",
+  // The sync suites' step (PLAN-phase9 9a, K7): today's suites, by name like every suite of the
+  // list (the filter's own case below holds the names of those not written yet), and what they read
+  // outside apps/desktop and src/.
+  "vitest.config.mts": "the root's vitest configuration, which the sync suites' step runs them with (its tsconfigPaths and its include list)",
+  "tests/db/helpers.ts": "testDb, each sync suite's database: PGlite, or a throw-away one where TEST_DATABASE_URL points",
+  "tests/db/desktop-copy-harness.ts": "the desktop's copy for the sync suites (tests/db/sync-protocol.test.ts imports it)",
+  "tests/db/sync-catalogue.test.ts": "a sync suite of the list (SYNC_SUITES), run by the sync suites' steps",
+  "tests/db/sync-protocol.test.ts": "a sync suite of the list (SYNC_SUITES), run by the sync suites' steps",
 };
 /** The inputs of a run by hand, each a boolean off unless ticked, with what it adds. */
 const DISPATCH_INPUTS: Record<string, string> = {
   package_checks: "the package checks (D2's MSIX check and A7's standard-user install) in the Windows job",
   bitlocker_probe: "D4's BitLocker probe, the Windows job's last step before its upload",
   local_server:
-    "the local server's checks (8b, K9): the image's PostgreSQL 17, the website's production build and the server check against next start, then the native check's local modes A and B on the disk pass's BitLocker volume (8c, K18), in the Windows job",
+    "the local server's checks (8b, K9): the image's PostgreSQL 17 with the sync suites on it (PLAN-phase9 9a), the website's production build and the server check against next start, then the native check's local modes A and B on the disk pass's BitLocker volume (8c, K18), in the Windows job",
   memory_prototype: "8ac's memory-only prototype in the Windows job's test shell: starts both ways and an hour of use",
   windows_11_arm: "D4's probe again, in a job of its own on GitHub's Windows 11 Arm runner (the app's tests stay on Windows x64)",
 };
@@ -160,14 +227,30 @@ const PROBE_STEPS = ["bitlocker-probe"];
 const PROBE_MARKS = ["bitlocker-probe.ps1", "BITLOCKER_PROBE"];
 /**
  * The local server's steps (8b and 8c, K9 and K18), in order: each gated on LOCAL_SERVER, which only
- * local_server sets. The disk pass's volume is mounted before local mode A and removed after local
+ * local_server sets. The sync suites on the image's PostgreSQL 17 come right after its start
+ * (PLAN-phase9 9a, K7). The disk pass's volume is mounted before local mode A and removed after local
  * mode B.
  */
-const LOCAL_SERVER_STEPS = ["postgres", "web-build", "server-check", "disk-pass", "local-a", "local-b", "disk-cleanup"];
-/** What marks a step as the local server's: the website's build, the server check and the harness, a local mode of the native check (8c), the disk pass's script, the image's PostgreSQL service, the check's database URL, their gate. */
-const LOCAL_SERVER_MARKS = ["pnpm build", "server-check", "local-server.mjs", "--server local", "disk-pass.ps1", "postgresql-x64-17", "CHECK_DATABASE_URL", "LOCAL_SERVER"];
-/** The steps that reach the database: the server check and both local modes, each with the same URL in its own env. */
+const LOCAL_SERVER_STEPS = ["postgres", "sync-postgres", "web-build", "server-check", "disk-pass", "local-a", "local-b", "disk-cleanup"];
+/** What marks a step as the local server's: the website's build, the server check and the harness, a local mode of the native check (8c), the disk pass's script, the image's PostgreSQL service, the check's and the sync suites' database URLs, their gate. */
+const LOCAL_SERVER_MARKS = ["pnpm build", "server-check", "local-server.mjs", "--server local", "disk-pass.ps1", "postgresql-x64-17", "CHECK_DATABASE_URL", "TEST_DATABASE_URL", "LOCAL_SERVER"];
+/** The steps that reach the database through the check's URL: the server check and both local modes, each with the same URL in its own env. */
 const DATABASE_STEPS = ["server-check", "local-a", "local-b"];
+/** The sync suites' steps (PLAN-phase9 9a, K7): on PGlite on every Windows run, and on the image's PostgreSQL 17 (TEST_DATABASE_URL in its own env) only with local_server ticked. */
+const SYNC_PGLITE = "sync-pglite";
+const SYNC_POSTGRES = "sync-postgres";
+/** Both run the list with the root's vitest through this script, from the repository's root. */
+const SYNC_RUN = "node apps/desktop/scripts/run-sync-suites.mjs";
+/**
+ * The suites whose names start with sync- but that test 1.0's Riot account sync, not the desktop's
+ * replication (PLAN-phase9 fact 2): the website's database tests, which CI runs. They are neither on
+ * the list nor in the path filter.
+ */
+const ONE_ZERO_SYNC_SUITES: Record<string, string> = {
+  "tests/db/sync-deadlines.test.ts": "1.0's Riot account sync: request deadlines (the website's database tests, which CI runs)",
+  "tests/db/sync-leases.test.ts": "1.0's Riot account sync: one sync per account at a time (the website's database tests, which CI runs)",
+  "tests/db/sync-overlap.test.ts": "1.0's Riot account sync: syncs of one account never overlap (the website's database tests, which CI runs)",
+};
 /** The memory-only prototype's step (8ac): gated on MEMORY_PROTOTYPE, which only memory_prototype sets. */
 const MEMORY_STEPS = ["memory-prototype"];
 /** What marks a step as the prototype's: its scripts, its data, its gate. */
@@ -184,11 +267,17 @@ const GATES = [
   { input: "memory_prototype", variable: "MEMORY_PROTOTYPE", steps: MEMORY_STEPS, marks: MEMORY_MARKS, longest: 90 },
 ];
 /**
- * The Windows job's limit: 100 minutes on every run but one by hand with memory_prototype ticked,
- * which has 180 (the job takes about 68 minutes, the prototype's step about 75, limited to 90). With
- * the Windows 11 Arm job's condition, one of the two readers of an input outside the gates.
+ * The Windows job's limit: 100 minutes on a pull request's run and on every run by hand but two. One
+ * with memory_prototype ticked has 180 (the job takes about 74 minutes, the prototype's step about 75,
+ * limited to 90); one with local_server ticked has 140 (phase 8's last took 97 of its 100 minutes, run
+ * 50624844559, and 9a's baseline 98 with the sync suites on PGlite and on PostgreSQL 17, run
+ * 50646132035: K7, and the kickoff answers' §6.2, raise a dispatched run's limit within 15 minutes of
+ * it). With the Windows 11 Arm job's condition, one of the two readers of an input outside the gates.
  */
-const JOB_LIMIT = "    timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && inputs.memory_prototype && 180 || 100 }}";
+const JOB_LIMIT =
+  "    timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && inputs.memory_prototype && 180 || github.event_name == 'workflow_dispatch' && inputs.local_server && 140 || 100 }}";
+/** GitHub's longest time for a job on its own runners (6 hours): no limit may ask for more. */
+const GITHUB_JOB_MAXIMUM = 360;
 /** A gate's line in the Windows job's env: true only on a run by hand with its input ticked. */
 const gateLine = (gate: (typeof GATES)[number]) => `      ${gate.variable}: \${{ github.event_name == 'workflow_dispatch' && inputs.${gate.input} }}`;
 /** The Windows job's registry proxy test (PLAN-phase8.md 8l), then the step that puts the proxy settings back. */
@@ -201,6 +290,7 @@ const NOT_INPUTS: Record<string, string> = {
   "README.md": "the repository's readme, read by people",
   "e2e/team.spec.ts": "the website's browser specs, which CI runs",
   "tests/db/desktop-read-paths.test.ts": "the website's database tests, which CI runs",
+  ...ONE_ZERO_SYNC_SUITES,
   "next.config.ts": "the website's build settings, read only by the dispatch-only steps (pnpm build, for the server check), which a pull request's run never has",
   "playwright.config.ts": "the website's browser specs' settings (the desktop's specs have their own)",
   ".github/workflows/ci.yml": "CI's own workflow",
@@ -245,14 +335,148 @@ describe("the Desktop workflow", () => {
     for (const [file, why] of Object.entries(NOT_INPUTS)) expect(PATHS.some((pattern) => filterMatches(pattern, file)), `${file}: ${why}`).toBe(false);
   });
 
+  it("names each sync suite of the list in its path filter, whether or not it exists yet (PLAN-phase9 9a, K7)", () => {
+    // The list names the suites the plan's sub-steps add before they exist, so that none of those
+    // sub-steps edits this workflow or this test (K9): the filter holds them already.
+    expect(SYNC_SUITES).toContain("src/sync/");
+    for (const suite of SYNC_SUITES) {
+      if (suite.endsWith("/")) {
+        // A folder of the web code the desktop compiles: its tests are in the filter with it.
+        expect(PATHS.some((pattern) => filterMatches(pattern, `${suite}any.test.ts`)), suite).toBe(true);
+      } else {
+        // A database suite by its own name, never by a pattern, which would take in 1.0's sync suites
+        // (NOT_INPUTS) and run both Desktop jobs on changes only the website reads.
+        expect(PATHS, suite).toContain(suite);
+      }
+    }
+  });
+
+  it("runs every tests/db/sync-*.test.ts that tests the desktop's replication on Windows: each is on the list, or one of 1.0's with its reason", () => {
+    // The list itself: src/sync/ and tests/db's replication suites, each once.
+    for (const suite of SYNC_SUITES) expect(suite).toMatch(/^(src\/sync\/|tests\/db\/sync-[a-z0-9-]+\.test\.ts)$/);
+    expect(new Set(SYNC_SUITES).size).toBe(SYNC_SUITES.length);
+    const present = readdirSync(join(repo, "tests", "db"))
+      .filter((name) => /^sync-.*\.test\.ts$/.test(name))
+      .map((name) => `tests/db/${name}`);
+    expect(present.length).toBeGreaterThan(0);
+    for (const file of present) {
+      const listed = SYNC_SUITES.includes(file);
+      const oneZero = file in ONE_ZERO_SYNC_SUITES;
+      expect(listed || oneZero, `${file}: a replication suite goes on run-sync-suites.mjs's list; a suite of 1.0's account sync into ONE_ZERO_SYNC_SUITES, with its reason`).toBe(true);
+      expect(listed && oneZero, `${file}: on the list and 1.0's at once`).toBe(false);
+    }
+    // 1.0's three exist, stay off the list and out of the filter (NOT_INPUTS has each).
+    for (const [file, why] of Object.entries(ONE_ZERO_SYNC_SUITES)) {
+      expect(existsSync(join(repo, file)), file).toBe(true);
+      expect(SYNC_SUITES, `${file}: ${why}`).not.toContain(file);
+      expect(NOT_INPUTS[file], file).toBe(why);
+    }
+  });
+
+  it("holds in its path filter, and in INPUTS, each file outside its folders that the sync suites' vitest reads: its configuration and what the suites import at any depth (RV-A-2)", () => {
+    const read = importWalk(repo, syncStepEntries(repo));
+    // The walk follows the suites' relative and @/ imports into the code they test, and on from there.
+    expect(read).toEqual(expect.arrayContaining(["vitest.config.mts", "tests/db/sync-catalogue.test.ts", "tests/db/helpers.ts", "src/sync/catalogue.ts", "src/sync/apply.test.ts"]));
+    // The filter's folders (apps/desktop/**, src/**, drizzle/** and the others) hold their files. Every
+    // other file is in the filter by name and, but for the listed suites (each named in the filter
+    // whether or not it exists, by its own case), in INPUTS with what reads it. A later sub-step's
+    // fixture outside them (K9 lets none of them edit this test or the workflow) fails here, rather
+    // than leaving a pull request that changes only that fixture without a Desktop run.
+    const folders = PATHS.filter((pattern) => pattern.endsWith("/**"));
+    const outside = read.filter((file) => !folders.some((pattern) => filterMatches(pattern, file)));
+    const unlisted = outside.filter((file) => !PATHS.some((pattern) => filterMatches(pattern, file)) || (!SYNC_SUITES.includes(file) && !(file in INPUTS)));
+    expect(unlisted, "files the sync suites' step reads, missing from the path filter or INPUTS").toEqual([]);
+  });
+
+  it("walks static and dynamic imports, re-exports, type imports and @/ paths at any depth, past packages, and fails on an import it cannot resolve (the walk of the case above)", () => {
+    const root = mkdtempSync(join(tmpdir(), "desktop-import-walk-"));
+    const write = (file: string, text: string) => {
+      mkdirSync(dirname(join(root, file)), { recursive: true });
+      writeFileSync(join(root, file), text);
+    };
+    try {
+      write("tests/db/sync-a.test.ts", 'import { x } from "./zz-fixture";\nimport type { T } from "./zz-types";\nimport { it } from "vitest";\nimport { join } from "node:path";\n// import "./zz-comment";\nconst later = () => import("./zz-later.js");\n');
+      write("tests/db/zz-fixture.ts", 'export * from "@/sync/b";\nexport const x = 1;\n');
+      write("tests/db/zz-types.ts", "export type T = number;\n");
+      write("tests/db/zz-later.ts", 'import table from "../../data/table.json";\nimport sql from "../../data/0001.sql?raw";\n');
+      write("tests/db/zz-comment.ts", "export {};\n");
+      write("data/table.json", "{}\n");
+      write("data/0001.sql", "select 1;\n");
+      write("src/sync/b/index.ts", 'export { y } from "../../../scripts/deep.mjs";\n');
+      write("scripts/deep.mjs", "export const y = 2;\n");
+      expect(importWalk(root, ["tests/db/sync-a.test.ts"])).toEqual([
+        "data/0001.sql",
+        "data/table.json",
+        "scripts/deep.mjs",
+        "src/sync/b/index.ts",
+        "tests/db/sync-a.test.ts",
+        "tests/db/zz-fixture.ts",
+        "tests/db/zz-later.ts",
+        "tests/db/zz-types.ts",
+      ]);
+      write("tests/db/sync-b.test.ts", 'import "./zz-missing";\n');
+      expect(() => importWalk(root, ["tests/db/sync-b.test.ts"])).toThrow("the import walk cannot resolve ./zz-missing");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("limits the Windows job to 100 minutes but on a run by hand with local_server (140) or memory_prototype (180) ticked, within GitHub's maximum", () => {
+    const windows = lineOf("  windows:", JOBS);
+    expect(under(windows).filter((line) => line.startsWith("    timeout-minutes: "))).toEqual([JOB_LIMIT]);
+    // The limit as GitHub works it out: == compares, && and || give one of their operands, as in
+    // JavaScript, and && comes first. A pull request's run has no inputs.
+    const expression = JOB_LIMIT.match(/^ {4}timeout-minutes: \$\{\{ (.+) \}\}$/)?.[1] ?? "";
+    const limitOf = (event: string, ticked: string[] = []) =>
+      expression
+        .split(" || ")
+        .map((part) =>
+          part
+            .split(" && ")
+            .map((term): boolean | number => {
+              if (term === "github.event_name == 'workflow_dispatch'") return event === "workflow_dispatch";
+              if (term.startsWith("inputs.")) return event === "workflow_dispatch" && ticked.includes(term.slice("inputs.".length));
+              if (/^\d+$/.test(term)) return Number(term);
+              throw new Error(`a term the limit is not to have: ${term}`);
+            })
+            .reduce((left, right) => (left ? right : left)),
+        )
+        .reduce((left, right) => (left ? left : right));
+    expect(limitOf("pull_request")).toBe(100);
+    expect(limitOf("pull_request", ["local_server", "memory_prototype"])).toBe(100);
+    expect(limitOf("workflow_dispatch")).toBe(100);
+    for (const input of ["package_checks", "bitlocker_probe", "windows_11_arm"]) expect(limitOf("workflow_dispatch", [input]), input).toBe(100);
+    // Phase 8's last run with local_server took 97 of its 100 minutes (run 50624844559), before the
+    // sync suites' steps, and 9a's baseline 98 with them (run 50646132035): K7 and the kickoff
+    // answers' §6.2 raise a dispatched run's limit once it is within 15 minutes of it, and a pull
+    // request's run (about 74 minutes in that run) keeps 100.
+    expect(limitOf("workflow_dispatch", ["local_server"])).toBe(140);
+    expect(limitOf("workflow_dispatch", ["local_server", "package_checks"])).toBe(140);
+    expect(limitOf("workflow_dispatch", ["memory_prototype"])).toBe(180);
+    expect(limitOf("workflow_dispatch", ["memory_prototype", "local_server"])).toBe(180);
+    // Within GitHub's maximum (K7; RV-A-3), read from the line itself: every limit it gives, on either
+    // event with any set of the inputs ticked, is a whole number of minutes from 1 to the maximum, and
+    // so is every number it holds (its only numbers are its limits, a branch no input reaches among
+    // them). A raise past the maximum, made here and in the workflow together as K7 has it, fails here.
+    const ticks = Object.keys(DISPATCH_INPUTS).reduce<string[][]>((sets, input) => [...sets, ...sets.map((set) => [...set, input])], [[]]);
+    expect(ticks).toHaveLength(2 ** Object.keys(DISPATCH_INPUTS).length);
+    for (const event of ["pull_request", "workflow_dispatch"]) {
+      for (const ticked of ticks) {
+        const limit = limitOf(event, ticked);
+        const within = typeof limit === "number" && Number.isInteger(limit) && limit >= 1 && limit <= GITHUB_JOB_MAXIMUM;
+        expect(within, `${event}, ${ticked.join(" and ") || "no input"} ticked: a limit of ${String(limit)}`).toBe(true);
+      }
+    }
+    const numbers = (expression.match(/\b\d+\b/g) ?? []).map(Number);
+    expect(numbers.length).toBeGreaterThan(0);
+    for (const number of numbers) expect(number, "a number of the job's limit").toBeLessThanOrEqual(GITHUB_JOB_MAXIMUM);
+  });
+
   it("ends a native check that hangs within minutes, not at its job's limit (run 48483374917 waited 50 minutes on one)", () => {
     const windows = lineOf("  windows:", JOBS);
     /** The timeout-minutes of a job's or a step's own lines. */
     const limit = (lines: string[], indent: string) => Number(lines.find((line) => line.startsWith(`${indent}timeout-minutes: `))?.slice(indent.length + "timeout-minutes: ".length));
-    // The job's own limit: a run with the package checks, about 67 minutes as measured, with room to
-    // spare, and one with both of their inputs (the workflow's comment has the arithmetic): 100, and
-    // 180 only for a run by hand with the memory-only prototype, whose hour does not fit in 100.
-    expect(under(windows).filter((line) => line.startsWith("    timeout-minutes: "))).toEqual([JOB_LIMIT]);
+    // The job's own limit has its case below (JOB_LIMIT); each native check's is minutes inside it.
     for (const name of NATIVE_CHECKS) {
       const step = lineOf(`      - name: ${name}`, windows);
       const check = limit(under(step), "        ");
@@ -311,8 +535,8 @@ describe("the Desktop workflow", () => {
     // The gates are the Windows job's whole env (comments aside): each true only on a run by hand with
     // its input ticked. A pull request's run has no inputs, and its event is not workflow_dispatch.
     expect(under(lineOf("    env:", windows)).filter(isContent)).toEqual(GATES.map(gateLine));
-    // The inputs are read there, in the job's limit (JOB_LIMIT, which reads memory_prototype alone, as
-    // its gate does) and in the Windows 11 Arm job's condition, nowhere else.
+    // The inputs are read there, in the job's limit (JOB_LIMIT, which reads memory_prototype and
+    // local_server, as their gates do) and in the Windows 11 Arm job's condition, nowhere else.
     const content = LINES.filter(isContent);
     expect(content.filter((line) => /\binputs\b(?!:)/.test(line))).toEqual([JOB_LIMIT, ...GATES.map(gateLine), ARM_IF]);
     const steps = stepsOf(windows);
@@ -337,7 +561,7 @@ describe("the Desktop workflow", () => {
         expect(limit, step.first).toBeLessThanOrEqual(gate.longest);
       }
     }
-    expect(under(lineOf("  linux:", JOBS)).filter((line) => /PACKAGE_CHECKS|BITLOCKER_PROBE|LOCAL_SERVER|MEMORY_PROTOTYPE|package-check|standard-user|bitlocker|pnpm build|server-check|local-server|--server local|disk-pass|postgresql|CHECK_DATABASE_URL|memory-prototype|memory-data|make-scale-data/i.test(line))).toEqual([]);
+    expect(under(lineOf("  linux:", JOBS)).filter((line) => /PACKAGE_CHECKS|BITLOCKER_PROBE|LOCAL_SERVER|MEMORY_PROTOTYPE|package-check|standard-user|bitlocker|pnpm build|server-check|local-server|--server local|disk-pass|postgresql|CHECK_DATABASE_URL|TEST_DATABASE_URL|memory-prototype|memory-data|make-scale-data/i.test(line))).toEqual([]);
     expect(under(windows)).toContain(JOB_LIMIT);
   });
 
@@ -427,6 +651,77 @@ describe("the Desktop workflow", () => {
     expect(stepOf("disk-cleanup")).toContain("        if: ${{ !cancelled() && env.LOCAL_SERVER == 'true' }}");
     expect(stepOf("disk-cleanup")).toContain("        shell: pwsh");
     expect(stepOf("disk-cleanup")).toContain(`        run: ${script} -Action Cleanup ${state}`);
+  });
+
+  it("runs the sync suites on PGlite on every Windows run, right after the desktop unit tests, with TEST_DATABASE_URL unset (PLAN-phase9 9a, K7)", () => {
+    const windows = lineOf("  windows:", JOBS);
+    const steps = stepsOf(windows);
+    const order = steps.map((step) => step.first);
+    // Beside the other Node tests, once the code type-checks, whatever another check found; no input
+    // or event gates it, so a pull request's run has it too.
+    expect(order.indexOf(`      - id: ${SYNC_PGLITE}`)).toBe(order.indexOf("      - name: Desktop unit tests (Windows paths and fixture builds)") + 1);
+    // The whole step: no env of its own (so no database URL, and none from the job or the workflow,
+    // whose env the gates' case holds), run from the repository's root, where the root's vitest
+    // finds vitest.config.mts, with a limit of its own.
+    expect(steps.find((step) => step.first === `      - id: ${SYNC_PGLITE}`)!.lines).toEqual([
+      `      - id: ${SYNC_PGLITE}`,
+      "        name: Sync tests on PGlite",
+      "        if: ${{ !cancelled() && steps.typecheck.outcome == 'success' }}",
+      "        timeout-minutes: 15",
+      `        run: ${SYNC_RUN}`,
+    ]);
+    expect(under(lineOf("env:")).filter((line) => line.includes("DATABASE_URL"))).toEqual([]);
+    // On the Windows job alone: Linux's evidence for these suites is CI's database job (PostgreSQL
+    // 16) and the development container.
+    expect(under(lineOf("  linux:", JOBS)).filter((line) => line.includes("run-sync-suites"))).toEqual([]);
+    // Two steps run the list: this one and the PostgreSQL 17 one (below), nothing else.
+    expect(LINES.filter(isContent).filter((line) => line.includes("run-sync-suites"))).toEqual([`        run: ${SYNC_RUN}`, `        run: node --no-warnings apps/desktop/scripts/run-sync-suites.mjs`]);
+  });
+
+  it("runs the sync suites on the image's PostgreSQL 17 only by hand with local_server ticked, right after its start, within 15 minutes, on loopback (PLAN-phase9 9a, K7)", () => {
+    const windows = lineOf("  windows:", JOBS);
+    const steps = stepsOf(windows);
+    const order = steps.map((step) => step.first);
+    // Right after the PostgreSQL start (8b), first of the local server's steps that use it.
+    expect(order.indexOf(`      - id: ${SYNC_POSTGRES}`)).toBe(order.indexOf("      - id: postgres") + 1);
+    // The database: the image's documented account on loopback (runner-images' Windows Server 2025
+    // readme), the server check's own, not a secret, which the harness's rule takes; each suite makes
+    // throw-away databases of its own there and drops them (tests/db/helpers.ts, testDb).
+    const check = LINES.filter(isContent).find((line) => line.includes("CHECK_DATABASE_URL"))!;
+    const url = check.trim().replace(/^CHECK_DATABASE_URL: /, "");
+    expect(databaseHostProblem(url, {})).toBeNull();
+    // The whole step: by hand only (LOCAL_SERVER, which a pull request's run never has: the gates'
+    // case), after PostgreSQL's start and the type check, with exactly 15 minutes, its database URL
+    // in its own env. --no-warnings as in the server check's step: the script takes the harness's
+    // host rule (local-server.mjs), whose TypeScript import Node warns about.
+    expect(steps.find((step) => step.first === `      - id: ${SYNC_POSTGRES}`)!.lines).toEqual([
+      `      - id: ${SYNC_POSTGRES}`,
+      `        name: "Sync tests on PostgreSQL 17 (the image's, by hand only)"`,
+      "        if: ${{ !cancelled() && env.LOCAL_SERVER == 'true' && steps.postgres.outcome == 'success' && steps.typecheck.outcome == 'success' }}",
+      "        timeout-minutes: 15",
+      "        env:",
+      `          TEST_DATABASE_URL: ${url}`,
+      "        run: node --no-warnings apps/desktop/scripts/run-sync-suites.mjs",
+    ]);
+    // TEST_DATABASE_URL is that step's alone: no other step, job or the workflow names it (comments aside).
+    expect(LINES.filter(isContent).filter((line) => line.includes("TEST_DATABASE_URL"))).toEqual([`          TEST_DATABASE_URL: ${url}`]);
+    // A run by hand only: LOCAL_SERVER is true only on workflow_dispatch with local_server ticked.
+    expect(under(lineOf("    env:", windows)).filter(isContent)).toContain("      LOCAL_SERVER: ${{ github.event_name == 'workflow_dispatch' && inputs.local_server }}");
+  });
+
+  it("starts the sync suites' vitest with Node itself and no shell (scripts/run-sync-suites.mjs)", () => {
+    const source = read("apps/desktop/scripts/run-sync-suites.mjs");
+    // One way to start a process, the launch's own command, arguments and options; no shell anywhere.
+    expect(source).not.toMatch(/\bshell\s*:/);
+    expect(source).not.toMatch(/\bexec(Sync|File|FileSync)?\s*\(/);
+    expect(source.match(/\bspawn(Sync)?\s*\(/g)).toEqual(["spawn("]);
+    expect(source).toContain("spawn(command, args, options)");
+    // The launch: Node runs vitest's own script (its package's bin), never a .cmd file.
+    const launch = vitestLaunch({ filters: ["src/sync/"], report: join(tmpdir(), "report.json"), env: {} });
+    expect(launch.command).toBe(process.execPath);
+    expect(launch.args[0]).toBe(VITEST_BIN);
+    expect(VITEST_BIN).toMatch(/[\\/]vitest[\\/]vitest\.mjs$/);
+    expect(Object.keys(launch.options)).not.toContain("shell");
   });
 
   it("places the package checks among the Windows job's steps, lets each fail the job, and uploads no package, installer or certificate", () => {

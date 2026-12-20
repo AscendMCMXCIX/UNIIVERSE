@@ -2,7 +2,7 @@ import { getTableColumns, getTableName, is, sql } from "drizzle-orm";
 import { PgTable } from "drizzle-orm/pg-core";
 import * as schema from "@/server/db/schema";
 import type { Db } from "@/server/db/types";
-import { REPLICATED } from "@/sync/catalogue";
+import { REPLICATED } from "@/sync/prototype-catalogue";
 import { CAPTURE_RULES, RANKS, RANKS_OWNER, TIER_C, type CaptureRule } from "./capture-rules";
 
 /*
