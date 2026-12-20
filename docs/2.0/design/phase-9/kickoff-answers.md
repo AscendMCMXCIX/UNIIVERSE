@@ -1,6 +1,6 @@
 # Phase 9: the main session's answers to the kickoff notes' §5 and §6
 
-20 Dec 2026, written before M8 (phase 8's merge into `uniiverse-2.0`, #411). They bind every sub-step, as the kickoff notes do. Each is a routine engineering choice within the approved scope (the owner's instruction of 9 Dec 2026 on routine, reversible matters), so none waits for the owner. A sub-step that meets a question these do not answer stops at that point and reports.
+20 Dec 2026, written before M8 (phase 8's merge into `uniiverse-2.0`, #411, which merged the same day as `e8b8d6a`). They bind every sub-step, as the kickoff notes do. Each is a routine engineering choice within the approved scope (the owner's instruction of 9 Dec 2026 on routine, reversible matters), so none waits for the owner. A sub-step that meets a question these do not answer stops at that point and reports.
 
 ## §5.1 The wire's error codes
 
@@ -31,7 +31,7 @@ ADR 0032 is accepted at phase 8's close (the closing records after #411, 20 Dec 
 ## §6.2 PostgreSQL 17 and the dispatched budget
 
 - No new dispatch input in wave "01". The local server's checks already run on the runner's PostgreSQL 17 in `local_server` dispatches; phase 9's sync checks join them there.
-- 9a reads phase 8's exit dispatch (run 50624844559) for the Windows job's time. If a `local_server` dispatch's Windows job is within 15 minutes of its 100-minute limit, 9a raises that limit for dispatched runs only (an expression on the dispatch inputs; pull requests keep 100), within GitHub's maximum, with `actionlint`, and records it in `TESTING.md` §5 and `PLAN.md` §8's row. It adds no job, matrix or schedule.
+- 9a reads phase 8's exit dispatch (run 50624844559) for the Windows job's time. If a `local_server` dispatch's Windows job is within 15 minutes of its 100-minute limit, 9a raises that limit for dispatched runs only (an expression on the dispatch inputs; pull requests keep 100), within GitHub's maximum, with `actionlint`, and records both budgets in its commit message and report, for the pull request's ledger (K7). `TESTING.md` §5 and `PLAN.md` §8's row (:572) are hot documents, written once in 9ad (§0). It adds no job, matrix or schedule.
 
 ## §6.3 The prototype's importers
 
