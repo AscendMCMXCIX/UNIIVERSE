@@ -40,8 +40,8 @@
     {
       "module": "src/server/auth/mode.ts",
       "names": ["UNIIVERSE_ACCESS_PASSWORD", "UNIIVERSE_AUTH_SECRET"],
-      "phase": 8,
-      "resolution": "The server's deployment mode, reached through the privacy ledger's tokens (src/server/privacy/tokens.ts imports sessionSecretValue), reading both names through env = process.env. Phase 8, the desktop's own sign-in and session, settles what the desktop's privacy tokens are keyed with, and this module leaves the bundle."
+      "phase": 10,
+      "resolution": "The server's deployment mode, reached through the privacy ledger's tokens (src/server/privacy/tokens.ts imports sessionSecretValue), reading both names through env = process.env; the desktop's process.env is empty, so no value reaches the build. Phase 8 kept it, since no erasure record is copied to the desktop (docs/2.0/SYNC.md). Phase 10, with the privacy pages and the reads that use the ledger, takes this module out of the bundle."
     },
     {
       "module": "src/server/auth/recovery.ts",

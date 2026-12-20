@@ -560,8 +560,9 @@ test("setup unfinished: the website's screen, with nothing of the copy; its Cont
   on the Desktop workflow's runners, never in WebView2: tested locally, and passed in Playwright's
   Chromium on both runners, which is not a Windows result (PLAN.md §1; RV-P-2). 8u's Windows results
   are N8's form half (the release shell's stub mode) and LM13 through the account menu (local mode
-  B), both in Desktop run 50549440525; the protection line's texts get a WebView2 result only with
-  LM23-LM26.
+  B), both in Desktop run 50549440525; the protection line's texts get a WebView2 result only from
+  LM25 and LM26 (local mode B), which read the account menu's line, its panel and the mid-session
+  lines (RV-E-B1).
 */
 
 /** A text of device-advice.ts as the page shows it: its marks drawn, so none in its text. */

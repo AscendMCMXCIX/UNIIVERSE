@@ -1,10 +1,11 @@
 # ADR 0031: one WebView2 data folder per member session, and D4's additions as built
 
 - **Status:** Accepted, 19 Dec 2026 (phase 8), as built at `55b5b82`, the phase branch's head when this was written; brought up to date on 20 Dec 2026 with RV-F1's and RV-F2's fixes, as built at `7badcb6`. It builds [ADR 0019](0019-decisions-under-delegation.md)'s D4 additions, which the owner accepted with protection before download ([ADR 0021](0021-owner-decisions-11-december.md)), and keeps every one of them. It amends [ADR 0016](0016-window-and-shell.md), [ADR 0017](0017-local-copy-lifecycle.md), [ADR 0014](0014-desktop-images.md) and one sentence of ADR 0019's D4, which say so at the top.
+- **Amended by [ADR 0032](0032-encryption-gate-and-memory-only-mode.md)**, 20 Dec 2026 (phase 8): a Memory start makes a fresh web folder at each start; the state file's `disk` says whether a Disk start has made or kept the folder, so that member data may be on the disk in it; and the encryption notice shows in Disk mode only.
 - **Its two single reviews are settled.**
   - RV-F1 (destructive operations) found that a start which misreads the credential record could leave a live session beside a folder its member does not own, where the session then ran (RV-F1-1). Such a session is now blocked at its status, and the first status takes its pictures out (run 50548264430).
   - RV-F2 (crash safety) found three. LM15 could not tell where an interrupted sign-out had stopped (RV-F2-1). A state file the start could not read was taken for a damaged one, so row 5 ended the record and swept the member's folder (RV-F2-2). The claim's cuts were untested (RV-F2-3). Each is fixed, with a test that failed first. Its recheck found one more, fixed on the phase branch (`0e18a0b`): RV-F2-R1, under "The start decides", below.
-  - RV-D (the sessions panel) and RV-E (the exit review) read this record again before phase 8 merges.
+  - RV-D (the sessions panel) and RV-E (the exit review) read it again before phase 8 merged. Each finding they raised is settled in pull request #411's ledger, and RV-E corrected this record's evidence (RV-E-B6).
 - **Risk:** high under [ADR 0020](0020-risk-scaled-review-and-merge-approval.md): it deletes members' data on their PCs.
 
 ## Context
