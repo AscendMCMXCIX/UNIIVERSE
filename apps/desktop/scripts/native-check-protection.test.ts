@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { PROTECTION_ADVICE } from "../src/platform/device-advice";
 import { CHECK_EVERY_MS } from "../src/platform/session-watch";
@@ -1156,5 +1156,52 @@ describe("LM23's context menu in native-check.mjs (8ab's harness)", () => {
     const places = nativeCheck.slice(start, nativeCheck.indexOf("\n  };\n", start));
     expect(places).toContain("const since = row.started;");
     expect(places).toContain('{ path: join(process.env.APPDATA, "Microsoft", "Spelling"), place: "%APPDATA%\\\\Microsoft\\\\Spelling", newerThan: since }');
+  });
+});
+
+describe("what the records say the native check reads of the protection line (RV-E-BR1)", () => {
+  const here = new URL("./", import.meta.url);
+  const read = (path: string) => readFileSync(new URL(path, here), "utf8");
+  const oneLine = (text: string) => text.replace(/\s+/g, " ");
+  /** The protection line's test ids that the native check's scripts read, in WebView2. */
+  const readByScripts = [
+    ...new Set(
+      readdirSync(here)
+        .filter((name) => name.endsWith(".mjs"))
+        .flatMap((name) => [...read(name).matchAll(/data-testid="(protection-[a-z-]+)"/g)].map((found) => found[1])),
+    ),
+  ].sort();
+  /** The rows a text names, a range such as LM23-LM26 counted as every row in it. */
+  const rowsIn = (text: string) => [
+    ...new Set(
+      [...text.matchAll(/LM(\d+)(?:\s*[-\u2013]\s*LM(\d+))?/g)].flatMap((found) => {
+        const from = Number(found[1]);
+        const to = found[2] === undefined ? from : Number(found[2]);
+        return Array.from({ length: to - from + 1 }, (_, step) => `LM${from + step}`);
+      }),
+    ),
+  ];
+
+  it("finds five: the account menu's line, its panel and the panel's removed text, and both mid-session lines", () => {
+    expect(readByScripts).toEqual(["protection-changed", "protection-line", "protection-menu-changed", "protection-panel", "protection-removed"]);
+  });
+
+  it("protection-line.tsx names exactly those as what LM25 and LM26 read, and leaves the rest to the release specs", () => {
+    const comment = oneLine(read("../src/platform/protection-line.tsx"));
+    const said = /In WebView2, the native check's LM25 and LM26 \(8w\) read ([^.]+)\./.exec(comment);
+    expect(said, "the sentence that names what LM25 and LM26 read").not.toBeNull();
+    expect(said![1].split(/, | and /).map((id) => id.trim()).sort()).toEqual(readByScripts);
+    expect(comment).toContain("release.spec.ts reads every one of them");
+  });
+
+  it("FEATURE_PARITY.md's 8u bullet and release.spec.ts give the line's WebView2 result to LM25 and LM26 alone", () => {
+    const bullet = read("../../../docs/2.0/FEATURE_PARITY.md")
+      .split("\n")
+      .find((line) => line.startsWith("- Built in phase 8 (8u):"));
+    expect(bullet, "FEATURE_PARITY.md's 8u bullet").toBeDefined();
+    expect(rowsIn(bullet!)).toEqual(["LM25", "LM26"]);
+    const sentence = /the protection line's texts get a WebView2 result only (?:with|from) ([^.;]+)/.exec(oneLine(read("../e2e/release.spec.ts")));
+    expect(sentence, "release.spec.ts's sentence on the line's WebView2 result").not.toBeNull();
+    expect(rowsIn(sentence![1])).toEqual(["LM25", "LM26"]);
   });
 });

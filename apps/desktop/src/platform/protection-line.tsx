@@ -15,10 +15,12 @@
       notice shows them (start-screen.tsx).
   Nothing in it can be dismissed, and nothing turns the protection off: the panel only closes, and the
   line is there again the next time the menu opens. No text names the product or the member.
-  Test ids, stable for the native check's LM25 and LM26 (8w): protection-line (data-reason),
+  Test ids, kept stable for the specs and the native check: protection-line (data-reason),
   protection-menu-changed and protection-changed (data-change), protection-residual (data-kind),
-  protection-panel (data-reason, data-removed), protection-removed, protection-steps and
-  protection-closing; and protection-after-use (RV-X-A2), which they do not read.
+  protection-panel (data-reason, data-removed), protection-removed, protection-steps,
+  protection-closing and protection-after-use (RV-X-A2). release.spec.ts reads every one of them.
+  In WebView2, the native check's LM25 and LM26 (8w) read protection-line, protection-panel,
+  protection-removed, protection-changed and protection-menu-changed.
 */
 import { Fragment, useId, type ReactNode } from "react";
 import { ShieldAlert } from "lucide-react";
