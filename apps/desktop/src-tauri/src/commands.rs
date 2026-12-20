@@ -1274,7 +1274,10 @@ fn refusal_body(body: &Value) -> Value {
 /// A change of the session: no early check, a new generation, no update, the connection state
 /// locked until a pull is applied in the new generation (X11; client.md 3.8), and the members'
 /// pictures moved to match (`live_key`, the new live session's key, keeps its folder alone; None keeps none).
-/// Called once the record has changed, which `page_request`'s stamp relies on (RV-N-1).
+/// Called once the store has answered the record's write, which `page_request`'s stamp relies on
+/// (RV-N-1): the record changed, or, in a sign-out or an ended account, the store refused the
+/// delete, and the record then keeps its token until K2's restart hides the window or the server
+/// refuses it with a 401 account-ended.
 async fn session_changed<H: Host>(host: &H, live_key: Option<String>) {
     // The early check was the previous session's: the next check sends anew.
     lock(&host.shell().early).take();
@@ -2029,10 +2032,13 @@ pub async fn page_request<H: Host>(
     }
     // The session generation the request is sent in, for its answer's stamp (client.md 3.8): read
     // before the token, as `update_check` reads its own (P8D-06). Every change of the session
-    // writes the record before it moves the generation (`session_changed`), so a change between
-    // the two can pair an earlier generation with the new session's token, whose answer the page
-    // then cannot report applied (one more pull), but never the previous session's token with the
-    // new generation (RV-N-1).
+    // moves the generation only once the store has answered the record's write
+    // (`session_changed`). Where the record changed, a change between the two reads can pair an
+    // earlier generation with the new session's token, whose answer the page then cannot report
+    // applied (one more pull), but never the previous session's token with the new generation
+    // (RV-N-1). Where the store refused a sign-out's or an ended account's delete, the record
+    // keeps its token, and a request can pair it with the new generation, until K2's restart hides
+    // the window or the server refuses it with a 401 account-ended.
     let sent_in = shell.connection.generation();
     // The token only where the status would not block the record (RV-D-A1).
     let token = shell.page_token(sessions).await?;

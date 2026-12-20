@@ -172,7 +172,10 @@ const tokenOf = (n) => `synthetic-session-${RUN}-${n}`;
 const USER = { username: "check-user", password: `check-password-${randomUUID()}` };
 /** The synthetic member's id, a UUID as the server's are. */
 const MEMBER = randomUUID();
-/** The one route page script may reach through server_request (K6), the action call's. */
+/**
+ * The action call's route. Page script may reach it through server_request (K6), as it may phase 9's
+ * three sync routes, each copy-only (9aa).
+ */
 const ACTION_ROUTE = "/api/desktop/actions/run";
 /** An action call the server answers with 200, as the page makes one ({ action, args }). */
 const ECHO = { method: "POST", path: ACTION_ROUTE, body: { action: "echo", args: null } };

@@ -35,8 +35,9 @@
     gives it: locked as never, the shown window in sight, its page load counted and the PC's boot
     time before now; the long-poll answers at once for an older version; a stamp the relay never
     gave is refused as notRelayed;
-  - server calls go through the native side only, to the one route page script may use (POST
-    /api/desktop/actions/run, K6): signed out nothing is sent; other methods, paths, the session's
+  - server calls go through the native side only, to the routes page script may use: the action
+    call (POST /api/desktop/actions/run, K6) and phase 9's three sync routes, each copy-only
+    (9aa). With the action call: signed out nothing is sent; other methods, paths, the session's
     own routes, a query and a trailing slash are refused, sending nothing (phase 8's N9);
     redirects are not followed; a 401 signed-out ends the session and says so (ended); a 426 (the
     server's version gate, K17) reaches the page with its body while the session stays;
@@ -1065,7 +1066,10 @@ const PICTURE_VERSION = String(randomInt(1, 2 ** 31));
 const BRANDING_ASSET = /^\/api\/branding\/(?:logo|logo-static|background|background-static|appBackground|appBackground-static)\?v=\d{1,15}$/;
 /** A member's picture through its bearer route (/api/desktop/images/<folder>/<uuid>?v=). */
 const MEMBER_PICTURE = /^\/api\/desktop\/images\/(?:avatars|card-banners)\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\?v=\d{1,15}$/;
-/** The one route page script may reach through server_request (K6), the action call's. */
+/**
+ * The action call's route. Page script may reach it through server_request (K6), as it may phase 9's
+ * three sync routes, each copy-only (9aa).
+ */
 const ACTION_ROUTE = "/api/desktop/actions/run";
 /** While set, the server answers its picture routes with 500, as a server that is down would. */
 let picturesFail = false;
@@ -4810,7 +4814,7 @@ try {
       : `locked as never, in sight, ${state.pageLoads} page load(s), the boot time before now; the long-poll for an older version answered in ${sinceTookMs} ms; a forged stamp refused as notRelayed`,
   );
 
-  // ---- Server calls through the native side (K6: page script reaches the action call's route alone) ----
+  // ---- Server calls through the native side (page script may use the action call, K6, and phase 9's three sync routes, each copy-only, 9aa; these rows send the action call) ----
   /** A sign-in through the shell's command, with an attempt id of its own unless one is given (K11). */
   const signIn = (password = USER.password, attempt = randomUUID()) => invoke("sign_in", { attempt, username: USER.username, password });
   /** An action call through server_request, as the page makes one (src/platform/server-actions.ts: { action, args }). */
