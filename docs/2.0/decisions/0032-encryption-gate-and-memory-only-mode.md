@@ -33,7 +33,7 @@ When a gate volume lies off the system volume, the system volume must read on or
 
 - At every start, before any member data is downloaded or written.
 - In a Disk process, before every write of member data, which needs a full confirming reading no older than 60 s.
-- A reading that refuses sets `changed`: no new member data from the server reaches the app's files on the disk (every relayed answer is marked, and phase 9's copy-only routes are refused), and the next start condemns the folder. Only a crash report of the web view, which holds page memory, can still reach the disk, and the app deletes it (the next bullet; Residual). A reading that fails holds only the write it guards.
+- A reading that refuses sets `changed`: no new member data from the server reaches the app's files on the disk (every relayed answer is marked, and phase 9's copy-only routes are refused). Only a crash report of the web view, which holds page memory, can still reach the disk, and the app deletes it (the next bullet; Residual). The next start condemns the folder if its reading still does not confirm; if that reading confirms again (a suspension resumed at the restart, say), the start is Disk and keeps the folder (RV-E-B3). A reading that fails holds only the write it guards.
 - A Disk process keeps WebView2's crash reports only while its copy may stay. From the reading that sets `changed`, or a failed web view process the write gate does not answer Disk for, it deletes them as Memory does, the first at once (RV-G2-C1).
 
 ### Memory mode

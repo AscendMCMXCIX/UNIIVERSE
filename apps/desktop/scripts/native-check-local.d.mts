@@ -103,6 +103,8 @@ export declare const CRASH_SEEN_WITHIN: number;
 export declare const CRASH_POLL_EVERY: number;
 export declare const CRASH_STAYS_FOR: number;
 export declare const CHANGED_WITHIN: number;
+export declare const LINE_WITHIN: number;
+export declare function plainText(text: string): string;
 export declare const OLD_FOLDER_GONE_WITHIN: number;
 export declare const STALE_AFTER: number;
 export declare function savesOrPrints(items: readonly string[]): number;
@@ -163,6 +165,30 @@ export interface VolumeScan {
   unreadable: number;
   said: string;
 }
+/** What the page showed of the drive's protection after a Memory start (8u; encryption-gate.md §5.2, §5.3): LM25's account menu and panel (RV-E-B1). */
+export interface ProtectionShown {
+  /** The app's page, opened for the reading. */
+  opened: Opened | null;
+  /** Whether the panel showed before any click: it opens by itself only for off and decrypting (§5.3); null when not read. */
+  before: boolean | null;
+  /** Whether the account menu opened. */
+  menu: boolean;
+  /** The menu's Memory line (protection-line): its data-reason and its text; null when it is not in the menu. */
+  line: { reason: string | null; text: string } | null;
+  /** The panel the line opened (protection-panel): its data-reason, its data-removed, and its removed paragraph's text (protection-removed, null without one); null when none opened. */
+  panel: { reason: string | null; removed: string | null; removedText: string | null } | null;
+}
+/** A change mid-session as the page showed it (8u; encryption-gate.md §5.4): LM26's lines (RV-E-B1). */
+export interface ChangedShown {
+  /** Whether the page's document was visible as the wait began: 8v's watch reads the status every 60 s only while it is; null when not read. */
+  visible: boolean | null;
+  /** The line under the page header (protection-changed): its data-change, its text, and how long after the wait began it showed; null when it did not within the wait. */
+  header: { change: string | null; text: string; ms: number } | null;
+  /** Whether the account menu opened. */
+  menu: boolean;
+  /** The menu's line (protection-menu-changed): its data-change and its text; null when it is not in the menu. */
+  inMenu: { change: string | null; text: string } | null;
+}
 /** 8ab's rows' harness (native-check.mjs, local mode B, on Windows in the disk pass). */
 export interface ProtectionContext {
   /** A reset (LocalContext's); the row's markers and its start time begin again. */
@@ -208,6 +234,14 @@ export interface ProtectionContext {
   crashShell(): Promise<ShellCrash>;
   scanVolume(): Promise<VolumeScan>;
   gateCase(name: GateCase, phase: "set" | "undo"): Promise<DiskPassDone & { variables?: Record<string, string> }>;
+  /**
+   * LM25 (RV-E-B1): whether the panel showed by itself, in the launch's own document once its start settled and on the app's
+   * page opened at its address; then the account menu opened as a person opens it, its Memory line read and clicked, and the
+   * panel it opened read once its own reading of the status has come.
+   */
+  protectionPanel(): Promise<ProtectionShown>;
+  /** LM26 (RV-E-B1): the line under the page header waited for, `within` ms at most, then the account menu opened, its line read, and the menu closed. */
+  changedLine(within: number): Promise<ChangedShown>;
   /** Ends the app as a member ends it, its web view profile kept: whether every process exited. */
   close(): Promise<{ exited: boolean }>;
 }
@@ -272,6 +306,10 @@ export interface Lm25Seen {
   snapshot: boolean | null;
   volume: VolumeScan | null;
   resumed: DiskPassDone | null;
+  /** The account menu's Memory line and the panel it opens, after the next start (RV-E-B1). */
+  shown: ProtectionShown | null;
+  /** What device-advice.ts has them say (the line, suspended's removed text for the status's drive); null when its texts could not be loaded. */
+  expected: { line: string; removed: string } | null;
 }
 export declare function lm25Verdict(seen: Lm25Seen): RowVerdict;
 export declare function lm25(context: ProtectionContext): Promise<RowVerdict>;
@@ -293,6 +331,10 @@ export interface Lm26Seen {
   relaunched: Launched | null;
   back: ProtectionStatus | null;
   kept: boolean | null;
+  /** The line under the page header and the account menu's, once changed (RV-E-B1). */
+  line: ChangedShown | null;
+  /** What device-advice.ts has them say (suspended's changed text); null when its texts could not be loaded. */
+  expected: { changed: string } | null;
 }
 export declare function lm26Verdict(seen: Lm26Seen): RowVerdict;
 export declare function lm26(context: ProtectionContext): Promise<RowVerdict>;

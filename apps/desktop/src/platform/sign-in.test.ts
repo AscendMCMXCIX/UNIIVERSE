@@ -6,6 +6,7 @@ import { pageReads, valueImports } from "../../build/source-scan.ts";
 import { loadDocument } from "../router/document";
 import { PROTECTION_ADVICE } from "./device-advice";
 import { NativeError, serverRequest, sessionStatus, signIn, signOut, type NativeErrorKind, type SignInReply } from "./native";
+import { sessionScreen } from "./session-screens";
 import { desktopLoginAction, MAX_PASSWORD_BYTES, MAX_USERNAME_BYTES, SIGN_IN_MESSAGES } from "./sign-in";
 
 /*
@@ -232,6 +233,27 @@ describe("a native error", () => {
     const shown = await stateFor(new NativeError("protection", "the shell's own words"));
     expect(shown).toEqual({ error: SIGN_IN_MESSAGES.protection, values: { username: USERNAME } });
     expect(shown?.error.endsWith(administrator)).toBe(true);
+    expect(load).not.toHaveBeenCalled();
+  });
+
+  // The shell's sign_in refuses as dataFolder whenever its folder check did not give `own`
+  // (commands.rs, sign_in_attempt): elsewhere (a variable, a policy or a link moved WebView2's data
+  // folder) and unknown (row 11's state file that could not be read, a start that fell back or could
+  // not end the record, a check that failed or did not answer in time: web_folder.rs, FolderState).
+  // With no record the status is none, so each of them meets the member here, at the sign-in form,
+  // where no sign-out is offered and none failed. So the text claims no one cause and names no
+  // sign-out, opens as the start's stop for the same block does (session-screens.ts), and gives the
+  // steps: reopening the app, which clears the causes that pass, then what an administrator can
+  // check for the ones that stay (RV-E-B5).
+  it("a sign-in the shell refuses as dataFolder names no single cause and no sign-out, and gives the steps (RV-E-B5)", async () => {
+    const text = SIGN_IN_MESSAGES.dataFolder;
+    expect(text).not.toMatch(/settings keep|another folder/i);
+    expect(text).not.toMatch(/sign(?:ing|s|ed)?[ -]?out/i);
+    expect(text.startsWith(`${sessionScreen("dataFolder").title}, `), text).toBe(true);
+    expect(text).toContain(" Close and reopen the app. ");
+    expect(text.endsWith(" If this happens again, an administrator of this PC can check for a policy, an environment variable or a link that moves Microsoft Edge WebView2's data folder."), text).toBe(true);
+    const shown = await stateFor(new NativeError("dataFolder", "the shell's own words"));
+    expect(shown).toEqual({ error: text, values: { username: USERNAME } });
     expect(load).not.toHaveBeenCalled();
   });
 

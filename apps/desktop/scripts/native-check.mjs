@@ -1581,6 +1581,10 @@ const RESTART_WITHIN = 15_000;
 const LAUNCH_MODE_RESTART = "launch mode: tauri-driver started this app and cannot attach to the process its restart starts (K8 is Windows' attach mode)";
 /** How long LM13's sign-out through the account menu waits for the menu's trigger once the start has settled (it renders with the page's frame). */
 const MENU_SHOWS_WITHIN = 30_000;
+/** LM25 and LM26 (RV-E-B1): the account menu, once its trigger was clicked, and the panel, once the menu's Memory line was, show within this. */
+const PANEL_SHOWS_WITHIN = 10_000;
+/** LM25: the panel's own reading of the status (openProtectionPanel, one call to native) comes within this. */
+const PANEL_READ_SETTLES = 1_000;
 /**
  * The build's app processes now, each with a name a new one cannot share: on Windows its id and
  * creation time (ids are reused), on Linux its id (the app's own binary alone, not its web view's).
@@ -2051,10 +2055,14 @@ const LOCAL_STEP_END = 60_000;
  * printed, and 8w sets the steps' limits from those times): in the lane's run 50538638294, LM28 9 s,
  * LM23 30 s, LM27 21 s, LM25 24 s, LM26 89 s (65 s of it the stale reading's wait) and LM24 55 s (its
  * Memory dump gone after 5.1 s of the 2 minutes it may take); in run 50546667108, 8 s, 27 s, 19 s,
- * 21 s, 85 s and 50 s; in the calibration run 50530357965, LM23 29 s and LM24 56 s. A row is begun only while the step's limit can hold this much of it; one
+ * 21 s, 85 s and 50 s; in the calibration run 50530357965, LM23 29 s and LM24 56 s; in run
+ * 50601239016, LM25 26 s, LM26 96 s and LM24 57 s. Since RV-E-B1, LM26 also waits for the line
+ * under the page header, up to LINE_WITHIN (75 s; a good run reaches up to 8v's 60 s check), and
+ * opens the account menu: 4 minutes. LM25 opens the app's page, the menu and the panel: a few
+ * seconds within its 150. A row is begun only while the step's limit can hold this much of it; one
  * begun later could be cut by the step's limit, its outcome and the run's tally lost.
  */
-const ROW_TAKES = Object.freeze({ lm28: 45_000, lm23: 90_000, lm27: 60_000, lm25: 150_000, lm26: 3 * 60_000, lm24: 210_000 });
+const ROW_TAKES = Object.freeze({ lm28: 45_000, lm23: 90_000, lm27: 60_000, lm25: 150_000, lm26: 4 * 60_000, lm24: 210_000 });
 /** The encryption notice's screen (src/platform/session-screens.ts) and its Continue. */
 const NOTICE_KIND = "encryptionNotice";
 const NOTICE_BUTTON = '[data-testid="start-continue"]';
@@ -2197,6 +2205,56 @@ function protectionHarness({ reset, inPage, invoke, outcomeNow, settledOutcome, 
   };
   /** Ends the current session as a member ends it, its web view profile kept. */
   const close = async () => ({ exited: await endSession({ keepProfile: true }).catch(() => false) });
+  /** Clicks the element `selector` selects, as a person clicks it. */
+  const clickOn = async (selector) => {
+    const element = await wd("POST", `/session/${session}/element`, { using: "css selector", value: selector });
+    await wd("POST", `/session/${session}/element/${element[ELEMENT]}/click`, {});
+  };
+  /** Whether the protection panel shows (protection-line.tsx, protection-panel); null when the page could not be read. */
+  const panelThere = async () => {
+    const read = await inPage(`return document.querySelector('[data-testid="protection-panel"]') !== null;`).catch(() => null);
+    return read?.ok && typeof read.value === "boolean" ? read.value : null;
+  };
+  /** The panel's reason, removed and removed paragraph's words (protection-line.tsx), or null with no panel. Words as Playwright's toHaveText reads them: white space run together. */
+  const readPanel = async () => {
+    const read = await inPage(`const panel = document.querySelector('[data-testid="protection-panel"]');
+      if (!panel) return null;
+      const removed = panel.querySelector('[data-testid="protection-removed"]');
+      return { reason: panel.getAttribute("data-reason"), removed: panel.getAttribute("data-removed"), removedText: removed ? removed.textContent.replace(/\\s+/g, " ").trim() : null };`).catch(() => null);
+    return read?.ok && read.value ? read.value : null;
+  };
+  /** A line of the page (`selector`): its `attribute` and its words (white space run together), or null when it is not there. */
+  const readLine = async (selector, attribute) => {
+    const read = await inPage(`const line = document.querySelector(arguments[0]); return line ? { value: line.getAttribute(arguments[1]), text: line.textContent.replace(/\\s+/g, " ").trim() } : null;`, [selector, attribute]).catch(() => null);
+    return read?.ok && read.value ? read.value : null;
+  };
+  /**
+   * The account menu opened as a member opens it (LM13's way, menuSignOut): the trigger that shows,
+   * marked for WebDriver and clicked; whether the menu then showed (it stays hidden until placed).
+   */
+  const openAccountMenu = async () => {
+    try {
+      const shown = await until(
+        "the account menu's trigger",
+        async () =>
+          (
+            await inPage(`const trigger = [...document.querySelectorAll('[data-testid="account-menu-button"]')].find((button) => button.getClientRects().length > 0);
+          if (trigger) trigger.setAttribute("data-native-check", "account-menu");
+          return Boolean(trigger);`)
+          ).value === true,
+        MENU_SHOWS_WITHIN,
+      ).catch(() => false);
+      if (!shown) return false;
+      await clickOn('[data-native-check="account-menu"]');
+      return await until(
+        "the account menu",
+        async () => (await inPage(`const menu = document.querySelector('[data-testid="account-menu"]'); return menu !== null && getComputedStyle(menu).visibility === "visible";`)).value === true,
+        PANEL_SHOWS_WITHIN,
+      ).catch(() => false);
+    } catch {
+      return false;
+    }
+  };
   /** The app's origin, as the page has it. */
   const origin = async () => (await inPage("return location.origin;")).value;
   /** Where a start left the window, as the rows read it. */
@@ -2537,6 +2595,63 @@ function protectionHarness({ reset, inPage, invoke, outcomeNow, settledOutcome, 
       } catch (error) {
         return { ok: false, note: fileError(error) };
       }
+    },
+    // LM25 (RV-E-B1): the panel looked for in the launch's own document once its start settled, where
+    // it would open by itself (§5.3), and on the app's page opened at its address (a new document,
+    // whose start could open it again); then the account menu opened, its Memory line read and
+    // clicked, and the panel it opened read once its own reading of the status has come. What is read
+    // is the app's own words, compared by the row; nothing of them is printed.
+    protectionPanel: async () => {
+      /** @type {import("./native-check-local.d.mts").ProtectionShown} */
+      const shown = { opened: null, before: null, menu: false, line: null, panel: null };
+      try {
+        const first = (await settledOutcome()) === null ? null : await panelThere();
+        await wd("POST", `/session/${session}/url`, { url: `${await origin()}${protection.APP_PAGE}` });
+        shown.opened = openedOf(await settledOutcome());
+        const here = await panelThere();
+        shown.before = first === null || here === null ? null : first || here;
+        if (!shown.opened?.opened) return shown;
+        shown.menu = await openAccountMenu();
+        if (!shown.menu) return shown;
+        const line = await readLine('[data-testid="account-menu"] [data-testid="protection-line"]', "data-reason");
+        shown.line = line === null ? null : { reason: line.value, text: line.text };
+        if (shown.line === null) return shown;
+        await clickOn('[data-testid="account-menu"] [data-testid="protection-line"]');
+        if (await until("the protection panel", async () => (await readPanel()) !== null, PANEL_SHOWS_WITHIN).catch(() => false)) {
+          // The panel reads the status again as it opens (openProtectionPanel): its text once that reading has come.
+          await sleep(PANEL_READ_SETTLES);
+          shown.panel = await readPanel();
+        }
+      } catch {
+        // What was read stays; the rest is said as not read.
+      }
+      return shown;
+    },
+    // LM26 (RV-E-B1): the line under the page header waited for, `within` at most, from native's
+    // `changed` (the row asks at once): the page reads the status at 8v's next check, every 60 s while
+    // its document is visible, which is read too. Then the account menu's line, and the menu closed.
+    changedLine: async (within) => {
+      const started = Date.now();
+      const visibility = await inPage("return document.visibilityState;").catch(() => null);
+      /** @type {import("./native-check-local.d.mts").ChangedShown} */
+      const shown = { visible: visibility?.ok && typeof visibility.value === "string" ? visibility.value === "visible" : null, header: null, menu: false, inMenu: null };
+      for (;;) {
+        const line = await readLine('[data-testid="protection-changed"]', "data-change");
+        if (line !== null) {
+          shown.header = { change: line.value, text: line.text, ms: Date.now() - started };
+          break;
+        }
+        if (Date.now() - started >= within) break;
+        await sleep(500);
+      }
+      shown.menu = await openAccountMenu();
+      if (shown.menu) {
+        const line = await readLine('[data-testid="account-menu"] [data-testid="protection-menu-changed"]', "data-change");
+        shown.inMenu = line === null ? null : { change: line.value, text: line.text };
+        // Closed as a member closes it: Escape (menu.tsx, onMenuKeyDown).
+        await inPage(`const menu = document.querySelector('[data-testid="account-menu"]'); if (menu) menu.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); return true;`).catch(() => null);
+      }
+      return shown;
     },
     close,
     // The calibration's own reads (the throwaway build's run only).

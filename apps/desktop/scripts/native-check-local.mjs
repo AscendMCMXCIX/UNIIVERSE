@@ -143,11 +143,11 @@ export const LOCAL_CHECKS = Object.freeze({
     step: "B",
   }),
   lm25: Object.freeze({
-    name: 'LM25: Disk to Memory at a start: a Disk session\'s copy holds a marker; Suspend-BitLocker; the next launch reads copy "memory" for "suspended" with removed, the old folder gone within 60 s, no snapshot, no kept picture, and the marker on none of the VHDX\'s files (the panel\'s text is 8u\'s)',
+    name: 'LM25: Disk to Memory at a start: a Disk session\'s copy holds a marker; Suspend-BitLocker; the next launch reads copy "memory" for "suspended" with removed, the old folder gone within 60 s, no snapshot, no kept picture, and the marker on none of the VHDX\'s files; the account menu\'s Memory line for "suspended", and the panel it opens, not before, for "suspended" with removed and suspended\'s removed text',
     step: "B",
   }),
   lm26: Object.freeze({
-    name: 'LM26: a change mid-session: in a Disk session whose reading is stale, Suspend-BitLocker, then a picture not yet kept: changed within 10 s for "suspended", no new picture file then or later, no snapshot, and a renderer crash\'s dump gone from the web folder within 2 minutes; after Resume-BitLocker and a relaunch, copy "disk" with the folder kept (the mid-session line is 8u\'s)',
+    name: 'LM26: a change mid-session: in a Disk session whose reading is stale, Suspend-BitLocker, then a picture not yet kept: changed within 10 s for "suspended", no new picture file then or later, no snapshot, and a renderer crash\'s dump gone from the web folder within 2 minutes; after Resume-BitLocker and a relaunch, copy "disk" with the folder kept; the line under the page header and the account menu\'s for "suspended", with its text, the header\'s within 75 s of changed (8v\'s check every 60 s)',
     step: "B",
   }),
   lm24: Object.freeze({
@@ -621,8 +621,12 @@ export function diskOffVerdict({ removed, off, added, on }) {
   - Phase 8's release build has no hook into its copy, and keeps there only what the start puts in
     it: the session's own marker is the member's display name, which the server's snapshot carries
     and the page shows.
-  - The account menu's line and panel (LM25's and LM26's texts) are 8u's: until 8u, each row says so
-    in its detail, and passes on what exists.
+  - The account menu's line and panel (8u) are read as a member sees them (RV-E-B1): LM25 opens the
+    menu after the Memory start, reads its Memory line and clicks it, and reads the panel it opens;
+    LM26 waits for the line under the page header, which follows native's `changed` at 8v's next
+    check of the status (LINE_WITHIN), and reads the menu's. Each compares their words with
+    device-advice.ts's, which it loads as the page does (adviceTexts), and says only whether they
+    match.
   What a row says is counts, booleans, the shell's words and kinds: never a marker, a member's name,
   a password, a token or a path. The calibration's record alone names files (each by its place and
   its path under it, the account's folder hidden), as the plan asks.
@@ -663,6 +667,14 @@ export const CRASH_POLL_EVERY = 250;
 export const CRASH_STAYS_FOR = 15_000;
 /** LM26: the page's picture to `changed`, at most. */
 export const CHANGED_WITHIN = 10_000;
+/**
+ * LM26: native's `changed` to the line under the page header, at most. The page learns `changed`
+ * from the status 8v's watch reads (encryption-gate.md §2.5): every 60 s while the window is visible
+ * (session-watch.ts, CHECK_EVERY_MS) and at the focus; native pushes nothing to it. So the line
+ * follows `changed` by up to the watch's period: that, and 15 s more. The plan's 10 s
+ * (CHANGED_WITHIN) is native's own (RV-E-B1).
+ */
+export const LINE_WITHIN = 75_000;
 /** LM25: the old folder gone after the start, at most. */
 export const OLD_FOLDER_GONE_WITHIN = 60_000;
 /** LM26's wait with no server request, past READING_FRESH_FOR (60 s, src-tauri/src/commands.rs), so that the next write renews the reading. */
@@ -694,6 +706,18 @@ export function protectionOf(status) {
 
 /** @param {boolean} value */
 const flag = (value) => (value ? "yes" : "no");
+
+/**
+ * A device-advice.ts text as the page shows it (protection-line.tsx, Marked): **a screen's name**
+ * and `a command` without their marks.
+ * @param {string} text
+ */
+export function plainText(text) {
+  return text
+    .split(/(\*\*[^*]+\*\*|`[^`]+`)/)
+    .map((part) => (part.startsWith("**") && part.endsWith("**") && part.length > 4 ? part.slice(2, -2) : part.startsWith("`") && part.endsWith("`") && part.length > 2 ? part.slice(1, -1) : part))
+    .join("");
+}
 
 /**
  * A status as the rows say it: the copy, the drive's reason and letter, changed and removed; a
@@ -1076,6 +1100,73 @@ function diskSessionProblems(session) {
 const diskSessionOpened = (session) => diskSessionProblems(session).problems.length === 0;
 
 /**
+ * device-advice.ts's protection texts, from the module the page itself draws them from (RV-E-B1),
+ * so that LM25 and LM26 compare what shows with what the page should show; null when they could not
+ * be loaded (the row then fails: nothing is compared).
+ */
+async function adviceTexts() {
+  try {
+    return (await import("../src/platform/device-advice.ts")).PROTECTION_ADVICE;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * LM25's reading of the account menu and the panel (RV-E-B1; encryption-gate.md §5.2, §5.3): the
+ * panel not shown before the click (suspended's opens only from the line), the menu's Memory line
+ * for "suspended" with §5.2's words, and the panel the line opens for "suspended", removed, with
+ * suspended's removed text. Problems and notes are added to the row's.
+ * @param {import("./native-check-local.d.mts").ProtectionShown | null} shown
+ * @param {{ line: string, removed: string } | null} expected
+ * @param {string[]} problems
+ * @param {string[]} notes
+ */
+function panelLines(shown, expected, problems, notes) {
+  if (expected === null) return void problems.push("the account menu's line and panel: device-advice.ts's texts could not be loaded, so nothing was compared");
+  if (shown === null) return void problems.push("the account menu's line and panel: not read");
+  if (!shown.opened?.opened) return void problems.push(`the account menu's line and panel: ${describeWindow(shown.opened)}, where the app's page was expected`);
+  if (shown.before !== false) problems.push(`the account menu: the panel ${shown.before === null ? "could not be read before the click" : "showed before the click, where suspended's opens only from the line"}`);
+  if (!shown.menu) return void problems.push("the account menu did not open");
+  const line = shown.line;
+  const words = line !== null && line.text === plainText(expected.line);
+  const lineHeld = line !== null && line.reason === "suspended" && words;
+  (lineHeld ? notes : problems).push(`the account menu's line ${line === null ? "not there" : `for "${line.reason ?? "none"}"${words ? ", §5.2's words" : ", NOT §5.2's words"}`}${lineHeld ? "" : ' (the Memory line for "suspended" was expected)'}`);
+  if (line === null) return;
+  const panel = shown.panel;
+  const removedText = panel !== null && panel.removedText === plainText(expected.removed);
+  const panelHeld = panel !== null && panel.reason === "suspended" && panel.removed === "true" && removedText;
+  (panelHeld ? notes : problems).push(
+    `the panel, opened by the line: ${panel === null ? "none within its wait" : `for "${panel.reason ?? "none"}", removed ${panel.removed ?? "not read"}, ${panel.removedText === null ? "no removed text" : removedText ? "suspended's removed text" : "NOT suspended's removed text"}`}${panelHeld ? "" : ' (for "suspended", removed, with suspended\'s removed text was expected)'}`,
+  );
+}
+
+/**
+ * LM26's reading of the line under the page header and the account menu's (RV-E-B1;
+ * encryption-gate.md §5.4): suspended's words in both, the header's within LINE_WITHIN of native's
+ * `changed`. Problems and notes are added to the row's.
+ * @param {import("./native-check-local.d.mts").ChangedShown | null} line
+ * @param {{ changed: string } | null} expected
+ * @param {string[]} problems
+ * @param {string[]} notes
+ */
+function changedLines(line, expected, problems, notes) {
+  if (expected === null) return void problems.push("the line under the page header: device-advice.ts's texts could not be loaded, so nothing was compared");
+  if (line === null) return void problems.push("the line under the page header: not read");
+  const words = plainText(expected.changed);
+  const header = line.header;
+  const headerHeld = header !== null && header.change === "suspended" && header.text === words && header.ms <= LINE_WITHIN;
+  const visibility = line.visible === false ? ", the page's document hidden (8v's watch checks every 60 s only while it is visible)" : line.visible === null ? ", the page's visibility not read" : "";
+  (headerHeld ? notes : problems).push(
+    `the line under the page header ${header === null ? `not there within ${LINE_WITHIN / 1000} s${visibility}` : `for "${header.change ?? "none"}"${header.text === words ? "" : ", NOT suspended's words"}, ${(header.ms / 1000).toFixed(1)} s after changed`}${headerHeld ? "" : ` (suspended's line within ${LINE_WITHIN / 1000} s was expected)`}`,
+  );
+  if (!line.menu) return void problems.push("the account menu did not open, so its line was not read");
+  const inMenu = line.inMenu;
+  const held = inMenu !== null && inMenu.change === "suspended" && inMenu.text === words;
+  (held ? notes : problems).push(`the account menu's line ${inMenu === null ? "not there" : `for "${inMenu.change ?? "none"}"${inMenu.text === words ? "" : ", NOT suspended's words"}`}${held ? "" : " (suspended's line was expected)"}`);
+}
+
+/**
  * LM25's verdict (see lm25).
  * @param {import("./native-check-local.d.mts").Lm25Seen} seen
  * @returns {ProtectionVerdict}
@@ -1112,6 +1203,7 @@ export function lm25Verdict(seen) {
         (seen.pictures !== null && seen.pictures.private === 0 && seen.pictures.tmp === 0 ? notes : problems).push(`the pictures: ${describeFiles(seen.pictures)}`);
         if (seen.snapshot !== false) problems.push(seen.snapshot === null ? "the credential record could not be read" : "the credential record holds a snapshot");
         else notes.push("the credential record holds no snapshot");
+        panelLines(seen.shown, seen.expected, problems, notes);
       }
       if (seen.volume === null) problems.push("the VHDX's files: not read");
       // Once the app has closed, a file that could not be read may hold the copy's marker (RV-X-A7).
@@ -1119,7 +1211,6 @@ export function lm25Verdict(seen) {
     }
   }
   if (seen.suspended !== null) (seen.resumed?.ok ? notes : problems).push(acted(seen.resumed, "Resume-BitLocker"));
-  notes.push("the panel (suspended's removed text, not opening by itself) is 8u's: not read here");
   return protectionVerdict(problems, notes);
 }
 
@@ -1130,15 +1221,34 @@ export function lm25Verdict(seen) {
  * member as 8p's sign-in will (until 8p a sign-in claims nothing, and the next start would then end
  * the record and condemn no owned folder, start row 7: run 50538638294). Then Suspend-BitLocker on the
  * VHDX; a launch on the same folder: Memory for "suspended" with removed; the old folder gone within
- * OLD_FOLDER_GONE_WITHIN; no kept picture; no snapshot in the record; the app closed, and the
- * VHDX's files scanned for the marker. Resume-BitLocker at the end, whatever happened.
+ * OLD_FOLDER_GONE_WITHIN; no kept picture; no snapshot in the record; the panel not shown by itself,
+ * and the account menu's Memory line for "suspended", which opens the panel for "suspended" with
+ * removed and suspended's removed text (RV-E-B1: panelLines); the app closed, and the VHDX's files
+ * scanned for the marker. Resume-BitLocker at the end, whatever happened.
  * @param {import("./native-check-local.d.mts").ProtectionContext} context
  */
 export async function lm25(context) {
   const cleared = await context.reset();
   if (!cleared.ok) return { status: /** @type {const} */ ("fail"), detail: resetSaid(cleared) };
   /** @type {import("./native-check-local.d.mts").Lm25Seen} */
-  const seen = { session: await diskSessionOf(context), marked: null, kept: null, keptFiles: null, folder: null, claim: null, suspended: null, relaunched: null, status: null, gone: null, pictures: null, snapshot: null, volume: null, resumed: null };
+  const seen = {
+    session: await diskSessionOf(context),
+    marked: null,
+    kept: null,
+    keptFiles: null,
+    folder: null,
+    claim: null,
+    suspended: null,
+    relaunched: null,
+    status: null,
+    gone: null,
+    pictures: null,
+    snapshot: null,
+    volume: null,
+    resumed: null,
+    shown: null,
+    expected: null,
+  };
   try {
     if (diskSessionOpened(seen.session)) {
       seen.marked = await context.markCopy();
@@ -1157,6 +1267,9 @@ export async function lm25(context) {
           seen.gone = await context.folderGone(seen.folder, OLD_FOLDER_GONE_WITHIN);
           seen.pictures = await context.pictureFiles();
           seen.snapshot = await context.hasSnapshot();
+          const advice = await adviceTexts();
+          seen.expected = advice === null ? null : { line: advice.line, removed: advice.removed("suspended", seen.status?.drive ?? null) };
+          seen.shown = await context.protectionPanel();
         }
         await context.close();
         seen.volume = await context.scanVolume();
@@ -1193,6 +1306,8 @@ export function lm26Verdict(seen) {
       (held ? notes : problems).push(
         `changed: ${changed === null ? "not read" : `${describeProtection(changed.status)}${at === null ? ", never within its wait" : `, ${(at / 1000).toFixed(1)} s after the picture was asked`}`}${held ? "" : ` (changed for "suspended" within ${CHANGED_WITHIN / 1000} s was expected)`}`,
       );
+      // Once native says changed, the page shows it at 8v's next check of the status (RV-E-B1).
+      if (changed?.status?.changed) changedLines(seen.line, seen.expected, problems, notes);
       (seen.third?.loaded ? notes : problems).push(`a later picture: ${describeDrawn(seen.third)}`);
       const same = seen.after !== null && seen.before !== null && seen.after.private === seen.before.private && seen.after.tmp === 0;
       (same ? notes : problems).push(`after both: ${describeFiles(seen.after)}${same ? " (no new file)" : `, where ${describeFiles(seen.before)} before them`}`);
@@ -1214,7 +1329,6 @@ export function lm26Verdict(seen) {
       }
     }
   }
-  notes.push("the mid-session line (suspended's text) is 8u's: not read here");
   return protectionVerdict(problems, notes);
 }
 
@@ -1223,9 +1337,10 @@ export function lm26Verdict(seen) {
  * picture shown and kept (the control); the web folder told; a wait past READING_FRESH_FOR with no
  * request to the server (quiet), so that the next write renews the reading. Then Suspend-BitLocker
  * on the VHDX; a picture not yet kept, after which `changed` must come for "suspended" within
- * CHANGED_WITHIN; a later picture; neither leaves a file; no snapshot in the record; once changed,
- * a renderer crash (Page.crash), whose dump in the web folder must be gone within CRASH_GONE_WITHIN
- * (RV-G2-C1); the app closed.
+ * CHANGED_WITHIN; once changed, the line under the page header for "suspended" within LINE_WITHIN,
+ * and the account menu's (RV-E-B1: changedLines); a later picture; neither picture leaves a file; no
+ * snapshot in the record; once changed, a renderer crash (Page.crash), whose dump in the web folder
+ * must be gone within CRASH_GONE_WITHIN (RV-G2-C1); the app closed.
  * Resume-BitLocker, whatever happened; a launch on the same folder: Disk, the folder kept.
  * @param {import("./native-check-local.d.mts").ProtectionContext} context
  */
@@ -1250,6 +1365,8 @@ export async function lm26(context) {
     relaunched: null,
     back: null,
     kept: null,
+    line: null,
+    expected: null,
   };
   try {
     if (diskSessionOpened(seen.session)) {
@@ -1262,6 +1379,11 @@ export async function lm26(context) {
         if (seen.suspended.ok) {
           seen.second = await context.picture();
           seen.changed = await context.waitStatus((status) => status.changed && status.reason === "suspended", CHANGED_WITHIN);
+          if (seen.changed.status?.changed) {
+            const advice = await adviceTexts();
+            seen.expected = advice === null ? null : { changed: advice.changed("suspended") };
+            seen.line = await context.changedLine(LINE_WITHIN);
+          }
           seen.third = await context.picture();
           seen.after = await context.pictureFiles();
           seen.snapshot = await context.hasSnapshot();
