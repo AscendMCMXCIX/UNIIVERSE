@@ -1273,6 +1273,8 @@ impl<R: Runtime> StartSteps for AppSteps<'_, R> {
 /// the status answer `newer`.
 pub fn start<R: Runtime>(app: &AppHandle<R>, app_folder: Option<&Path>, locked: bool) -> Started {
     let shell = app.state::<Shell>();
+    // The start's readings began now: their freshness counts from here (RV-G2-A3).
+    let began = shell.steady();
     let reading = begin_reading(app, app_folder);
     let holder = if locked {
         tauri::async_runtime::block_on(commands::start_holder(app))
@@ -1287,7 +1289,7 @@ pub fn start<R: Runtime>(app: &AppHandle<R>, app_folder: Option<&Path>, locked: 
         .ok()
         .map(|server| server.origin().origin().ascii_serialization());
     let (Some(app_folder), Some(origin)) = (app_folder, origin) else {
-        settle_mode(app, mode, readings, locked);
+        settle_mode(app, mode, readings, began, locked);
         shell.data_folder.set(FolderState::Unknown);
         note("[web folder] start: no app folder or no server; fell back to the default folder");
         return Started::fallback();
@@ -1315,7 +1317,7 @@ pub fn start<R: Runtime>(app: &AppHandle<R>, app_folder: Option<&Path>, locked: 
         },
         |id| *id == placeholder || web_folder_confirmed(&folder_path(app_folder, id)),
     );
-    settle_mode(app, mode, readings, locked);
+    settle_mode(app, mode, readings, began, locked);
     let started = if fresh.is_err() && plan.sweep && plan.folder.as_ref() == Some(&placeholder) {
         Started::fallback()
     } else {
@@ -1467,14 +1469,15 @@ fn first_mode(
 }
 
 /// Sets the process's mode, once and before anything of the plan is carried out, then records the
-/// start's readings: the first now, the status's latest until the full one, completed on its own
-/// thread, replaces it. The record's stored snapshot is stripped (encryption-gate.md §2.2): in
+/// start's readings, which began at the steady time `began`: the first now, the status's latest
+/// until the full one, completed on its own thread, replaces it. The record's stored snapshot is stripped (encryption-gate.md §2.2): in
 /// Memory now; in Disk once the full reading is in, unless it lets the snapshot stay on the disk
 /// (`keep_snapshot`), and at once if that reading cannot come.
 fn settle_mode<R: Runtime>(
     app: &AppHandle<R>,
     mode: Mode,
     readings: Option<(protection::Reading, protection::Pending)>,
+    began: Duration,
     locked: bool,
 ) {
     let shell = app.state::<Shell>();
@@ -1485,7 +1488,7 @@ fn settle_mode<R: Runtime>(
     let Some((first, pending)) = readings else {
         return;
     };
-    shell.record_reading(first, locked);
+    shell.record_reading(first, began, locked);
     let app = app.clone();
     let completed = thread::Builder::new()
         .name("protection-start".to_owned())
@@ -1493,7 +1496,7 @@ fn settle_mode<R: Runtime>(
             let full = pending.complete();
             protection::note(&full);
             let shell = app.state::<Shell>();
-            shell.record_reading(full, locked);
+            shell.record_reading(full, began, locked);
             if !shell.keeps_snapshot() {
                 shell.strip_snapshot(locked);
             }
