@@ -101,7 +101,7 @@ export const LOCAL_CHECKS = Object.freeze({
     step: "B",
   }),
   lm15: Object.freeze({
-    name: "LM15 (F4): ten sign-outs interrupted by WM_CLOSE or TerminateProcess after 0-400 ms; after each relaunch either signed in, in the same folder, with the credential, or signed out, with no owner, no credential and the old folder gone within 60 s, never a mix",
+    name: "LM15 (F4; RV-F2-1): ten sign-outs interrupted by WM_CLOSE or TerminateProcess after 0-400 ms, where each stopped counted before the relaunch (not begun, after the state, after the record, done); then a sign-out cut by the WebDriver build's own switch after each of its steps (the state, the record, the pictures), the process exiting with the switch's code where its step says; after each relaunch either signed in, in the same folder, with the credential, or signed out, with no owner, no credential and the old folder gone within 60 s, never a mix, and the one its point gives (the cuts: rows 7, 6 and 6, then the server told, the pending entry and the row gone, the picture folders and the trash empty)",
     step: "B",
   }),
   lm16: Object.freeze({
@@ -1743,6 +1743,31 @@ export const FOLDER_GONE_WITHIN = 60_000;
 export const SERVER_TOLD_WITHIN = 30_000;
 /** LM15's interrupted sign-outs: how many, and the longest wait before the interruption (ms). */
 export const INTERRUPTIONS = Object.freeze({ count: 10, longest: 400 });
+/**
+ * LM15's cut switch (RV-F2-1): the shell's own (src-tauri/src/commands.rs: CUT_VARIABLE, CUT_EXIT_CODE and cut_step),
+ * compiled only into the WebDriver builds (scripts/webdriver-build.mjs, CUT_FEATURE). A launch with the variable set to
+ * a step stops after that step of an identity change, exiting at once with the code, as a process cut there would stop.
+ */
+export const CUT_VARIABLE = "UNIIVERSE_CUT_AFTER";
+/** The exit code of a process the cut switch stopped. */
+export const CUT_EXIT_CODE = 86;
+/** The steps the switch can stop after, in the order of an identity change (local-protection §3.5). */
+export const CUT_STEPS = Object.freeze(/** @type {const} */ (["state", "record", "pictures"]));
+/** By when a sign-out cut at its step must have ended the process. */
+export const CUT_WITHIN = 30_000;
+
+/**
+ * The environment of a launch: `env` with no cut switch, in any case (Windows does not tell cases apart), and with `cut`
+ * the switch at that step.
+ * @param {Record<string, string | undefined>} env
+ * @param {import("./native-check-local.d.mts").CutStep | null} cut
+ * @returns {Record<string, string | undefined>}
+ */
+export function cutEnvironment(env, cut) {
+  if (cut !== null && !CUT_STEPS.includes(cut)) throw new Error(`no step of an identity change is named ${JSON.stringify(cut)}`);
+  const kept = Object.fromEntries(Object.entries(env).filter(([key]) => key.toUpperCase() !== CUT_VARIABLE));
+  return cut === null ? kept : { ...kept, [CUT_VARIABLE]: cut };
+}
 
 /**
  * web-folder.json's fields as the checks compare them: the folder's id, the owner's tag and the
@@ -1949,44 +1974,136 @@ export function interruptedOutcome(seen) {
 }
 
 /**
- * LM15 (F4): ten interrupted sign-outs, each by WM_CLOSE or TerminateProcess (in turn) after 0 to
- * 400 ms. After a relaunch on the same folder, one of two states holds, never a mix
- * (interruptedOutcome). Each round signs in first when it has to (through the page's own invoke: the
- * form's start and notice are LM13's), and the folder must be gone within 60 s only when signed out.
+ * Where an interrupted sign-out stopped (RV-F2-1), read once no process of the app runs and before the relaunch, from
+ * web-folder.json, the record's credential and whether the restart's new process ran: not begun (the member's folder
+ * and the credential, as before the sign-out); after the state (a new folder with no owner, the credential still
+ * there); after the record (that new folder, the credential gone, and no restart); done (the same, and the restart's
+ * process ran). Anything else is no point of the sign-out's order.
+ * @param {{ web: import("./native-check-local.d.mts").WebState | null, tag: string, folder: string, main: boolean, restarted: boolean }} seen
+ * @returns {import("./native-check-local.d.mts").InterruptedPoint}
+ */
+export function interruptedPoint({ web, tag, folder, main, restarted }) {
+  if (web === null) return "other";
+  if (web.owner === tag && web.folder === folder && main && !restarted) return "notBegun";
+  if (web.owner !== null || web.folder === folder) return "other";
+  if (main) return restarted ? "other" : "afterState";
+  return restarted ? "done" : "afterRecord";
+}
+/** Each point in words. */
+const POINT_WORDS = Object.freeze({ notBegun: "not begun", afterState: "after the state", afterRecord: "after the record", done: "done", other: "at NO POINT of the order" });
+/** The outcome each point must give after the relaunch: the member kept (row 8) where the sign-out had not begun; signed out after the state (row 7 ends the record), after the record and once done (row 6). */
+const OUTCOME_OF_POINT = Object.freeze({ notBegun: "signedIn", afterState: "signedOut", afterRecord: "signedOut", done: "signedOut", other: null });
+
+/**
+ * LM15 (F4; RV-F2-1): sign-outs interrupted from outside the app, then cut inside it.
+ *
+ * Ten, each by WM_CLOSE or TerminateProcess (in turn) after 0 to 400 ms. Where each stopped is read before the relaunch
+ * (interruptedPoint) and counted; after a relaunch on the same folder one of two states holds, never a mix
+ * (interruptedOutcome), and the one its point gives. An interruption from outside lands before the sign-out's native
+ * work or after all of it, never between its steps, which take milliseconds: these rounds show its two ends.
+ *
+ * Then one per step of the order (CUT_STEPS), cut there by the WebDriver build's own switch: the member, signed in, is
+ * launched again with the switch (the start keeps the member: row 8) and signs out. The process must exit with the
+ * switch's code, and stop where its step says: after the state, a new folder with no owner and the credential still
+ * there; after the record or the pictures, the credential gone and its token pending. The relaunch must sign out (row 7
+ * ends the record the state's cut left; row 6 sends the pending end) and take the old folder; the server is told, the
+ * pending entry and the member's row go, and the picture folders and the trash are empty.
+ *
+ * Each sign-out starts signed in, through the page's own invoke when it has to (the form's start and notice are LM13's).
  * @param {import("./native-check-local.d.mts").IdentityContext} context
  * @param {{ random?: () => number }} [options]
  */
 export function lm15(context, { random = Math.random } = {}) {
   return fromReset(context, async (t) => {
-    const outcomes = { signedIn: 0, signedOut: 0, mix: 0 };
-    /** @type {string[]} */
-    const mixes = [];
-    for (let round = 0; round < INTERRUPTIONS.count; round += 1) {
-      const how = round % 2 === 0 ? "close" : "terminate";
-      const after = Math.floor(random() * (INTERRUPTIONS.longest + 1));
+    const tag = context.tag("normal");
+    /** A launch on the folder kept, signed in if the session is not live: the member's folder. @param {string} what */
+    const signedIn = async (what) => {
       const launched = await context.launch({ keep: true });
-      needed(launched.attached, `round ${round + 1}: no session attached (${launched.why ?? "no reason given"})`);
+      needed(launched.attached, `${what}: no session attached (${launched.why ?? "no reason given"})`);
       if ((await context.status()).state !== "live") {
         const answer = await context.signIn("normal", { form: false });
-        needed(answer.status === 200 && !answer.restarting, `round ${round + 1}: the sign-in answered ${answer.status ?? answer.kind ?? "nothing"}`);
+        needed(answer.status === 200 && !answer.restarting, `${what}: the sign-in answered ${answer.status ?? answer.kind ?? "nothing"}`);
       }
       const before = context.web();
-      needed(before !== null && before.owner === context.tag("normal"), `round ${round + 1}: the folder was not claimed for the member before the sign-out`);
-      const folder = /** @type {import("./native-check-local.d.mts").WebState} */ (before).folder;
-      await context.interruptSignOut(how, after);
+      needed(before !== null && before.owner === tag, `${what}: the folder was not claimed for the member before the sign-out`);
+      return /** @type {import("./native-check-local.d.mts").WebState} */ (before).folder;
+    };
+    /** The relaunch on the same folder after a sign-out from `folder` stopped: its outcome. @param {string} what @param {string} folder */
+    const relaunch = async (what, folder) => {
       const relaunched = await context.launch({ keep: true });
-      needed(relaunched.attached, `round ${round + 1}: the relaunch attached no session (${relaunched.why ?? "no reason given"})`);
+      needed(relaunched.attached, `${what}: the relaunch attached no session (${relaunched.why ?? "no reason given"})`);
       const status = await context.status();
       const web = context.web();
       const credential = (await context.credentials()).main;
       const signedOut = status.state === "none" && web !== null && web.folder !== folder;
       const gone = signedOut ? (await context.folderGone(folder, FOLDER_GONE_WITHIN)).gone : null;
-      const outcome = interruptedOutcome({ state: status.state, member: status.member === "normal", web, tag: context.tag("normal"), folder, credential, gone });
+      return interruptedOutcome({ state: status.state, member: status.member === "normal", web, tag, folder, credential, gone });
+    };
+
+    const points = { notBegun: 0, afterState: 0, afterRecord: 0, done: 0, other: 0 };
+    const outcomes = { signedIn: 0, signedOut: 0, mix: 0 };
+    /** @type {string[]} */
+    const wrong = [];
+    for (let round = 0; round < INTERRUPTIONS.count; round += 1) {
+      const how = round % 2 === 0 ? "close" : "terminate";
+      const after = Math.floor(random() * (INTERRUPTIONS.longest + 1));
+      const what = `round ${round + 1}`;
+      const folder = await signedIn(what);
+      const interrupted = await context.interruptSignOut(how, after);
+      const web = context.web();
+      const main = (await context.credentials()).main;
+      const point = interruptedPoint({ web, tag, folder, main, restarted: interrupted.restarted });
+      points[point] += 1;
+      const outcome = await relaunch(what, folder);
       outcomes[outcome.kind] += 1;
-      if (outcome.kind === "mix") mixes.push(`round ${round + 1} (${how} after ${after} ms): ${outcome.said}`);
+      if (outcome.kind !== OUTCOME_OF_POINT[point]) {
+        wrong.push(`${what} (${how} after ${after} ms): stopped ${POINT_WORDS[point]} (${describeWeb(web, tag)}; the credential ${main ? "present" : "absent"}; the restart ${interrupted.restarted ? "ran" : "did not run"}), then ${outcome.said}`);
+      }
       await context.end();
     }
-    t.check(outcomes.mix === 0, `${INTERRUPTIONS.count} interrupted sign-outs (WM_CLOSE and TerminateProcess in turn, after 0 to ${INTERRUPTIONS.longest} ms): ${outcomes.signedIn} signed in, in the same folder, with the credential; ${outcomes.signedOut} signed out, the old folder gone; ${outcomes.mix} a mix${mixes.length ? `: ${mixes.join("; ")}` : ""}`);
+    t.check(
+      wrong.length === 0,
+      `${INTERRUPTIONS.count} interrupted sign-outs (WM_CLOSE and TerminateProcess in turn, after 0 to ${INTERRUPTIONS.longest} ms), stopped ${points.notBegun} not begun, ${points.afterState} after the state, ${points.afterRecord} after the record, ${points.done} done, ${points.other} at no point of the order; after the relaunch ${outcomes.signedIn} signed in, in the same folder, with the credential; ${outcomes.signedOut} signed out, the old folder gone; ${outcomes.mix} a mix${wrong.length ? `; ${wrong.length} not as their point gives: ${wrong.join("; ")}` : ""}`,
+    );
+
+    for (const step of CUT_STEPS) {
+      const what = `the cut after the ${step}`;
+      const folder = await signedIn(what);
+      // The switch reaches a process from its launch: the member's session is made first, then the app is closed and launched with it.
+      await context.end();
+      const launched = await context.launch({ keep: true, cut: step });
+      needed(launched.attached, `${what}: the launch with the switch attached no session (${launched.why ?? "no reason given"})`);
+      const kept = await context.status();
+      const keptWeb = context.web();
+      const keptCredential = (await context.credentials()).main;
+      needed(
+        kept.state === "live" && kept.member === "normal" && keptWeb !== null && keptWeb.folder === folder && keptWeb.owner === tag && keptCredential,
+        `${what}: the launch with the switch did not keep the member in their folder, as row 8 does (the state ${kept.state ?? "not read"}; ${describeWeb(keptWeb, tag)}; the same folder ${keptWeb?.folder === folder ? "yes" : "no"}; the credential ${keptCredential ? "present" : "absent"})`,
+      );
+      const mark = context.mark();
+      const cut = await context.cutSignOut();
+      t.check(cut.exited && cut.code === CUT_EXIT_CODE, `${what}: ${cut.exited ? `the process exited with ${cut.code ?? "no code"} after ${cut.ms} ms` : `the process STILL RAN ${CUT_WITHIN / 1000} s after the sign-out`}`);
+      const web = context.web();
+      const credentials = await context.credentials();
+      const point = interruptedPoint({ web, tag, folder, main: credentials.main, restarted: false });
+      const pending = step !== "state";
+      t.check(
+        point === (step === "state" ? "afterState" : "afterRecord") && credentials.pending === pending,
+        `${what}, before the relaunch: stopped ${POINT_WORDS[point]} (${describeWeb(web, tag)}; the credential ${credentials.main ? "present" : "absent"}; the pending entry ${credentials.pending ? "present" : "absent"}${credentials.pending === pending ? "" : ", NOT AS ITS STEP GIVES"})`,
+      );
+      const outcome = await relaunch(what, folder);
+      t.check(outcome.kind === "signedOut", `${what}, after the relaunch (row ${step === "state" ? 7 : 6}): ${outcome.kind === "signedOut" ? "signed out" : outcome.kind === "signedIn" ? "STILL SIGNED IN" : "A MIX"}: ${outcome.said}`);
+      const told = await context.told(mark, SERVER_TOLD_WITHIN);
+      const gone = await context.pendingGone(SERVER_TOLD_WITHIN);
+      const rows = await context.rows("normal");
+      // A cut before the pictures leaves them to the relaunch, whose start or first status takes them out.
+      const pictures = await context.pictures(SERVER_TOLD_WITHIN);
+      t.check(
+        told && gone && rows === 0 && pictures.private === 0 && pictures.trash === 0,
+        `${what}: ${told ? "the server told (POST /api/desktop/session/end with a bearer)" : `NO POST /api/desktop/session/end with a bearer within ${SERVER_TOLD_WITHIN / 1000} s`}; the pending entry ${gone ? "gone" : "STILL THERE"}; the member's desktop session rows: ${rows}; the private picture folders hold ${pictures.private} entr(ies), the trash ${pictures.trash}`,
+      );
+      await context.end();
+    }
   });
 }
 

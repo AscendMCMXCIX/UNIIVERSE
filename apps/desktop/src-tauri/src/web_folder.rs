@@ -68,14 +68,16 @@ pub const ALLOWED: [&str; 7] = [
     "image-cache",
 ];
 /// The waits before each new attempt to read the state file after any error, NotFound included,
-/// as `window_state::read` waits: 37 ms at most. On Windows Defender or the search indexer can hold
-/// a file just written, as at a start right after a sign-out's restart. And the file can be read
-/// while a write replaces it: by a process that runs without the identity lock (`instance` lets
-/// one through when the lock cannot be taken) beside the instance that writes, by the native
-/// check, and by a restart's new process while the old one still writes. On Windows a rename
-/// over the file can leave its name with no file for a moment (window_state's race test met
-/// NotFound in about 1 read in 40 while another thread renamed), and a NotFound that passes must
-/// never read as a first start, which would condemn or sweep the folder in use.
+/// as `window_state::read` waits: 37 ms at most. The retries guard against programs outside the
+/// app: on Windows, Defender, the search indexer or a backup tool can hold a file just written
+/// for a moment (as at a start right after a sign-out's restart), and a transient refusal must
+/// never read as a missing file, which would condemn or sweep the folder in use. A refusal that
+/// outlasts them reads as unreadable, which no row acts on (row 11; RV-F2-2). No writer of the
+/// file runs beside a start that holds the instance lock (local-protection F3): the start writes
+/// before the window exists; the sign-in's commit, the sign-out and an ended account's removal
+/// write under the identity lock; all of them run in the instance lock's holder, and a restart's
+/// new process takes the lock, and reads the file, only once the old one has exited (`instance`).
+/// A start without the instance lock acts on nothing it reads (row 1).
 const READ_RETRY_DELAYS: [Duration; 4] = [
     Duration::from_millis(2),
     Duration::from_millis(5),
@@ -240,9 +242,13 @@ impl State {
 pub enum Read {
     /// No file.
     Missing,
-    /// A file this build cannot read: not a regular file, over `MAX_BYTES`, not a valid state, or
-    /// unreadable after the retries.
+    /// A file this build cannot read: not a regular file, over `MAX_BYTES`, or not a valid state.
     Damaged,
+    /// A file that could not be read: an error other than NotFound, after the retries (another
+    /// program holding it with no read sharing, or with a byte-range lock; access refused). It may
+    /// hold a member's claim, so no row acts on it (row 11): the next start reads it again
+    /// (RV-F2-2).
+    Unreadable,
     /// A later build's file, with the folder it names if this build can read its name. It is
     /// never written over, and nothing it names is deleted.
     Newer {
@@ -254,15 +260,16 @@ pub enum Read {
 /// The state file in `app_folder`. Only a regular file is read, never a link, a pipe or a device,
 /// and only up to `MAX_BYTES`. A read failing with any error but `InvalidData`, NotFound included,
 /// is tried again (`READ_RETRY_DELAYS`); then the last attempt's error decides: NotFound reads as
-/// missing, any other as damaged.
+/// missing, any other as unreadable.
 pub fn read(app_folder: &Path) -> Read {
     read_with(&app_folder.join(STATE_FILE), read_bytes)
 }
 
 /// `read`'s work on the file at `path`, with `attempt` as its step that reads the file (tests make
-/// it fail). A file that is not a regular one (`InvalidData`) is final; any other error, NotFound
-/// included, is tried again after each of `READ_RETRY_DELAYS`, and the last one decides.
-fn read_with(path: &Path, mut attempt: impl FnMut(&Path) -> io::Result<Vec<u8>>) -> Read {
+/// it fail, tests/commands.rs's start among them). A file that is not a regular one
+/// (`InvalidData`) is final; any other error, NotFound included, is tried again after each of
+/// `READ_RETRY_DELAYS`, and the last one decides.
+pub fn read_with(path: &Path, mut attempt: impl FnMut(&Path) -> io::Result<Vec<u8>>) -> Read {
     let mut delays = READ_RETRY_DELAYS.iter();
     loop {
         match attempt(path) {
@@ -271,7 +278,7 @@ fn read_with(path: &Path, mut attempt: impl FnMut(&Path) -> io::Result<Vec<u8>>)
             Err(error) => match delays.next() {
                 Some(delay) => thread::sleep(*delay),
                 None if error.kind() == io::ErrorKind::NotFound => return Read::Missing,
-                None => return Read::Damaged,
+                None => return Read::Unreadable,
             },
         }
     }
@@ -464,6 +471,9 @@ pub enum Outcome {
     SignOutFinished,
     /// Rows 9 and 10: the owner's record is gone, or is another member's.
     Condemned(Why),
+    /// Row 11: the state file could not be read: nothing written or deleted, and the start falls
+    /// back to Tauri's default folder.
+    Unreadable,
 }
 
 /// The start's plan, carried out in this order: write `state` when `write` is set; end the record
@@ -471,7 +481,7 @@ pub enum Outcome {
 /// sweep, keeping `folder`, when `sweep` is set; then build the window on `folder`.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Plan {
-    /// The row that matched (1 to 10).
+    /// The row that matched (1 to 11).
     pub row: u8,
     /// The state in force once the start has run; none when there is no state of this build for
     /// this server (row 1 without one, row 2).
@@ -491,7 +501,7 @@ pub struct Plan {
     pub outcome: Outcome,
 }
 
-/// The start's decision (pure): the first matching row of ten wins. `locked` is whether this
+/// The start's decision (pure): the first matching row of eleven wins. `locked` is whether this
 /// process holds the instance lock, `read` what the state file says, `origin` this build's server,
 /// `holder` the credential record, `mode` where member data may go, and `fresh` a new folder's id
 /// (`new_folder_id`), used when the plan makes a new folder.
@@ -508,6 +518,7 @@ pub struct Plan {
 /// | 8 | owner T | member T | keep; sweep | new folder, owner T; sweep; pictures out |
 /// | 9 | owner T | another member | new folder, no owner; end the record; sweep; pictures out | the same |
 /// | 10 | owner T | none | new folder, no owner; sweep; pictures out | the same |
+/// | 11 | unreadable: an error other than NotFound, after the retries | any | Tauri's default folder; nothing written, ended, taken out or deleted; the folder check unknown | the same |
 ///
 /// A kept folder is marked `disk` (written if it was not). A notice carries over to a Memory
 /// start's new folder for the same owner. A Memory start that condemns a folder with an owner and
@@ -521,7 +532,7 @@ pub fn plan_start(
     fresh: FolderId,
 ) -> Plan {
     let in_disk = mode == Mode::Disk;
-    // Rows 1 and 2: nothing written, ended, taken out or deleted.
+    // Rows 1, 2 and 11: nothing written, ended, taken out or deleted.
     let untouched = |row, state, folder, outcome| Plan {
         row,
         state,
@@ -571,6 +582,9 @@ pub fn plan_start(
     let unreadable = matches!(holder, Holder::StoreError | Holder::Newer);
     let (why, old) = match read {
         Read::Newer { folder } => return untouched(2, None, folder, Outcome::Newer),
+        // Row 11: a file that cannot be read may hold a member's claim, and a live record beside
+        // it: nothing acts on it, and the next start reads it again (RV-F2-2).
+        Read::Unreadable => return untouched(11, None, None, Outcome::Unreadable),
         Read::Missing => (Why::Missing, None),
         Read::Damaged => (Why::Damaged, None),
         Read::Ok(state) if state.origin != origin => (Why::OtherOrigin, Some(state)),
@@ -962,7 +976,8 @@ pub struct Started {
     /// The window's folder; none for Tauri's default.
     pub folder: Option<FolderId>,
     /// The start fell back to Tauri's default folder: the folder or the state could not be made
-    /// ready or written. Nothing was ended, taken out or swept, and the folder check is unknown.
+    /// ready or written, or the state file could not be read (row 11). Nothing was ended, taken out
+    /// or swept, and the folder check is unknown.
     pub fell_back: bool,
     /// The plan ended the record (rows 5, 7 and 9) and the record could not be ended: the record's
     /// member does not own the folder in use, so the folder check is unknown, and no end check runs
@@ -998,10 +1013,10 @@ impl Started {
 /// record (`live`, row 8); the record ended; the members' pictures taken out; the sweep started;
 /// then the caller builds the window on `Started::folder`.
 ///
-/// Rows 1 and 2 write, end, take out and delete nothing. From row 3 on, a folder or a state that
-/// cannot be made ready or written falls back to Tauri's default folder with nothing else done:
-/// nothing given to the commands, no record ended, no pictures taken out, no sweep, no early
-/// check.
+/// Rows 1 and 2 write, end, take out and delete nothing; row 11 neither, and falls back to Tauri's
+/// default folder, the folder check unknown. From row 3 to 10, a folder or a state that cannot be
+/// made ready or written falls back the same way with nothing else done: nothing given to the
+/// commands, no record ended, no pictures taken out, no sweep, no early check.
 pub fn carry_out(plan: &Plan, live: bool, steps: &mut impl StartSteps) -> Started {
     let mut started = Started {
         folder: plan.folder.clone(),
@@ -1010,6 +1025,9 @@ pub fn carry_out(plan: &Plan, live: bool, steps: &mut impl StartSteps) -> Starte
         newer: plan.outcome == Outcome::Newer,
         early_check: false,
     };
+    if plan.outcome == Outcome::Unreadable {
+        return Started::fallback();
+    }
     if !plan.sweep {
         return started;
     }
@@ -1058,6 +1076,7 @@ pub fn start_line(plan: &Plan, started: &Started) -> String {
         Outcome::Fresh => "fresh".to_owned(),
         Outcome::SignOutFinished => "sign-out finished".to_owned(),
         Outcome::Condemned(cause) => format!("condemned ({})", why(cause)),
+        Outcome::Unreadable => "unreadable".to_owned(),
     };
     let mut line = format!("[web folder] start: row {}, {outcome}", plan.row);
     for (flag, text) in [
@@ -1870,12 +1889,13 @@ mod tests {
             "found at the last attempt"
         );
         assert_eq!(attempts, READ_RETRY_DELAYS.len() + 1);
+        // A refusal at every attempt: unreadable, never damaged (RV-F2-2), after the same waits.
         let mut attempts = 0;
         let refused = read_with(&path, |_| {
             attempts += 1;
             Err(refusal())
         });
-        assert_eq!(refused, Read::Damaged);
+        assert_eq!(refused, Read::Unreadable);
         assert_eq!(attempts, READ_RETRY_DELAYS.len() + 1, "bounded");
         // No file at every attempt: missing, after the same bounded waits.
         let mut attempts = 0;
@@ -1892,7 +1912,7 @@ mod tests {
         );
         assert!(started.elapsed() >= READ_RETRY_DELAYS.iter().sum::<Duration>());
         // The last attempt's error decides: refusals, then no file, is missing; the reverse is
-        // damaged.
+        // unreadable.
         let mut attempts = 0;
         let last_missing = read_with(&path, |_| {
             attempts += 1;
@@ -1912,7 +1932,7 @@ mod tests {
                 refusal()
             })
         });
-        assert_eq!(last_refused, Read::Damaged);
+        assert_eq!(last_refused, Read::Unreadable);
         // A file that is not a regular one is final: never tried again.
         let mut attempts = 0;
         let not_regular = read_with(&path, |_| {
@@ -1925,7 +1945,7 @@ mod tests {
 
     /// The file held as Defender or the search indexer can hold a file just written, sharing
     /// nothing, and let go about 10 ms later while the read waits, as window_state's own test holds
-    /// its file: read once, the state would be damaged.
+    /// its file: read once, the state would be unreadable.
     #[cfg(windows)]
     #[test]
     fn state_held_without_sharing_for_a_moment_is_read() {
@@ -1951,6 +1971,61 @@ mod tests {
         let found = read(dir.path());
         letting_go.join().unwrap();
         assert_eq!(found, Read::Ok(state(None, true, None)));
+    }
+
+    /// RV-F2-2: a state file the start cannot read is not a damaged one. Another program can hold
+    /// it with no read sharing, or with a byte-range lock, for longer than the read's retries: here
+    /// every attempt is refused while the file holds member A's claim and A's record is live. No
+    /// row may act on that, in either mode: nothing written, no record ended, no pictures taken
+    /// out, nothing swept; the file is left as it was.
+    #[test]
+    fn an_unreadable_state_is_not_damaged_and_no_row_acts_on_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let claimed = state(Some(owner_tag(USER_A)), true, None);
+        write(dir.path(), &claimed).unwrap();
+        let path = dir.path().join(STATE_FILE);
+        let mut attempts = 0;
+        let found = read_with(&path, |_| {
+            attempts += 1;
+            Err(io::Error::from(io::ErrorKind::PermissionDenied))
+        });
+        assert_eq!(
+            attempts,
+            READ_RETRY_DELAYS.len() + 1,
+            "tried again, bounded"
+        );
+        let a_live = Holder::Member {
+            tag: owner_tag(USER_A),
+            live: true,
+        };
+        let acts: Vec<String> = [Mode::Disk, Mode::Memory]
+            .into_iter()
+            .map(|mode| {
+                let plan = plan_start(true, found.clone(), ORIGIN, a_live.clone(), mode, id('f'));
+                (mode, plan)
+            })
+            .filter(|(_, plan)| plan.write || plan.end_record || plan.pictures_out || plan.sweep)
+            .map(|(mode, plan)| {
+                format!(
+                    "{mode:?}: row {}: write {}, end the record {}, pictures out {}, sweep {}",
+                    plan.row, plan.write, plan.end_record, plan.pictures_out, plan.sweep
+                )
+            })
+            .collect();
+        assert!(
+            found != Read::Damaged && acts.is_empty(),
+            "read as {found:?}; {acts:#?}"
+        );
+        assert_eq!(found, Read::Unreadable);
+        for mode in [Mode::Disk, Mode::Memory] {
+            let plan = plan_start(true, found.clone(), ORIGIN, a_live.clone(), mode, id('f'));
+            assert_eq!(
+                (plan.row, plan.outcome, plan.state, plan.folder),
+                (11, Outcome::Unreadable, None, None),
+                "{mode:?}"
+            );
+        }
+        assert_eq!(read(dir.path()), Read::Ok(claimed), "the file as it was");
     }
 
     #[test]
@@ -2048,6 +2123,7 @@ mod tests {
         vec![
             ("missing", Read::Missing),
             ("damaged", Read::Damaged),
+            ("unreadable", Read::Unreadable),
             (
                 "newer",
                 Read::Newer {
@@ -2076,6 +2152,7 @@ mod tests {
         match read {
             "missing" | "damaged" | "another server's" => [3, 3, 5, 5, 5, 5, 5],
             "newer" | "newer, no folder" => [2; 7],
+            "unreadable" => [11; 7],
             "no owner" | "no owner, disk" | "no owner, notice" | "no owner, disk, notice" => {
                 [4, 4, 6, 7, 7, 7, 7]
             }
@@ -2186,7 +2263,7 @@ mod tests {
                     };
                     assert_eq!(unlocked, untouched, "{case}, unlocked");
                     seen.insert((1, mode == Mode::Disk));
-                    // Rows 2 to 10, with the lock.
+                    // Rows 2 to 11, with the lock.
                     let plan = plan_start(
                         true,
                         read.clone(),
@@ -2216,6 +2293,23 @@ mod tests {
                             sweep: false,
                             removed: false,
                             outcome: Outcome::Newer,
+                        };
+                        assert_eq!(plan, untouched, "{case}");
+                        continue;
+                    }
+                    if row == 11 {
+                        // Unreadable: nothing written, ended, taken out or deleted, and no folder
+                        // of its own (RV-F2-2).
+                        let untouched = Plan {
+                            row: 11,
+                            state: None,
+                            folder: None,
+                            write: false,
+                            end_record: false,
+                            pictures_out: false,
+                            sweep: false,
+                            removed: false,
+                            outcome: Outcome::Unreadable,
                         };
                         assert_eq!(plan, untouched, "{case}");
                         continue;
@@ -2281,10 +2375,10 @@ mod tests {
                 }
             }
         }
-        let every_row: BTreeSet<(u8, bool)> = (1..=10)
+        let every_row: BTreeSet<(u8, bool)> = (1..=11)
             .flat_map(|row| [(row, true), (row, false)])
             .collect();
-        assert_eq!(seen, every_row, "rows 1 to 10, in both modes");
+        assert_eq!(seen, every_row, "rows 1 to 11, in both modes");
     }
 
     /// 8n's table, the Memory column (encryption-gate.md §3.1; PLAN-phase8.md 8ab): with the lock,
@@ -2306,7 +2400,7 @@ mod tests {
                     Mode::Memory,
                     fresh.clone(),
                 );
-                if plan.row < 3 {
+                if plan.row < 3 || plan.row == 11 {
                     assert!(!plan.sweep && !plan.write && !plan.removed, "{case}");
                     continue;
                 }
@@ -2391,7 +2485,10 @@ mod tests {
                         assert!(memory.sweep && memory.pictures_out, "{case}: swept");
                         assert!(!memory.state.unwrap().disk, "{case}");
                     } else {
-                        assert!(asked.is_empty(), "{case}: rows 1 and 2 are not resolved");
+                        assert!(
+                            asked.is_empty(),
+                            "{case}: rows 1, 2 and 11 are not resolved"
+                        );
                         assert_eq!(unconfirmed, (disk, Mode::Disk), "{case}");
                     }
                     // A Memory start is never resolved again, and never goes to Disk.
@@ -2997,6 +3094,12 @@ mod tests {
                             effects.steps
                         );
                         let did = |step: Step| effects.steps.contains(&step);
+                        if plan.row == 11 {
+                            // Unreadable: nothing done, and the start falls back (RV-F2-2).
+                            assert_eq!(started, Started::fallback(), "{case}");
+                            assert!(effects.steps.is_empty(), "{case}: {:?}", effects.steps);
+                            continue;
+                        }
                         assert_eq!(started.folder, plan.folder, "{case}");
                         assert!(!started.fell_back && !started.end_failed, "{case}");
                         assert_eq!(started.newer, plan.row == 2, "{case}");
@@ -3027,7 +3130,7 @@ mod tests {
                 }
             }
         }
-        assert_eq!(rows_seen, (1..=10).collect(), "rows 1 to 10");
+        assert_eq!(rows_seen, (1..=11).collect(), "rows 1 to 11");
     }
 
     #[test]
@@ -3411,6 +3514,21 @@ mod tests {
             fallback.ends_with("fell back to the default folder"),
             "{fallback}"
         );
+        // Row 11 (RV-F2-2): the start falls back, having done nothing.
+        let unread = plan_start(
+            true,
+            Read::Unreadable,
+            ORIGIN,
+            Holder::None,
+            Mode::Disk,
+            id('f'),
+        );
+        let unread_started = carry_out(&unread, false, &mut Recorded::default());
+        let unread = start_line(&unread, &unread_started);
+        assert_eq!(
+            unread,
+            "[web folder] start: row 11, unreadable; fell back to the default folder"
+        );
         assert_eq!(
             check_line(FolderState::Elsewhere, Some(true)),
             "[web folder] folder check: elsewhere; crash reports inside the folder: yes"
@@ -3419,7 +3537,12 @@ mod tests {
             check_line(FolderState::Unknown, None),
             "[web folder] folder check: unknown; crash reports inside the folder: unknown"
         );
-        for line in [line, fallback, check_line(FolderState::Own, Some(false))] {
+        for line in [
+            line,
+            fallback,
+            unread,
+            check_line(FolderState::Own, Some(false)),
+        ] {
             for secret in [
                 ORIGIN,
                 id('a').as_str(),

@@ -298,6 +298,9 @@ import {
   COPY_SEAL,
   copyModeOf,
   copyOnDiskFor,
+  CUT_VARIABLE,
+  CUT_WITHIN,
+  cutEnvironment,
   dataFolderProblem,
   describeReset,
   diskOffVerdict,
@@ -388,6 +391,9 @@ const option = (name, fallback) => {
 };
 const windows = process.platform === "win32";
 const platform = windows ? "Windows (WebView2)" : process.platform === "linux" ? "Linux (WebKitGTK)" : process.platform;
+// The WebDriver builds' cut switch (LM15; native-check-local.mjs, CUT_VARIABLE) reaches only the launch that names it
+// (startAttached's cut): no launch inherits it from the check's own environment.
+for (const key of Object.keys(process.env)) if (key.toUpperCase() === CUT_VARIABLE) delete process.env[key];
 /**
  * The mode, and the shell it checks (scripts/native-check-modes.mjs): the release shell unless --build
  * test, by default in cargo's target directory, where scripts/build-shells.mjs builds it.
@@ -1371,8 +1377,11 @@ async function wd(method, path, body, ms = 90_000) {
  * On Windows the launch is the check's own and the session attaches to it (K8; startAttachedSession).
  */
 const SESSION_STARTS_WITHIN = 180_000;
-const startSession = ({ keepProfile = false, variables = {} } = {}) =>
-  windows ? startAttachedSession({ keepProfile, variables }) : wd("POST", "/session", { capabilities: { alwaysMatch: { "tauri:options": { application: app } } } }, SESSION_STARTS_WITHIN);
+const startSession = ({ keepProfile = false, variables = {}, cut = null } = {}) => {
+  // The cut switch (LM15) reaches a launch of the check's own: an attached one, on Windows.
+  if (cut !== null && !windows) throw new Error("the cut switch reaches only an attached launch (Windows)");
+  return windows ? startAttachedSession({ keepProfile, variables, cut }) : wd("POST", "/session", { capabilities: { alwaysMatch: { "tauri:options": { application: app } } } }, SESSION_STARTS_WITHIN);
+};
 /** `promise`'s value, or `fallback` once `ms` have passed (the promise is then left to settle unread). */
 function within(promise, ms, fallback) {
   let timer;
@@ -1635,12 +1644,13 @@ const originOf = (url) => {
  * with no WEBVIEW2_* variable (scripts/native-check-attach.mjs, attachEnvironment), so that its web
  * view runs on the folder the app chose, which msedgedriver's launch mode and the check's other
  * launches move; and HTTPS_PROXY at the run's refusing proxy, as every launch. Never handed the
- * check's output pipes. A row's own `variables` (8ab) go over the rest (LM23's
+ * check's output pipes. With `cut`, the WebDriver build's cut switch at that step (LM15;
+ * cutEnvironment); without, none. A row's own `variables` (8ab) go over the rest (LM23's
  * WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS, which the shell must remove; LM28's TEMP and TMP). The
  * launch, with its process named by its id and creation time (null if it never ran).
  */
-async function startAttached({ variables = {} } = {}) {
-  const env = attachEnvironment(process.env, refusingProxy);
+async function startAttached({ variables = {}, cut = null } = {}) {
+  const env = cutEnvironment(attachEnvironment(process.env, refusingProxy), cut);
   // In the disk pass (K18) its TEMP and TMP are on the mounted volume's drive.
   const temp = launchTemp ? withVariable(withVariable(env, "TEMP", launchTemp), "TMP", launchTemp) : env;
   const child = spawn(app, [], { env: Object.entries(variables).reduce((all, [name, value]) => withVariable(all, name, value), temp), stdio: "ignore" });
@@ -1692,11 +1702,11 @@ function removeProfile(when) {
  * (startAttached); its DevTools port is awaited under the folder in use (waitForPort), and
  * tauri-driver attaches a session to it (attachCapabilities); the port is kept on the launch (LM24's
  * renderer crash). tauri-driver's answer to POST /session. When the session does not start, the
- * launch is ended and the error thrown.
+ * launch is ended and the error thrown. `variables` and `cut` are the launch's (startAttached).
  */
-async function startAttachedSession({ keepProfile = false, variables = {} } = {}) {
+async function startAttachedSession({ keepProfile = false, variables = {}, cut = null } = {}) {
   if (!keepProfile) removeProfile("before an attached start");
-  const launch = await startAttached({ variables });
+  const launch = await startAttached({ variables, cut });
   attachedLaunch = launch;
   try {
     if (!launch.root) throw new Error("attach mode: the app did not start");
@@ -2947,10 +2957,10 @@ async function runLocalMode() {
    */
   const changes = {
     reset: context.reset,
-    launch: async ({ keep = false, restarts = false } = {}) => {
+    launch: async ({ keep = false, restarts = false, cut = null } = {}) => {
       if (!restarts) {
         try {
-          session = (await startSession({ keepProfile: keep })).sessionId;
+          session = (await startSession({ keepProfile: keep, cut })).sessionId;
           await wd("POST", `/session/${session}/timeouts`, { script: 30000 });
           await ready();
           return { attached: true, why: null };
@@ -2960,7 +2970,7 @@ async function runLocalMode() {
       }
       // A launch whose start restarts the app at once (an ended account): its process is watched, not attached.
       if (!keep) removeProfile("before a launch");
-      const launch = await startAttached();
+      const launch = await startAttached({ cut });
       if (!launch.root) return { attached: false, why: "the app did not start", restart: null };
       const first = { name: identity(launch.root), pid: launch.root.pid, process: launch.root };
       const restart = await awaitRestart([first]);
@@ -3091,6 +3101,7 @@ async function runLocalMode() {
     interruptSignOut: async (how, after) => {
       const root = attachedLaunch?.root ?? null;
       const captured = root ? processTree(await win(["snapshot", app]).catch(() => []), [root]) : [];
+      const before = await appProcesses();
       // The page's own invoke, its answer not awaited (it may never come), then the interruption.
       await inPage(`void window.__TAURI_INTERNALS__.invoke("sign_out").catch(() => {}); return true;`).catch(() => null);
       await sleep(after);
@@ -3101,10 +3112,37 @@ async function runLocalMode() {
       await letGo();
       // Whatever it left running (the app, a process its restart started, their web views) ends, and its web view's processes are awaited.
       if (captured.length) await win(["wait-exit", ENDED_WITHIN, ...captured.map(identity)], { timeout: ENDED_WITHIN + 15_000 }).catch(() => null);
+      // A process of the build the launch had not started, once the launch's own exited: the restart's, which the
+      // old process starts as it exits, so the sign-out had finished (LM15's "done").
+      const restarted = (await appProcesses()).some((p) => !before.some((b) => b.name === p.name));
       for (let round = 0; round < 2; round += 1) {
         await endAppsOnWindows(await appProcessesOnWindows().catch(() => []), "the app, after an interrupted sign-out");
         await sleep(500);
       }
+      return { restarted };
+    },
+    cutSignOut: async () => {
+      const launch = attachedLaunch;
+      if (!launch?.child || !launch.root) throw new Error("a cut sign-out needs a launch of the check's own (launch with cut)");
+      const { child, root } = launch;
+      const captured = processTree(await win(["snapshot", app]).catch(() => []), [root]);
+      /** The launch's exit, from Node's own child process: its code (the switch's only if the switch ended it), and when. */
+      const exit = new Promise((resolve) => {
+        if (child.exitCode !== null || child.signalCode !== null) resolve({ code: child.exitCode, at: Date.now() });
+        else child.once("exit", (code) => resolve({ code, at: Date.now() }));
+      });
+      const from = Date.now();
+      // The page's own invoke, its answer not awaited: the process ends at the switch's step, before any answer.
+      await inPage(`void window.__TAURI_INTERNALS__.invoke("sign_out").catch(() => {}); return true;`).catch(() => null);
+      const exited = await within(exit, from + CUT_WITHIN - Date.now(), null);
+      await letGo();
+      // Whatever is left (the app, had the switch not ended it; its web view's processes) ends, as after an interruption.
+      if (captured.length) await win(["wait-exit", ENDED_WITHIN, ...captured.map(identity)], { timeout: ENDED_WITHIN + 15_000 }).catch(() => null);
+      for (let round = 0; round < 2; round += 1) {
+        await endAppsOnWindows(await appProcessesOnWindows().catch(() => []), "the app, after a cut sign-out");
+        await sleep(500);
+      }
+      return { exited: exited !== null, code: typeof exited?.code === "number" ? exited.code : null, ms: (exited?.at ?? Date.now()) - from };
     },
     page: async () => (await settledStart()) ?? { path: null, screen: null },
     press: async (action) => {
