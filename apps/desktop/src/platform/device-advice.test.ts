@@ -6,7 +6,9 @@ import { DEVICE_ADVICE, PROTECTION_ADVICE, PROTECTION_REASONS, RESIDUAL_KINDS, t
 /*
   The advice about the data the app keeps on this PC (device-advice.ts; PLAN-phase8 8r,
   encryption-gate.md §5): the install instructions carry the same text as the app, but for the
-  firmware sentences the app does not show (§5.7); every reason has its steps, its removed text and
+  sentences only they add: how to check the drive's encryption, each reason's condition, the
+  firmware sentences the app does not show (§5.7), Windows 10's updates and the leads of What the
+  app keeps (RV-X-A6); every reason has its steps, its removed text and
   its mid-session text; and no text names the product, or tells the member to do what §5.6 rules
   out.
 */
@@ -23,6 +25,33 @@ const TAURI_CONFIG = JSON.parse(readFileSync(new URL("../../src-tauri/tauri.conf
  */
 const FIRMWARE =
   "If that line says **TPM is not usable** or **PCR7 binding is not supported**, and **System Information** shows **BIOS Mode: UEFI**, device encryption may appear once the TPM and Secure Boot are turned on in the PC's firmware settings. **PCR7 binding is not supported** can also come from a device plugged in at start-up, such as a docking station: start the PC without it. If the line says **WinRE is not configured**, device encryption needs Windows' recovery environment set up first, which an administrator or the PC's maker can restore.";
+
+/**
+ * How to check the drive's encryption, which the install instructions open with (RV-X-A6; ADR 0019's
+ * D4 #1): Windows' own pages, and the app's check. Settings shows device encryption on only once the
+ * drive is encrypted (Microsoft Learn).
+ */
+const HOW_TO_CHECK =
+  "The app keeps a copy of your team's data on this PC only while it can confirm that the drive Windows is on is encrypted. To check, on Windows 11 open **Settings**, then **Privacy & security**, then **Device encryption** (on Windows 10, **Settings**, **Update & Security**, **Device encryption**): it shows **On** once the drive is encrypted. On Windows Pro, **Manage BitLocker** shows **BitLocker on** for the drive. The app checks too, each time it starts: if it cannot confirm the encryption, it keeps the data in memory only, and shows what an administrator can do for the reason it found, as below.";
+
+/** Each reason's condition, before its steps: the install instructions list every reason, where the app shows the one it found (RV-X-A6). */
+const LABELS: Record<ProtectionReason, string> = {
+  off: "If encryption is off:",
+  clearKey: "If the drive is waiting for activation:",
+  converting: "If Windows is still encrypting the drive:",
+  decrypting: "If Windows is decrypting the drive:",
+  suspended: "If BitLocker protection is paused:",
+  locked: "If the drive is locked:",
+  unknown: "If the app cannot read the drive's encryption:",
+};
+
+/** Windows 10's security updates (DECISION_REGISTER.md, D4: the install instructions ask members on Windows 10 to enrol, or to move to Windows 11). */
+const WINDOWS_10 =
+  "Windows 10 gets security updates only on a PC enrolled in Microsoft's Extended Security Updates, until 12 October 2027, and the app's protections assume a Windows that still gets them. On Windows 10, enrol the PC, or move it to Windows 11.";
+
+/** What the app keeps: when the app shows the notice, and the heading of the panel's paragraph (RV-X-A6). */
+const NOTICE_LEAD = "When the app confirms that the drive is encrypted, it shows this before it keeps a copy:";
+const MEMORY_HEADING = "If the app cannot confirm the drive is encrypted";
 
 const START = "<!-- device-advice:start -->";
 const END = "<!-- device-advice:end -->";
@@ -46,22 +75,29 @@ function withFirmware(steps: string): string {
 }
 
 /**
- * The section as the install instructions write the module's text (§5.7): "Before you install",
- * with every reason's steps for the drive Windows is on; then "What the app keeps", the notice.
+ * The section as the install instructions write the module's text (§5.7): "Before you install", how
+ * to check, every reason's steps for the drive Windows is on under its condition, the closing and
+ * Windows 10's updates; then "What the app keeps": the notice, and the panel's paragraph for a PC
+ * whose drive the app cannot confirm encrypted (RV-X-A6).
  */
 function expectedSection(): string {
   const steps = PROTECTION_REASONS.map((reason) => {
     const text = PROTECTION_ADVICE.panel.steps(reason, null);
-    return `- ${reason === "off" ? withFirmware(text) : text}`;
+    return `- **${LABELS[reason]}** ${reason === "off" ? withFirmware(text) : text}`;
   });
   return [
     "## Before you install",
+    HOW_TO_CHECK,
     `**${PROTECTION_ADVICE.panel.stepsHeading}**`,
     steps.join("\n"),
     PROTECTION_ADVICE.panel.closing,
+    WINDOWS_10,
     "## What the app keeps",
+    NOTICE_LEAD,
     `### ${DEVICE_ADVICE.title}`,
     ...DEVICE_ADVICE.paragraphs,
+    `### ${MEMORY_HEADING}`,
+    PROTECTION_ADVICE.panel.paragraph,
   ].join("\n\n");
 }
 
@@ -100,11 +136,13 @@ describe("the install instructions", () => {
     expect(section).toBe(expectedSection());
   });
 
-  it("differ from the app only by the firmware sentences, which no screen shows", () => {
-    expect(section.split(FIRMWARE)).toHaveLength(2);
+  it("differ from the app only by the sentences they add, which no screen shows: how to check, each reason's condition, the firmware sentences, Windows 10 and the leads (RV-X-A6)", () => {
+    for (const added of [HOW_TO_CHECK, FIRMWARE, WINDOWS_10, NOTICE_LEAD, `### ${MEMORY_HEADING}`, ...Object.values(LABELS).map((label) => `**${label}**`)]) expect(section.split(added), added).toHaveLength(2);
     for (const text of appTexts()) {
       expect(text).not.toContain("BIOS Mode");
       expect(text).not.toContain("firmware");
+      expect(text).not.toContain("Extended Security Updates");
+      expect(text).not.toContain("**BitLocker on**");
     }
   });
 
@@ -114,6 +152,38 @@ describe("the install instructions", () => {
       expect(text).not.toMatch(/team hub/i);
       expect(text.toLowerCase()).not.toContain(TAURI_CONFIG.productName.toLowerCase());
     }
+  });
+});
+
+describe("the install instructions say when each text applies (RV-X-A6)", () => {
+  const section = adviceSection(INSTALL);
+  const before = (marker: string) => section.slice(0, section.indexOf(marker));
+
+  it("open with how to check the drive's encryption: Settings' Device encryption page, Manage BitLocker on Windows Pro, and the app's own check", () => {
+    const opening = before(`**${PROTECTION_ADVICE.panel.stepsHeading}**`);
+    expect(opening).toContain("**Privacy & security**, then **Device encryption**");
+    expect(opening).toContain("it shows **On** once the drive is encrypted");
+    expect(opening).toContain("**Manage BitLocker** shows **BitLocker on** for the drive");
+    expect(opening).toContain("The app checks too, each time it starts");
+  });
+
+  it("give each reason's steps under its condition, never as a statement about every PC", () => {
+    for (const reason of PROTECTION_REASONS) {
+      expect(LABELS[reason], reason).toMatch(/^If .+:$/);
+      expect(section, reason).toContain(`\n- **${LABELS[reason]}** ${PROTECTION_ADVICE.panel.steps(reason, null).slice(0, 30)}`);
+    }
+    expect(section.match(/^- /gm), "one item per reason").toHaveLength(PROTECTION_REASONS.length);
+  });
+
+  it("carry the panel's paragraph, for a PC whose drive the app cannot confirm encrypted, after the notice", () => {
+    expect(section).toContain(`\n\n### ${MEMORY_HEADING}\n\n${PROTECTION_ADVICE.panel.paragraph}`);
+    expect(section.indexOf(PROTECTION_ADVICE.panel.paragraph)).toBeGreaterThan(section.indexOf(DEVICE_ADVICE.paragraphs[0]));
+  });
+
+  it("ask members on Windows 10 to enrol in Extended Security Updates, which end on 12 October 2027, or to move to Windows 11 (DECISION_REGISTER.md, D4)", () => {
+    expect(before("## What the app keeps")).toContain(WINDOWS_10);
+    expect(WINDOWS_10).toContain("Extended Security Updates, until 12 October 2027");
+    expect(WINDOWS_10).toContain("move it to Windows 11");
   });
 });
 
