@@ -372,8 +372,9 @@ const startOutcome = (page) =>
 /**
  * Phase 7's release start, which opened the copy at launch, with nobody signed in: D2.11's restart
  * still expects it. Since 8s the release build opens a copy only on a signed-in start on a drive
- * native confirms (8ab's copy mode), so until 8ab re-points D2.5 and D2.11 at such a start, both
- * fail on a package_checks dispatch (PLAN.md §8).
+ * native confirms (8ab's copy mode), and on the runner the package's folders are on drive C, which
+ * the gate does not confirm. So D2.5 and D2.11 fail on a package_checks dispatch until phase 16,
+ * with the gate in a packaged build, re-points them at such a start inside the package (PLAN.md §8).
  */
 const openedCopy = (o) => Boolean(o) && !o.failed && o.stop === null && o.path === "/public" && o.alert === RELEASE_ALERT;
 const describeOutcome = (o) =>
