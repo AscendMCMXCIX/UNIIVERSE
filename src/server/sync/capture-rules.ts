@@ -2,8 +2,9 @@
   What change capture logs beyond the catalogue's rows and columns (docs/2.0/SYNC.md, "The change
   log"; phase 9's server design, §3.2). The catalogue (src/sync/catalogue.ts) decides which tables a
   device holds, their keys, owners and filters, and which columns it receives; these rules only make
-  capture log less, for columns a device does hold. src/server/sync/capture.ts generates the
-  triggers from both.
+  capture log less, for columns a device does hold, and say how each of the catalogue's cached
+  tables is logged (TIER_C or RANKS, with the catalogue's key). src/server/sync/capture.ts generates
+  the triggers from both, and refuses a cached table that is neither, or a class with another key.
 */
 
 export interface CaptureRule {
@@ -32,16 +33,18 @@ export interface CaptureRule {
 export const CAPTURE_RULES: Readonly<Partial<Record<string, CaptureRule>>> = {};
 
 /**
- * Tier C, the games a device caches when a page asks for them (ADR 0011): updates whose content
- * changed and deletes are logged, as invalidations; inserts are not, since a device never holds a
- * game it was not sent. No owner: a game's invalidation reaches every device that may hold it.
+ * Tier C, the games a device caches when a page asks for them (ADR 0011; the catalogue's CACHED):
+ * updates whose content changed and deletes are logged, as invalidations; inserts are not, since a
+ * device never holds a game it was not sent. No owner: a game's invalidation reaches every device
+ * that may hold it. The keys are the catalogue's.
  */
 export const TIER_C = { match_details: { key: ["match_id"] }, match_timelines: { key: ["match_id"] } } as const;
 
 /**
- * The cached ranks: inserts, updates and deletes are logged, under their raw PUUID key. That key
- * stays on the server: it is turned into a stand-in in the server process before any answer leaves
- * (src/server/sync/stand-in.ts), and an erasure forgets it from the log.
+ * The cached ranks (the catalogue's CACHED): inserts, updates and deletes are logged, under their raw
+ * PUUID key, the catalogue's. That key stays on the server: it is turned into a stand-in in the
+ * server process before any answer leaves (src/server/sync/stand-in.ts), and an erasure forgets it
+ * from the log.
  */
 export const RANKS = { last_known_ranks: { key: ["puuid"] } } as const;
 

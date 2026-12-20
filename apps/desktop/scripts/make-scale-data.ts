@@ -51,6 +51,7 @@ async function main() {
   const { queueGroupFor } = await import("@/server/accounts/sync");
   const { createUser } = await import("@/server/repositories/users");
   const { installCapture } = await import("@/server/sync/capture");
+  const { prototypeCaptureTables } = await import("@/server/sync/prototype-capture");
   const { syncScope } = await import("@/server/sync/scope");
   const { pullChanges, snapshotPage, startSync } = await import("@/server/sync/pull");
   const { DEMO_MEMBER_PLAYER } = await import("@/server/auth/demo-viewer");
@@ -198,7 +199,8 @@ async function main() {
   const viewer: Session = { userId: user.id, role: "player", label: DEMO_MEMBER_PLAYER, playerId: adc.id, username: user.username, hasPassword: true, mustChangePassword: false, setupComplete: true, avatarVersion: null, teamMember: true, admin: false };
 
   step = "serve the first sync";
-  await installCapture(db);
+  // The prototype reader's owners and filters (prototype-capture.ts), until 9m's read path.
+  await installCapture(db, prototypeCaptureTables());
   const scope = await syncScope(db, viewer);
   if (!scope) throw new Error("the member may not sync");
   const start = await startSync(db, scope);

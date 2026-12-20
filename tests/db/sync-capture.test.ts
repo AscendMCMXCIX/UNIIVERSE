@@ -8,11 +8,14 @@ import { FixtureStaticProvider } from "@/server/riot/static/fixture";
 import { syncStaticData } from "@/server/riot/static/sync";
 import { seedDemoAccounts, seedDemoRoster } from "@/server/demo/seed";
 import { captureFunctions, captureStatements, captureTables, captureTriggers, installCapture, type CaptureRules, type CaptureTable } from "@/server/sync/capture";
+import { MULTIKILL_RATES_KEY, NOT_REPLICATED } from "@/sync/catalogue";
 
 /*
   Change capture on a database (phase 9's 9i; the migration's own cases come with 9j): what the
-  generated triggers log for each kind of write, on PostgreSQL 16 and on PGlite. Every value is
-  synthetic and random per run; failures print counts, keys of synthetic rows and booleans only.
+  generated triggers log for each kind of write, on PostgreSQL 16 and on PGlite, with the held
+  projection, static filters and owners of the catalogue's rule model (src/sync/catalogue.ts). Every
+  value is synthetic and random per run; failures print counts, keys of synthetic rows and booleans
+  only.
 
   An entry is (tbl, k, op, owner). A reader keeps a key's last entry visible to it, so an owner or
   key change must log its "d" before its "u": the log's ids increase within a transaction.
@@ -126,8 +129,9 @@ describe("change capture", () => {
       const transition = { INSERT: [null, "new_rows"], UPDATE: ["old_rows", "new_rows"], DELETE: ["old_rows", null], TRUNCATE: [null, null] }[event(t.type) as "INSERT"];
       expect([t.old, t.new], `${t.table}/${t.name}`).toEqual(transition);
     }
-    // The log's own tables and the not-captured on-demand data have none.
-    for (const table of ["sync_log", "match_multikills", "global_builds", "app_settings"]) expect(triggers.some((t) => t.table === table), table).toBe(false);
+    // The log itself, and every table the catalogue keeps from devices, have none.
+    for (const table of ["sync_log", ...Object.keys(NOT_REPLICATED)]) expect(triggers.some((t) => t.table === table), table).toBe(false);
+    expect(Object.keys(NOT_REPLICATED)).toEqual(expect.arrayContaining(["match_multikills", "global_builds", "sessions", "audit_events"]));
     expect((await epoch()).n).toBe(1);
   });
 
@@ -156,9 +160,10 @@ describe("change capture", () => {
         const key = sql.raw(`"${t.key[0]}"`);
         await run(sql`UPDATE ${name} SET ${key} = ${key}`);
       }
-      // A column no device holds: a profile's notes, an account's password.
+      // A column no device holds (the catalogue's never): a profile's notes, an account's password and sign-in time, a Riot account's job marks.
       await run(sql`UPDATE players SET notes = ${`capture ${tag()}`}`);
-      await run(sql`UPDATE users SET password_hash = ${`not-a-hash-${tag()}`}, last_login_at = now() WHERE player_id IS NOT NULL`);
+      await run(sql`UPDATE users SET password_hash = ${`not-a-hash-${tag()}`}, last_login_at = now(), updated_at = now() WHERE player_id IS NOT NULL`);
+      await run(sql`UPDATE riot_accounts SET updated_at = now(), riot_id_checked_at = now(), puuid_resolved_at = now()`);
     });
     expect(entries).toEqual([]);
     // The demo data fills most of them; the cases below fill the rest.
@@ -190,26 +195,27 @@ describe("change capture", () => {
     expect(await logs(() => run(sql`UPDATE users SET player_id = NULL WHERE id = ${user}`))).toEqual([{ tbl: "users", k: [user], op: "d", owner: second }]);
     expect(await logs(() => run(sql`DELETE FROM users WHERE id = ${user}`))).toEqual([]);
 
-    // An opponent's account is never sent; made a player's, it is; moved between players, a delete then an insert.
+    // An opponent's account is never sent; made a player's, it is. Its rows are held by account sets (L, CA), so
+    // the account owns its own entries: moved between players, it is one update of a held column, and who may
+    // hold it now is the scope's (the sets are worked out again on every request).
     let acc = "";
     expect(await logs(async () => (acc = await account(null, "opponent")))).toEqual([]);
-    expect(await logs(() => run(sql`UPDATE riot_accounts SET owner_type = 'player', player_id = ${first} WHERE id = ${acc}`))).toEqual([{ tbl: "riot_accounts", k: [acc], op: "u", owner: first }]);
-    expect(await logs(() => run(sql`UPDATE riot_accounts SET tier = 'GOLD', division = 'II', league_points = 40 WHERE id = ${acc}`))).toEqual([{ tbl: "riot_accounts", k: [acc], op: "u", owner: first }]);
-    expect(await logs(() => run(sql`UPDATE riot_accounts SET player_id = ${second} WHERE id = ${acc}`))).toEqual([
-      { tbl: "riot_accounts", k: [acc], op: "d", owner: first },
-      { tbl: "riot_accounts", k: [acc], op: "u", owner: second },
-    ]);
-    expect(await logs(() => run(sql`UPDATE riot_accounts SET owner_type = 'opponent', player_id = NULL WHERE id = ${acc}`))).toEqual([{ tbl: "riot_accounts", k: [acc], op: "d", owner: second }]);
+    expect(await logs(() => run(sql`UPDATE riot_accounts SET owner_type = 'player', player_id = ${first} WHERE id = ${acc}`))).toEqual([{ tbl: "riot_accounts", k: [acc], op: "u", owner: acc }]);
+    expect(await logs(() => run(sql`UPDATE riot_accounts SET tier = 'GOLD', division = 'II', league_points = 40 WHERE id = ${acc}`))).toEqual([{ tbl: "riot_accounts", k: [acc], op: "u", owner: acc }]);
+    expect(await logs(() => run(sql`UPDATE riot_accounts SET player_id = ${second} WHERE id = ${acc}`))).toEqual([{ tbl: "riot_accounts", k: [acc], op: "u", owner: acc }]);
+    expect(await logs(() => run(sql`UPDATE riot_accounts SET owner_type = 'opponent', player_id = NULL WHERE id = ${acc}`))).toEqual([{ tbl: "riot_accounts", k: [acc], op: "d", owner: acc }]);
     expect(await logs(() => run(sql`DELETE FROM riot_accounts WHERE id = ${acc}`))).toEqual([]);
   });
 
   it("logs a key change as a delete of the old key, then the new one", async () => {
-    const lineup = (await one<{ id: string }>(sql`INSERT INTO lineups (team_id, name) VALUES (${teamId}, ${`Capture ${tag()}`}) RETURNING id`)).id;
+    // The current lineup of a team of its own: only the current lineup's places reach a device.
+    const team = (await one<{ id: string }>(sql`INSERT INTO teams (name) VALUES (${`Capture ${tag()}`}) RETURNING id`)).id;
+    const lineup = (await one<{ id: string }>(sql`INSERT INTO lineups (team_id, name, is_current) VALUES (${team}, ${`Capture ${tag()}`}, true) RETURNING id`)).id;
     const sub = await player();
-    expect(await logs(() => run(sql`INSERT INTO lineup_substitutes (lineup_id, role, player_id) VALUES (${lineup}, 'TOP', ${sub})`))).toEqual([{ tbl: "lineup_substitutes", k: [lineup, "TOP"], op: "u", owner: null }]);
+    expect(await logs(() => run(sql`INSERT INTO lineup_substitutes (lineup_id, role, player_id) VALUES (${lineup}, 'TOP', ${sub})`))).toEqual([{ tbl: "lineup_substitutes", k: [lineup, "TOP"], op: "u", owner: sub }]);
     expect(await logs(() => run(sql`UPDATE lineup_substitutes SET role = 'MID' WHERE lineup_id = ${lineup}`))).toEqual([
-      { tbl: "lineup_substitutes", k: [lineup, "TOP"], op: "d", owner: null },
-      { tbl: "lineup_substitutes", k: [lineup, "MID"], op: "u", owner: null },
+      { tbl: "lineup_substitutes", k: [lineup, "TOP"], op: "d", owner: sub },
+      { tbl: "lineup_substitutes", k: [lineup, "MID"], op: "u", owner: sub },
     ]);
   });
 
@@ -219,6 +225,7 @@ describe("change capture", () => {
     const accounts = [await account(doomed), await account(doomed)];
     for (const acc of accounts) for (const champion of ["Capture1", "Capture2"]) await run(sql`INSERT INTO account_mastery (account_id, champion_id, points, level) VALUES (${acc}, ${champion}, 100, 1)`);
     const pool = (await one<{ id: string }>(sql`INSERT INTO player_champion_pools (player_id, slot, champion_id) VALUES (${doomed}, 'primary', ${championId}) RETURNING id`)).id;
+    const shared = (await one<{ id: string }>(sql`INSERT INTO team_bookmarks (team_id, riot_match_id, player_id) VALUES (${teamId}, ${`OC1_CAPTURE_${tag()}`}, ${doomed}) RETURNING id`)).id;
     const entries = await logs(() => run(sql`DELETE FROM players WHERE id = ${doomed}`));
     const key = (e: { tbl: string; k: unknown[]; op: string; owner: string | null }) => `${e.tbl}:${JSON.stringify(e.k)}:${e.op}:${e.owner}`;
     expect(entries.map(key).sort()).toEqual(
@@ -227,11 +234,83 @@ describe("change capture", () => {
         // users.player_id is ON DELETE SET NULL: the account leaves the filter, under its old owner.
         { tbl: "users", k: [user], op: "d", owner: doomed },
         { tbl: "player_champion_pools", k: [pool], op: "d", owner: doomed },
-        ...accounts.map((acc) => ({ tbl: "riot_accounts", k: [acc], op: "d" as const, owner: doomed })),
+        { tbl: "team_bookmarks", k: [shared], op: "d", owner: doomed },
+        ...accounts.map((acc) => ({ tbl: "riot_accounts", k: [acc], op: "d" as const, owner: acc })),
         ...accounts.flatMap((acc) => ["Capture1", "Capture2"].map((champion) => ({ tbl: "account_mastery", k: [acc, champion], op: "d" as const, owner: acc }))),
       ]
         .map(key)
         .sort(),
+    );
+  });
+
+  it("applies the catalogue's static filters: the settings a device holds, no brand row for the web alone, and only the current lineup", async () => {
+    // Settings: the allowlisted keys, with no owner; a lease or a job mark logs nothing, and a key renamed into the list or out of it enters or leaves.
+    const kept = "resources";
+    const lease = `capture-lease-${tag()}`;
+    await run(sql`DELETE FROM app_settings WHERE key = ${kept}`);
+    const setting = (key: string, op: "u" | "d") => ({ tbl: "app_settings", k: [key], op, owner: null });
+    expect(await logs(() => run(sql`INSERT INTO app_settings (key, value) VALUES (${kept}, ${JSON.stringify({ capture: tag() })}::jsonb), (${lease}, '{}'::jsonb)`))).toEqual([setting(kept, "u")]);
+    expect(await logs(() => run(sql`UPDATE app_settings SET value = ${JSON.stringify({ capture: tag() })}::jsonb, updated_at = now() WHERE key IN (${kept}, ${lease})`))).toEqual([setting(kept, "u")]);
+    expect(await logs(() => run(sql`UPDATE app_settings SET value = value WHERE key IN (${kept}, ${lease})`))).toEqual([]);
+    expect(await logs(() => run(sql`DELETE FROM app_settings WHERE key IN (${kept}, ${lease})`))).toEqual([setting(kept, "d")]);
+    await run(sql`INSERT INTO app_settings (key, value) VALUES (${lease}, '{}'::jsonb)`);
+    expect(await logs(() => run(sql`UPDATE app_settings SET key = ${kept} WHERE key = ${lease}`))).toEqual([setting(kept, "u")]);
+    expect(await logs(() => run(sql`UPDATE app_settings SET key = ${lease} WHERE key = ${kept}`))).toEqual([setting(kept, "d")]);
+    expect(await logs(() => run(sql`DELETE FROM app_settings WHERE key = ${lease}`))).toEqual([]);
+    // The multikill rates' row is logged for every device: which of them may read it is the read path's gate.
+    expect(await logs(() => run(sql`INSERT INTO app_settings (key, value) VALUES (${MULTIKILL_RATES_KEY}, ${JSON.stringify({ capture: tag() })}::jsonb) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`))).toEqual([setting(MULTIKILL_RATES_KEY, "u")]);
+
+    // Branding: the rows the web alone uses log nothing, and an image's bytes, type and size are never held.
+    const [plain, web] = [`capture-${tag()}`, `capture-${tag()}@web`];
+    const brand = (kind: string, op: "u" | "d") => ({ tbl: "brand_assets", k: [kind], op, owner: null });
+    expect(await logs(() => run(sql`INSERT INTO brand_assets (kind, content_type, data) VALUES (${plain}, 'image/png', ${randomBytes(64)}), (${web}, 'image/png', ${randomBytes(64)})`))).toEqual([brand(plain, "u")]);
+    expect(await logs(() => run(sql`UPDATE brand_assets SET data = ${randomBytes(64)}, content_type = 'image/webp', width = 64, height = 64 WHERE kind IN (${plain}, ${web})`))).toEqual([]);
+    expect(await logs(() => run(sql`UPDATE brand_assets SET animated = true WHERE kind IN (${plain}, ${web})`))).toEqual([brand(plain, "u")]);
+    expect(await logs(() => run(sql`DELETE FROM brand_assets WHERE kind IN (${plain}, ${web})`))).toEqual([brand(plain, "d")]);
+
+    // Lineups: a saved preset and its places log nothing; the current lineup and its places do, each place under its player.
+    const [a, b] = [await player(), await player()];
+    let preset = "";
+    expect(await logs(async () => (preset = (await one<{ id: string }>(sql`INSERT INTO lineups (team_id, name, is_current, is_saved) VALUES (${teamId}, ${`Capture ${tag()}`}, false, true) RETURNING id`)).id))).toEqual([]);
+    expect(
+      await logs(async () => {
+        await run(sql`INSERT INTO lineup_slots (lineup_id, role, player_id) VALUES (${preset}, 'TOP', ${a})`);
+        await run(sql`INSERT INTO lineup_substitutes (lineup_id, role, player_id) VALUES (${preset}, 'MID', ${b})`);
+        await run(sql`UPDATE lineup_slots SET player_id = ${b} WHERE lineup_id = ${preset}`);
+        await run(sql`UPDATE lineups SET last_used_at = now(), updated_at = now() WHERE id = ${preset}`);
+        await run(sql`DELETE FROM lineup_substitutes WHERE lineup_id = ${preset}`);
+      }),
+    ).toEqual([]);
+    const team = (await one<{ id: string }>(sql`INSERT INTO teams (name) VALUES (${`Capture ${tag()}`}) RETURNING id`)).id;
+    let current = "";
+    expect(await logs(async () => (current = (await one<{ id: string }>(sql`INSERT INTO lineups (team_id, name, is_current) VALUES (${team}, 'Active lineup', true) RETURNING id`)).id))).toEqual([
+      { tbl: "lineups", k: [current], op: "u", owner: null },
+    ]);
+    expect(await logs(() => run(sql`INSERT INTO lineup_slots (lineup_id, role, player_id) VALUES (${current}, 'TOP', ${a})`))).toEqual([{ tbl: "lineup_slots", k: [current, "TOP"], op: "u", owner: a }]);
+    expect(await logs(() => run(sql`UPDATE lineup_slots SET player_id = ${b} WHERE lineup_id = ${current}`))).toEqual([
+      { tbl: "lineup_slots", k: [current, "TOP"], op: "d", owner: a },
+      { tbl: "lineup_slots", k: [current, "TOP"], op: "u", owner: b },
+    ]);
+    expect(await logs(() => run(sql`DELETE FROM lineup_slots WHERE lineup_id = ${current}`))).toEqual([{ tbl: "lineup_slots", k: [current, "TOP"], op: "d", owner: b }]);
+
+    // Bookmarks: a member's shared game under its player; a game played together under no one (the read path's
+    // rule decides who holds it); the note, which nothing reads, is never held.
+    const [mine, together] = [`OC1_CAPTURE_${tag()}`, `OC1_CAPTURE_${tag()}`];
+    let [own, both] = ["", ""];
+    expect(await logs(async () => (own = (await one<{ id: string }>(sql`INSERT INTO team_bookmarks (team_id, riot_match_id, player_id) VALUES (${teamId}, ${mine}, ${a}) RETURNING id`)).id))).toEqual([
+      { tbl: "team_bookmarks", k: [own], op: "u", owner: a },
+    ]);
+    expect(await logs(async () => (both = (await one<{ id: string }>(sql`INSERT INTO team_bookmarks (team_id, riot_match_id) VALUES (${teamId}, ${together}) RETURNING id`)).id))).toEqual([
+      { tbl: "team_bookmarks", k: [both], op: "u", owner: null },
+    ]);
+    expect(await logs(() => run(sql`UPDATE team_bookmarks SET note = ${`capture ${tag()}`} WHERE id IN (${own}, ${both})`))).toEqual([]);
+    const removed = await logs(() => run(sql`DELETE FROM team_bookmarks WHERE id IN (${own}, ${both})`));
+    expect(removed).toHaveLength(2);
+    expect(removed).toEqual(
+      expect.arrayContaining([
+        { tbl: "team_bookmarks", k: [own], op: "d", owner: a },
+        { tbl: "team_bookmarks", k: [both], op: "d", owner: null },
+      ]),
     );
   });
 

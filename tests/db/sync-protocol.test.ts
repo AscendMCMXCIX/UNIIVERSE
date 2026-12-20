@@ -16,6 +16,7 @@ import { syncStaticData } from "@/server/riot/static/sync";
 import { seedDemoAccounts, seedDemoRoster } from "@/server/demo/seed";
 import { getOrCreateTeam } from "@/server/repositories/team";
 import { installCapture } from "@/server/sync/capture";
+import { prototypeCaptureTables } from "@/server/sync/prototype-capture";
 import { REPLICATED, replicatedTable } from "@/sync/prototype-catalogue";
 import { syncScope } from "@/server/sync/scope";
 import { pruneLog, pullChanges, snapshotPage, startSync } from "@/server/sync/pull";
@@ -279,7 +280,8 @@ describe("the desktop sync prototype", () => {
     server = await testDb();
     db = server.db;
     // The log first: every write of the seed below is captured, as every write after the migration will be.
-    await installCapture(db);
+    // With the owners and filters the prototype's reader filters by (prototype-capture.ts), until 9m's read path.
+    await installCapture(db, prototypeCaptureTables());
     await syncStaticData(db, new FixtureStaticProvider(), { fingerprint: false });
     await seedDemoRoster(db);
     await seedDemoAccounts(db);

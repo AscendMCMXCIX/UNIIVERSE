@@ -2,8 +2,10 @@ import { getTableColumns, getTableName, is, sql } from "drizzle-orm";
 import { PgTable } from "drizzle-orm/pg-core";
 import * as schema from "@/server/db/schema";
 import type { Db } from "@/server/db/types";
-import { REPLICATED } from "@/sync/prototype-catalogue";
+import { CACHED, REPLICATED, type TableRule } from "@/sync/catalogue";
+import { rowOwner, sentColumns } from "@/sync/rules";
 import { CAPTURE_RULES, RANKS, RANKS_OWNER, TIER_C, type CaptureRule } from "./capture-rules";
+import { compiledColumns } from "./schema-columns";
 
 /*
   Change capture for the desktop's sync (docs/2.0/SYNC.md, "The change log"; phase 9's server
@@ -17,11 +19,17 @@ import { CAPTURE_RULES, RANKS, RANKS_OWNER, TIER_C, type CaptureRule } from "./c
   a bulk write logs in one INSERT, and a foreign key's cascade, which PostgreSQL runs as statements
   of its own, logs through the child table's triggers once per cascading statement.
 
-  What is logged:
-  - a change is found by an explicit column list, the held projection (the columns a device may
-    hold, from the catalogue): an update that changes no held column logs nothing, a column no
-    device holds is never compared or serialised, and a quiet column or a bucket of a timestamp
-    makes capture log less (src/server/sync/capture-rules.ts);
+  What is logged, from the catalogue's rule model (src/sync/catalogue.ts, src/sync/rules.ts):
+  - a change is found by an explicit column list, the held projection: the compiled schema's
+    columns that the catalogue sends to someone (a rule other than never). An update that changes
+    no held column logs nothing, a column no device holds is never compared or serialised (a
+    branding image's bytes, a password hash), and a quiet column or a bucket of a timestamp makes
+    capture log less (src/server/sync/capture-rules.ts);
+  - the owner is the column the table's row sets are tested on (rowOwner): the player for a
+    profile, its sign-in account, pools, lineup places and bookmarks; the Riot account for
+    riot_accounts and the account tables; none for team-wide rows. Who holds an owner's rows is the
+    read path's, worked out again on every request; rules that are not one owner's (a lineup's
+    whole five for LU, games played together) are the read path's too;
   - the catalogue's static row filter is applied to the old and the new row: an insert that passes
     logs "u"; an update from passing to failing logs "d" under the old owner; a change of owner or
     key logs "d" under the old owner (or key), then "u" under the new one, in that order (the log's
@@ -101,36 +109,50 @@ function schemaType(table: string, column: string): string | undefined {
   return t ? Object.values(getTableColumns(t)).find((c) => c.name === column)?.getSQLType() : undefined;
 }
 
-/** A table's columns, in the schema's order (src/server/db/schema). */
-function schemaColumns(table: string): string[] {
-  const t = schemaTable(table) ?? fail(`${table} is not a table of the schema.`);
-  return Object.values(getTableColumns(t)).map((c) => c.name);
+/**
+ * The held projection: the compiled schema's columns that the catalogue sends to someone, in the
+ * schema's order (projectedColumns, for these rules). The compiled schema, not the database's
+ * columns: the migration's SQL is generated once, and the drift test holds the database to it.
+ */
+function heldColumns(rule: TableRule): string[] {
+  const columns = compiledColumns(rule.table);
+  if (!columns.length) fail(`${rule.table} is not a table of the schema.`);
+  return sentColumns(rule, columns);
 }
+
+const sameKey = (a: readonly string[], b: readonly string[]): boolean => a.length === b.length && a.every((c, i) => c === b[i]);
+const has = (record: object, table: string): boolean => Object.prototype.hasOwnProperty.call(record, table);
 
 /**
  * The tables capture logs, in lock order: the replicated tables parents first (the catalogue's
- * order), then Tier C, then the cached ranks.
- *
- * Until the catalogue's rule model is in (phase 9's 9b), the held projection is the schema's
- * columns less the catalogue's `omit`, the filter its `rows`, and the owner its player audience's
- * owner column; the projection then follows the rule model (`schemaColumns` less `never`, its
- * static filters and its owners).
+ * order), then the cached tables, Tier C before the cached ranks. Each table's key, held projection
+ * and static filter are the catalogue's; a replicated table's owner is its row sets' column
+ * (rowOwner); a cached table is logged as Tier C (no owner) or as the cached ranks (RANKS_OWNER),
+ * and a cached table capture has no class for, or a class whose key is not the catalogue's, is
+ * refused.
  */
-export function captureTables(): CaptureTable[] {
-  const replicated = REPLICATED.map((t): CaptureTable => {
-    const omit = new Set(t.omit ?? []);
-    return {
-      table: t.table,
-      kind: "replicated",
-      key: t.key,
-      owner: t.audience.kind === "player" ? col("t", t.audience.owner.column) : null,
-      filter: t.rows ?? null,
-      columns: schemaColumns(t.table).filter((c) => !omit.has(c)),
-    };
+export function captureTables(replicated: readonly TableRule[] = REPLICATED, cached: readonly TableRule[] = CACHED): CaptureTable[] {
+  const table = (rule: TableRule, kind: CaptureKind, owner: string | null): CaptureTable => ({ table: rule.table, kind, key: rule.key, owner, filter: rule.rows.filter ?? null, columns: heldColumns(rule) });
+  const rows = replicated.map((rule) => {
+    const owner = rowOwner(rule);
+    return table(rule, "replicated", owner ? col("t", owner.column) : null);
   });
-  const tierC = Object.entries(TIER_C).map(([table, { key }]): CaptureTable => ({ table, kind: "tierC", key, owner: null, filter: null, columns: schemaColumns(table) }));
-  const ranks = Object.entries(RANKS).map(([table, { key }]): CaptureTable => ({ table, kind: "ranks", key, owner: RANKS_OWNER, filter: null, columns: schemaColumns(table) }));
-  return [...replicated, ...tierC, ...ranks];
+  for (const name of Object.keys(TIER_C)) if (!cached.some((t) => t.table === name)) fail(`${name} is Tier C in the capture rules, but the catalogue does not cache it.`);
+  for (const name of Object.keys(RANKS)) if (!cached.some((t) => t.table === name)) fail(`${name} is the cached ranks in the capture rules, but the catalogue does not cache it.`);
+  const tierC: CaptureTable[] = [];
+  const ranks: CaptureTable[] = [];
+  for (const rule of cached) {
+    // A cached table's owner is capture's own: none for a game, the ranks' rule for a rank.
+    if (rowOwner(rule)) fail(`${rule.table} is cached, and capture cannot honour its row sets: a cached table's owner is capture's (none, or the cached ranks' rule).`);
+    const own = has(TIER_C, rule.table)
+      ? { kind: "tierC" as const, key: TIER_C[rule.table as keyof typeof TIER_C].key, owner: null }
+      : has(RANKS, rule.table)
+        ? { kind: "ranks" as const, key: RANKS[rule.table as keyof typeof RANKS].key, owner: RANKS_OWNER }
+        : fail(`${rule.table} is cached, but capture logs it neither as Tier C nor as the cached ranks.`);
+    if (!sameKey(own.key, rule.key)) fail(`${rule.table}'s key in the capture rules is not the catalogue's.`);
+    (own.kind === "tierC" ? tierC : ranks).push(table(rule, own.kind, own.owner));
+  }
+  return [...rows, ...tierC, ...ranks];
 }
 
 const events = (t: CaptureTable): Event[] => (t.kind === "tierC" ? ["upd", "del"] : ["ins", "upd", "del"]);

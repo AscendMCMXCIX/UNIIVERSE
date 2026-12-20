@@ -19,6 +19,7 @@ async function main() {
   const { FixtureStaticProvider } = await import("@/server/riot/static/fixture");
   const { seedDemoRoster, seedDemoAccounts } = await import("@/server/demo/seed");
   const { installCapture } = await import("@/server/sync/capture");
+  const { prototypeCaptureTables } = await import("@/server/sync/prototype-capture");
   const { REPLICATED } = await import("@/sync/prototype-catalogue");
   const { syncScope } = await import("@/server/sync/scope");
   const { pullChanges, snapshotPage, startSync } = await import("@/server/sync/pull");
@@ -63,7 +64,8 @@ async function main() {
   }
 
   try {
-    await installCapture(db);
+    // The prototype reader's owners and filters (prototype-capture.ts), until 9m's read path.
+    await installCapture(db, prototypeCaptureTables());
     await syncStaticData(db, new FixtureStaticProvider(), { fingerprint: false });
     await seedDemoRoster(db);
     await seedDemoAccounts(db);

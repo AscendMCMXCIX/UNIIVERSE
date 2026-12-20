@@ -2,19 +2,23 @@ import { describe, expect, it } from "vitest";
 import { getTableColumns, getTableName, is } from "drizzle-orm";
 import { PgTable } from "drizzle-orm/pg-core";
 import * as schema from "@/server/db/schema";
-import { NOT_REPLICATED } from "@/sync/catalogue";
-import { REPLICATED } from "@/sync/prototype-catalogue";
+import { APP_SETTINGS_KEYS, CACHED, NOT_REPLICATED, REPLICATED, storedTable, type TableRule } from "@/sync/catalogue";
+import { neverColumns, rowOwner } from "@/sync/rules";
 import { CAPTURE_RULES, RANKS, RANKS_OWNER, TIER_C } from "./capture-rules";
 import { captureFunctions, captureStatements, captureTables, captureTriggers, type CaptureRules, type CaptureTable } from "./capture";
+import { projectedColumns } from "./schema-columns";
 
 /*
   The capture generator's SQL, as text (phase 9's 9i): it is deterministic, covers every captured
-  table and nothing else, and has the shape the server design gives it. What the SQL does on a
-  database is tests/db/sync-capture.test.ts's, on PostgreSQL and PGlite.
+  table and nothing else, takes its held projection, static filters and owners from the catalogue's
+  rule model (src/sync/catalogue.ts, src/sync/rules.ts), and has the shape the server design gives
+  it. What the SQL does on a database is tests/db/sync-capture.test.ts's, on PostgreSQL and PGlite.
 */
 
 const CAPTURED = [...REPLICATED.map((t) => t.table), ...Object.keys(TIER_C), ...Object.keys(RANKS)];
-const ON_DEMAND_CAPTURED = new Set([...Object.keys(TIER_C), ...Object.keys(RANKS)]);
+const ON_DEMAND = new Set(CACHED.map((t) => t.table));
+/** Every table a device stores, replicated or cached, with its rules. */
+const STORED: readonly TableRule[] = [...REPLICATED, ...CACHED];
 
 /** A rule set that uses every rule kind: the lever the rules file names, and a quiet column elsewhere. */
 const SAMPLE_RULES: CaptureRules = {
@@ -58,9 +62,36 @@ describe("the capture generator", () => {
 
   it("covers every captured table, parents first, then Tier C, then the cached ranks, and nothing else", () => {
     expect(captureTables().map((t) => t.table)).toEqual(CAPTURED);
-    expect(CAPTURED).toEqual(["teams", "patches", "champions", "champion_skins", "players", "users", "player_champion_pools", "player_role_pools", "riot_accounts", "account_matches", "account_mastery", "account_champion_history", "rank_snapshots", "lineups", "lineup_slots", "lineup_substitutes", "match_details", "match_timelines", "last_known_ranks"]);
-    // Every table the catalogue keeps from devices is uncaptured, but the two Tier C tables and the cached ranks.
-    for (const table of Object.keys(NOT_REPLICATED)) expect(CAPTURED.includes(table), table).toBe(ON_DEMAND_CAPTURED.has(table));
+    expect(CAPTURED).toEqual([
+      "teams",
+      "patches",
+      "champions",
+      "champion_skins",
+      "players",
+      "users",
+      "player_champion_pools",
+      "player_role_pools",
+      "riot_accounts",
+      "account_matches",
+      "account_mastery",
+      "account_champion_history",
+      "rank_snapshots",
+      "lineups",
+      "lineup_slots",
+      "lineup_substitutes",
+      "app_settings",
+      "team_bookmarks",
+      "brand_assets",
+      "match_details",
+      "match_timelines",
+      "last_known_ranks",
+    ]);
+    // Every table a device stores is captured: the replicated ones as such, the cached ones as Tier C or as the cached ranks.
+    for (const t of STORED) expect(CAPTURED, t.table).toContain(t.table);
+    expect([...ON_DEMAND].sort()).toEqual([...Object.keys(TIER_C), ...Object.keys(RANKS)].sort());
+    for (const t of captureTables()) expect(t.kind === "replicated", t.table).toBe(!ON_DEMAND.has(t.table));
+    // Every table the catalogue keeps from devices is uncaptured.
+    for (const table of Object.keys(NOT_REPLICATED)) expect(CAPTURED, table).not.toContain(table);
     for (const table of ["match_multikills", "global_builds", "global_build_totals", "sync_log", "sync_counts", "desktop_sync_usage"]) expect(CAPTURED, table).not.toContain(table);
 
     const functions = captureFunctions().map((f) => f.name);
@@ -110,25 +141,36 @@ describe("the capture generator", () => {
     }
   });
 
-  it("compares only the held projection: a column no device holds is never read, and a change to it alone logs nothing", () => {
-    for (const t of REPLICATED) {
+  it("compares only the held projection, the schema's columns less never: a column no device holds is never read, and a change to it alone logs nothing", () => {
+    for (const t of STORED) {
       const spec = tableSpec(t.table);
-      for (const column of t.omit ?? []) {
+      const never = neverColumns(t);
+      expect(never.every((c) => c in t.columns), t.table).toBe(true);
+      for (const column of never) {
         expect(spec.columns, `${t.table}.${column}`).not.toContain(column);
         for (const e of ["ins", "upd", "del"]) {
-          const body = bodyOf(`sync_capture_${t.table}_${e}`);
-          expect(body.includes(`"${column}"`) || new RegExp(`\\bt\\.${column}\\b`).test(body), `${t.table}.${column} in ${e}`).toBe(false);
+          const found = captureFunctions().find((f) => f.name === `sync_capture_${t.table}_${e}`);
+          if (!found) continue;
+          expect(found.body.includes(`"${column}"`) || new RegExp(`\\bt\\.${column}\\b`).test(found.body), `${t.table}.${column} in ${e}`).toBe(false);
         }
       }
     }
     expect(bodyOf("sync_capture_players_upd")).toContain('n."display_name"');
     for (const column of ["notes", "public_profile", "public_name"]) expect(bodyOf("sync_capture_players_upd")).not.toContain(`"${column}"`);
-    // The held projection is in the schema's order, and Tier C and the cached ranks hold every column.
+    for (const column of ["password_hash", "last_login_at", "setup_progress", "custom_capabilities", "certification"]) expect(bodyOf("sync_capture_users_upd")).not.toContain(`"${column}"`);
+    // A branding image (up to 20 MB) is never compared or serialised: only what the image URLs are built from.
+    expect(tableSpec("brand_assets").columns).toEqual(["kind", "animated", "updated_at"]);
+    for (const e of ["ins", "upd", "del"]) for (const column of ["data", "content_type", "width", "height"]) expect(bodyOf(`sync_capture_brand_assets_${e}`)).not.toContain(`"${column}"`);
+    // The held projection is in the schema's order: every column of the schema that has a rule other than never.
     for (const table of CAPTURED) {
+      const rule = storedTable(table)!;
       const columns = Object.values(getTableColumns(schemaTables.get(table)!)).map((c) => c.name);
-      const omit = new Set(REPLICATED.find((t) => t.table === table)?.omit ?? []);
-      expect(tableSpec(table).columns, table).toEqual(columns.filter((c) => !omit.has(c)));
+      const held = columns.filter((c) => c in rule.columns && rule.columns[c]!.kind !== "never");
+      expect(tableSpec(table).columns, table).toEqual(held);
+      expect(tableSpec(table).columns, table).toEqual(projectedColumns(table));
     }
+    // Tier C and the cached ranks hold every column.
+    for (const table of ON_DEMAND) expect(tableSpec(table).columns, table).toEqual(Object.values(getTableColumns(schemaTables.get(table)!)).map((c) => c.name));
     // An update logs "u" when a compared column changed: every held column but the key's, which the join holds equal.
     const [, update] = statementsOf(bodyOf("sync_capture_match_details_upd"));
     const compared = tableSpec("match_details").columns.filter((c) => c !== "match_id");
@@ -138,34 +180,68 @@ describe("the capture generator", () => {
   it("applies the static filter to the old and the new row, with the owner, and logs a delete before the new row", () => {
     const filter = "coalesce((t.owner_type = 'player'), false)";
     const [inserted] = statementsOf(bodyOf("sync_capture_riot_accounts_ins"));
-    expect(inserted).toBe(`INSERT INTO public.sync_log (tbl, k, op, owner) SELECT 'riot_accounts', jsonb_build_array(t."id"), 'u', (t."player_id") FROM new_rows t WHERE ${filter}`);
+    expect(inserted).toBe(`INSERT INTO public.sync_log (tbl, k, op, owner) SELECT 'riot_accounts', jsonb_build_array(t."id"), 'u', (t."id") FROM new_rows t WHERE ${filter}`);
     const [deleted] = statementsOf(bodyOf("sync_capture_riot_accounts_del"));
-    expect(deleted).toBe(`INSERT INTO public.sync_log (tbl, k, op, owner) SELECT 'riot_accounts', jsonb_build_array(t."id"), 'd', (t."player_id") FROM old_rows t WHERE ${filter}`);
-    const update = statementsOf(bodyOf("sync_capture_riot_accounts_upd"));
+    expect(deleted).toBe(`INSERT INTO public.sync_log (tbl, k, op, owner) SELECT 'riot_accounts', jsonb_build_array(t."id"), 'd', (t."id") FROM old_rows t WHERE ${filter}`);
+    const update = statementsOf(bodyOf("sync_capture_users_upd"));
     expect(update).toHaveLength(2);
     const [gone, changed] = update as [string, string];
+    const users = "coalesce((t.player_id IS NOT NULL), false)";
     // "d" under the old owner: the row passed, and now its key is gone, it fails, or its owner changed.
-    expect(gone).toContain(`'d', o.owner FROM (SELECT t."id", ${filter} AS pass, (t."player_id") AS owner FROM old_rows t) o LEFT JOIN (SELECT t."id", ${filter} AS pass, (t."player_id") AS owner FROM new_rows t) n ON n."id" = o."id"`);
+    expect(gone).toContain(`'d', o.owner FROM (SELECT t."id", ${users} AS pass, (t."player_id") AS owner FROM old_rows t) o LEFT JOIN (SELECT t."id", ${users} AS pass, (t."player_id") AS owner FROM new_rows t) n ON n."id" = o."id"`);
     expect(gone).toMatch(/WHERE o\.pass AND \(n\."id" IS NULL OR NOT n\.pass OR n\.owner IS DISTINCT FROM o\.owner\)$/);
     // "u" under the new owner: the row passes, and it is new, entered the filter, changed owner, or changed a held column.
     expect(changed).toContain(`'u', n.owner FROM (SELECT t."id", `);
     expect(changed).toMatch(/ WHERE n\.pass AND \(o\."id" IS NULL OR NOT o\.pass OR o\.owner IS DISTINCT FROM n\.owner OR ROW\(/);
-    expect(changed.split(filter)).toHaveLength(3);
-    // The owners: the player, the Riot account, none for team-wide and shared rows, and the cached ranks' rule.
+    expect(changed.split(users)).toHaveLength(3);
+    // The owners match the row rules (src/sync/rules.ts rowOwner): the player for profiles, accounts, pools,
+    // lineup places and bookmarks; the Riot account for the account tables, riot_accounts itself included;
+    // none for team-wide and shared rows; and the cached ranks' rule.
     const owner = (table: string) => tableSpec(table).owner;
-    expect([owner("players"), owner("users"), owner("player_champion_pools"), owner("player_role_pools"), owner("riot_accounts")]).toEqual(['t."id"', 't."player_id"', 't."player_id"', 't."player_id"', 't."player_id"']);
-    for (const table of ["account_matches", "account_mastery", "account_champion_history", "rank_snapshots"]) expect(owner(table), table).toBe('t."account_id"');
-    for (const table of ["teams", "patches", "champions", "champion_skins", "lineups", "lineup_slots", "lineup_substitutes", "match_details", "match_timelines"]) {
+    for (const [table, column] of [
+      ["players", "id"],
+      ["users", "player_id"],
+      ["player_champion_pools", "player_id"],
+      ["player_role_pools", "player_id"],
+      ["lineup_slots", "player_id"],
+      ["lineup_substitutes", "player_id"],
+      ["team_bookmarks", "player_id"],
+      ["riot_accounts", "id"],
+      ["account_matches", "account_id"],
+      ["account_mastery", "account_id"],
+      ["account_champion_history", "account_id"],
+      ["rank_snapshots", "account_id"],
+    ] as const) {
+      expect(owner(table), table).toBe(`t."${column}"`);
+      expect(rowOwner(storedTable(table)!)?.column, table).toBe(column);
+    }
+    for (const table of ["teams", "patches", "champions", "champion_skins", "lineups", "app_settings", "brand_assets", "match_details", "match_timelines"]) {
       expect(owner(table), table).toBeNull();
       for (const s of statementsOf(bodyOf(`sync_capture_${table}_upd`))) expect(s, table).toMatch(/^INSERT INTO public\.sync_log \(tbl, k, op\) SELECT /);
+    }
+    for (const t of REPLICATED) {
+      const o = rowOwner(t);
+      expect(owner(t.table), t.table).toBe(o ? `t."${o.column}"` : null);
     }
     expect(owner("last_known_ranks")).toBe(RANKS_OWNER);
     for (const e of ["ins", "upd", "del"]) expect(bodyOf(`sync_capture_last_known_ranks_${e}`)).toContain(`(${RANKS_OWNER})`);
     expect(RANKS_OWNER).toContain("public.riot_accounts");
     expect(RANKS_OWNER).toContain("public.players");
-    // The filter a table has, and none for the rest.
+    // The catalogue's static filters, on both rows: accounts linked to a player, Riot accounts of players, the
+    // current lineup and its places, the settings a device holds, and no brand row for the web alone.
+    for (const t of REPLICATED) expect(tableSpec(t.table).filter, t.table).toBe(t.rows.filter ?? null);
     expect(tableSpec("users").filter).toBe("t.player_id IS NOT NULL");
-    for (const table of ["players", "match_details", "match_timelines", "last_known_ranks"]) expect(tableSpec(table).filter, table).toBeNull();
+    expect(tableSpec("riot_accounts").filter).toBe("t.owner_type = 'player'");
+    expect(tableSpec("lineups").filter).toBe("t.is_current");
+    for (const table of ["lineup_slots", "lineup_substitutes"]) expect(tableSpec(table).filter, table).toBe("EXISTS (SELECT 1 FROM public.lineups l WHERE l.id = t.lineup_id AND l.is_current)");
+    expect(tableSpec("app_settings").filter).toBe(`t.key IN (${APP_SETTINGS_KEYS.map((k) => `'${k}'`).join(", ")})`);
+    expect(tableSpec("app_settings").filter).not.toContain("sync_log_floor");
+    expect(tableSpec("brand_assets").filter).toBe("t.kind NOT LIKE '%@web'");
+    for (const table of ["teams", "patches", "champions", "champion_skins", "players", "player_champion_pools", "player_role_pools", "account_matches", "account_mastery", "account_champion_history", "rank_snapshots", "team_bookmarks", "match_details", "match_timelines", "last_known_ranks"]) {
+      expect(tableSpec(table).filter, table).toBeNull();
+    }
+    // Capture runs with an empty search path: a filter or an owner names every relation with its schema.
+    for (const t of captureTables()) for (const text of [t.filter, t.owner]) if (text) expect(text, t.table).not.toMatch(/\b(?:FROM|JOIN)\s+(?!public\.)/i);
     // Every update logs its deletes first: ids increase within a transaction, and a reader keeps a key's last entry.
     for (const table of CAPTURED) {
       const statements = statementsOf(bodyOf(`sync_capture_${table}_upd`));
@@ -178,10 +254,12 @@ describe("the capture generator", () => {
       expect(captureFunctions().some((f) => f.name === `sync_capture_${table}_ins`), table).toBe(false);
       expect(captureTriggers().some((t) => t.table === table && t.event === "INSERT"), table).toBe(false);
       expect(tableSpec(table)).toMatchObject({ kind: "tierC", key: ["match_id"], owner: null, filter: null });
+      expect(tableSpec(table).key, table).toEqual(storedTable(table)!.key);
       const [deleted] = statementsOf(bodyOf(`sync_capture_${table}_del`));
       expect(deleted).toBe(`INSERT INTO public.sync_log (tbl, k, op) SELECT '${table}', jsonb_build_array(t."match_id"), 'd' FROM old_rows t`);
     }
     expect(tableSpec("last_known_ranks")).toMatchObject({ kind: "ranks", key: ["puuid"], filter: null });
+    expect(tableSpec("last_known_ranks").key).toEqual(storedTable("last_known_ranks")!.key);
     const [inserted] = statementsOf(bodyOf("sync_capture_last_known_ranks_ins"));
     expect(inserted).toBe(`INSERT INTO public.sync_log (tbl, k, op, owner) SELECT 'last_known_ranks', jsonb_build_array(t."puuid"), 'u', (${RANKS_OWNER}) FROM new_rows t`);
   });
@@ -226,6 +304,34 @@ describe("the capture generator", () => {
     expect(refused({}, [{ ...players, columns: [...players.columns, "owner"] }])).toThrow(/column named owner/);
     expect(refused({}, [{ ...players, key: ["notes"] }])).toThrow(/key column notes is not in its held projection/);
     expect(refused({}, [{ ...players, table: "a_table_whose_name_makes_its_function_names_too_long_for_pg" }])).toThrow(/longer than 63 bytes/);
+  });
+
+  it("takes every table's key, projection, filter and owner from the catalogue, and refuses one it cannot place", () => {
+    // The keys are the catalogue's, so a device drops by the key it stores.
+    for (const t of captureTables()) expect(t.key, t.table).toEqual(storedTable(t.table)!.key);
+    const ranks = CACHED.find((t) => t.table === "last_known_ranks")!;
+    const games = CACHED.find((t) => t.table === "match_details")!;
+    // A cached table capture has no class for, one of its classes the catalogue does not cache, or another key.
+    expect(() => captureTables(REPLICATED, [...CACHED, { ...games, table: "match_summaries" }])).toThrow(/match_summaries is cached, but capture logs it neither as Tier C nor as the cached ranks/);
+    expect(() => captureTables(REPLICATED, CACHED.filter((t) => t.table !== "match_timelines"))).toThrow(/match_timelines is Tier C in the capture rules, but the catalogue does not cache it/);
+    expect(() => captureTables(REPLICATED, CACHED.map((t) => (t === ranks ? { ...t, key: ["tier"] } : t)))).toThrow(/last_known_ranks's key in the capture rules is not the catalogue's/);
+    // A cached table's owner is capture's own (none, or the cached ranks' rule): row sets there would be ignored.
+    expect(() => captureTables(REPLICATED, CACHED.map((t) => (t === games ? { ...t, ids: { player: "match_id" }, rows: { viewers: "S" as const, sets: ["R" as const] } } : t)))).toThrow(/match_details is cached, and capture cannot honour its row sets/);
+    // A table outside the schema, or one both replicated and cached.
+    expect(() => captureTables([...REPLICATED, { ...REPLICATED[0]!, table: "no_such_table" }], CACHED)).toThrow(/no_such_table is not a table of the schema/);
+    expect(() => captureStatements(captureTables([...REPLICATED, games], CACHED))).toThrow(/match_details is listed twice/);
+    // The projection follows the rules given: a column made never leaves it, and its function bodies.
+    const lessName = REPLICATED.map((t) => (t.table === "players" ? { ...t, columns: { ...t.columns, display_name: { kind: "never" as const } } } : t));
+    const players = captureTables(lessName, CACHED).find((t) => t.table === "players")!;
+    expect(players.columns).not.toContain("display_name");
+    expect(captureFunctions(captureTables(lessName, CACHED)).find((f) => f.name === "sync_capture_players_upd")!.body).not.toContain('"display_name"');
+    // A column without a rule is never held: only what the catalogue sends to someone.
+    const unruled = REPLICATED.map((t) => {
+      if (t.table !== "teams") return t;
+      const { name: _name, ...columns } = t.columns;
+      return { ...t, columns };
+    });
+    expect(captureTables(unruled, CACHED).find((t) => t.table === "teams")!.columns).not.toContain("name");
   });
 
   it("rotates the epoch on TRUNCATE of any captured table", () => {
