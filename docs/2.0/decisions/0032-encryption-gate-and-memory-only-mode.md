@@ -108,12 +108,13 @@ P replaces the 2 MB that the gate's design assumed in N, the number of PCs that 
 
 ## Evidence
 
-Each run at its lane's commit, merged by `55b5b82`; the levels are `PLAN.md` §1's. Each ran on the Windows runner, with Defender's real-time protection off.
+The levels are `PLAN.md` §1's. Every run is on GitHub's Windows runner (Windows Server 2025), with Defender's real-time protection off.
 
 - **Tested on Windows:**
   - the reader in BitLocker's states, by the by-hand probe: 13 of 13 states read alike by all three readers, with no mismatch (run 50483176697);
-  - the gate and Memory mode in the shell (8ab): `cargo test` 461 passed, and N15, a Memory start with InPrivate on, in both shells (run 50515280778);
-  - LM23 to LM28 in local mode B, 7 of 7 (run 50546667108): a Memory session leaves no marker on the disk, during the session or after it (LM23); a change of protection at a start (LM25) and mid-session (LM26); Memory to Disk (LM27); crash reports (LM24); the gate's paths (LM28).
+  - the gate and Memory mode in the shell (8ab): `cargo test` 461 passed, and N15, a Memory start with InPrivate on, in both shells (run 50515280778, at lane G's commit). On the merged phase branch the shell's tests passed on every Windows run, RV-G2's among them at `d770acb` (run 50601216977: the GUID name bound to its volume, the context menu's rule that keeps no spelling item, the crash reports deleted once a Disk process's copy may not stay, nothing dragged out of the window) and RV-E-B2's at `8d56774` (run 50624847327: item 6's refusing reading in the status, with the runner's own reading);
+  - LM23 to LM28 in local mode B: 7 of 7 at lane G's commit (run 50546667108), and on the merged phase branch at `d770acb` (50601239016), `328f87c` (50611680324) and `8d56774`, the exit head (run 50624844559): a Memory session leaves no marker on the disk, during the session or after it (LM23, with Windows' spelling dictionaries among its places since RV-G2-B1; it has not read the context menu's items in WebView2, so the spelling item's absence there is Implemented); a change of protection at a start (LM25) and mid-session (LM26, with a crash after `changed` since RV-G2-C1); Memory to Disk (LM27); crash reports (LM24); the gate's paths (LM28);
+  - the page's protection line in WebView2 (8u): LM25 reads the account menu's line and the panel it opens, and LM26 the line under the page header and the menu's, against `device-advice.ts`'s texts (RV-E-B1; run 50624844559).
 - **Measured on Windows:** the four rows above, in run 50560316934 at lane G's `87d11b1`.
-- **Tested locally only:** 8u's protection line, in the release specs, which run in Playwright's Chromium, not WebView2 (RV-P-2).
+- **Tested locally:** the protection line's other states and texts, in the release specs, which run in Playwright's Chromium, not WebView2 (RV-P-2).
 - **Not yet:** a client Windows, real hardware, Defender on and a standard user (phase 18); the hour in the built Memory mode, and P, once phase 9 syncs.
