@@ -221,6 +221,7 @@ For each gate volume (§2.1):
   - **with a drive letter** (§2.1's rule): `\\.\X:`, UTF-16, NUL-terminated. A bare `C:` fails with `E_ACCESSDENIED` (d4-encryption-verification.md §6.5);
   - **without a letter:** the GUID form. If it fails, the volume is not confirmed.
 - **The letter must name the volume read.** Just before and just after each reading, `GetVolumeNameForVolumeMountPointW("X:\")` must return the GUID being checked. Otherwise there is no reading. A logon session can redefine its own drive letters (`DefineDosDevice`, recalled), while the volume list gives the mount manager's.
+  - **As built (RV-G2-A1): the GUID name is bound as the letter is.** In the GUID form, the name fveapi is given must open the volume read, just before and just after the call: `GetVolumeNameForVolumeMountPointW` on the name, and the mount manager's volume of what its root opens (`GetFinalPathNameByHandleW` with `VOLUME_NAME_GUID`), which must agree where both answer (`FveCall::volume_named`). Otherwise there is no reading (`name`): a logon session can define its own `Volume{GUID}` names (`DefineDosDevice`) as it can redefine its letters. Tests: `guid_name_rules` and `guid_name_redefined_through_the_reading`; on Windows, `fve_guid_name_defined_in_session` (`tests/protection_name_windows.rs`, in the Windows job). ADR 0032 says the same.
 
 **The buffer:** 4,096 bytes, 8-byte aligned, so a newer Windows that writes a longer structure cannot overrun it. Before the call:
 - bytes 0–3 = 32, the structure's size;
@@ -461,8 +462,9 @@ The next write reads again. If no reading succeeds for 10 minutes, ADR 0022's ru
 **Residual (stated in the protection record).** Until the next start, such a process may still write:
 - PGlite's checkpoints of rows it already had;
 - the web's own items in the folder's local and session storage, as the member uses pages: recently picked champions, favourites, Card Studio's preview, an encounters list's return address (`src/components/match-history/encounters-view.tsx:191`) and the section memory (`src/components/mobile-nav.tsx:523`).
+- **As built (RV-G2-C1, CR1):** a crash report of the web view, which holds page memory and so members' data. The process deletes it at once and within 2 minutes of a crash while it runs (§3.4). One left by a process that stopped sooner stays until a later start removes the folder it lies in, or, outside the web folder, until a later session finds the protection lost. Deleting is not erasing: a deleted report's contents can stay in the drive's free space until overwritten.
 
-No new member data from the server's answers reaches the disk after a refusing reading: every write of it needs a full confirming reading no older than 60 s, and `changed` refuses them all.
+No new member data from the server's answers reaches the app's files on the disk after a refusing reading: every write of it needs a full confirming reading no older than 60 s, and `changed` refuses them all. Only a crash report of the web view can still put page memory there, and the process deletes it (above).
 
 **At the next start:**
 - **Still not confirmed:** Memory. `plan_start` condemns the folder: a fresh folder, then the sweep, then pictures out (§3.1). The status says `removed` (§5.3).
@@ -867,6 +869,7 @@ This keeps register D4 addition 1's free-space advice where it applies: after en
   > Windows has paused this drive's encryption, usually to finish an update. Restart the PC when you can, and the app keeps its copy. To go on now, close and reopen the app: it then keeps the data in memory only until the restart.
 - **Every other reason:**
   > This PC's drive is no longer confirmed encrypted, so the app has stopped saving team data to it. Close and reopen the app: it will then keep the data in memory only.
+  - **As built (RV-G2-CR1):** the text names the web view's crash report, as Memory's texts do (§5.1, §5.2), because from the change on the process deletes its crash reports as a Memory start does (§3.4, RV-G2-C1): "This PC's drive is no longer confirmed encrypted, so the app has stopped saving team data to it. If the app's web view crashes, its crash report stays on the drive until the app deletes it, within 2 minutes while the app stays open; what is deleted can be read back until it is overwritten. Close and reopen the app: it will then keep the data in memory only." `suspended`'s text claims nothing the report contradicts, and stays as it is.
 
 Phase 12's lock shows the same text when its cause is `protectionChanged`, with no Try again (ADR 0022's message table gains that row in phase 12; §10 A19). Only a reading that refuses sets `changed`; a failed reading shows nothing (§2.5).
 
@@ -1347,7 +1350,7 @@ Two adversarial reviews read the draft: one with a security lens (G1–G15), one
 | G9 | medium | Accepted | The letter rule is written down: only an exact `X:\` entry is a letter (§2.1). Units `letter_rules`, `gate_paths`, `replan_on_web_folder`; LM28 in the disk pass: a junction to C:, `TEMP` on C:, an unencrypted unlettered volume mounted in a folder |
 | G10 | medium | Accepted, narrower | The calibration must fail on each store's marker, and records the file; a session storage marker is added (the page writes session storage: `encounters-view.tsx:191`, `mobile-nav.tsx:523`), and session storage joins §2.5's residual; the scan adds `%LOCALAPPDATA%\CrashDumps`, the WER queues, `%SystemRoot%\Temp` and the crash-report folder; no answer can enter the HTTP cache (images `no-store`; server answers by IPC). Narrower: the scan of every new file on C: and D: runs once, in the calibration, not in every run |
 | G11 | low | Accepted | The mode may rest on fveapi, but every write of member data needs a full reading: the shell's answer or its 5 s limit. A veto then sets `changed` before the first write (§1.4, §1.9, §2.4) |
-| G12 | low | Accepted | `GetVolumeNameForVolumeMountPointW("X:\")` must give the GUID checked, just before and after each reading; the GUID form is used for every reading if `fve_guid_path` shows it reads (§1.5). Test: `letter_rules` |
+| G12 | low | Accepted | `GetVolumeNameForVolumeMountPointW("X:\")` must give the GUID checked, just before and after each reading; the GUID form is used for every reading if `fve_guid_path` shows it reads (§1.5). Test: `letter_rules`. As built, the GUID name is bound the same way (RV-G2-A1, §1.5): tests `guid_name_rules`, `guid_name_redefined_through_the_reading`; on Windows, `fve_guid_name_defined_in_session` |
 | G13 | low | Accepted | `SetDefaultDllDirectories` first in `main`; fveapi loaded before the shell's thread; `GetModuleFileNameW` must be System32's, or no reading (§1.5). Test: `module_path_rules` |
 | G14 | low | Accepted, made stricter | When a gate volume lies off the system volume, the system volume must classify as on or `off`: 0x400, as suggested, and also `converting`, `decrypting` and no reading refuse, since auto-unlock keys there are readable while parts are plaintext (recalled). The runner's C: reads off, so the disk pass is unaffected (§2.1). In `decide_volumes` |
 | G15 | low | Accepted, narrower | §2.3 reads the per-program `LocalDumps` keys, with `%LOCALAPPDATA%\CrashDumps` as the default. LM24 crashes the shell once and records what appears, as booleans; it does not fail on it. Q1a states that Windows may keep and send a report of the app's own crash (with WER-EXCLUSION). Narrower: a recorded observation, not a gate, since the app sets no exclusion whose effect it would test |
@@ -1594,7 +1597,7 @@ insert:
       - the gate list, items 1–7, each as written and as resolved, and the letter rule: only an exact `X:\` mount name is a drive letter (§2.1).
     - **On Windows:**
       - **the loading:** `SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32 | LOAD_LIBRARY_SEARCH_APPLICATION_DIR)` first in `main`, before any thread starts; `LoadLibraryExW` with `LOAD_LIBRARY_SEARCH_SYSTEM32`, before the shell reader's thread starts; the loaded module's path (`GetModuleFileNameW`) must be System32's;
-      - **the fveapi reader:** a 4,096-byte buffer with sentinels; `S_OK` only; the GUID form for every reading if `fve_guid_path` shows that it reads, otherwise `\\.\X:`, with `GetVolumeNameForVolumeMountPointW("X:\")` naming the volume just before and just after the reading;
+      - **the fveapi reader:** a 4,096-byte buffer with sentinels; `S_OK` only; the GUID form for every reading if `fve_guid_path` shows that it reads, otherwise `\\.\X:`, with `GetVolumeNameForVolumeMountPointW("X:\")` naming the volume just before and just after the reading, and, as built, the GUID name bound to the same volume (RV-G2-A1, §1.5);
       - **the shell reader:** one STA thread; `PSGetPropertyKeyFromName`, which must give `{2d15a9a1-a556-4189-91ad-027458f11a07}` 1717; a new `SHCreateItemFromParsingName` for each reading;
       - **volume resolution:** as written and as resolved, deduplicated by volume GUID. A UNC path, a remote drive and a path that does not resolve are not confirmed;
       - **the residual places:** paging files, hibernation, crash dumps, and the per-program `LocalDumps` keys (§2.3);
@@ -1607,7 +1610,7 @@ insert:
 - **Tests** (`encryption-gate.md` §7.2, §7.3):
   - `classify_every_observed_state`: the 13 states of runs 1 and 2, and windows_exporter's eight Windows 11 readings, each to its verdict;
   - `predicate_bits` and `reasons_cover_predicate`;
-  - `structure_checks`, `module_path_rules`, `letter_rules`, `fuse_matrix`, `decide_volumes`, `gate_paths`, `start_limit`;
+  - `structure_checks`, `module_path_rules`, `letter_rules`, `guid_name_rules` (as built, RV-G2-A1), `fuse_matrix`, `decide_volumes`, `gate_paths`, `start_limit`;
   - on Windows (`tests/protection_windows.rs`):
     - `fve_reads_runner_volumes`;
     - `fve_dll_from_system32_only`: an invalid `fveapi.dll` beside the test binary and in the working folder is not loaded, and the module's path check passes;
