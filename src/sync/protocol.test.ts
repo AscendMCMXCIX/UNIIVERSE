@@ -4,7 +4,7 @@ import path from "node:path";
 import { is } from "drizzle-orm";
 import { getTableConfig, PgTable } from "drizzle-orm/pg-core";
 import { describe, expect, expectTypeOf, it } from "vitest";
-import type { Permission, Session } from "@/server/auth/permissions";
+import type { Capability, Permission, Session } from "@/server/auth/permissions";
 import * as schema from "@/server/db/schema";
 import type { DesktopServerFacts } from "@/server/desktop/server-facts";
 import type { DesktopRefusalReason } from "@/server/desktop/session-call";
@@ -375,7 +375,16 @@ describe("the refusals' codes", () => {
 /*
   Protocol 2's shapes as 9h wrote them. A field may be added, and is then optional; none is removed,
   renamed, retyped or made required, and a value is never taken from one of the enums. A shape that
-  holds another refers to it by its current name: that one has its own entry here.
+  holds another refers to it by its current name, and that one has its own entry here:
+    - protocol.ts's own shapes and enums;
+    - the web's types that the answers carry whole, Session and DesktopServerFacts. The server's
+      types may gain fields, required ones too: a desktop reads them field by field and ignores
+      what it does not know (apps/desktop/src/platform/session-snapshot.ts, server-facts.ts);
+    - the web's unions whose values the answers carry: Capability, in a session's capabilities, and
+      Permission, in a scope's rights (SCOPE_RIGHTS). They only ever gain values.
+  A session's role is held to its three values: a desktop refuses a session whose role it does not
+  know (readSession), so a new role needs a new protocol too. The test after the shapes lists the
+  types protocol.ts imports, so a type it takes from another module cannot go without an entry.
 */
 interface SchemaMarkAt9h { idx: number; tag: string }
 interface KnownAt9h { session: string; facts: string; shell: string }
@@ -411,9 +420,23 @@ interface ScopeViewAt9h {
   roster: string[]; kept: string[]; directory: string[]; stats: string[]; coPlayers: string[];
   linked: string[]; accounts: string[]; coAccounts: string[]; digest: string;
 }
+/** The web's Session (src/server/auth/permissions.ts), as start and pull answers carry it. */
+interface SessionAt9h {
+  userId: string | null; role: "owner" | "coach" | "player"; label: string; playerId: string | null; username: string | null;
+  hasPassword: boolean; mustChangePassword: boolean; setupComplete: boolean;
+  capabilities?: readonly Capability[]; avatarVersion?: number | null; localDev?: boolean; teamMember?: boolean; admin?: boolean; certification?: true;
+}
+/** The server's facts (src/server/desktop/server-facts.ts), as start and pull answers carry them. */
+interface DesktopServerFactsAt9h { riotConfigured: boolean; publicRiotData: boolean; timeZone: string; defaultRiotPlatform: string; changeLogRetentionDays: number }
 type FullCauseAt9h = "memory-start" | "memory-loss" | "rebuild" | "first" | "resync" | "unknown";
 type MemoryReasonAt9h = "off" | "clearKey" | "converting" | "decrypting" | "suspended" | "locked" | "unknown";
 type ResyncAt9h = "floor" | "foreign";
+/** A session's capabilities: the web's Capability keys. A desktop keeps those it knows (readSession). */
+type CapabilityAt9h = "view-team" | "view-players" | "view-teammate-stats" | "view-matches" | "edit-own-profile" | "manage-own-riot-accounts" | "manage-lineup" | "manage-players" | "manage-matches";
+/** A scope's rights: the Permission values of SCOPE_RIGHTS (src/server/sync/scope.ts). */
+type ScopeRightAt9h = "view-team" | "view-players" | "view-teammate-stats" | "view-matches" | "manage-lineup" | "manage-players" | "manage-matches";
+/** The types protocol.ts imports, each with the entry above that holds what the answers carry of it. */
+const IMPORTED_TYPES = { Permission: "ScopeRightAt9h", Session: "SessionAt9h", DesktopServerFacts: "DesktopServerFactsAt9h" } as const;
 
 type OptionalKeys<T> = { [K in keyof T]-?: Partial<Pick<T, K>> extends Pick<T, K> ? K : never }[keyof T];
 type RequiredKeys<T> = Exclude<keyof T, OptionalKeys<T>>;
@@ -463,12 +486,31 @@ describe("protocol 2's shapes", () => {
     expectTypeOf<Kept<ScopeView, ScopeViewAt9h>>().toEqualTypeOf<ScopeViewAt9h>();
     expectTypeOf<NewRequired<ScopeView, ScopeViewAt9h>>().toEqualTypeOf<never>();
 
+    // The web's own types the answers carry, held by Kept alone: they may gain fields, required or not,
+    // but none is removed, renamed, retyped or made optional or required.
+    expectTypeOf<Kept<Session, SessionAt9h>>().toEqualTypeOf<SessionAt9h>();
+    expectTypeOf<Kept<DesktopServerFacts, DesktopServerFactsAt9h>>().toEqualTypeOf<DesktopServerFactsAt9h>();
+
     // The enums only gain values: the server reads an unknown cause or reason as "unknown" (server.md §3.5, 6a).
     expectTypeOf<Exclude<FullCauseAt9h, FullCause>>().toEqualTypeOf<never>();
     expectTypeOf<Exclude<MemoryReasonAt9h, MemoryReason>>().toEqualTypeOf<never>();
     expectTypeOf<Exclude<ResyncAt9h, Resync>>().toEqualTypeOf<never>();
     expectTypeOf<Exclude<keyof typeof ERRORS_AT_9H, SyncErrorKind>>().toEqualTypeOf<never>();
     expectTypeOf<Exclude<(typeof ERRORS_AT_9H)[keyof typeof ERRORS_AT_9H]["code"], SyncErrorCode>>().toEqualTypeOf<never>();
+    // So do the web's unions whose values the answers carry: a capability or a right a desktop checks for is never renamed or removed.
+    expectTypeOf<Exclude<CapabilityAt9h, Capability>>().toEqualTypeOf<never>();
+    expectTypeOf<Exclude<ScopeRightAt9h, Permission>>().toEqualTypeOf<never>();
+  });
+
+  it("holds every type protocol.ts imports: each has its entry here", () => {
+    const source = fs.readFileSync(path.join(ROOT, "src/sync/protocol.ts"), "utf8");
+    const imports = source.match(/^import\b[^;]*;/gm) ?? [];
+    const names = imports.flatMap((statement) => {
+      const list = /^import type \{([^}]*)\} from "[^"]+";$/.exec(statement)?.[1];
+      expect(list, `${statement}: protocol.ts imports types only, as \`import type { … } from "…";\``).toBeDefined();
+      return list!.split(",").map((name) => name.trim()).filter(Boolean);
+    });
+    expect(names.sort(), "a type protocol.ts imports needs a frozen entry here, and a row in IMPORTED_TYPES").toEqual(Object.keys(IMPORTED_TYPES).sort());
   });
 
   it("asks a table snapshot for exactly one of a full sync's page and a refill's (K2)", () => {
