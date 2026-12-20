@@ -74,6 +74,15 @@ export interface PoolCell {
   ylny: number;
 }
 
+/** Code-unit order with null first: the same in every run and on every machine (no locale). */
+const byKey = (a: string | number | null, b: string | number | null): number => (a === b ? 0 : a === null ? -1 : b === null ? 1 : a < b ? -1 : 1);
+/**
+ * The statement's cells in one fixed order (position, champion, half). The database gives its
+ * groups in any order (the Database tests at defdaf7 saw the pool's roles come back in another),
+ * and every sum, record and tie built from them follows the order they come in.
+ */
+export const sortedCells = (cells: readonly PoolCell[]): PoolCell[] => [...cells].sort((a, b) => byKey(a.position, b.position) || byKey(a.championId, b.championId) || a.half - b.half);
+
 /** Rates fitted on a set of cells: each champion in each role (ALL: every position), pulled towards the measured role rate. */
 export interface FittedRates {
   rate(role: GameRole | null, championId: string | null | undefined): number;
@@ -296,6 +305,9 @@ export interface FactorGroup {
   expectedFull: number;
 }
 
+/** The statement's factor groups in one fixed order (queue, length band, half), for the same reason as sortedCells. */
+export const sortedFactorGroups = (groups: readonly FactorGroup[]): FactorGroup[] => [...groups].sort((a, b) => byKey(a.queueId, b.queueId) || byKey(a.band, b.band) || a.half - b.half);
+
 export interface FactorCheck {
   /** Held-out O ÷ E at K 25 by queue and by length band. */
   byQueue: Record<string, Ratio>;
@@ -412,10 +424,12 @@ export function poolSize(cells: readonly PoolCell[]): PoolSize {
   }
   const sizes = [...cellGames.values()];
   const positioned = sizes.reduce((n, g) => n + g, 0);
+  // The board's order of the roles, then none: never the order the rows came in.
+  const roleRank = (k: string) => (RATE_ROLES.includes(k as GameRole) ? RATE_ROLES.indexOf(k as GameRole) : RATE_ROLES.length);
   return {
     games,
     noChampion,
-    byRole,
+    byRole: Object.fromEntries(Object.entries(byRole).sort(([a], [b]) => roleRank(a) - roleRank(b) || byKey(a, b))),
     cells: sizes.length,
     cellsAtLeast: Object.fromEntries(POOL_THRESHOLDS.map((t) => [String(t), sizes.filter((g) => g >= t).length])),
     shareInCells25: positioned ? sizes.filter((g) => g >= 25).reduce((n, g) => n + g, 0) / positioned : null,
@@ -561,9 +575,10 @@ export function methodAuditSummary(input: MethodAuditInput) {
   const withBaseline = (m: MethodAuditMember) => counted(m).map((g) => ({ g, b: m.baseline }));
   const allCounted = input.members.flatMap(withBaseline);
 
-  const pool = poolSize(input.cells);
-  const held = heldOutAccuracy(input.cells);
-  const factors = factorCheck(input.factorGroups, { deviance: held.baseDeviance, games: held.games });
+  const cells = sortedCells(input.cells);
+  const pool = poolSize(cells);
+  const held = heldOutAccuracy(cells);
+  const factors = factorCheck(sortedFactorGroups(input.factorGroups), { deviance: held.baseDeviance, games: held.games });
   const qf = (g: { queueId: number | null }) => factors.queueFactors[queueFactorKey(g.queueId)] ?? 1;
   const bf = (g: { durationS: number | null }) => factors.bandFactors[bandFactorKey(g.durationS)] ?? 1;
 

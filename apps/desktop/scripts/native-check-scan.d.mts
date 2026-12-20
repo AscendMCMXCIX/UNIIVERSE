@@ -44,3 +44,28 @@ export interface MarkerScan {
 export type ScanFileSystem = Pick<typeof import("node:fs"), "lstatSync" | "readdirSync" | "openSync" | "readSync" | "closeSync">;
 export declare function scanForMarkers(places: readonly Place[], markers: readonly Marker[], options?: { fs?: ScanFileSystem; holders?: boolean; caseless?: boolean; deadline?: number }): MarkerScan;
 export declare function describeScan(scan: MarkerScan): string;
+
+// ---- A desktop token's shape (LM4) ----
+/** A desktop token's shape: d1. and 43 base64url characters. */
+export declare const DESKTOP_TOKEN: RegExp;
+/** The encodings ("utf8", "percent", "base64url") in which a text holds a token's shape; self-contained, so the window's document runs its source. */
+export declare function tokenFormsInText(text: string): string[];
+/** The encodings in which bytes hold a token's shape, "utf16le" among them, in ENCODINGS' order. */
+export declare function tokenFormsInBytes(bytes: Buffer): string[];
+export interface TokenFound {
+  encoding: string;
+  place: string;
+  files: number;
+}
+export interface TokenScan {
+  files: number;
+  older: number;
+  unreadable: number;
+  codes: Record<string, number>;
+  holding: number;
+  found: TokenFound[];
+  /** Whether the scan stopped at its deadline. */
+  unfinished: boolean;
+}
+export declare function scanForTokens(places: readonly Place[], options?: { fs?: ScanFileSystem; caseless?: boolean; deadline?: number }): TokenScan;
+export declare function describeTokenScan(scan: TokenScan): string;

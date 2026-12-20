@@ -35,6 +35,7 @@ import {
   type RuntimeNotices,
   type StopAction,
 } from "./start-screen-model";
+import { residualLines, useProtection } from "./protection-state";
 import { ACTION_LABELS, CHANGED_LINES, MEMORY_LINE, sessionScreen, type ConnectionReason, type SessionAction, type SessionScreenKind } from "./session-screens";
 import type { ProtectionChange } from "./start-status";
 
@@ -141,6 +142,7 @@ export function SessionPanel({ view, actions }: { view: Extract<StartView, { kin
             {paragraph}
           </p>
         ))}
+        {view.screen === "encryptionNotice" ? <NoticeResidual /> : null}
         {screen.actions.length ? (
           <div className="mt-5 flex flex-wrap gap-2">
             {screen.actions.map((action, index) => (
@@ -153,6 +155,17 @@ export function SessionPanel({ view, actions }: { view: Extract<StartView, { kin
       </Panel>
     </main>
   );
+}
+
+/** The encryption notice's residual lines (encryption-gate.md §5.5, 8u): one for each place Windows may write to on a drive that is not confirmed, when it names the drive. */
+function NoticeResidual() {
+  const view = useProtection();
+  if (!view) return null;
+  return residualLines(view).map(({ kind, text }) => (
+    <p key={kind} className="mt-2 text-sm text-fg-muted" data-testid="protection-residual" data-kind={kind}>
+      {text}
+    </p>
+  ));
 }
 
 export function StartScreen({ view, actions }: { view: StartView; actions: Pick<StartActions, "tryAgain" | "copy"> & { repair?: () => void } & { session?: SessionActions } }) {
@@ -320,7 +333,8 @@ export function CopyNotices({ replaced, notices, restart }: { replaced?: Rebuild
 /**
  * The line under the page header after a change mid-session (encryption-gate.md §5.4): a Disk
  * process in which a reading of the drive refused. It stays: nothing of the app can undo it but a
- * restart. The account menu's line and panel are 8u's.
+ * restart. protection-line.tsx draws it beside the app from what the page last read (8u), as it
+ * draws the account menu's line and panel.
  */
 export function ChangedLine({ change }: { change: ProtectionChange }) {
   return (

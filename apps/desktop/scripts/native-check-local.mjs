@@ -28,9 +28,10 @@
   status of the app's places is the protection reader's (src-tauri/src/protection.rs), read through
   gate_probe --app (gateReading) until the app's own session_status says it (8ab).
 */
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { readdirSync, rmSync } from "node:fs";
 import { join, posix, win32 } from "node:path";
+import { describeTokenScan, tokenFormsInText } from "./native-check-scan.mjs";
 
 /** --server's modes: the check's own synthetic server (phase 7's), or the local production build. */
 export const SERVER_MODES = Object.freeze(/** @type {const} */ (["synthetic", "local"]));
@@ -91,12 +92,8 @@ export const LOCAL_CHECKS = Object.freeze({
     name: 'the disk pass (K18): once the mounted folder\'s access path is removed, the app\'s folder a plain folder on C:, the status reads copy "memory" with reason "off"; with the access path back on an empty folder of the same name, "disk" again',
     step: "B",
   }),
-  lm19: Object.freeze({
-    name: "LM19 (F1): a launch with WEBVIEW2_USER_DATA_FOLDER runs its web view elsewhere, so sign_in answers dataFolder and no sign-in reaches the server; an attached launch runs on the folder web-folder.json names (its EBWebView there), and the same sign-in goes to the server, one request",
-    step: "A",
-  }),
   lm13: Object.freeze({
-    name: "LM13 (F3, R9, R10, N7, L11): a sign-out through the page answers {restarting: true}; a new process within 15 s, on /login; no owner and a new folder id; the old folder gone within 60 s; the main credential absent; once the server is told (POST /api/desktop/session/end with a bearer) the pending entry absent and the row gone; the picture folders and trash empty",
+    name: "LM13 (F3, R9, R10, N7, L11): a sign-out through the account menu's Sign out (8u): a new process within 15 s, on /login; no owner and a new folder id; the old folder gone within 60 s; the main credential absent; once the server is told (POST /api/desktop/session/end with a bearer) the pending entry absent and the row gone; the picture folders and trash empty",
     step: "B",
   }),
   lm14: Object.freeze({
@@ -104,7 +101,7 @@ export const LOCAL_CHECKS = Object.freeze({
     step: "B",
   }),
   lm15: Object.freeze({
-    name: "LM15 (F4): ten sign-outs interrupted by WM_CLOSE or TerminateProcess after 0-400 ms; after each relaunch either signed in, in the same folder, with the credential, or signed out, with no owner, no credential and the old folder gone within 60 s, never a mix",
+    name: "LM15 (F4; RV-F2-1): ten sign-outs interrupted by WM_CLOSE or TerminateProcess after 0-400 ms, where each stopped counted before the relaunch (not begun, after the state, after the record, done); then a sign-out cut by the WebDriver build's own switch after each of its steps (the state, the record, the pictures), the process exiting with the switch's code where its step says; after each relaunch either signed in, in the same folder, with the credential, or signed out, with no owner, no credential and the old folder gone within 60 s, never a mix, and the one its point gives (the cuts: rows 7, 6 and 6, then the server told, the pending entry and the row gone, the picture folders and the trash empty)",
     step: "B",
   }),
   lm16: Object.freeze({
@@ -157,12 +154,36 @@ export const LOCAL_CHECKS = Object.freeze({
     name: "LM24: crash reports: on the disk pass's volume a renderer crash's report stays inside the web folder; in Memory one appears and is gone within 2 minutes, none after exit and no marker; the shell's own crash recorded as booleans, never failing the row",
     step: "B",
   }),
-  // 8v's: the session while the app is open, against the website's own server. The status's copy
-  // (8o) says where the start keeps the copy: in the disk pass (K18) every start is a Disk start,
-  // which goes through the encryption notice once in each fresh web folder, as a member does, and
-  // keeps the copy on disk, where the rows' parts about it (kept hidden, not made, made, untouched)
-  // are read. A Memory start (outside the disk pass, the app's folder on no volume BitLocker protects,
-  // or on Linux) shows no notice and keeps its copy in memory only.
+  // Step A's rows after the disk pass's first check, in 8w's table's order, each from a reset of its
+  // own: 8w's sign-in rows (LM1-LM5, LM9, LM12) among 8v's (the session while the app is open: LM6-
+  // LM8, LM10, LM11, LM18), then 8o's LM19. LM1 and LM2 stay signed out (8v's harness); LM3, LM4, LM5,
+  // LM9 and LM12 sign in through the form and follow the app as 8p's rows do (attached sessions, K8:
+  // Windows only). The status's copy (8o) says where the start keeps the copy: in the disk pass (K18)
+  // every start is a Disk start, which goes through the encryption notice once in each fresh web
+  // folder, as a member does, and keeps the copy on disk, where the rows' parts about it (kept hidden,
+  // not made, made, untouched, the same copyId) are read. A Memory start (outside the disk pass, the
+  // app's folder on no volume BitLocker protects, or on Linux) shows no notice and keeps its copy in
+  // memory only.
+  lm1: Object.freeze({
+    name: 'LM1 (L1, N1): signed out, the app\'s start and "/" each show /login, its frame naming the installation; no session and no credential; in a Disk start no copy on disk',
+    step: "A",
+  }),
+  lm2: Object.freeze({
+    name: "LM2 (R5, L2): a wrong password through the form: one POST /api/desktop/session as the desktop's (its User-Agent, no Authorization or Cookie), answered 401; the form shows the server's sentence; nothing stored (the credential count unchanged)",
+    step: "A",
+  }),
+  lm3: Object.freeze({
+    name: "LM3 (R1, L3, N2, N12, F2): the normal account signs in through the form: one POST /api/desktop/session, with the User-Agent and no Authorization or Cookie; the page's 200 and the session's status hold no token; in a Disk start the encryption notice first, with no copy before its Continue, then the copy sealed for the account; the session live, the folder claimed in place (its tag the member's, as a boolean); one row, its client desktop and its agent UNIIVERSE-Desktop/",
+    step: "A",
+  }),
+  lm4: Object.freeze({
+    name: "LM4 (R2, SC12): no desktop token's shape, in any of the four encodings, in the app's folder (the WebView2 folder in use within it), %APPDATA%\\<identifier> or %TEMP%'s files newer than the run, nor in web storage, IndexedDB's names, the cookies, the address, the DOM or the server's output",
+    step: "A",
+  }),
+  lm5: Object.freeze({
+    name: "LM5 (R3, L13): the recording of a session (its sign-in, a picture, an action call): no Authorization or Cookie at sign-in; Authorization only under /api/desktop/, and on each of its routes but the sign-in; no Origin, Sec-Fetch-* or Cookie on any request, the picture's included; no token's shape in a target; no Set-Cookie; the desktop's User-Agent on every request",
+    step: "A",
+  }),
   lm6: Object.freeze({
     name: "LM6: a display name changed by SQL shows after a focus refresh and the reload it brings; the page's server_request refuses GET and POST /api/desktop/session and /session/end, with a query or a trailing slash, and sends nothing",
     step: "A",
@@ -175,6 +196,10 @@ export const LOCAL_CHECKS = Object.freeze({
     name: "LM8: the session's created_at moved back 24 hours by SQL: the next refresh gets 401; the session ends, the page's next call goes out with no token (none is sent), and /login shows with no member marker; in a Disk start the copy is kept, hidden: the same copy, sealed for the member",
     step: "A",
   }),
+  lm9: Object.freeze({
+    name: "LM9 (L6, F2): the same member after a relaunch, then after a session that ended without a sign-out (its row deleted by SQL, the next call 401): signed in again, live in the same folder, claimed for it, with no notice again; in a Disk start the same copyId each time",
+    step: "A",
+  }),
   lm10: Object.freeze({
     name: "LM10: a temporary password: /welcome and its form alone, with no copy on disk in a Disk start; the permanent password set through the form refreshes the session, then the start runs again and opens the app, a Disk start making the copy, sealed for the member; the member's other session ends and this one stays",
     step: "A",
@@ -183,9 +208,22 @@ export const LOCAL_CHECKS = Object.freeze({
     name: "LM11: unfinished setup: the setupOnWebsite screen, with Open the website, Continue and Sign out on this PC, and the app not opened, with no copy on disk in a Disk start",
     step: "A",
   }),
-  lm18: Object.freeze({
-    name: "LM18: with the server stopped, a live session's start shows connectionNeeded, with no member marker in the DOM and, in a Disk start, the copy untouched; with the server back, Try again (or the automatic attempt) opens the page with no new sign-in, on the same copy; stopped again, sign-out completes on this PC and a sign-in shows the connection message",
+  lm12: Object.freeze({
+    name: "LM12 (L9, without its deletion half; K3's interim): an inactive member's sign-in gets the server's sentence and stores nothing; a member with a hidden copy, deactivated by SQL (no note): the relaunch's refresh ends the session, its sign-in gets the server's sentence and stores nothing, and one end check follows the refusal, answered 401 (signed-out, so nothing deleted): the same folder and owner, the credential kept; in a Disk start the hidden copy and the markers stay",
     step: "A",
+  }),
+  lm18: Object.freeze({
+    name: "LM18: with the server stopped, a live session's start shows connectionNeeded, with no member marker in the DOM and, in a Disk start, the copy untouched; with the server back, Try again (or the automatic attempt) opens the page with no new sign-in, on the same copy; stopped again, the sign-out answers restarting and a new process comes within 15 s, the old one gone (K2); the next process is signed out, the server still stopped, and its sign-in form shows the connection message",
+    step: "A",
+  }),
+  lm19: Object.freeze({
+    name: "LM19 (F1): a launch with WEBVIEW2_USER_DATA_FOLDER runs its web view elsewhere, so sign_in answers dataFolder and no sign-in reaches the server; an attached launch runs on the folder web-folder.json names (its EBWebView there), and the same sign-in goes to the server, one request",
+    step: "A",
+  }),
+  // 8w's: the throttle, last of all (after every other row's sign-ins), from a reset that cleared auth_failures.
+  lm20: Object.freeze({
+    name: "LM20 (R6, L10): last, from a reset that cleared auth_failures: 8 wrong sign-ins through the form each get 401 and the server's sentence; the 9th gets 429 with Retry-After, and the throttle's sentence with its wait in minutes; nothing stored; a reset inside LM20 keeps the throttle's rows",
+    step: "B",
   }),
 });
 
@@ -1689,9 +1727,13 @@ export async function lm19(context) {
   ended account each write a new folder, change the record, move the pictures and restart the app;
   the restarted process sends the pending end, sweeps the old folder and empties the trash. These
   checks drive the release shell's WebDriver build through `context` (native-check.mjs's local
-  harness, on Windows, in the disk pass): sign-ins through the page's own form, and the sign-out
-  through the page's own invoke until 8u's menu. Each starts from a reset and ends with one; its
+  harness, on Windows, in the disk pass): sign-ins through the page's own form; LM13's sign-out
+  through the account menu's Sign out, as a member signs out (8u: the page takes the form's submit
+  and signs out through native), the others' through the page's own invoke, which gives the reply
+  they compare. Each starts from a reset and ends with one; its
   verdict and detail are counts, kinds and booleans, never a path, a username or a token.
+  LM13 through the account menu passed on Windows, in the disk pass, in Desktop run 50549440525
+  (19 Dec 2026, at 5455525), with LM14-LM17 and LM21-LM21c (local mode B, 9 of 9).
 */
 /** By when an identity change's restart must bring a new process (LM13's 15 s). */
 export const RESTART_WITHIN = 15_000;
@@ -1701,6 +1743,31 @@ export const FOLDER_GONE_WITHIN = 60_000;
 export const SERVER_TOLD_WITHIN = 30_000;
 /** LM15's interrupted sign-outs: how many, and the longest wait before the interruption (ms). */
 export const INTERRUPTIONS = Object.freeze({ count: 10, longest: 400 });
+/**
+ * LM15's cut switch (RV-F2-1): the shell's own (src-tauri/src/commands.rs: CUT_VARIABLE, CUT_EXIT_CODE and cut_step),
+ * compiled only into the WebDriver builds (scripts/webdriver-build.mjs, CUT_FEATURE). A launch with the variable set to
+ * a step stops after that step of an identity change, exiting at once with the code, as a process cut there would stop.
+ */
+export const CUT_VARIABLE = "UNIIVERSE_CUT_AFTER";
+/** The exit code of a process the cut switch stopped. */
+export const CUT_EXIT_CODE = 86;
+/** The steps the switch can stop after, in the order of an identity change (local-protection §3.5). */
+export const CUT_STEPS = Object.freeze(/** @type {const} */ (["state", "record", "pictures"]));
+/** By when a sign-out cut at its step must have ended the process. */
+export const CUT_WITHIN = 30_000;
+
+/**
+ * The environment of a launch: `env` with no cut switch, in any case (Windows does not tell cases apart), and with `cut`
+ * the switch at that step.
+ * @param {Record<string, string | undefined>} env
+ * @param {import("./native-check-local.d.mts").CutStep | null} cut
+ * @returns {Record<string, string | undefined>}
+ */
+export function cutEnvironment(env, cut) {
+  if (cut !== null && !CUT_STEPS.includes(cut)) throw new Error(`no step of an identity change is named ${JSON.stringify(cut)}`);
+  const kept = Object.fromEntries(Object.entries(env).filter(([key]) => key.toUpperCase() !== CUT_VARIABLE));
+  return cut === null ? kept : { ...kept, [CUT_VARIABLE]: cut };
+}
 
 /**
  * web-folder.json's fields as the checks compare them: the folder's id, the owner's tag and the
@@ -1819,8 +1886,10 @@ function needed(ok, said) {
 }
 
 /**
- * LM13 (F3, R9, R10, N7, L11; 8p by the page's invoke, 8u by the menu): a sign-out. The reply is
- * `{restarting: true}`; a new process comes within 15 s, on /login; web-folder.json has no owner and
+ * LM13 (F3, R9, R10, N7, L11; 8p's sign-out, through the account menu since 8u): a sign-out as a
+ * member signs out, the account menu's Sign out, whose form the page takes and signs out through
+ * native (the menu cannot see native's reply; LM14-LM17 and LM18 compare it, `{restarting: true}`).
+ * A new process comes within 15 s, the old one gone, on /login; web-folder.json has no owner and
  * names a new folder; the old folder is gone within 60 s; the main credential is absent; once the
  * recording shows POST /api/desktop/session/end with a bearer, the pending entry is absent and the
  * member's row is gone; the picture folders and the trash are empty.
@@ -1834,8 +1903,9 @@ export function lm13(context) {
     needed(signedIn.ok && signedIn.state !== null, "the sign-in did not give a live session in a claimed folder");
     const folder = /** @type {import("./native-check-local.d.mts").WebState} */ (signedIn.state).folder;
     const mark = context.mark();
-    const out = await context.signOut();
-    t.check(out.restarting === true && restartedWell(out.restart), `the sign-out: answered ${out.restarting === null ? `nothing (${out.problem ?? "no reason given"})` : `restarting ${out.restarting}`}; ${describeRestartSeen(out.restart)}`);
+    const out = await context.menuSignOut();
+    needed(out.problem === null, `the account menu's Sign out could not be used: ${out.problem}`);
+    t.check(restartedWell(out.restart), `the account menu's Sign out: ${describeRestartSeen(out.restart)}`);
     const attached = await context.attach();
     const page = attached.attached ? await context.page() : null;
     t.check(page?.path === "/login", `the new process: ${attached.attached ? `its page at ${page?.path ?? "no page"}` : `no session attached (${attached.why ?? "no reason given"})`}`);
@@ -1904,44 +1974,136 @@ export function interruptedOutcome(seen) {
 }
 
 /**
- * LM15 (F4): ten interrupted sign-outs, each by WM_CLOSE or TerminateProcess (in turn) after 0 to
- * 400 ms. After a relaunch on the same folder, one of two states holds, never a mix
- * (interruptedOutcome). Each round signs in first when it has to (through the page's own invoke: the
- * form's start and notice are LM13's), and the folder must be gone within 60 s only when signed out.
+ * Where an interrupted sign-out stopped (RV-F2-1), read once no process of the app runs and before the relaunch, from
+ * web-folder.json, the record's credential and whether the restart's new process ran: not begun (the member's folder
+ * and the credential, as before the sign-out); after the state (a new folder with no owner, the credential still
+ * there); after the record (that new folder, the credential gone, and no restart); done (the same, and the restart's
+ * process ran). Anything else is no point of the sign-out's order.
+ * @param {{ web: import("./native-check-local.d.mts").WebState | null, tag: string, folder: string, main: boolean, restarted: boolean }} seen
+ * @returns {import("./native-check-local.d.mts").InterruptedPoint}
+ */
+export function interruptedPoint({ web, tag, folder, main, restarted }) {
+  if (web === null) return "other";
+  if (web.owner === tag && web.folder === folder && main && !restarted) return "notBegun";
+  if (web.owner !== null || web.folder === folder) return "other";
+  if (main) return restarted ? "other" : "afterState";
+  return restarted ? "done" : "afterRecord";
+}
+/** Each point in words. */
+const POINT_WORDS = Object.freeze({ notBegun: "not begun", afterState: "after the state", afterRecord: "after the record", done: "done", other: "at NO POINT of the order" });
+/** The outcome each point must give after the relaunch: the member kept (row 8) where the sign-out had not begun; signed out after the state (row 7 ends the record), after the record and once done (row 6). */
+const OUTCOME_OF_POINT = Object.freeze({ notBegun: "signedIn", afterState: "signedOut", afterRecord: "signedOut", done: "signedOut", other: null });
+
+/**
+ * LM15 (F4; RV-F2-1): sign-outs interrupted from outside the app, then cut inside it.
+ *
+ * Ten, each by WM_CLOSE or TerminateProcess (in turn) after 0 to 400 ms. Where each stopped is read before the relaunch
+ * (interruptedPoint) and counted; after a relaunch on the same folder one of two states holds, never a mix
+ * (interruptedOutcome), and the one its point gives. An interruption from outside lands before the sign-out's native
+ * work or after all of it, never between its steps, which take milliseconds: these rounds show its two ends.
+ *
+ * Then one per step of the order (CUT_STEPS), cut there by the WebDriver build's own switch: the member, signed in, is
+ * launched again with the switch (the start keeps the member: row 8) and signs out. The process must exit with the
+ * switch's code, and stop where its step says: after the state, a new folder with no owner and the credential still
+ * there; after the record or the pictures, the credential gone and its token pending. The relaunch must sign out (row 7
+ * ends the record the state's cut left; row 6 sends the pending end) and take the old folder; the server is told, the
+ * pending entry and the member's row go, and the picture folders and the trash are empty.
+ *
+ * Each sign-out starts signed in, through the page's own invoke when it has to (the form's start and notice are LM13's).
  * @param {import("./native-check-local.d.mts").IdentityContext} context
  * @param {{ random?: () => number }} [options]
  */
 export function lm15(context, { random = Math.random } = {}) {
   return fromReset(context, async (t) => {
-    const outcomes = { signedIn: 0, signedOut: 0, mix: 0 };
-    /** @type {string[]} */
-    const mixes = [];
-    for (let round = 0; round < INTERRUPTIONS.count; round += 1) {
-      const how = round % 2 === 0 ? "close" : "terminate";
-      const after = Math.floor(random() * (INTERRUPTIONS.longest + 1));
+    const tag = context.tag("normal");
+    /** A launch on the folder kept, signed in if the session is not live: the member's folder. @param {string} what */
+    const signedIn = async (what) => {
       const launched = await context.launch({ keep: true });
-      needed(launched.attached, `round ${round + 1}: no session attached (${launched.why ?? "no reason given"})`);
+      needed(launched.attached, `${what}: no session attached (${launched.why ?? "no reason given"})`);
       if ((await context.status()).state !== "live") {
         const answer = await context.signIn("normal", { form: false });
-        needed(answer.status === 200 && !answer.restarting, `round ${round + 1}: the sign-in answered ${answer.status ?? answer.kind ?? "nothing"}`);
+        needed(answer.status === 200 && !answer.restarting, `${what}: the sign-in answered ${answer.status ?? answer.kind ?? "nothing"}`);
       }
       const before = context.web();
-      needed(before !== null && before.owner === context.tag("normal"), `round ${round + 1}: the folder was not claimed for the member before the sign-out`);
-      const folder = /** @type {import("./native-check-local.d.mts").WebState} */ (before).folder;
-      await context.interruptSignOut(how, after);
+      needed(before !== null && before.owner === tag, `${what}: the folder was not claimed for the member before the sign-out`);
+      return /** @type {import("./native-check-local.d.mts").WebState} */ (before).folder;
+    };
+    /** The relaunch on the same folder after a sign-out from `folder` stopped: its outcome. @param {string} what @param {string} folder */
+    const relaunch = async (what, folder) => {
       const relaunched = await context.launch({ keep: true });
-      needed(relaunched.attached, `round ${round + 1}: the relaunch attached no session (${relaunched.why ?? "no reason given"})`);
+      needed(relaunched.attached, `${what}: the relaunch attached no session (${relaunched.why ?? "no reason given"})`);
       const status = await context.status();
       const web = context.web();
       const credential = (await context.credentials()).main;
       const signedOut = status.state === "none" && web !== null && web.folder !== folder;
       const gone = signedOut ? (await context.folderGone(folder, FOLDER_GONE_WITHIN)).gone : null;
-      const outcome = interruptedOutcome({ state: status.state, member: status.member === "normal", web, tag: context.tag("normal"), folder, credential, gone });
+      return interruptedOutcome({ state: status.state, member: status.member === "normal", web, tag, folder, credential, gone });
+    };
+
+    const points = { notBegun: 0, afterState: 0, afterRecord: 0, done: 0, other: 0 };
+    const outcomes = { signedIn: 0, signedOut: 0, mix: 0 };
+    /** @type {string[]} */
+    const wrong = [];
+    for (let round = 0; round < INTERRUPTIONS.count; round += 1) {
+      const how = round % 2 === 0 ? "close" : "terminate";
+      const after = Math.floor(random() * (INTERRUPTIONS.longest + 1));
+      const what = `round ${round + 1}`;
+      const folder = await signedIn(what);
+      const interrupted = await context.interruptSignOut(how, after);
+      const web = context.web();
+      const main = (await context.credentials()).main;
+      const point = interruptedPoint({ web, tag, folder, main, restarted: interrupted.restarted });
+      points[point] += 1;
+      const outcome = await relaunch(what, folder);
       outcomes[outcome.kind] += 1;
-      if (outcome.kind === "mix") mixes.push(`round ${round + 1} (${how} after ${after} ms): ${outcome.said}`);
+      if (outcome.kind !== OUTCOME_OF_POINT[point]) {
+        wrong.push(`${what} (${how} after ${after} ms): stopped ${POINT_WORDS[point]} (${describeWeb(web, tag)}; the credential ${main ? "present" : "absent"}; the restart ${interrupted.restarted ? "ran" : "did not run"}), then ${outcome.said}`);
+      }
       await context.end();
     }
-    t.check(outcomes.mix === 0, `${INTERRUPTIONS.count} interrupted sign-outs (WM_CLOSE and TerminateProcess in turn, after 0 to ${INTERRUPTIONS.longest} ms): ${outcomes.signedIn} signed in, in the same folder, with the credential; ${outcomes.signedOut} signed out, the old folder gone; ${outcomes.mix} a mix${mixes.length ? `: ${mixes.join("; ")}` : ""}`);
+    t.check(
+      wrong.length === 0,
+      `${INTERRUPTIONS.count} interrupted sign-outs (WM_CLOSE and TerminateProcess in turn, after 0 to ${INTERRUPTIONS.longest} ms), stopped ${points.notBegun} not begun, ${points.afterState} after the state, ${points.afterRecord} after the record, ${points.done} done, ${points.other} at no point of the order; after the relaunch ${outcomes.signedIn} signed in, in the same folder, with the credential; ${outcomes.signedOut} signed out, the old folder gone; ${outcomes.mix} a mix${wrong.length ? `; ${wrong.length} not as their point gives: ${wrong.join("; ")}` : ""}`,
+    );
+
+    for (const step of CUT_STEPS) {
+      const what = `the cut after the ${step}`;
+      const folder = await signedIn(what);
+      // The switch reaches a process from its launch: the member's session is made first, then the app is closed and launched with it.
+      await context.end();
+      const launched = await context.launch({ keep: true, cut: step });
+      needed(launched.attached, `${what}: the launch with the switch attached no session (${launched.why ?? "no reason given"})`);
+      const kept = await context.status();
+      const keptWeb = context.web();
+      const keptCredential = (await context.credentials()).main;
+      needed(
+        kept.state === "live" && kept.member === "normal" && keptWeb !== null && keptWeb.folder === folder && keptWeb.owner === tag && keptCredential,
+        `${what}: the launch with the switch did not keep the member in their folder, as row 8 does (the state ${kept.state ?? "not read"}; ${describeWeb(keptWeb, tag)}; the same folder ${keptWeb?.folder === folder ? "yes" : "no"}; the credential ${keptCredential ? "present" : "absent"})`,
+      );
+      const mark = context.mark();
+      const cut = await context.cutSignOut();
+      t.check(cut.exited && cut.code === CUT_EXIT_CODE, `${what}: ${cut.exited ? `the process exited with ${cut.code ?? "no code"} after ${cut.ms} ms` : `the process STILL RAN ${CUT_WITHIN / 1000} s after the sign-out`}`);
+      const web = context.web();
+      const credentials = await context.credentials();
+      const point = interruptedPoint({ web, tag, folder, main: credentials.main, restarted: false });
+      const pending = step !== "state";
+      t.check(
+        point === (step === "state" ? "afterState" : "afterRecord") && credentials.pending === pending,
+        `${what}, before the relaunch: stopped ${POINT_WORDS[point]} (${describeWeb(web, tag)}; the credential ${credentials.main ? "present" : "absent"}; the pending entry ${credentials.pending ? "present" : "absent"}${credentials.pending === pending ? "" : ", NOT AS ITS STEP GIVES"})`,
+      );
+      const outcome = await relaunch(what, folder);
+      t.check(outcome.kind === "signedOut", `${what}, after the relaunch (row ${step === "state" ? 7 : 6}): ${outcome.kind === "signedOut" ? "signed out" : outcome.kind === "signedIn" ? "STILL SIGNED IN" : "A MIX"}: ${outcome.said}`);
+      const told = await context.told(mark, SERVER_TOLD_WITHIN);
+      const gone = await context.pendingGone(SERVER_TOLD_WITHIN);
+      const rows = await context.rows("normal");
+      // A cut before the pictures leaves them to the relaunch, whose start or first status takes them out.
+      const pictures = await context.pictures(SERVER_TOLD_WITHIN);
+      t.check(
+        told && gone && rows === 0 && pictures.private === 0 && pictures.trash === 0,
+        `${what}: ${told ? "the server told (POST /api/desktop/session/end with a bearer)" : `NO POST /api/desktop/session/end with a bearer within ${SERVER_TOLD_WITHIN / 1000} s`}; the pending entry ${gone ? "gone" : "STILL THERE"}; the member's desktop session rows: ${rows}; the private picture folders hold ${pictures.private} entr(ies), the trash ${pictures.trash}`,
+      );
+      await context.end();
+    }
   });
 }
 
@@ -2250,6 +2412,8 @@ export function lm22(context) {
   Passed on Windows as Disk starts, in the disk pass, in Desktop run 50523062484 (19 Dec 2026, at
   334e5e1): each through the notice where it was due, with the copy's parts read on disk. Their
   Memory path, as reworked there, is tested locally (the unit test's stand-in) and not yet on Windows.
+  LM18 under K2 (8u) passed on Windows in Desktop run 50549440525 (19 Dec 2026, at 5455525): the
+  restart followed into the next process, signed out with the server still stopped (local mode A, 9 of 9).
 
   What a check says is paths, counts, booleans, and the start's kinds and statuses: never a name,
   a username, a password, a token, a copy's id or account, or a heading that is not the app's own.
@@ -2786,15 +2950,19 @@ export async function lm11(context) {
 }
 
 /**
- * LM18 (8v; L12, ADR 0022 decision 1). The member's page open; the server stopped (nothing listens
- * at the app's server address); the page opened again, a new document: the start's check cannot
- * reach the server, so it shows connectionNeeded, and no marker of the member (its username, its
- * display name) is in the document. The server back: Try again (or the start's own attempt) opens
- * the page in the same document, with no sign-in request since the stop. The server stopped again:
- * sign_out completes on this PC (signed out, the server's end left pending); the sign-in form,
- * given the member's username and password, shows the connection message. The server is back after.
- * In a Disk start the copy its first start made is untouched: the same copy, sealed for the member,
- * beside connectionNeeded and once the page opened again, with no notice again in the same web folder.
+ * LM18 (8v; L12, ADR 0022 decision 1; K2 since 8u). The member's page open; the server stopped
+ * (nothing listens at the app's server address); the page opened again, a new document: the start's
+ * check cannot reach the server, so it shows connectionNeeded, and no marker of the member (its
+ * username, its display name) is in the document. The server back: Try again (or the start's own
+ * attempt) opens the page in the same document, with no sign-in request since the stop. The server
+ * stopped again: sign_out completes on this PC, as K2 has it: it answers `{restarting: true}`, and a
+ * new process comes within 15 s, the old one gone; the next process is signed out (state none, the
+ * server's end left pending), the server still stopped, and its sign-in form, given the member's
+ * username and password, shows the connection message. The server is back after. In a Disk start
+ * the copy its first start made is untouched: the same copy, sealed for the member, beside
+ * connectionNeeded and once the page opened again, with no notice again in the same web folder.
+ * The next process is followed where the harness can attach to it (Windows, K8); where it cannot
+ * (tauri-driver's launch mode) the check says so and why, and is a skip, never a pass.
  * @param {import("./native-check-local.d.mts").SessionContext} context
  */
 export async function lm18(context) {
@@ -2806,6 +2974,8 @@ export async function lm18(context) {
   const before = made?.copy ?? null;
   const problems = [];
   const notes = disk ? [NOTICE_ONCE] : [];
+  /** Why the next process was not followed, when it was not (then the check is a skip). @type {string | null} */
+  let unfollowed = null;
   const from = context.requests().length;
   await context.halt();
   let up = false;
@@ -2840,18 +3010,29 @@ export async function lm18(context) {
 
     await context.halt();
     up = false;
+    // K2: native's sign_out answers restarting, then restarts the app; the harness follows the new process where it can.
     const out = await context.signOut();
-    const state = await context.status(member);
-    if (!out.ok || state.state !== "none") problems.push(`with the server stopped, sign-out ${out.ok ? "answered" : `failed (${out.error ?? "no reason"})`}, the session then ${state.state ?? "unread"}`);
-    const form = await context.open("/login");
-    if (form?.path !== "/login" || form.heading !== "Sign in") problems.push(`with the server stopped, the sign-in form did not show: ${describeOutcome(form)}`);
+    if (out.restarting !== true) problems.push(`with the server stopped, the sign-out answered ${out.restarting === null ? `nothing (${out.problem ?? "no reason given"})` : `restarting ${out.restarting}`}`);
+    else if (!restartedWell(out.restart)) problems.push(`with the server stopped, the sign-out's restart: ${describeRestartSeen(out.restart)}`);
     else {
-      await context.type("#username", member.username);
-      await context.type("#password", member.password);
-      await context.click('[data-testid="login-form"] button[type="submit"]');
-      const said = await context.waitFor(() => context.text('[data-testid="login-error"]'), SHOWN_WITHIN);
-      if (said !== CONNECTION_MESSAGE) problems.push(`with the server stopped, the sign-in form said ${said === null ? "nothing" : "something other than the connection message"}`);
-      else notes.push("stopped again: sign-out completed on this PC (signed out); the sign-in form showed the connection message");
+      const restarted = `stopped again: the sign-out answered restarting; ${describeRestartSeen(out.restart)} (K2)`;
+      if (!out.followed) {
+        notes.push(restarted);
+        unfollowed = `the next process not followed (${out.why ?? "no reason given"}): its session and its sign-in form not checked`;
+      } else {
+        const state = await context.status(member);
+        if (state.state !== "none") problems.push(`with the server stopped, the next process's session is ${state.state ?? "unread"}, not none`);
+        const form = await context.open("/login");
+        if (form?.path !== "/login" || form.heading !== "Sign in") problems.push(`with the server stopped, the next process's sign-in form did not show: ${describeOutcome(form)}`);
+        else {
+          await context.type("#username", member.username);
+          await context.type("#password", member.password);
+          await context.click('[data-testid="login-form"] button[type="submit"]');
+          const said = await context.waitFor(() => context.text('[data-testid="login-error"]'), SHOWN_WITHIN);
+          if (said !== CONNECTION_MESSAGE) problems.push(`with the server stopped, the next process's sign-in form said ${said === null ? "nothing" : "something other than the connection message"}`);
+          else notes.push(`${restarted}; the next process signed out (state none), the server still stopped; its sign-in form showed the connection message`);
+        }
+      }
     }
   } finally {
     if (!up) await context.resume();
@@ -2861,5 +3042,711 @@ export async function lm18(context) {
       ? "the copy untouched: the same copy, sealed for the member, with the server stopped and once the page opened again; no notice again"
       : "a Memory start: no encryption notice; it keeps its copy in memory only, so the copy untouched on disk is a Disk start's (the disk pass, K18)",
   );
-  return verdictOf(problems, problems.length ? [] : notes);
+  if (problems.length) return verdictOf(problems, []);
+  // What could not be followed is never counted as passed.
+  return unfollowed ? { status: /** @type {const} */ ("skip"), detail: [unfollowed, ...notes].join("; ") } : verdictOf(problems, notes);
+}
+
+// ---- 8w: the sign-in and what it leaves (LM1-LM5, LM9, LM12, LM20) -------------------------------
+/*
+  PLAN-phase8 8w's sign-in rows, from desktop-session.md's L-rows, server.md's R-rows and
+  local-protection.md's F-rows: the signed-out start (LM1: L1, N1), a wrong password (LM2: R5, L2), a
+  sign-in through the form (LM3: R1, L3, N2, N12's first half, F2), where the session's token may never
+  be (LM4: R2, SC12), what the recording shows of every request (LM5: R3, L13), the same member again
+  (LM9: L6, F2), an inactive member and one deactivated by SQL (LM12: L9 without its deletion half),
+  and the throttle (LM20: R6, L10), last of step B. LM1, LM2 and LM20 stay signed out, through 8v's
+  harness (SessionContext); LM3, LM4, LM5, LM9 and LM12 sign in through the page's own form, through
+  8p's (SignInContext: attached sessions, K8, on Windows), each with a fresh normal member of its own,
+  keyed by its id, so the server's rows it counts are its own. Each starts from a reset. In the disk
+  pass (K18) every start is a Disk start: a fresh web folder's first start that would open the app
+  shows the encryption notice before the first copy, and the copy's parts are read on disk
+  (COPY_READ); a Memory start keeps its copy in memory only, and those parts are a Disk start's.
+
+  A sign-out removes the member's folder and restarts the app (K2, 8p), so LM9's "the same member
+  signs in again: the same folder, the same copyId" is after a relaunch and after a session that ended
+  without a sign-out: its row deleted by SQL and the next call refused, the folder still claimed for
+  the member (F2), its copy hidden until the member's next sign-in opens it. LM12's member is a normal
+  one deactivated by SQL, which writes no note in ended_desktop_sessions (K3's interim): the inactive
+  kind (local-server.mjs) never signed in, so it has no copy of its own, and gives L9's first sentence
+  at LM12's start. The recording keeps statuses alone: a 401's kind is read in what follows it.
+
+  What a check says is paths, counts, kinds, statuses and booleans: never a name, a username, a
+  password, a token, a copy's id, or an alert's text other than the app's own sentences, named.
+
+  Passed on Windows, each a Disk start in the disk pass, in Desktop run 50562713133 (20 Dec 2026, at
+  0aa6e7b), local mode A's 15 of 16 (LM18 alone failed, at its sign-out, before 8u) and local mode
+  B's 17 of 17. LM1 in 5 s and LM2 in 6 s. LM3 in 21 s, through the notice: the attempt asked again
+  answered 200 with no request and no token. LM4 in 24 s: 2202 files read, 1 unreadable (EPERM).
+  LM5 in 22 s: 4 requests; its action call, IdentityContext's call(), is refused as no call (args
+  null: 400, once the bearer has given a session). LM9 in 36 s: the same copyId after the relaunch
+  and after the ended session. LM12 in 31 s: one end check after the refusal, answered 401, and the
+  4 markers kept. LM20 last, in 13 s: 16 of the throttle's rows and a wait of 15 minutes.
+*/
+/** The server's sentence for a wrong username or password (src/domain/login-messages.ts, explainLoginFailure, for a username with no "@"). */
+export const GENERIC_REFUSAL = "Username or password not recognised. Forgot your password? Ask an admin to issue a temporary one. Owners who forgot their username or password can use owner recovery (link below).";
+/** The throttle's sentence (src/server/auth/sign-in.ts, tooManyAttempts): the wait in whole minutes. */
+export const THROTTLE_MESSAGE = /^Too many failed attempts\. Try again in (\d+) minutes?\.$/;
+/** The wrong sign-ins the throttle lets through in its window (throttle.ts, MAX_FAILURES): the next one is refused. */
+export const THROTTLE_AFTER = 8;
+/** The throttle's window in minutes (throttle.ts, WINDOW_MS): no wait is longer. */
+export const THROTTLE_WINDOW_MINUTES = 15;
+/** The installation's name a signed-out desktop shows (build/installation-name.ts), as the brand's frame writes it (its shortName, in capitals). */
+export const INSTALLATION_NAME = "UNIIVERSE";
+/** The brand frame's wordmark, which shows it where there is no logo (src/components/auth/brand-frame-view.tsx). */
+export const BRAND_NAME = '[data-testid="brand-wordmark-text"]';
+/** The sign-in form's alert, its button, and the button's text while no sign-in is pending ("Signing in…" while one is). */
+export const LOGIN_ALERT = '[data-testid="login-error"]';
+export const LOGIN_SUBMIT = '[data-testid="login-form"] button[type="submit"]';
+export const SUBMIT_IDLE = "Sign in";
+/** How long a check waits for the end check a refused sign-in starts (commands.rs, Trigger::Refused), then for a second one, which must not come. */
+export const END_CHECK_WITHIN = 15_000;
+export const END_CHECK_SETTLE = 3_000;
+/** How long LM4's scan of the app's files may take: an unfinished scan fails the row. */
+export const TOKEN_SCAN_WITHIN = 180_000;
+/** The page's places PAGE_TOKENS reads, in its order. */
+export const PAGE_PLACES = Object.freeze(["local storage", "session storage", "IndexedDB's databases", "cookies", "the address", "the document"]);
+/**
+ * Each of the page's places (PAGE_PLACES) with the encodings in which it holds a desktop token's
+ * shape (tokenFormsInText, whose own source it runs): web storage's keys and values, IndexedDB's
+ * database names, the cookies, the address and the document. native-check.mjs runs it in the window's
+ * document, so the texts stay there; only the encodings come back.
+ */
+export const PAGE_TOKENS = `const forms = ${tokenFormsInText};
+  const stored = (storage) => { const all = []; for (let index = 0; index < storage.length; index += 1) { const key = storage.key(index); all.push([key, storage.getItem(key)]); } return JSON.stringify(all); };
+  const databases = typeof indexedDB === "object" && indexedDB !== null && typeof indexedDB.databases === "function" ? await indexedDB.databases().catch(() => []) : [];
+  const texts = [stored(localStorage), stored(sessionStorage), JSON.stringify(databases.map((database) => database.name ?? "")), document.cookie, location.href, document.documentElement.outerHTML];
+  return ${JSON.stringify(PAGE_PLACES)}.map((place, index) => ({ place, forms: forms(texts[index]) }));`;
+/** Where the row's copy part stands in a Memory start. */
+const MEMORY_COPY = "a Memory start: it keeps its copy in memory only, so the copy's part on disk is a Disk start's (the disk pass, K18)";
+
+/**
+ * Whether the window is at the sign-in, signed out: /login, its own heading, nothing of a member, and
+ * no session screen, stop screen or failure.
+ * @param {import("./native-check-local.d.mts").StartOutcome | null} outcome
+ */
+export function atSignIn(outcome) {
+  return outcome !== null && outcome.path === "/login" && outcome.heading === "Sign in" && !outcome.named && outcome.screen === null && outcome.stop === null && !outcome.failed;
+}
+
+/**
+ * The throttle's wait, in minutes, from its sentence; null for any other text.
+ * @param {string | null} text
+ */
+export function throttleMinutes(text) {
+  const match = text === null ? null : THROTTLE_MESSAGE.exec(text);
+  return match ? Number(match[1]) : null;
+}
+
+/**
+ * The form's alert by what it is, never its text.
+ * @param {string | null} text
+ */
+export function describeAlert(text) {
+  if (text === null) return "nothing";
+  if (text === GENERIC_REFUSAL) return "the server's sentence for a wrong username or password";
+  const minutes = throttleMinutes(text);
+  if (minutes !== null) return `the throttle's sentence, ${minutes} minute${minutes === 1 ? "" : "s"} to wait`;
+  if (text === CONNECTION_MESSAGE) return "the connection message";
+  return "another text";
+}
+
+/**
+ * Whether a start's page (the identity harness's reading) is the app open: a path, neither the
+ * sign-in nor the password step, and no screen.
+ * @param {import("./native-check-local.d.mts").PageSeen | null} seen
+ */
+export function pageOpened(seen) {
+  return seen !== null && seen.path !== null && seen.path !== "/login" && seen.path !== "/welcome" && seen.screen === null;
+}
+
+/**
+ * A start's page in words: its screen, or the path it opened at.
+ * @param {import("./native-check-local.d.mts").PageSeen | null} seen
+ */
+export function describePage(seen) {
+  if (seen === null || seen.path === null) return "with no page";
+  return seen.screen !== null ? `at the ${seen.screen} screen` : `opened at ${seen.path}`;
+}
+
+/**
+ * Whether a recorded sign-in went as the desktop's: its User-Agent the desktop's, and no Authorization or Cookie.
+ * @param {import("./local-server.mjs").RecordedRequest | null | undefined} request
+ */
+const sentAsTheDesktop = (request) =>
+  !!request && request.requestHeaders.includes("user-agent") && request.desktopAgent && !request.requestHeaders.includes("authorization") && !request.requestHeaders.includes("cookie");
+/** A recorded sign-in in words: its status and headers, as booleans. @param {import("./local-server.mjs").RecordedRequest | null | undefined} request */
+const describeSignInRequest = (request) =>
+  request
+    ? `answered ${request.status ?? "nothing"}; the desktop's User-Agent ${yesNo(request.requestHeaders.includes("user-agent") && request.desktopAgent)}, Authorization ${request.requestHeaders.includes("authorization") ? "YES" : "no"}, Cookie ${request.requestHeaders.includes("cookie") ? "YES" : "no"}`
+    : "none recorded";
+/** Where a Disk start was due and did not come. @param {"disk" | "memory" | null} mode */
+const notDisk = (mode) => `the disk pass's start is not a Disk start: the shell's status names ${mode === null ? "no copy" : `its copy "${mode}"`}`;
+
+/**
+ * Runs a signed-out row from a reset, and ends the app's session whatever happened: the row's verdict.
+ * @param {import("./native-check-local.d.mts").SessionContext} context
+ * @param {() => Promise<{ status: "pass" | "fail", detail: string }>} body
+ */
+async function signedOutFromReset(context, body) {
+  const first = await context.reset();
+  if (!first.ok) return resetFailed(first);
+  try {
+    return await body();
+  } finally {
+    await context.end().catch(() => {});
+  }
+}
+
+/** A wrong password, random per attempt and never printed. */
+const wrongPassword = () => `wrong-${randomBytes(12).toString("hex")}`;
+
+/**
+ * Waits until the sign-in form's button is idle (no sign-in pending): whether it came.
+ * @param {import("./native-check-local.d.mts").SessionContext} context
+ */
+const formIdle = async (context) => (await context.waitFor(async () => ((await context.text(LOGIN_SUBMIT)) === SUBMIT_IDLE ? true : null), SHOWN_WITHIN)) === true;
+
+/**
+ * The member's username and a wrong password through the form, as a person types them, then its
+ * button: the `n`-th sign-in request recorded since `from` once answered (null when none came), and
+ * the form's alert once the button is idle again (the alert of the attempt before stays until then).
+ * @param {import("./native-check-local.d.mts").SessionContext} context
+ * @param {import("./native-check-local.d.mts").CheckMember} member
+ * @param {number} from
+ * @param {number} n
+ * @returns {Promise<import("./native-check-local.d.mts").WrongSignIn>}
+ */
+async function wrongSignIn(context, member, from, n) {
+  await formIdle(context);
+  await context.type("#username", member.username);
+  await context.type("#password", wrongPassword());
+  await context.click(LOGIN_SUBMIT);
+  const request = await context.waitFor(async () => {
+    const nth = context.requests().slice(from).filter(isSignIn)[n - 1];
+    return nth !== undefined && nth.status !== null ? nth : null;
+  }, SHOWN_WITHIN);
+  const idle = await formIdle(context);
+  return { request, alert: idle ? await context.text(LOGIN_ALERT) : null };
+}
+
+/**
+ * LM1's verdict (L1, N1): the app's start and "/" each at the sign-in, the frame naming the
+ * installation, no session and no credential, and in a Disk start no copy on disk.
+ * @param {import("./native-check-local.d.mts").Lm1Seen} seen
+ */
+export function lm1Verdict(seen) {
+  const t = tally();
+  t.check(atSignIn(seen.landed), `the app's start: ${describeOutcome(seen.landed)}`);
+  t.check(atSignIn(seen.opened), `"/" opened: ${describeOutcome(seen.opened)}`);
+  t.check(seen.name === INSTALLATION_NAME, `the sign-in's frame names ${seen.name === null ? "nothing" : seen.name === INSTALLATION_NAME ? "the installation" : "something other than the installation"}`);
+  t.check(seen.state === "none" && seen.credentials === 0, `signed out: the session ${seen.state ?? "not read"}, ${seen.credentials ?? "unread"} credential(s) naming the identifier`);
+  if (seen.inDiskPass && seen.copy !== "disk") t.check(false, notDisk(seen.copy));
+  else if (seen.copy === "disk") t.check(noCopy(seen.onDisk), `a Disk start: the copy on disk ${describeCopy(seen.onDisk)}`);
+  else t.check(true, MEMORY_COPY);
+  return t.verdict();
+}
+
+/**
+ * LM1 (L1, N1): signed out. From a reset, the app's start lands on /login, the frame naming the
+ * installation (no Branding can be read with nobody signed in: fallback-name.ts); "/" opened goes to
+ * /login (the router's gate, 8r); the shell's status names no session and no credential is stored; in
+ * a Disk start the window's private file system holds no copy.
+ * @param {import("./native-check-local.d.mts").SessionContext} context
+ */
+export function lm1(context) {
+  return signedOutFromReset(context, async () => {
+    await context.start();
+    const landed =
+      (await context.waitFor(async () => {
+        const now = await context.now();
+        return atSignIn(now) ? now : null;
+      }, SHOWN_WITHIN)) ?? (await context.now());
+    const name = await context.text(BRAND_NAME);
+    const opened = await context.open("/");
+    // A member who never signed in on this PC: the status names none, and no copy is anyone's.
+    const member = await context.member("normal");
+    const { state, copy } = await context.status(member);
+    const onDisk = copy === "disk" ? await context.copyOnDisk(member) : null;
+    const { credentials } = await context.state();
+    return lm1Verdict({ landed, opened, name, state, copy, onDisk, credentials, inDiskPass: context.inDiskPass() });
+  });
+}
+
+/**
+ * LM2's verdict (R5, L2): one sign-in request as the desktop's, answered 401; the form shows the
+ * server's sentence; nothing stored.
+ * @param {import("./native-check-local.d.mts").Lm2Seen} seen
+ */
+export function lm2Verdict(seen) {
+  const t = tally();
+  t.check(atSignIn(seen.form), `the sign-in form: ${describeOutcome(seen.form)}`);
+  const request = seen.attempt?.request ?? null;
+  t.check(seen.sent === 1 && request?.status === 401 && sentAsTheDesktop(request), `the wrong password: ${seen.sent} sign-in request(s), ${describeSignInRequest(request)}`);
+  t.check(seen.attempt?.alert === GENERIC_REFUSAL, `the form said ${describeAlert(seen.attempt?.alert ?? null)}`);
+  t.check(seen.after.credentials === seen.before.credentials && seen.state === "none", `nothing stored: ${seen.before.credentials} credential(s) naming the identifier before, ${seen.after.credentials} after; the session ${seen.state ?? "not read"}`);
+  return t.verdict();
+}
+
+/**
+ * LM2 (R5, L2): a wrong password through the page's own form, as a person types it: one sign-in
+ * request, sent as the desktop's, answered 401; the form shows the server's own sentence; nothing is
+ * stored (the credential count unchanged, no session).
+ * @param {import("./native-check-local.d.mts").SessionContext} context
+ */
+export function lm2(context) {
+  return signedOutFromReset(context, async () => {
+    await context.start();
+    const member = await context.member("normal");
+    const before = await context.state();
+    const form = await context.open("/login");
+    const from = context.requests().length;
+    const attempt = atSignIn(form) ? await wrongSignIn(context, member, from, 1) : null;
+    const sent = context.requests().slice(from).filter(isSignIn).length;
+    const after = await context.state();
+    const { state } = await context.status(member);
+    return lm2Verdict({ form, attempt, sent, before, after, state });
+  });
+}
+
+/**
+ * LM20's verdict (R6, L10): the first THROTTLE_AFTER wrong sign-ins each answered 401 with the
+ * server's sentence, the next 429 with Retry-After and the throttle's sentence, its wait within the
+ * window; each sent as the desktop's; nothing stored; the throttle's rows none before, some after, and
+ * kept by the reset inside LM20.
+ * @param {import("./native-check-local.d.mts").Lm20Seen} seen
+ */
+export function lm20Verdict(seen) {
+  const t = tally();
+  t.check(atSignIn(seen.form), `the sign-in form: ${describeOutcome(seen.form)}`);
+  const refused = seen.attempts.slice(0, THROTTLE_AFTER);
+  const generic = refused.filter((attempt) => attempt.request?.status === 401 && sentAsTheDesktop(attempt.request) && attempt.alert === GENERIC_REFUSAL).length;
+  t.check(
+    refused.length === THROTTLE_AFTER && generic === THROTTLE_AFTER,
+    `the first ${THROTTLE_AFTER} wrong sign-ins: ${generic} answered 401 as the desktop's with the server's sentence (statuses ${refused.map((attempt) => attempt.request?.status ?? "none").join(", ") || "none"})`,
+  );
+  const last = seen.attempts[THROTTLE_AFTER] ?? null;
+  const minutes = throttleMinutes(last?.alert ?? null);
+  const throttled = last?.request?.status === 429 && last.request.responseHeaders.includes("retry-after") && sentAsTheDesktop(last.request) && minutes !== null && minutes >= 1 && minutes <= THROTTLE_WINDOW_MINUTES;
+  t.check(
+    throttled,
+    `the ${THROTTLE_AFTER + 1}th: ${last ? `${describeSignInRequest(last.request)}, Retry-After ${yesNo(!!last.request?.responseHeaders.includes("retry-after"))}; the form said ${describeAlert(last.alert)}` : "not made"}`,
+  );
+  t.check(seen.sent === THROTTLE_AFTER + 1, `${seen.sent} sign-in request(s) recorded`);
+  t.check(seen.after.credentials === seen.before.credentials && seen.state === "none", `nothing stored: ${seen.before.credentials} credential(s) naming the identifier before, ${seen.after.credentials} after; the session ${seen.state ?? "not read"}`);
+  t.check(seen.before.authFailures === 0 && seen.after.authFailures > 0, `the throttle's rows: ${seen.before.authFailures} after the first reset cleared them, ${seen.after.authFailures} after the attempts`);
+  t.check(
+    seen.kept !== null && seen.kept.ok && seen.kept.authFailures === null && seen.left === seen.after.authFailures,
+    seen.kept === null ? "the reset inside LM20 was not made" : `the reset inside LM20: ${describeReset(seen.kept)}; ${seen.left ?? "unread"} row(s) of auth_failures after it`,
+  );
+  return t.verdict();
+}
+
+/**
+ * LM20 (R6, L10): the throttle, last of step B. From a reset that cleared auth_failures, the same
+ * member's username with a wrong password, THROTTLE_AFTER times through the form, then once more: the
+ * 9th is refused before its password is checked, with the throttle's sentence and its wait. Nothing is
+ * stored. A reset inside LM20 (keepAuthFailures) then keeps the throttle's rows, and LM20 counts them.
+ * @param {import("./native-check-local.d.mts").SessionContext} context
+ */
+export function lm20(context) {
+  return signedOutFromReset(context, async () => {
+    await context.start();
+    const member = await context.member("normal");
+    const before = await context.state();
+    const form = await context.open("/login");
+    const from = context.requests().length;
+    /** @type {import("./native-check-local.d.mts").WrongSignIn[]} */
+    const attempts = [];
+    if (atSignIn(form)) {
+      for (let n = 1; n <= THROTTLE_AFTER + 1; n += 1) {
+        const attempt = await wrongSignIn(context, member, from, n);
+        attempts.push(attempt);
+        if (attempt.request === null) break;
+      }
+    }
+    const sent = context.requests().slice(from).filter(isSignIn).length;
+    const after = await context.state();
+    const { state } = await context.status(member);
+    const kept = await context.reset({ keepAuthFailures: true });
+    const left = (await context.state()).authFailures;
+    return lm20Verdict({ form, attempts, sent, before, after, state, kept, left });
+  });
+}
+
+/**
+ * LM3's verdict (R1, L3, N2, N12, F2).
+ * @param {import("./native-check-local.d.mts").Lm3Seen} seen
+ */
+export function lm3Verdict(seen) {
+  const t = tally();
+  const disk = seen.mode === "disk";
+  if (seen.inDiskPass && !disk) t.check(false, notDisk(seen.mode));
+  t.check(seen.answer.status === 200 && !seen.answer.restarting, `the sign-in through the form: ${seen.answer.status ?? seen.answer.kind ?? "no answer"}${seen.answer.restarting ? ", RESTARTING" : ""}`);
+  const request = seen.signIns[0] ?? null;
+  t.check(seen.signIns.length === 1 && request?.status === 200 && sentAsTheDesktop(request), `${seen.signIns.length} sign-in request(s): ${describeSignInRequest(request)}`);
+  const { replay } = seen;
+  t.check(
+    replay !== null && replay.status === 200 && replay.restarting === false && replay.tokens.length === 0 && replay.sent === 0,
+    `the page's attempt asked of the shell again (K11): ${replay === null ? "not asked" : `answered ${replay.status ?? "nothing"}, restarting ${replay.restarting ?? "unread"}, a token's shape in it: ${replay.tokens.length ? replay.tokens.join(" and ") : "none"}, ${replay.sent} request(s) sent`}`,
+  );
+  t.check(seen.statusTokens.length === 0 && seen.snapshot === true, `the session's status: a token's shape in it: ${seen.statusTokens.length ? seen.statusTokens.join(" and ") : "none"}; its snapshot the member's: ${seen.snapshot === null ? "NO SNAPSHOT" : yesNo(seen.snapshot)}`);
+  const notice = seen.shown?.screen === NOTICE_SCREEN;
+  if (disk) {
+    t.check(notice && noCopy(seen.atNotice), `a Disk start in a fresh web folder: the encryption notice first: ${yesNo(notice)} (${describePage(seen.shown)}), the copy on disk then ${describeCopy(seen.atNotice)}`);
+    t.check(pageOpened(seen.opened) && sealedFor(seen.made), `its Continue: the app ${describePage(seen.opened)}, the copy on disk ${describeCopy(seen.made)}`);
+  } else t.check(!notice && pageOpened(seen.opened), `${notice ? "the encryption notice IN A MEMORY START" : "no encryption notice"}; the app ${describePage(seen.opened)}; ${MEMORY_COPY}`);
+  t.check(seen.status.state === "live" && seen.status.member === seen.who, `the session ${seen.status.state ?? "not read"}${seen.status.member === seen.who ? ", the member's" : ""}`);
+  const sameFolder = seen.before !== null && seen.after !== null && seen.after.folder === seen.before.folder;
+  const claimed = seen.before !== null && seen.before.owner === null && seen.after?.owner === seen.tag && sameFolder;
+  t.check(claimed, `the folder claimed in place: ${yesNo(claimed)} (before the sign-in ${describeWeb(seen.before, seen.tag)}; after it ${describeWeb(seen.after, seen.tag)}; the same folder id: ${yesNo(sameFolder)})`);
+  t.check(seen.rows.rows === 1 && seen.rows.desktop === 1 && seen.rows.agent === 1, `the member's session rows: ${seen.rows.rows}, with client desktop ${seen.rows.desktop}, with the agent UNIIVERSE-Desktop/ ${seen.rows.agent}`);
+  return t.verdict();
+}
+
+/**
+ * LM3 (R1, L3, N2, N12's first half, F2): the normal account signs in through the page's own form,
+ * with an attempt id of the check's (the page's crypto.randomUUID). One sign-in request, as the
+ * desktop's; the page's 200 holds no token (its attempt asked of the shell again, K11: the same
+ * answer, nothing sent); the status's snapshot is the member's and holds no token. In a Disk start the
+ * encryption notice shows first, with no copy before its Continue; its Continue opens the app and
+ * makes the copy, sealed for the account. The session is live, the folder claimed in place (F2: its
+ * owner the member's tag, the same folder id), and the member's one row is a desktop row whose agent
+ * is UNIIVERSE-Desktop/.
+ * @param {import("./native-check-local.d.mts").SignInContext} context
+ */
+export function lm3(context) {
+  return fromReset(context, async (t) => {
+    const who = "lm3";
+    const launched = await context.launch();
+    needed(launched.attached, `the launch: no session attached (${launched.why ?? "no reason given"})`);
+    const before = context.web();
+    const mark = context.mark();
+    const attempt = randomUUID();
+    const answer = await context.signIn(who, { attempt });
+    const mode = await context.mode();
+    const shown = await context.page();
+    const notice = shown.screen === NOTICE_SCREEN;
+    const atNotice = notice && mode === "disk" ? await context.copy(who) : null;
+    const opened = notice ? await context.press("continue") : shown;
+    const made = mode === "disk" ? await context.copy(who) : null;
+    const status = await context.status();
+    const read = await context.statusRead(who);
+    const after = context.web();
+    const signIns = context.requests().slice(mark).filter(isSignIn);
+    const replay = answer.status === 200 && !answer.restarting ? await context.replay(attempt) : null;
+    const rows = await context.sessions(who);
+    const verdict = lm3Verdict({
+      who,
+      tag: context.tag(who),
+      inDiskPass: context.inDiskPass(),
+      mode,
+      before,
+      answer,
+      signIns,
+      replay,
+      shown,
+      opened,
+      atNotice,
+      made,
+      status: { state: status.state, member: status.member },
+      snapshot: read.snapshot,
+      statusTokens: read.tokens,
+      after,
+      rows,
+    });
+    t.check(verdict.status === "pass", verdict.detail);
+  });
+}
+
+/**
+ * LM4's verdict (R2, SC12): no token's shape in the page's places, the app's files (a scan finished
+ * within its time, that read files) or the server's output. A file the scan could not read is said.
+ * @param {import("./native-check-local.d.mts").Lm4Seen} seen
+ */
+export function lm4Verdict(seen) {
+  const t = tally();
+  const read = seen.page !== null && seen.page.length === PAGE_PLACES.length;
+  const holding = (seen.page ?? []).filter((place) => place.forms.length > 0);
+  t.check(
+    read && holding.length === 0,
+    !read ? "the page's places could not be read" : holding.length ? `a token's shape in the page: ${holding.map((place) => `${place.place} as ${place.forms.join(" and ")}`).join("; ")}` : `no token's shape in the page's ${PAGE_PLACES.join(", ")}`,
+  );
+  t.check(seen.files.holding === 0 && !seen.files.unfinished && seen.files.files > 0, `the app's files: ${describeTokenScan(seen.files)}`);
+  t.check(seen.server.length === 0, seen.server.length ? `a token's shape in the server's output, as ${seen.server.join(" and ")}` : "no token's shape in the server's output");
+  return t.verdict();
+}
+
+/**
+ * LM4 (R2, SC12): the token is nowhere it may not be. Signed in through the form, the app open: the
+ * page's web storage, IndexedDB's names, cookies, address and document hold no token's shape, in any
+ * of the four encodings; once the app has closed, neither do the app's folder (the WebView2 folder in
+ * use is inside it), %APPDATA%\<identifier> or %TEMP%'s files newer than the run; nor does anything
+ * the server printed.
+ * @param {import("./native-check-local.d.mts").SignInContext} context
+ */
+export function lm4(context) {
+  return fromReset(context, async (t) => {
+    const who = "lm4";
+    const launched = await context.launch();
+    needed(launched.attached, `the launch: no session attached (${launched.why ?? "no reason given"})`);
+    const signedIn = await formSignIn(context, who, t);
+    needed(signedIn.ok, "the sign-in did not give a live session in a claimed folder");
+    const opened = await context.page();
+    t.check(pageOpened(opened), `the app ${describePage(opened)}`);
+    const page = await context.pageTokens();
+    await context.close();
+    const files = await context.fileTokens();
+    const verdict = lm4Verdict({ page, files, server: context.serverTokens() });
+    t.check(verdict.status === "pass", verdict.detail);
+  });
+}
+
+/** The desktop's own routes (src/app/api/desktop): every one but the sign-in takes the session's bearer. */
+const DESKTOP_ROUTES = "/api/desktop/";
+const IMAGE_ROUTES = "/api/desktop/images/";
+
+/**
+ * LM5's verdict (R3, L13): the recording of a session, request by request.
+ * @param {readonly import("./local-server.mjs").RecordedRequest[]} requests
+ */
+export function lm5Verdict(requests) {
+  const t = tally();
+  const has = (/** @type {import("./local-server.mjs").RecordedRequest} */ request, /** @type {string} */ name) => request.requestHeaders.includes(name);
+  const count = (/** @type {(request: import("./local-server.mjs").RecordedRequest) => boolean} */ test) => requests.filter(test).length;
+  const signIns = requests.filter(isSignIn);
+  const pictures = count((request) => request.method === "GET" && request.path.startsWith(IMAGE_ROUTES));
+  const bearer = requests.filter((request) => request.path.startsWith(DESKTOP_ROUTES) && !isSignIn(request));
+  t.check(signIns.length > 0 && pictures > 0, `the recording: ${requests.length} request(s), ${signIns.length} sign-in(s), ${pictures} picture fetch(es)`);
+  const signInWith = signIns.filter((request) => has(request, "authorization") || has(request, "cookie")).length;
+  t.check(signInWith === 0, `sign-ins with Authorization or Cookie: ${signInWith}`);
+  const outside = count((request) => has(request, "authorization") && !request.path.startsWith(DESKTOP_ROUTES));
+  t.check(outside === 0, `requests with Authorization outside ${DESKTOP_ROUTES}: ${outside}`);
+  const withoutBearer = bearer.filter((request) => !has(request, "authorization")).length;
+  t.check(withoutBearer === 0, `requests to the desktop's routes but the sign-in without Authorization: ${withoutBearer} of ${bearer.length}`);
+  const browserHeaders = count((request) => request.requestHeaders.some((name) => name === "origin" || name === "cookie" || name.startsWith("sec-fetch-")));
+  t.check(browserHeaders === 0, `requests with Origin, Cookie or Sec-Fetch-*: ${browserHeaders}`);
+  const inTarget = count((request) => request.tokenInTarget);
+  t.check(inTarget === 0, `requests with a token's shape in their target: ${inTarget}`);
+  const setCookie = count((request) => request.responseHeaders.includes("set-cookie"));
+  t.check(setCookie === 0, `answers with Set-Cookie: ${setCookie}`);
+  const agentless = count((request) => !has(request, "user-agent") || !request.desktopAgent);
+  t.check(agentless === 0, `requests without the desktop's User-Agent: ${agentless}`);
+  return t.verdict();
+}
+
+/**
+ * LM5 (R3, L13): what the recording proxy holds of a session: from before the launch, the app signs
+ * in through the form, the page draws a member's picture through the shell's bearer route, and makes
+ * an action call. Its verdict is lm5Verdict's, over every request since the launch.
+ * @param {import("./native-check-local.d.mts").SignInContext} context
+ */
+export function lm5(context) {
+  return fromReset(context, async (t) => {
+    const who = "lm5";
+    const mark = context.mark();
+    const launched = await context.launch();
+    needed(launched.attached, `the launch: no session attached (${launched.why ?? "no reason given"})`);
+    const signedIn = await formSignIn(context, who, t);
+    needed(signedIn.ok, "the sign-in did not give a live session in a claimed folder");
+    const opened = await context.page();
+    t.check(pageOpened(opened), `the app ${describePage(opened)}`);
+    const drawn = await context.picture(who);
+    t.check(drawn.loaded, `the member's picture, drawn by the page through the shell: ${drawn.loaded ? `shown${drawn.ms === null ? "" : ` after ${drawn.ms} ms`}` : "NOT shown"}`);
+    const call = await context.call();
+    t.check(call.status !== null, `an action call through the page's own invoke: answered ${call.status ?? "nothing"}`);
+    const verdict = lm5Verdict(context.requests().slice(mark));
+    t.check(verdict.status === "pass", verdict.detail);
+  });
+}
+
+/**
+ * LM9's verdict (L6, F2).
+ * @param {import("./native-check-local.d.mts").Lm9Seen} seen
+ */
+export function lm9Verdict(seen) {
+  const t = tally();
+  const disk = seen.mode === "disk";
+  if (seen.inDiskPass && !disk) t.check(false, notDisk(seen.mode));
+  const inFolder = (/** @type {import("./native-check-local.d.mts").WebState | null} */ web) => web !== null && web.folder === seen.folder && web.owner === seen.tag;
+  const live = (/** @type {{ state: string | null, member: string | null }} */ status) => status.state === "live" && status.member === seen.who;
+  t.check(
+    seen.first.notice === disk && pageOpened(seen.first.page) && (!disk || sealedFor(seen.first.made)),
+    `the first sign-in: ${seen.first.notice ? "the encryption notice, then its Continue" : "no encryption notice"}${disk === seen.first.notice ? "" : disk ? " (DUE in a Disk start's fresh web folder)" : " (IN A MEMORY START)"}; the app ${describePage(seen.first.page)}${disk ? `; the copy on disk ${describeCopy(seen.first.made)}` : ""}`,
+  );
+  const { back } = seen;
+  t.check(
+    pageOpened(back.page) && live(back.status) && inFolder(back.web) && (!disk || sameCopy(seen.first.made, back.copy)),
+    `after a relaunch: the app ${describePage(back.page)}; the session ${back.status.state ?? "not read"}${back.status.member === seen.who ? ", the member's" : ""}; the same folder, claimed for the member: ${yesNo(inFolder(back.web))}${disk ? `; the copy on disk ${describeKept(seen.first.made, back.copy)}` : ""}`,
+  );
+  t.check(seen.ended.deleted > 0 && seen.ended.call === 401 && seen.ended.ended, `a session that ended without a sign-out: ${seen.ended.deleted} row(s) deleted by SQL; the next call answered ${seen.ended.call ?? "nothing"}; the session ended: ${yesNo(seen.ended.ended)}`);
+  const { again } = seen;
+  t.check(
+    again.answer.status === 200 && !again.answer.restarting && pageOpened(again.page) && live(again.status) && inFolder(again.web),
+    `the same member's sign-in again: ${again.answer.status ?? again.answer.kind ?? "no answer"}${again.answer.restarting ? ", RESTARTING" : ""}; the app ${describePage(again.page)}; the session ${again.status.state ?? "not read"}${again.status.member === seen.who ? ", the member's" : ""}; the same folder, claimed for the member: ${yesNo(inFolder(again.web))}`,
+  );
+  if (disk) t.check(sameCopy(seen.first.made, again.copy), `the same copyId: ${yesNo(sameCopy(seen.first.made, again.copy))} (the copy on disk ${describeKept(seen.first.made, again.copy)})`);
+  else t.check(true, MEMORY_COPY);
+  return t.verdict();
+}
+
+/**
+ * LM9 (L6, F2): the same member signs in again: the same folder, the same copyId. A sign-out removes
+ * the member's folder and restarts the app (K2), so "again" is after a relaunch, then after a session
+ * that ended without one. The member signs in through the form (a Disk start through the notice,
+ * making the copy); the app closes and is launched again on its folder: live, in the same folder, on
+ * the same copy. Its row deleted by SQL, the next call gets 401 and the session ends; its sign-in
+ * through the form then claims the same folder in place, with no restart and no notice, and opens the
+ * same copy.
+ * @param {import("./native-check-local.d.mts").SignInContext} context
+ */
+export function lm9(context) {
+  return fromReset(context, async (t) => {
+    const who = "lm9";
+    const launched = await context.launch();
+    needed(launched.attached, `the launch: no session attached (${launched.why ?? "no reason given"})`);
+    const signedIn = await formSignIn(context, who, t);
+    needed(signedIn.ok && signedIn.state !== null, "the sign-in did not give a live session in a claimed folder");
+    const folder = /** @type {import("./native-check-local.d.mts").WebState} */ (signedIn.state).folder;
+    const mode = await context.mode();
+    const disk = mode === "disk";
+    const first = { notice: signedIn.notice, page: await context.page(), made: disk ? await context.copy(who) : null };
+    await context.close();
+    const relaunched = await context.launch({ keep: true });
+    needed(relaunched.attached, `the relaunch: no session attached (${relaunched.why ?? "no reason given"})`);
+    const backPage = await context.page();
+    const backStatus = await context.status();
+    const back = { page: backPage, status: { state: backStatus.state, member: backStatus.member }, web: context.web(), copy: disk ? await context.copy(who) : null };
+    const deleted = await context.deleteRows(who);
+    const call = await context.call();
+    const ended = { deleted, call: call.status, ended: await context.until("ended", 30_000) };
+    const answer = await context.signIn(who);
+    const againPage = await context.page();
+    const againStatus = await context.status();
+    const again = { answer, page: againPage, status: { state: againStatus.state, member: againStatus.member }, web: context.web(), copy: disk ? await context.copy(who) : null };
+    const verdict = lm9Verdict({ who, tag: context.tag(who), inDiskPass: context.inDiskPass(), mode, folder, first, back, ended, again });
+    t.check(verdict.status === "pass", verdict.detail);
+  });
+}
+
+/**
+ * A sign-in of `who` through the form that the server refuses: the form's alert, the statuses of its
+ * sign-in requests, the credentials before and after, the session's state; with `endChecks`, the
+ * statuses of the end checks (GET /api/desktop/session with a bearer) recorded after the refused
+ * request, the first awaited END_CHECK_WITHIN at most, then END_CHECK_SETTLE more for a second.
+ * @param {import("./native-check-local.d.mts").SignInContext} context
+ * @param {string} who
+ * @param {{ endChecks: boolean }} options
+ * @returns {Promise<import("./native-check-local.d.mts").Refusal>}
+ */
+async function refusedThroughForm(context, who, { endChecks }) {
+  const before = await context.credentialCount();
+  const from = context.mark();
+  const answer = await context.signIn(who);
+  const alert = answer.kind === "alert" ? await context.alert() : null;
+  const after = await context.credentialCount();
+  const recorded = context.requests();
+  const statuses = recorded
+    .slice(from)
+    .filter(isSignIn)
+    .map((request) => request.status);
+  const { state } = await context.status();
+  if (!endChecks) return { alert, statuses, credentials: { before, after }, state, endChecks: null };
+  const refused = recorded.findIndex((request, index) => index >= from && isSignIn(request));
+  const since = refused < 0 ? recorded.length : refused + 1;
+  const checks = () =>
+    context
+      .requests()
+      .slice(since)
+      .filter((request) => isSessionCheck(request) && request.requestHeaders.includes("authorization"));
+  const first = await context.waitFor(async () => (checks().some((request) => request.status !== null) ? true : null), END_CHECK_WITHIN);
+  if (first) await context.sleep(END_CHECK_SETTLE);
+  return { alert, statuses, credentials: { before, after }, state, endChecks: checks().map((request) => request.status) };
+}
+
+/** A refusal's parts, each a check. @param {ReturnType<typeof tally>} t @param {string} what @param {import("./native-check-local.d.mts").Refusal} refusal @param {string} state */
+function refusalChecks(t, what, refusal, state) {
+  t.check(refusal.alert === GENERIC_REFUSAL, `${what}: the form said ${describeAlert(refusal.alert)}`);
+  t.check(refusal.statuses.length === 1 && refusal.statuses[0] === 401, `${what}: ${refusal.statuses.length} sign-in request(s), answered ${refusal.statuses.map((status) => status ?? "nothing").join(", ") || "nothing"}`);
+  t.check(
+    refusal.credentials.after === refusal.credentials.before && refusal.state === state,
+    `${what}: nothing stored (${refusal.credentials.before} credential(s) naming the identifier before, ${refusal.credentials.after} after; the session ${refusal.state ?? "not read"})`,
+  );
+}
+
+/**
+ * LM12's verdict (L9 without its deletion half; K3's interim and its SQL limit).
+ * @param {import("./native-check-local.d.mts").Lm12Seen} seen
+ */
+export function lm12Verdict(seen) {
+  const t = tally();
+  const disk = seen.mode === "disk";
+  if (seen.inDiskPass && !disk) t.check(false, notDisk(seen.mode));
+  refusalChecks(t, "the inactive member's sign-in through the form", seen.inactive, "none");
+  t.check(pageOpened(seen.opened) && (!disk || sealedFor(seen.made)), `the member's sign-in: the app ${describePage(seen.opened)}${disk ? `, the copy on disk ${describeCopy(seen.made)}` : ""}`);
+  if (disk)
+    t.check(
+      seen.written.written === seen.written.of && seen.written.of > 0 && seen.control.found === seen.written.of,
+      `the markers: ${seen.written.written} of ${seen.written.of} written through the page; once the app closed, the control found ${seen.control.found} in the member's folder (${seen.control.said})`,
+    );
+  t.check(seen.deactivated.done && seen.deactivated.notes === 0, `deactivated by SQL: ${seen.deactivated.done ? "done" : "NOT DONE"}; ${seen.deactivated.notes} note(s) in ended_desktop_sessions`);
+  t.check(seen.ended && seen.refresh.includes(401), `the relaunch's refresh: ${seen.refresh.join(", ") || "none recorded"}; the session ended: ${yesNo(seen.ended)}`);
+  if (disk) t.check(sameCopy(seen.made, seen.hidden), `the copy then: ${describeKept(seen.made, seen.hidden)}`);
+  refusalChecks(t, "its sign-in through the form", seen.refused, "ended");
+  const checks = seen.refused.endChecks ?? [];
+  t.check(checks.length === 1 && checks[0] === 401, `the end checks after the refusal: ${checks.length ? checks.map((status) => status ?? "unanswered").join(", ") : "none recorded"}`);
+  const { after } = seen;
+  const inFolder = after.web !== null && after.web.folder === seen.folder && after.web.owner === seen.tag && after.web.notice === null;
+  t.check(
+    after.state === "ended" && inFolder && after.credential && (!disk || sameCopy(seen.made, after.copy)),
+    `nothing deleted: the session ${after.state ?? "not read"}; the same folder and owner: ${yesNo(inFolder)}; the credential ${after.credential ? "kept" : "GONE"}${disk ? `; the copy on disk ${describeKept(seen.made, after.copy)}` : ""}`,
+  );
+  if (disk) t.check(seen.kept.found === seen.written.of, `once the app closed, the markers in the member's folder: ${seen.kept.found} of ${seen.written.of} (${seen.kept.said})`);
+  else t.check(true, `${MEMORY_COPY}; so are the markers in its folder`);
+  return t.verdict();
+}
+
+/**
+ * LM12 (L9 without its deletion half; K3's interim and its SQL limit). The inactive member's sign-in
+ * through the form gets the server's sentence and stores nothing. Then a member with a hidden copy of
+ * its own: it signs in through the form (a Disk start making its copy), writes its markers through the
+ * page, and the app closes (the control finds them in its folder); deactivated by SQL, which writes no
+ * note, the relaunch's refresh gets 401 (signed-out) and the session ends, the copy kept hidden. Its
+ * sign-in through the form gets the server's sentence and stores nothing, and the recording shows one
+ * end check after the refusal, answered 401: signed-out, since nothing is deleted (an account-ended
+ * would end the account and restart the app): the same folder and owner, the credential kept, the
+ * hidden copy and, once the app has closed, the markers still in that folder.
+ * @param {import("./native-check-local.d.mts").SignInContext} context
+ */
+export function lm12(context) {
+  return fromReset(context, async (t) => {
+    const who = "lm12";
+    const launched = await context.launch();
+    needed(launched.attached, `the launch: no session attached (${launched.why ?? "no reason given"})`);
+    const inactive = await refusedThroughForm(context, "inactive", { endChecks: false });
+    const signedIn = await formSignIn(context, who, t);
+    needed(signedIn.ok && signedIn.state !== null, "the sign-in did not give a live session in a claimed folder");
+    const folder = /** @type {import("./native-check-local.d.mts").WebState} */ (signedIn.state).folder;
+    const mode = await context.mode();
+    const disk = mode === "disk";
+    const opened = await context.page();
+    const made = disk ? await context.copy(who) : null;
+    // The markers live on disk only in a Disk start (a Memory start's web view keeps nothing on disk).
+    const written = disk ? await context.writeMarkers(who) : { written: 0, of: 0 };
+    await context.close();
+    const control = disk ? await context.markersIn(who, folder) : { found: 0, said: "not read: a Memory start" };
+    const deactivated = await context.deactivate(who);
+    const mark = context.mark();
+    const relaunched = await context.launch({ keep: true });
+    needed(relaunched.attached, `the relaunch: no session attached (${relaunched.why ?? "no reason given"})`);
+    const ended = await context.until("ended", 30_000);
+    const refresh = context.refreshes(mark);
+    const hidden = disk ? await context.copy(who) : null;
+    const refused = await refusedThroughForm(context, who, { endChecks: true });
+    const status = await context.status();
+    const after = { state: status.state, web: context.web(), credential: (await context.credentials()).main, copy: disk ? await context.copy(who) : null };
+    await context.close();
+    const kept = disk ? await context.markersIn(who, folder) : { found: 0, said: "not read: a Memory start" };
+    const verdict = lm12Verdict({ who, tag: context.tag(who), inDiskPass: context.inDiskPass(), mode, inactive, folder, opened, made, written, control, deactivated, ended, refresh, hidden, refused, after, kept });
+    t.check(verdict.status === "pass", verdict.detail);
+  });
 }

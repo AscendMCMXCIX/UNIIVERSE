@@ -21,6 +21,12 @@
        visibility, every minute and at its end, refreshed after 10 minutes, and checked at once when
        native reports it ended. A session that is no longer live loads the sign-in; one the server
        changed loads the page again.
+  Before anything else, the sign-out forms are taken over (sign-out.ts, 8u): a POST to
+  /api/auth/logout signs out through native's sign_out (K2), with the signingOut screen until the
+  app restarts, and signOutUnfinished if it does not within 15 s. Sign out on this PC on the start's
+  own screens is the same sign-out. Every status the start and the watch read also tells the page
+  what it knows of the drive's protection (protection-state.ts), for the account menu's line, its
+  panel and the line under the page header (protection-line.tsx, 8u).
   The first page is prepared through the router's gate (router/app.tsx, prepareInitial) only after
   that: nothing is mounted before the check's 200. Until something is rendered, index.html's frame
   stays, with its outline and, after 2 s, "Connecting to the server…" (ADR 0022 decision 1). A start
@@ -45,17 +51,20 @@ import { copyText, readCopyFinding, reloadWindow, stopDetails, windowCopyDeps, w
 import { setDbHandle } from "./db-client";
 import { openDesktopDb } from "./db-create";
 import { NativeError, onSignedOut } from "./native";
+import { ProtectionNotices } from "./protection-line";
+import { noteProtection, openPanelIfRemoved, setProtection, setProtectionReader } from "./protection-state";
 import { refusingDb } from "./refusing-db";
 import DesktopRootLayout, { rootMetadata } from "./root-layout";
 import { setServerFacts, type ServerFacts } from "./server-facts";
 import { RETRY_FLOOR_MS, retryDelay, type ConnectionReason, type SessionScreenKind } from "./session-screens";
 import { setDesktopSession } from "./session-state";
-import { watchSession } from "./session-watch";
+import { watchSession, type SessionWatch } from "./session-watch";
+import { installSignOutForms, signOutFlow } from "./sign-out";
 import { decideStart, type CopyFinding, type StartDecision } from "./start-decision";
 import { startInputs } from "./start-inputs";
-import { ChangedLine, CopyNotices, StartScreen, startScreen, type SessionActions } from "./start-screen";
+import { CopyNotices, StartScreen, startScreen, type SessionActions } from "./start-screen";
 import { copyRuntime, runtimeNotices } from "./start-screen-model";
-import { readStatus, type StatusRead } from "./start-status";
+import { readProtection, readStatus, type StatusRead } from "./start-status";
 import { hideWindowOpfs, onRestoreOrOnline, online, openWebsite } from "./start-window";
 import { markNoticeShown, noticeShown, setFolderMode } from "./web-folder";
 
@@ -66,7 +75,7 @@ export const CHECK_LIMIT_MS = 15_000;
 type Checked = { read: StatusRead } | { failed: ConnectionReason };
 
 /** A failed status read: row 1, fail closed. */
-const UNREAD: StatusRead = { status: { state: "storeError" }, mode: "memory", facts: null, outdated: false, changed: null, expiresAt: null };
+const UNREAD: StatusRead = { status: { state: "storeError" }, mode: "memory", facts: null, outdated: false, changed: null, expiresAt: null, protection: readProtection(null) };
 
 /** Why a check that threw failed, by native's error kind (native.ts); null when it is no connection failure at all. */
 function reasonOf(error: unknown): ConnectionReason | null {
@@ -85,6 +94,8 @@ function reasonOf(error: unknown): ConnectionReason | null {
 }
 
 export async function start(): Promise<void> {
+  // First (8u): a sign-out form's POST signs out through native, and nothing else of the page sees it first.
+  installSignOutForms(document, () => void signOutHere());
   const begun = performance.now();
   /** Milliseconds from the start: the copy open (with any image it fetched), the app's handle, the first page prepared. */
   const marks: Record<string, number> = {};
@@ -111,20 +122,23 @@ export async function start(): Promise<void> {
     retries = null;
   };
 
-  /** Sign out on this PC: native's sign_out first, with nothing sent before it; then the sign-in, in a new document. */
-  const signOutHere = async () => {
-    stopRetries();
-    drawSession("signingOut");
-    try {
-      const { restarting } = await startInputs.signOut();
-      // Native restarts the app (8p): the screen stays until it does.
-      if (restarting) return;
-      await loadDocument("/login");
-    } catch (error) {
-      console.error("[desktop] sign-out did not finish:", error instanceof NativeError ? error.kind : "error");
-      drawSession("signOutUnfinished");
-    }
-  };
+  /** The session the app was mounted for, while it is watched (watch, below). */
+  let watching: SessionWatch | null = null;
+
+  /**
+   * Sign out on this PC, from a sign-out form or a start screen (sign-out.ts): the retries and the
+   * watch stop, then signingOut, then native's sign_out, with nothing sent before it; native restarts
+   * the app (K2). signOutUnfinished, whose button signs out again, if it fails or no restart comes.
+   */
+  const signOutHere = signOutFlow({
+    before: () => {
+      stopRetries();
+      watching?.stop();
+    },
+    show: (screen, retry) => drawSession(screen, { signOut: retry }),
+    signOut: () => startInputs.signOut(),
+    toSignIn: () => loadDocument("/login"),
+  });
 
   const sessionActions = (overrides: Partial<SessionActions> = {}): SessionActions => ({
     tryAgain: reloadWindow,
@@ -171,8 +185,10 @@ export async function start(): Promise<void> {
     }
   };
 
-  // 1. The status, and where the copy is kept.
+  // 1. The status, and where the copy is kept; what it says of the drive's protection, which the panel reads again as it opens.
   const first = await readNative(false);
+  setProtection(first.protection);
+  setProtectionReader(() => startInputs.sessionStatus({ refresh: false }));
   const mode: CopyMode = first.mode;
   setFolderMode(mode);
   if (mode === "memory") hideWindowOpfs();
@@ -189,11 +205,21 @@ export async function start(): Promise<void> {
   const watch = (read: StatusRead) => {
     const { status } = read;
     if (status.state !== "live" || status.snapshot === null || status.snapshot === "unreadable") return;
-    const watching = watchSession(
+    // Each status it reads also tells the page of a change to the drive's protection (8u).
+    const watched = watchSession(
       { userId: status.userId, expiresAt: read.expiresAt, snapshot: status.snapshot },
-      { status: (options) => startInputs.sessionStatus(options), toSignIn: () => void toSignIn(), reload: reloadWindow },
+      {
+        status: async (options) => {
+          const raw = await startInputs.sessionStatus(options);
+          noteProtection(raw);
+          return raw;
+        },
+        toSignIn: () => void toSignIn(),
+        reload: reloadWindow,
+      },
     );
-    onSignedOut(watching.check);
+    watching = watched;
+    onSignedOut(watched.check);
   };
 
   /** Signed out, or a temporary password: the refusing database, and the first page through the gate. */
@@ -263,9 +289,12 @@ export async function start(): Promise<void> {
         null,
         createElement(DesktopApp, { RootLayout: DesktopRootLayout, initial, rootMetadata }),
         createElement(CopyNotices, { ...(copy.store === "opfs" && copy.repaired ? { replaced: copy.repaired } : {}), notices, restart: reloadWindow }),
-        ...(read.changed ? [createElement(ChangedLine, { change: read.changed })] : []),
+        // The line under the page header after a change mid-session, and the protection's panel (8u).
+        createElement(ProtectionNotices),
       ),
     );
+    // After a Memory start that removed the copy for off or decrypting, the panel opens by itself, once (encryption-gate.md §5.3).
+    openPanelIfRemoved();
     startInputs.started?.({
       marks,
       copy: {
@@ -331,6 +360,7 @@ export async function start(): Promise<void> {
   };
 
   const afterCheck = async (read: StatusRead): Promise<void> => {
+    setProtection(read.protection);
     // 426: the update screen, whatever else the status says.
     if (read.outdated) {
       drawSession("updateNeeded");

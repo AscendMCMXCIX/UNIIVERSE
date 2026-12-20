@@ -1,7 +1,8 @@
 /*
-  The text for Partner Center's "Notes for certification" (ADR 0021's D2; the certification
-  account's design, filed by 8x as docs/2.0/CERTIFICATION.md, §9.1, which a test will hold equal to
-  this). Microsoft's testers read it, and sign in to the desktop app with the details at its end.
+  The text for Partner Center's "Notes for certification" (ADR 0021's D2; ADR 0030). The design's
+  §9.1 wrote it; docs/2.0/CERTIFICATION.md gives it to the Owner under "The notes for certification",
+  and certification-notes.test.ts holds the two equal. Microsoft's testers read it, and sign in to
+  the desktop app with the details at its end.
 
   Shared because the Owner's panel fills it in the browser, once, when the certification account is
   switched on (Admin → People): the date, the username and the window's password go into their

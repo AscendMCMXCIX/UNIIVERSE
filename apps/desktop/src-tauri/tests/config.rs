@@ -830,6 +830,45 @@ fn release_builds_have_no_developer_tools() {
 }
 
 #[test]
+fn the_cut_switch_is_in_the_native_check_s_builds_alone() {
+    // RV-F2-1: the switch that ends the process at an identity change's step (src/commands.rs,
+    // `cut_step`) is compiled only with the native-check-cuts feature, which no default turns on:
+    // only the WebDriver builds name it, through scripts/webdriver-build.mjs's webdriverArgs, which
+    // build-shells.mjs --webdriver uses for both shells (scripts/webdriver-build.test.ts,
+    // build-shells.test.ts), and D2's check package is packed from that release shell (RV-F2-R2).
+    // Its one exit is the AppHandle's `reached`, under the feature.
+    let manifest = text("Cargo.toml");
+    let features = &manifest[position(&manifest, "\n[features]\n")..];
+    let features = &features[1..];
+    let features = &features[..features[1..]
+        .find("\n[")
+        .map_or(features.len(), |at| at + 1)];
+    let named: Vec<&str> = features
+        .lines()
+        .skip(1)
+        .filter(|line| !line.trim().is_empty() && !line.trim_start().starts_with('#'))
+        .collect();
+    assert_eq!(named, ["native-check-cuts = []"], "[features]: {features}");
+    let exits: Vec<String> = sources()
+        .into_iter()
+        .filter(|(_, source)| source.contains("process::exit(CUT_EXIT_CODE)"))
+        .map(|(path, _)| path)
+        .collect();
+    assert_eq!(exits.len(), 1, "{exits:?}");
+    let commands = text("src/commands.rs");
+    let exit = position(&commands, "process::exit(CUT_EXIT_CODE)");
+    let reached = commands[..exit]
+        .rfind("fn reached(&self, step: Step)")
+        .unwrap();
+    assert!(
+        commands[..reached]
+            .trim_end()
+            .ends_with("#[cfg(feature = \"native-check-cuts\")]"),
+        "the cut's `reached` is under the feature"
+    );
+}
+
+#[test]
 fn the_server_client_names_the_system_proxy_itself() {
     // desktop-session §3.5 (PLAN-phase8.md, correction 2): Windows' own proxy settings reach the
     // server client through reqwest's system-proxy feature. The updater's default features turn it

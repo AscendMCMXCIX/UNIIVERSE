@@ -6,7 +6,7 @@ import { buildMultikillBoard, multikillCountsOf, seasonGames } from "@/domain/le
 import { shownScore, type CountingRule } from "@/domain/multikill-score";
 import { baselineOf, type Baseline } from "@/domain/multikill-performance";
 import { buildChampionRates, championRateTable, type PoolTotals } from "@/domain/multikill-champion-rates";
-import { cellPredictions, fitRates, methodAuditSummary, performanceOrder, subtractTotals, type FactorGroup, type MethodAuditMember, type MethodAuditSummary, type PoolCell } from "@/domain/multikill-method-audit";
+import { cellPredictions, fitRates, methodAuditSummary, performanceOrder, sortedCells, sortedFactorGroups, subtractTotals, type FactorGroup, type MethodAuditMember, type MethodAuditSummary, type PoolCell } from "@/domain/multikill-method-audit";
 import { loadMultikillRates, NESTED_SQL, readPoolAndOwnTotals, SEPARATE_SQL, type OwnMatches } from "./multikill-rates-store";
 import { activePlayerIds, recordsSeason } from "./recent-view";
 import { readLeaderboardSnapshot } from "./service";
@@ -113,8 +113,9 @@ export async function readPoolCells(db: Db, matchIds: readonly string[], memberP
       GROUP BY position, champion_id, half`),
   );
   const rows = rowsOf<Record<string, unknown>>(result);
+  // In one fixed order (sortedCells): GROUP BY gives its groups in any order, and the rates' sums follow it.
   const of = (made: string, sq: string, yl: string): PoolCell[] =>
-    rows.map((r) => ({
+    sortedCells(rows.map((r) => ({
       position: (r.position as string | null) ?? null,
       championId: (r.champion_id as string | null) ?? null,
       half: (Number(r.half) & 1) as 0 | 1,
@@ -122,7 +123,7 @@ export async function readPoolCells(db: Db, matchIds: readonly string[], memberP
       made: Number(r[made]),
       squares: Number(r[sq]),
       ylny: Number(r[yl]),
-    }));
+    })));
   return { nested: of("n", "nn", "nl"), separate: of("s", "ss", "sl") };
 }
 
@@ -151,7 +152,8 @@ export async function readFactorGroups(db: Db, matchIds: readonly string[], memb
       ) p JOIN mu USING (k)
       GROUP BY queue_id, band, half`),
   );
-  return rowsOf<Record<string, unknown>>(result).map((r) => ({
+  // In one fixed order (sortedFactorGroups), as the cells.
+  return sortedFactorGroups(rowsOf<Record<string, unknown>>(result).map((r) => ({
     queueId: r.queue_id === null ? null : Number(r.queue_id),
     band: r.band === null ? null : Number(r.band),
     half: (Number(r.half) & 1) as 0 | 1,
@@ -160,7 +162,7 @@ export async function readFactorGroups(db: Db, matchIds: readonly string[], memb
     expectedIn: Number(r.e_in),
     expectedOut: Number(r.e_out),
     expectedFull: Number(r.e_full),
-  }));
+  })));
 }
 
 /**

@@ -695,8 +695,9 @@ describe("F0 in native-check.mjs", () => {
 
   it("starts the WebDriver build itself, with no WEBVIEW2_* variable and the run's refusing proxy, never through tauri-driver's launch", () => {
     const start = between("async function startAttached(", "\n}\n");
-    expect(start.startsWith("async function startAttached({ variables = {} } = {}) {")).toBe(true);
-    expect(start).toContain("const env = attachEnvironment(process.env, refusingProxy);");
+    expect(start.startsWith("async function startAttached({ variables = {}, cut = null } = {}) {")).toBe(true);
+    // cutEnvironment changes the cut switch alone (LM15; native-check-local.test.ts): set where the launch names a step.
+    expect(start).toContain("const env = cutEnvironment(attachEnvironment(process.env, refusingProxy), cut);");
     // The disk pass (K18) puts TEMP and TMP on its volume's drive, and changes nothing else.
     expect(start).toContain('const temp = launchTemp ? withVariable(withVariable(env, "TEMP", launchTemp), "TMP", launchTemp) : env;');
     // A row's own variables (8ab: LM23's WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS, which the shell must remove; LM28's TEMP and TMP) go over the rest, none by default.

@@ -1,5 +1,6 @@
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import { textLiterals } from "../../build/source-scan.ts";
 import { DEVICE_ADVICE, PROTECTION_ADVICE, PROTECTION_REASONS, RESIDUAL_KINDS, type ProtectionReason } from "./device-advice";
 
 /*
@@ -264,5 +265,71 @@ describe("what no text suggests (§5.6)", () => {
     const commands = texts.flatMap((text) => text.match(/`[^`]+`/g) ?? []);
     expect(commands.length).toBeGreaterThan(0);
     for (const command of commands) expect(command).toMatch(/^`manage-bde -(resume|protectors -enable|w) [A-Z]:`$/);
+  });
+});
+
+/** The page's own source: every module but this one's and the tests, where the app's code may hold text. */
+const SRC = new URL("../", import.meta.url);
+function pageModules(): string[] {
+  return readdirSync(SRC, { recursive: true, encoding: "utf8" })
+    .map((path) => path.split("\\").join("/"))
+    .filter((path) => /\.tsx?$/.test(path) && !/\.test\.tsx?$/.test(path) && path !== "platform/device-advice.ts")
+    .sort();
+}
+
+/** A text as a screen shows it: its marks drawn, its spaces one. */
+const plain = (text: string) =>
+  text
+    .replace(/\*\*([^*]+)\*\*/g, "$1")
+    .replace(/`([^`]+)`/g, "$1")
+    .replace(/\s+/g, " ")
+    .trim();
+
+/** The sentences of the advice long enough to be its own, five words or more: "Restart the PC." could be any screen's. */
+const ADVICE_SENTENCES = [...new Set(appTexts().flatMap((text) => plain(text).split(/(?<=[.!?])\s+/)))].filter((sentence) => sentence.split(" ").length >= 5);
+
+/** The advice's sentences a module's source writes out itself, each with its line. */
+function copiesIn(source: string): Array<{ line: number; sentence: string }> {
+  return textLiterals(source).flatMap(({ text, line }) => ADVICE_SENTENCES.filter((sentence) => plain(text).includes(sentence)).map((sentence) => ({ line, sentence })));
+}
+
+/**
+ * A sentence of the advice another module writes out, with its reason. sign-in.ts's `protection`
+ * message (8ab) is the sign-in form's own refusal, which no design text words: it repeats the stop's
+ * advice to update Windows (encryption-gate.md §5.7). The screens' copies were RV-P-3's; this one is
+ * the sign-in's, outside it.
+ */
+const WRITTEN_ELSEWHERE: ReadonlyArray<{ path: string; sentence: string }> = [{ path: "platform/sign-in.ts", sentence: "Make sure Windows is up to date, then reopen the app." }];
+
+describe("where the advice is written (RV-P-3)", () => {
+  it("finds a sentence of it written out in a string, a template or JSX, and none in a comment", () => {
+    expect(ADVICE_SENTENCES.length).toBeGreaterThan(40);
+    const [first, second] = DEVICE_ADVICE.paragraphs;
+    const source = [
+      `export const NOTICE = ${JSON.stringify(first)};`,
+      `export const Line = () => <p>${PROTECTION_ADVICE.changed("off")}</p>;`,
+      `export const LOADING = \`\${"x"} ${PROTECTION_ADVICE.loading}\`;`,
+      `// ${second}`,
+    ].join("\n");
+    expect(new Set(copiesIn(source).map(({ line }) => line))).toEqual(new Set([1, 2, 3]));
+  });
+
+  it("is this module alone: no other module of the page writes one of its sentences out, so no screen can drift from it or from INSTALL.md", () => {
+    const modules = pageModules();
+    // The screens that draw the advice are among the modules read.
+    expect(modules).toEqual(expect.arrayContaining(["platform/session-screens.ts", "platform/start-screen.tsx", "platform/protection-line.tsx", "platform/protection-state.ts"]));
+    const copies = modules.flatMap((path) =>
+      copiesIn(readFileSync(new URL(path, SRC), "utf8"))
+        .filter(({ sentence }) => !WRITTEN_ELSEWHERE.some((allowed) => allowed.path === path && allowed.sentence === sentence))
+        .map(({ line, sentence }) => `${path}, line ${line}: ${sentence}`),
+    );
+    expect(copies).toEqual([]);
+    // An exception stays only while its module still writes the sentence out.
+    for (const allowed of WRITTEN_ELSEWHERE) {
+      expect(
+        copiesIn(readFileSync(new URL(allowed.path, SRC), "utf8")).map(({ sentence }) => sentence),
+        `${allowed.path} no longer writes it out: drop it from WRITTEN_ELSEWHERE`,
+      ).toContain(allowed.sentence);
+    }
   });
 });

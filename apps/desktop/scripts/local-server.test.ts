@@ -34,6 +34,8 @@ import {
   startRecordingProxy,
   win32Tool,
   type Launched,
+  type RecordedRequest,
+  WITHHELD_PATH,
 } from "./local-server.mjs";
 import { runWin32Tool } from "./native-check-win32.mjs";
 
@@ -386,7 +388,7 @@ describe("the recording proxy", () => {
     });
   }
 
-  it("passes each request through as it came, adding no header, and records only its method, its path without the query, the header names and the status", async () => {
+  it("passes each request through as it came, adding no header, and records only its method, its path without the query, the header names, the status and two booleans", async () => {
     const proxy = await startRecordingProxy({ host: "127.0.0.1", port: 0, upstream: { host: "127.0.0.1", port: upstreamPort } });
     try {
       received.length = 0;
@@ -403,9 +405,9 @@ describe("the recording proxy", () => {
       expect(viaFetch.status).toBe(200);
       const records = proxy.requests();
       expect(records).toEqual([
-        { method: "POST", path: "/api/desktop/actions/run", requestHeaders: ["host", "authorization", "x-custom", "connection", "content-type", "content-length"], responseHeaders: expect.arrayContaining(["content-type", "x-upstream", "set-cookie"]), status: 200 },
-        { method: "GET", path: "/missing/page", requestHeaders: ["host", "connection"], responseHeaders: expect.arrayContaining(["content-type"]), status: 404 },
-        { method: "GET", path: "/api/health", requestHeaders: expect.arrayContaining(["host", "cookie"]), responseHeaders: expect.arrayContaining(["x-upstream"]), status: 200 },
+        { method: "POST", path: "/api/desktop/actions/run", requestHeaders: ["host", "authorization", "x-custom", "connection", "content-type", "content-length"], responseHeaders: expect.arrayContaining(["content-type", "x-upstream", "set-cookie"]), status: 200, desktopAgent: false, tokenInTarget: false },
+        { method: "GET", path: "/missing/page", requestHeaders: ["host", "connection"], responseHeaders: expect.arrayContaining(["content-type"]), status: 404, desktopAgent: false, tokenInTarget: false },
+        { method: "GET", path: "/api/health", requestHeaders: expect.arrayContaining(["host", "cookie"]), responseHeaders: expect.arrayContaining(["x-upstream"]), status: 200, desktopAgent: false, tokenInTarget: false },
       ]);
       // Names only: no value of any header, no query, anywhere in what it recorded.
       const recorded = JSON.stringify(records);
@@ -422,8 +424,47 @@ describe("the recording proxy", () => {
     }
   });
 
+  it("records whether each request's agent is the desktop's and whether its target holds a desktop token's shape, as two booleans and no value, and withholds a path that holds one (R3, LM5)", async () => {
+    const proxy = await startRecordingProxy({ host: "127.0.0.1", port: 0, upstream: { host: "127.0.0.1", port: upstreamPort } });
+    try {
+      // A made-up string of the token's shape (d1. and 43 base64url characters): no session's.
+      const shape = `d1.${"Qw".repeat(10)}_${"x9".repeat(10)}-Z`;
+      expect(shape).toMatch(/^d1\.[A-Za-z0-9_-]{43}$/);
+      const percent = [...shape].map((c) => `%${c.charCodeAt(0).toString(16).padStart(2, "0")}`).join("");
+      const base64url = Buffer.from(`token=${shape}`).toString("base64url");
+      const agent = (value: string | null) => (value === null ? [] : ["User-Agent", value]);
+      const cases: Array<[string, string | null, string, boolean, boolean]> = [
+        // [target, agent, the path recorded, desktopAgent, tokenInTarget]
+        ["/api/desktop/images/avatars/0f8c1d2e-1234-4567-89ab-cdef01234567?v=3", "UNIIVERSE-Desktop/2.0.0-alpha.0", "/api/desktop/images/avatars/0f8c1d2e-1234-4567-89ab-cdef01234567", true, false],
+        ["/api/desktop/session", "UNIIVERSE-Desktop/2.0.0 (Windows NT 10.0; Win64; x64)", "/api/desktop/session", true, false],
+        // In the path, as text or percent-encoded: the path is withheld, so the recording never holds it.
+        [`/api/desktop/images/${shape}`, "UNIIVERSE-Desktop/2.0.0", WITHHELD_PATH, true, true],
+        [`/api/desktop/images/${percent}/x`, "UNIIVERSE-Desktop/2.0.0", WITHHELD_PATH, true, true],
+        // In the query, in each form: the path, which holds none, is kept.
+        [`/api/health?t=${shape}`, "Mozilla/5.0 UNIIVERSE-Desktop/1.0.0", "/api/health", false, true],
+        [`/api/health?t=${percent}`, "UNIIVERSE-Desktop/2.0", "/api/health", false, true],
+        [`/api/branding/logo?x=${base64url}`, null, "/api/branding/logo", false, true],
+        // A leading space is no part of a header's value (HTTP strips it), so these differ in the value itself.
+        ["/api/branding/logo?v=7", "UNIIVERSE-Desktop/02.0.0", "/api/branding/logo", false, false],
+        ["/api/branding/logo?v=8", "uniiverse-desktop/2.0.0", "/api/branding/logo", false, false],
+      ];
+      for (const [target, value] of cases) await send(proxy.port, "GET", target, ["Host", "127.0.0.1", ...agent(value)]);
+      const records = proxy.requests();
+      expect(records.map((record) => [record.path, record.desktopAgent, record.tokenInTarget])).toEqual(cases.map(([, , path, desktop, token]) => [path, desktop, token]));
+      expect(records.map((record) => record.requestHeaders.includes("user-agent"))).toEqual(cases.map(([, value]) => value !== null));
+      // Every request still reached the server as it was sent.
+      expect(received.slice(-cases.length).map((request) => request.url)).toEqual(cases.map(([target]) => target));
+      // Booleans only: neither the shape, in any form, nor an agent's value is in what it recorded.
+      const recorded = JSON.stringify(records);
+      for (const value of [shape, percent, base64url, "Mozilla", "UNIIVERSE-Desktop", "Windows NT"]) expect(recorded).not.toContain(value);
+      expect(WITHHELD_PATH.startsWith("/")).toBe(false);
+    } finally {
+      await proxy.close();
+    }
+  });
+
   it("keeps one recording across its stops: started again on the same port and records, it goes on from where it stopped, and while it is stopped nothing listens there (LM18, 8v)", async () => {
-    const records: Array<{ method: string; path: string; requestHeaders: string[]; responseHeaders: string[]; status: number | null }> = [];
+    const records: RecordedRequest[] = [];
     const first = await startRecordingProxy({ host: "127.0.0.1", port: 0, upstream: { host: "127.0.0.1", port: upstreamPort }, records });
     const port = first.port;
     await send(port, "GET", "/api/health", ["Host", "127.0.0.1"]);
@@ -503,7 +544,7 @@ describe("the recording proxy", () => {
     const proxy = await startRecordingProxy({ host: "127.0.0.1", port: 0, upstream: { host: "127.0.0.1", port: downPort } });
     try {
       await expect(fetch(`${proxy.origin}/api/desktop/session/end`, { method: "POST" })).rejects.toThrow();
-      expect(proxy.requests()).toEqual([{ method: "POST", path: "/api/desktop/session/end", requestHeaders: expect.any(Array), responseHeaders: [], status: null }]);
+      expect(proxy.requests()).toEqual([{ method: "POST", path: "/api/desktop/session/end", requestHeaders: expect.any(Array), responseHeaders: [], status: null, desktopAgent: false, tokenInTarget: false }]);
     } finally {
       await proxy.close();
     }

@@ -1,6 +1,7 @@
 /** Types of scripts/native-check-local.mjs, for its unit test and the type check. */
 import type { readdirSync, rmSync } from "node:fs";
 import type { MemberKind, RecordedRequest } from "./local-server.mjs";
+import type { TokenScan } from "./native-check-scan.mjs";
 
 export declare const SERVER_MODES: readonly ["synthetic", "local"];
 export declare function serverMode(argv: readonly string[]): "synthetic" | "local";
@@ -356,7 +357,8 @@ export interface MachineState {
 }
 /** The local harness a check runs through (native-check.mjs). */
 export interface LocalContext {
-  reset(): Promise<ResetResult>;
+  /** The reset between checks; with keepAuthFailures, the throttle's rows kept (LM20's own, at its end). */
+  reset(options?: { keepAuthFailures?: boolean }): Promise<ResetResult>;
   state(): Promise<MachineState>;
   /** Starts the app (on Windows attached, K8), its page ready. */
   start(): Promise<void>;
@@ -408,6 +410,15 @@ export declare const RESTART_WITHIN: number;
 export declare const FOLDER_GONE_WITHIN: number;
 export declare const SERVER_TOLD_WITHIN: number;
 export declare const INTERRUPTIONS: Readonly<{ count: number; longest: number }>;
+/** A step of an identity change the cut switch can stop after (src-tauri/src/commands.rs, cut_step). */
+export type CutStep = "state" | "record" | "pictures";
+export declare const CUT_VARIABLE: string;
+export declare const CUT_EXIT_CODE: number;
+export declare const CUT_STEPS: readonly CutStep[];
+export declare const CUT_WITHIN: number;
+export declare function cutEnvironment(env: Record<string, string | undefined>, cut: CutStep | null): Record<string, string | undefined>;
+/** Where an interrupted sign-out stopped, read before the relaunch (interruptedPoint). */
+export type InterruptedPoint = "notBegun" | "afterState" | "afterRecord" | "done" | "other";
 /** web-folder.json's fields the checks compare. */
 export interface WebState {
   folder: string;
@@ -433,16 +444,18 @@ export interface IdentityContext {
   /**
    * Starts the app: attached (K8), its page ready; with keep, on the folder web-folder.json names (else the profile goes
    * first); with restarts, not attached: the launch's restart is awaited instead (RESTART_WITHIN), and attach() follows.
+   * With cut, the launch's environment holds the cut switch at that step (CUT_VARIABLE); no other launch's does.
    */
-  launch(options?: { keep?: boolean; restarts?: boolean }): Promise<{ attached: boolean; why: string | null; restart?: RestartSeen | null }>;
+  launch(options?: { keep?: boolean; restarts?: boolean; cut?: CutStep | null }): Promise<{ attached: boolean; why: string | null; restart?: RestartSeen | null }>;
   /** A session attached to the app that runs now (after a restart): whether it attached, and why not. */
   attach(): Promise<{ attached: boolean; why: string | null }>;
   /**
    * A sign-in of the member `who`: through the page's own form (typed, then its button), or with form false through the
    * page's own invoke. The status (200 once the session is live), the error's kind, and whether the app restarts (then
-   * the restart seen).
+   * the restart seen). With `attempt`, the form's submit takes it as its attempt id (the page's crypto.randomUUID, set
+   * in the form's document before the click), so the shell can be asked for its outcome again (K11).
    */
-  signIn(who: string, options?: { form?: boolean }): Promise<{ status: number | null; kind: string | null; restarting: boolean; restart: RestartSeen | null }>;
+  signIn(who: string, options?: { form?: boolean; attempt?: string }): Promise<{ status: number | null; kind: string | null; restarting: boolean; restart: RestartSeen | null }>;
   /** Waits for the start's outcome; presses Continue on the notice when it shows: whether it showed, and the screen otherwise. */
   notice(): Promise<{ shown: boolean; screen: string | null }>;
   /** session_status: the state, the member whose session it is (by key), and the notice. */
@@ -451,8 +464,24 @@ export interface IdentityContext {
   until(state: string, within: number): Promise<boolean>;
   /** The sign-out through the page's own invoke: its reply (restarting, or the problem), and the restart that follows. */
   signOut(): Promise<{ restarting: boolean | null; problem: string | null; restart: RestartSeen | null }>;
-  /** A sign-out through the page's own invoke, interrupted after `after` ms by WM_CLOSE or TerminateProcess; then every process of the app ended. */
-  interruptSignOut(how: "close" | "terminate", after: number): Promise<void>;
+  /**
+   * The sign-out as a member signs out (8u): the visible account menu trigger, then the menu's Sign out, whose form the
+   * page takes and signs out through native; then the restart that follows, its new process the next session's. The
+   * problem when the menu could not be used (then no restart is awaited).
+   */
+  menuSignOut(): Promise<{ problem: string | null; restart: RestartSeen | null }>;
+  /**
+   * A sign-out through the page's own invoke, interrupted after `after` ms by WM_CLOSE or TerminateProcess; then every
+   * process of the app ended. Whether a process of the app the launch had not started ran once the launch's had exited:
+   * the restart's, so the sign-out had finished.
+   */
+  interruptSignOut(how: "close" | "terminate", after: number): Promise<{ restarted: boolean }>;
+  /**
+   * A sign-out through the page's own invoke in a launch with the cut switch (launch's cut): whether the launch's process
+   * exited within CUT_WITHIN, its exit code, and after how long; then every process of the app ended. Throws when the app
+   * that runs is not a launch of the check's own.
+   */
+  cutSignOut(): Promise<{ exited: boolean; code: number | null; ms: number }>;
   /** The start's outcome, once settled (30 s at most). */
   page(): Promise<PageSeen>;
   /** Presses a start screen's button, then the page it leads to. */
@@ -509,6 +538,7 @@ export declare function interruptedOutcome(seen: {
   credential: boolean;
   gone: boolean | null;
 }): { kind: "signedIn" | "signedOut" | "mix"; said: string };
+export declare function interruptedPoint(seen: { web: WebState | null; tag: string; folder: string; main: boolean; restarted: boolean }): InterruptedPoint;
 type LocalVerdict = Promise<{ status: "pass" | "fail" | "skip"; detail: string }>;
 export declare function lm13(context: IdentityContext): LocalVerdict;
 export declare function lm14(context: IdentityContext): LocalVerdict;
@@ -608,8 +638,12 @@ export interface SessionContext extends LocalContext {
   text(selector: string): Promise<string | null>;
   /** Whether the document holds a marker of `member` (its username, its display name). */
   holdsMarker(member: CheckMember): Promise<boolean>;
-  /** The shell's sign_out. */
-  signOut(): Promise<{ ok: boolean; error: string | null }>;
+  /**
+   * The shell's sign_out (K2): its reply (restarting, or the problem: the error's kind), the restart that follows, and
+   * whether the harness follows the new process (on Windows it attaches to it, K8), or why not (tauri-driver's launch
+   * mode cannot attach to the process a restart starts; it ends that process instead).
+   */
+  signOut(): Promise<{ restarting: boolean | null; problem: string | null; restart: RestartSeen | null; followed: boolean; why: string | null }>;
   /** A second desktop session of `member`, signed in with Node's fetch (no Origin) straight to the server. */
   remoteSignIn(member: CheckMember): Promise<{ status: number; handle: RemoteSession | null }>;
   /** An action through the action call with that session's token: the status, and whether the action said ok. */
@@ -675,3 +709,191 @@ export declare function lm8(context: SessionContext): LocalVerdict;
 export declare function lm10(context: SessionContext): LocalVerdict;
 export declare function lm11(context: SessionContext): LocalVerdict;
 export declare function lm18(context: SessionContext): LocalVerdict;
+
+// ---- 8w: the sign-in and what it leaves (LM1-LM5, LM9, LM12, LM20) ----
+export declare const GENERIC_REFUSAL: string;
+export declare const THROTTLE_MESSAGE: RegExp;
+export declare const THROTTLE_AFTER: number;
+export declare const THROTTLE_WINDOW_MINUTES: number;
+export declare const INSTALLATION_NAME: string;
+export declare const BRAND_NAME: string;
+export declare const LOGIN_ALERT: string;
+export declare const LOGIN_SUBMIT: string;
+export declare const SUBMIT_IDLE: string;
+export declare const END_CHECK_WITHIN: number;
+export declare const END_CHECK_SETTLE: number;
+export declare const TOKEN_SCAN_WITHIN: number;
+/** The page's places PAGE_TOKENS reads, in its order. */
+export declare const PAGE_PLACES: readonly string[];
+/** The script native-check.mjs runs in the window's document: each of PAGE_PLACES with the token shapes it holds. */
+export declare const PAGE_TOKENS: string;
+export declare function atSignIn(outcome: StartOutcome | null): boolean;
+export declare function throttleMinutes(text: string | null): number | null;
+export declare function describeAlert(text: string | null): string;
+/** A wrong sign-in through the page's own form: the request the recording holds for it (null when none came), and the form's alert once idle again. */
+export interface WrongSignIn {
+  request: RecordedRequest | null;
+  alert: string | null;
+}
+export interface Lm1Seen {
+  /** Where the app's own start left the window. */
+  landed: StartOutcome | null;
+  /** Where "/" opened again left it. */
+  opened: StartOutcome | null;
+  /** The text the sign-in's frame shows for the brand. */
+  name: string | null;
+  state: string | null;
+  copy: "disk" | "memory" | null;
+  onDisk: CopyOnDisk | null;
+  credentials: number | null;
+  inDiskPass: boolean;
+}
+export declare function lm1Verdict(seen: Lm1Seen): RowVerdict;
+export declare function lm1(context: SessionContext): LocalVerdict;
+export interface Lm2Seen {
+  form: StartOutcome | null;
+  attempt: WrongSignIn | null;
+  /** The sign-in requests recorded since the form showed. */
+  sent: number;
+  before: MachineState;
+  after: MachineState;
+  state: string | null;
+}
+export declare function lm2Verdict(seen: Lm2Seen): RowVerdict;
+export declare function lm2(context: SessionContext): LocalVerdict;
+export interface Lm20Seen {
+  form: StartOutcome | null;
+  attempts: WrongSignIn[];
+  sent: number;
+  before: MachineState;
+  after: MachineState;
+  state: string | null;
+  /** The reset that keeps the throttle's rows, at the end. */
+  kept: ResetResult | null;
+  /** The throttle's rows after it. */
+  left: number | null;
+}
+export declare function lm20Verdict(seen: Lm20Seen): RowVerdict;
+export declare function lm20(context: SessionContext): LocalVerdict;
+/** LM3, LM4, LM5, LM9 and LM12's harness (native-check.mjs, local mode, on Windows): the identity harness, with what they read. */
+export interface SignInContext extends IdentityContext {
+  /** Whether the app's folder is the disk pass's BitLocker volume (K18): every start is then to be a Disk start. */
+  inDiskPass(): boolean;
+  /** The copy's mode the shell's session_status names (its copy, 8o), or null. */
+  mode(): Promise<"disk" | "memory" | null>;
+  /** The copy on disk for the member `who`, read in the window's document (COPY_READ); null when it cannot be read. */
+  copy(who: string): Promise<CopyOnDisk | null>;
+  /** The page's attempt `attempt` asked of the shell again (K11): the reply as the page had it, the token shapes its JSON holds, and the sign-in requests the ask sent. */
+  replay(attempt: string): Promise<{ status: number | null; restarting: boolean | null; tokens: string[]; sent: number }>;
+  /** session_status now: whether its snapshot's username is the member's (compared, never printed; null when it names none), and the token shapes its JSON holds. */
+  statusRead(who: string): Promise<{ snapshot: boolean | null; tokens: string[] }>;
+  /** The member's session rows: how many, how many with client desktop, how many whose agent is the desktop's (UNIIVERSE-Desktop/). */
+  sessions(who: string): Promise<{ rows: number; desktop: number; agent: number }>;
+  /** The sign-in form's alert, or null. */
+  alert(): Promise<string | null>;
+  /** How many credentials name the build's identifier (the reset's count). */
+  credentialCount(): Promise<number>;
+  /** Each of the page's places (PAGE_PLACES) with the token shapes it holds; null when they could not be read. */
+  pageTokens(): Promise<Array<{ place: string; forms: string[] }> | null>;
+  /** The token shapes in the app's files (its folder, the WebView2 folder in use, %APPDATA%\<identifier>, %TEMP%'s files newer than the run). */
+  fileTokens(): Promise<TokenScan>;
+  /** The token shapes in everything the server printed. */
+  serverTokens(): string[];
+  /** The member's picture, drawn by the page through the shell's bearer route at a version not drawn before. */
+  picture(who: string): Promise<{ loaded: boolean; ms: number | null }>;
+  /** Every request the recording proxy has recorded so far. */
+  requests(): RecordedRequest[];
+  /** The member deactivated by SQL (is_active false, nothing else): whether it was, and how many notes ended_desktop_sessions holds for it. */
+  deactivate(who: string): Promise<{ done: boolean; notes: number }>;
+  /** What `test` gives first, `ms` at most; null after it. */
+  waitFor<T>(test: () => Promise<T | null>, ms: number): Promise<T | null>;
+  sleep(ms: number): Promise<void>;
+}
+/** A start's page, as the identity harness reads it, in words. */
+export declare function describePage(seen: PageSeen | null): string;
+/** Whether a start's page is the app open: a path, not the sign-in or the password step, and no screen. */
+export declare function pageOpened(seen: PageSeen | null): boolean;
+export interface Lm3Seen {
+  who: string;
+  tag: string;
+  inDiskPass: boolean;
+  mode: "disk" | "memory" | null;
+  /** web-folder.json before the sign-in. */
+  before: WebState | null;
+  answer: { status: number | null; kind: string | null; restarting: boolean };
+  /** The sign-in requests recorded from before the submit. */
+  signIns: RecordedRequest[];
+  replay: { status: number | null; restarting: boolean | null; tokens: string[]; sent: number } | null;
+  /** The start's page after the sign-in, and after the notice's Continue (the same when no notice showed). */
+  shown: PageSeen | null;
+  opened: PageSeen | null;
+  /** The copy on disk while the notice showed, before its Continue; and once the app opened. */
+  atNotice: CopyOnDisk | null;
+  made: CopyOnDisk | null;
+  status: { state: string | null; member: string | null };
+  snapshot: boolean | null;
+  statusTokens: string[];
+  after: WebState | null;
+  rows: { rows: number; desktop: number; agent: number };
+}
+export declare function lm3Verdict(seen: Lm3Seen): RowVerdict;
+export declare function lm3(context: SignInContext): LocalVerdict;
+export interface Lm4Seen {
+  page: Array<{ place: string; forms: string[] }> | null;
+  files: TokenScan;
+  server: string[];
+}
+export declare function lm4Verdict(seen: Lm4Seen): RowVerdict;
+export declare function lm4(context: SignInContext): LocalVerdict;
+export declare function lm5Verdict(requests: readonly RecordedRequest[]): RowVerdict;
+export declare function lm5(context: SignInContext): LocalVerdict;
+export interface Lm9Seen {
+  who: string;
+  tag: string;
+  inDiskPass: boolean;
+  mode: "disk" | "memory" | null;
+  folder: string;
+  first: { notice: boolean; page: PageSeen | null; made: CopyOnDisk | null };
+  back: { page: PageSeen | null; status: { state: string | null; member: string | null }; web: WebState | null; copy: CopyOnDisk | null };
+  ended: { deleted: number; call: number | null; ended: boolean };
+  again: {
+    answer: { status: number | null; kind: string | null; restarting: boolean };
+    page: PageSeen | null;
+    status: { state: string | null; member: string | null };
+    web: WebState | null;
+    copy: CopyOnDisk | null;
+  };
+}
+export declare function lm9Verdict(seen: Lm9Seen): RowVerdict;
+export declare function lm9(context: SignInContext): LocalVerdict;
+/** A sign-in through the form the server refused, as LM12 reads it. */
+export interface Refusal {
+  alert: string | null;
+  /** The statuses of the sign-in requests it made. */
+  statuses: Array<number | null>;
+  credentials: { before: number; after: number };
+  state: string | null;
+  /** The end checks recorded after the refused request (null when not awaited). */
+  endChecks: Array<number | null> | null;
+}
+export interface Lm12Seen {
+  who: string;
+  tag: string;
+  inDiskPass: boolean;
+  mode: "disk" | "memory" | null;
+  inactive: Refusal;
+  folder: string;
+  opened: PageSeen | null;
+  made: CopyOnDisk | null;
+  written: { written: number; of: number };
+  control: { found: number; said: string };
+  deactivated: { done: boolean; notes: number };
+  ended: boolean;
+  refresh: number[];
+  hidden: CopyOnDisk | null;
+  refused: Refusal;
+  after: { state: string | null; web: WebState | null; credential: boolean; copy: CopyOnDisk | null };
+  kept: { found: number; said: string };
+}
+export declare function lm12Verdict(seen: Lm12Seen): RowVerdict;
+export declare function lm12(context: SignInContext): LocalVerdict;
