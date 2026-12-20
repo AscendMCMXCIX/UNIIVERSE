@@ -454,7 +454,22 @@ describe("the Desktop workflow", () => {
     expect(limitOf("workflow_dispatch", ["local_server", "package_checks"])).toBe(140);
     expect(limitOf("workflow_dispatch", ["memory_prototype"])).toBe(180);
     expect(limitOf("workflow_dispatch", ["memory_prototype", "local_server"])).toBe(180);
-    for (const limit of [100, 140, 180]) expect(limit).toBeLessThanOrEqual(GITHUB_JOB_MAXIMUM);
+    // Within GitHub's maximum (K7; RV-A-3), read from the line itself: every limit it gives, on either
+    // event with any set of the inputs ticked, is a whole number of minutes from 1 to the maximum, and
+    // so is every number it holds (its only numbers are its limits, a branch no input reaches among
+    // them). A raise past the maximum, made here and in the workflow together as K7 has it, fails here.
+    const ticks = Object.keys(DISPATCH_INPUTS).reduce<string[][]>((sets, input) => [...sets, ...sets.map((set) => [...set, input])], [[]]);
+    expect(ticks).toHaveLength(2 ** Object.keys(DISPATCH_INPUTS).length);
+    for (const event of ["pull_request", "workflow_dispatch"]) {
+      for (const ticked of ticks) {
+        const limit = limitOf(event, ticked);
+        const within = typeof limit === "number" && Number.isInteger(limit) && limit >= 1 && limit <= GITHUB_JOB_MAXIMUM;
+        expect(within, `${event}, ${ticked.join(" and ") || "no input"} ticked: a limit of ${String(limit)}`).toBe(true);
+      }
+    }
+    const numbers = (expression.match(/\b\d+\b/g) ?? []).map(Number);
+    expect(numbers.length).toBeGreaterThan(0);
+    for (const number of numbers) expect(number, "a number of the job's limit").toBeLessThanOrEqual(GITHUB_JOB_MAXIMUM);
   });
 
   it("ends a native check that hangs within minutes, not at its job's limit (run 48483374917 waited 50 minutes on one)", () => {
