@@ -16,7 +16,7 @@ Written on 20 Dec 2026, as built at `55b5b82` (phase 8). **The notes are a draft
 - **View only.** The desktop's action call refuses every action for the account, and the members' picture routes give it an empty refusal. A change that reached the server would answer "This account can only view. Nothing was changed."
 - **The panel** is in Admin → People → Certification account. Only the Owner switches it, and only on the website: the desktop app says it is switched there. It shows "Off", "On until <date and time>, <n> hours left", or "Ended <date>: closing at the next housekeeping". It shows no count of sessions (`docs/PRIVACY.md`). Each change is in the activity log, never with the password.
 - **In production** only after D8's "go" (phase 18), migration 0077 and the 2.0 deploy. The Owner then presses "Create the certification account". It starts switched off. No migration, script or job creates it.
-- **What the testers will see** is built in phases 9 and 10: labels in place of names and Riot IDs, no pictures, dates without times, the figures the notes name shown as "Not shown to this account", nothing of the other players in the members' games, and refused views shown in place. Phases 8 and 9 give the account no game details or champion builds; phase 10 may allow the builds.
+- **What the testers will see** is built in phases 9 and 10: labels in place of names and Riot IDs, no pictures, dates without times, the figures the notes name shown as "Not shown to this account", nothing of the other players in the members' games but the lane opponent's champion, and refused views shown in place. Phases 8 and 9 give the account no game details or champion builds; phase 10 may allow the builds.
 
 ### Its limits
 
