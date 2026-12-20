@@ -588,7 +588,7 @@ describe("LM0's reading of the shell's status", () => {
 });
 
 describe("LM0", () => {
-  const SIGN_IN = { method: "POST", path: "/api/desktop/session", requestHeaders: ["host", "user-agent", "content-type", "content-length"], responseHeaders: ["content-type"], status: 401 };
+  const SIGN_IN = { method: "POST", path: "/api/desktop/session", requestHeaders: ["host", "user-agent", "content-type", "content-length"], responseHeaders: ["content-type"], status: 401, desktopAgent: true, tokenInTarget: false };
   const clear = { processes: 0, folder: false, credentials: 0, authFailures: 0 };
   /** A stand-in harness where everything works: the app starts, /login renders, the sign-in is recorded and refused, the reset clears what was made. */
   const harness = (overrides: Partial<LocalContext> = {}, { leaveCredential = false } = {}) => {
@@ -671,7 +671,7 @@ describe("LM0", () => {
 });
 
 describe("LM19 (F1, 8o): the web view runs only on the folder the app chose", () => {
-  const SIGN_IN = { method: "POST", path: "/api/desktop/session", requestHeaders: ["host", "user-agent", "content-type", "content-length"], responseHeaders: ["content-type"], status: 200 };
+  const SIGN_IN = { method: "POST", path: "/api/desktop/session", requestHeaders: ["host", "user-agent", "content-type", "content-length"], responseHeaders: ["content-type"], status: 200, desktopAgent: true, tokenInTarget: false };
   const done = { ok: true, refused: null, processes: { before: 0, after: 0 }, folder: { before: false, after: false }, credentials: { before: 0, deleted: 0, after: 0 }, authFailures: { cleared: 0, left: 0 } };
   /** A stand-in harness where everything works: the launch elsewhere is refused its sign-in, sending nothing; the attached launch runs on its own folder, and its sign-in goes through. */
   const harness = (overrides: Partial<Lm19Context> = {}) => {
@@ -872,7 +872,7 @@ function identityWorld(faults: Faults = {}) {
     deactivated: new Set<string>(),
     revoked: new Set<string>(),
     serverUp: true,
-    requests: [] as Array<{ method: string; path: string; requestHeaders: string[]; responseHeaders: string[]; status: number | null }>,
+    requests: [] as RecordedRequest[],
     markers: new Map<string, string>(),
     /** The folders holding a copy of the team's data, made at the notice's Continue: its roster holds every member's display name, which is a synthetic member's username (local-server.mjs). */
     copies: new Set<string>(),
@@ -881,7 +881,7 @@ function identityWorld(faults: Faults = {}) {
     page: { path: null as string | null, screen: null as string | null },
   };
   const send = (method: string, path: string, bearer: boolean, status: number | null) =>
-    w.requests.push({ method, path, requestHeaders: bearer ? ["authorization", "user-agent"] : ["user-agent"], responseHeaders: [], status });
+    w.requests.push({ method, path, requestHeaders: bearer ? ["authorization", "user-agent"] : ["user-agent"], responseHeaders: [], status, desktopAgent: true, tokenInTarget: false });
   const newFolder = (notice: string | null = null) => {
     const id = fresh();
     w.web = { folder: id, owner: null, notice };
@@ -1605,7 +1605,7 @@ describe("8v's local checks: the session while the app is open (LM6, LM7, LM8, L
     made: number;
   };
   const record = (world: World, method: string, path: string, status: number | null) =>
-    world.recorded.push({ method, path, requestHeaders: ["host", "user-agent"], responseHeaders: [], status });
+    world.recorded.push({ method, path, requestHeaders: ["host", "user-agent"], responseHeaders: [], status, desktopAgent: true, tokenInTarget: false });
   /** The app opened at `path` (row 14): a Disk start opens its copy, made now if the folder has none. */
   const openApp = (world: World, path: string): StartOutcome => {
     if (world.mode === "disk" && world.copy === null) {

@@ -83,12 +83,18 @@ export declare function createSyntheticMember(sql: SqlTag, options?: { kind?: Me
 /** Closes the certification account's window by SQL, as 8z's "Switch off now" does: whether it closed, and how many sessions ended. */
 export declare function closeSyntheticWindow(sql: SqlTag & { begin: <T>(work: (tx: SqlTag) => Promise<T>) => Promise<T> }): Promise<{ closed: boolean; ended: number }>;
 
+/** What the recording keeps as the path of a request whose path holds a desktop token's shape. */
+export declare const WITHHELD_PATH: string;
 export interface RecordedRequest {
   method: string;
   path: string;
   requestHeaders: string[];
   responseHeaders: string[];
   status: number | null;
+  /** The User-Agent starts with the desktop's product token and a version (`UNIIVERSE-Desktop/<version>`), as the server reads it. */
+  desktopAgent: boolean;
+  /** The request's whole target, its query included, holds a desktop token's shape as text, percent-encoded or in base64. */
+  tokenInTarget: boolean;
 }
 export interface RecordingProxy {
   origin: string;
