@@ -68,10 +68,10 @@ describe("the session screens", () => {
     expect(sessionScreen("signingOut").actions).toEqual([]);
   });
 
-  it("shows encryption-gate.md §5.5's notice, with Continue first", () => {
+  it("shows encryption-gate.md §5.5's notice, with the limit of a PC taken asleep or locked (RV-X-A1), and Continue first", () => {
     const notice = sessionScreen("encryptionNotice");
     expect(notice.title).toBe("Your team's data on this PC");
-    expect(notice.body).toHaveLength(3);
+    expect(notice.body).toHaveLength(4);
     expect(notice.actions).toEqual(["continue", "signOut"]);
   });
 

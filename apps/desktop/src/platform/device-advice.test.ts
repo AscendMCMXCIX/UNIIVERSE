@@ -208,6 +208,17 @@ describe("the other texts, as encryption-gate.md §5 words them", () => {
     }
   });
 
+  it("the Disk notice: the Windows sign-in protects the copy, but does not make it safe, and a PC taken asleep or locked has its own limit (RV-X-A1)", () => {
+    const notice = DEVICE_ADVICE.paragraphs.join(" ");
+    // TPM-only protection, the default, "doesn't offer a high level of data protection" (Microsoft;
+    // DECISION_REGISTER.md D4): no sentence may promise that the copy is safe.
+    expect(notice).not.toMatch(/as safe as/i);
+    expect(notice).toContain("On the PC itself, your Windows sign-in protects it: anyone who uses your Windows account, the PC's administrators and programs you run can still read it.");
+    // The limit Q1a must state, and what closes most of it.
+    expect(notice).toMatch(/\basleep or locked\b/);
+    expect(notice).toContain("start-up PIN, with hibernating or shutting down instead of sleeping");
+  });
+
   it("the stop for a start whose protection could not be set up (§5.7)", () => {
     expect(PROTECTION_ADVICE.stop).toBe(
       "The app cannot start safely on this PC: its web view could not be set up to keep your team's data off the drive. Make sure Windows is up to date, then reopen the app. If this happens again, an administrator of this PC can check its policies for Microsoft Edge WebView2.",

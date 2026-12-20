@@ -69,7 +69,9 @@ export const DEVICE_ADVICE = {
   paragraphs: [
     // ADR 0022's paragraph.
     "This app keeps a copy of your team's data on this PC, so that its pages open quickly. It shows the copy only after the server has answered, and hides it 10 minutes after it was last brought up to date.",
-    "The app does not encrypt the copy itself, but this PC's drive is encrypted: taken out of the PC, the drive cannot be read. On the PC itself, the copy is as safe as your Windows sign-in. Anyone who uses your Windows account, the PC's administrators and programs you run can still read it.",
+    "The app does not encrypt the copy itself, but this PC's drive is encrypted: taken out of the PC, the drive cannot be read. On the PC itself, your Windows sign-in protects it: anyone who uses your Windows account, the PC's administrators and programs you run can still read it.",
+    // The register's D4 limit (DECISION_REGISTER.md, "Even when encrypted"), which Q1a states too (RV-X-A1).
+    "A PC taken while it is asleep or locked is protected only by its lock screen, and on some PCs the drive's default protection can be bypassed. On Windows Pro, a BitLocker start-up PIN, with hibernating or shutting down instead of sleeping, closes most of that.",
     "Use your own Windows account, with a password or PIN, and lock the PC when you leave it. On a PC that other people use, sign out of the app when you finish.",
   ],
 } as const;
