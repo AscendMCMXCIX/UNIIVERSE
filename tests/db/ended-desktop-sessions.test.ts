@@ -8,13 +8,14 @@ import type { DbHandle } from "@/server/db/create";
   leaves a note in the same statement: the token's hash, the account's id and the end of the
   session's 24 hours, never the deletion's time. Web rows are never noted. accountEnded tells the
   desktop's prelude that a token's account has ended: deactivated, deleted, erased, or reactivated with
-  a new temporary password since. The daily housekeeping notes the ended desktop rows it deletes and
-  deletes notes older than the hidden bound (K4). The certification account (PLAN-phase8 8z): once its
-  window has ended, its tokens are told account-ended at the refresh, the action call and a picture
-  before the housekeeping closes it; the Owner's close and the housekeeping's each note every desktop
-  row; a token from an earlier window stays account-ended once the next opens. On both engines; the
-  races need a second connection, so they run on Postgres only. Synthetic accounts; nothing printed
-  names anyone.
+  a new temporary password since. The daily housekeeping notes the ended desktop rows it deletes, so
+  a change made in SQL reaches a PC once its ended session is noted, and deletes notes older than the
+  hidden bound (K4). The certification account (PLAN-phase8 8z): once its window has ended, its
+  tokens are told account-ended at the refresh, the action call and a picture before the
+  housekeeping closes it; the Owner's close and the housekeeping's each note every desktop row; a
+  token from an earlier window stays account-ended once the next opens. On both engines; the races
+  need a second connection, so they run on Postgres only. Synthetic accounts; nothing printed names
+  anyone.
 */
 
 const state = vi.hoisted(() => ({ db: null as unknown, cookies: new Map<string, string>() }));
@@ -43,7 +44,7 @@ import { randomBytes } from "node:crypto";
 import { eq, sql } from "drizzle-orm";
 import type { Db } from "@/server/db/types";
 import { endedDesktopSessions, sessions, users } from "@/server/db/schema";
-import { accountEnded, createSession, deleteEndedSessions, deleteOldEndedNotes, endDesktopSession, ENDED_NOTE_KEEP_MS, hashSessionToken, revokeAllSessions, revokeOtherSessions } from "@/server/auth/sessions";
+import { accountEnded, createSession, deleteEndedSessions, deleteOldEndedNotes, endDesktopSession, ENDED_NOTE_KEEP_MS, ENDED_SESSION_KEEP_MS, hashSessionToken, revokeAllSessions, revokeOtherSessions } from "@/server/auth/sessions";
 import { SESSION_MAX_AGE_MS } from "@/server/auth/config";
 import { CHANGE_LOG_RETENTION_DAYS, HIDDEN_COPY_MAX_DAYS } from "@/sync/protocol";
 import { createUser, setPassword, setTemporaryPassword, updateUser } from "@/server/repositories/users";
@@ -442,6 +443,63 @@ describe("the housekeeping", () => {
     const result = await runJob(db, "integrity", "cli");
     expect((result.summary as { endedSessionNotesDeleted: number }).endedSessionNotesDeleted).toBe(1);
     expect(await noteCount()).toBe(3);
+  });
+
+  it("reaches a change made in SQL once the PC's ended session is noted, by a revocation or by the housekeeping: signed-out before, account-ended after, for a deactivation and for a deletion after the note; a deletion before any note is never reached (RV-X-B6)", async () => {
+    /*
+      A deactivation or a deletion made directly in the database deletes no row through the app, so it
+      writes no note, and the PC's end check is told signed-out (LM12). Once the PC's ended session is
+      noted with the account's id, by a revocation or, about a week after the session ends, by the
+      daily housekeeping, which deletes that ended row, the end check is told account-ended while the
+      note lasts, and the PC removes the copy. A deletion in SQL before any note takes the account's
+      rows with it (the foreign key's cascade), unnoted: that PC is never told.
+    */
+    const told = async (s: Opened) => {
+      const response = await refreshRoute(new Request("http://localhost/api/desktop/session", { headers: { authorization: `Bearer ${s.token}`, "user-agent": "UNIIVERSE-Desktop/2.0.0" } }));
+      return [response.status, ((await response.json()) as { error?: unknown }).error];
+    };
+    const deactivated = await member();
+    const deleted = await member();
+    // Ended 8 days ago: the housekeeping's run deletes the rows and notes them.
+    const old = await opened(deactivated, "desktop", 9 * DAY);
+    const deletedOld = await opened(deleted, "desktop", 9 * DAY);
+    // Ended 3 days ago: the housekeeping keeps the row for its week, and notes nothing.
+    const recent = await opened(deactivated, "desktop", 4 * DAY);
+
+    // A revocation's note comes first: a deactivation in SQL is then told at once.
+    const revoked = await member();
+    const signedIn = await opened(revoked, "desktop");
+    await revokeAllSessions(db, revoked);
+    expect(await told(signedIn)).toEqual([401, "signed-out"]);
+    await db.execute(sql`UPDATE users SET is_active = false WHERE id = ${revoked}`);
+    expect(await told(signedIn)).toEqual([401, "account-ended"]);
+
+    await db.execute(sql`UPDATE users SET is_active = false WHERE id = ${deactivated}`);
+    for (const s of [old, recent]) {
+      expect(await noteOf(s.token)).toBeNull();
+      expect(await told(s)).toEqual([401, "signed-out"]);
+    }
+
+    expect((await runJob(db, "integrity", "cli")).ok).toBe(true);
+    expect(await noteOf(old.token)).toEqual({ userId: deactivated, endedAt: endOf(old) });
+    expect(await told(old)).toEqual([401, "account-ended"]);
+    expect(await noteOf(recent.token)).toBeNull();
+    expect(await told(recent)).toEqual([401, "signed-out"]);
+    // An active account's noted session is not ended.
+    expect(await noteOf(deletedOld.token)).toEqual({ userId: deleted, endedAt: endOf(deletedOld) });
+    expect(await told(deletedOld)).toEqual([401, "signed-out"]);
+
+    // Deletions in SQL: each note loses its account's id and is told the account ended; the row not yet noted goes with its account.
+    await db.execute(sql`DELETE FROM users WHERE id IN (${deactivated}, ${deleted})`);
+    for (const s of [old, deletedOld]) {
+      expect((await noteOf(s.token))?.userId).toBeNull();
+      expect(await told(s)).toEqual([401, "account-ended"]);
+    }
+    expect(await sessionRows(deactivated)).toEqual([]);
+    expect(await noteOf(recent.token)).toBeNull();
+    expect(await told(recent)).toEqual([401, "signed-out"]);
+    // The notes outlast the week the rows wait, and go at the hidden bound (ended_notes_match_hidden_bound).
+    expect(ENDED_NOTE_KEEP_MS).toBeGreaterThan(ENDED_SESSION_KEEP_MS);
   });
 });
 

@@ -3,18 +3,20 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import type { Db } from "@/server/db/types";
 import { CERTIFICATION_NOTES } from "@/lib/certification-notes";
+import { ENDED_NOTE_KEEP_MS, ENDED_SESSION_KEEP_MS } from "@/server/auth/sessions";
 import { sessionFromUser } from "@/server/auth/session-record";
 import { syncScope } from "@/server/sync/scope";
 
 /*
   The facts the owner words the privacy notice's desktop paragraph from (docs/2.0/DECISION_REGISTER.md,
   Q1a, "Phase 8's facts to word"), and the records that say the same: D4's "What is stored, and where"
-  and its crash reports. A notice worded from a fact that leaves out what the code keeps, or what it
-  leaves on the PC, or that calls built what a later phase builds, promises what the app does not do.
-  So each check reads what the code does (the shell's sources, the server's own functions) and holds
-  the records to it (RV-X-A3, B2, B5), as certification-notes.test.ts holds CERTIFICATION.md to the
-  panel's text. When the code changes, the check's first expectation fails: change the records with
-  it, and this test.
+  and its crash reports, P8-R, ADR 0030's limits and LM12's row (docs/2.0/TESTING.md). A notice worded
+  from a fact that leaves out what the code keeps, what it leaves on the PC or what it reaches, or that
+  calls built what a later phase builds, promises what the app does not do. So each check reads what
+  the code does (the shell's sources, the server's own functions and constants) and holds the records
+  to it (RV-X-A3, B2, B5, B6), as certification-notes.test.ts holds CERTIFICATION.md to the panel's
+  text. When the code changes, the check's first expectation fails: change the records with it, and
+  this test.
 */
 
 const ROOT = path.resolve(__dirname, "../../..");
@@ -138,4 +140,29 @@ describe("the records of the desktop's data, against the code (Q1a's facts)", ()
     expect(download).toHaveLength(1);
     expect(download[0], "Q1a's fact 9").toMatch(/phase 9\b/);
   });
+
+  it("say that a change made in SQL is reached once the housekeeping notes the PC's ended session (RV-X-B6)", () => {
+    // The housekeeping notes every desktop row it deletes, with its account's id (sessions.ts; tests/db's
+    // ended-desktop-sessions: "reaches a change made in SQL"), and a note outlives the week the row waits.
+    expect(topLevelFunction(read("src/server/auth/sessions.ts"), "deleteEndedSessions"), "the housekeeping notes the rows it deletes").toContain("deleteNoting(");
+    expect(ENDED_NOTE_KEEP_MS, "a note lasts longer than an ended session's row").toBeGreaterThan(ENDED_SESSION_KEEP_MS);
+    for (const [where, text] of [
+      ["Q1a's fact 5", fact(5)],
+      ["P8-R part 3", between(REGISTER, "**Part 3: a refused sign-in on a PC the answer cannot reach.**", "**Why it is yours**")],
+      ["ADR 0030's limits", between(read("docs/2.0/decisions/0030-desktop-sign-in-and-sessions.md"), "### What it cannot reach (K3)", "## Alternatives rejected")],
+      ["LM12's row", lineStarting(read("docs/2.0/TESTING.md"), "| LM12 |")],
+    ] as const) {
+      expect(text, where).toMatch(/SQL|database/);
+      expect(text, where).toContain("housekeeping");
+    }
+  });
 });
+
+/** The top-level TypeScript function `name` in `source`: from its name to the brace that closes it, alone on its line. */
+function topLevelFunction(source: string, name: string): string {
+  const at = source.search(new RegExp(`\\bfunction ${name}\\b`));
+  expect(at, `function ${name}`).toBeGreaterThanOrEqual(0);
+  const end = source.indexOf("\n}\n", at);
+  expect(end, `the end of ${name}`).toBeGreaterThan(at);
+  return source.slice(at, end + 2);
+}
