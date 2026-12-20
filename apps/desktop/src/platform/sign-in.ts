@@ -49,7 +49,16 @@ export const SIGN_IN_MESSAGES = {
   origin: "This installation has no valid server address. Install it again from your team's website.",
   /** 426: the server's version gate (the sign-in is exempt today; kept for safety). */
   outdated: "This version is too old to sign in. Update it from your team's website.",
-  dataFolder: "This PC's settings keep the app's web data in another folder, which signing out could not remove, so signing in is turned off on this PC.",
+  /**
+   * The shell's folder check did not give `own` (commands.rs, sign_in_attempt): WebView2's data
+   * folder elsewhere (a variable, a policy or a link moved it), or not known (row 11's state file
+   * that could not be read, a start that fell back or could not end the record, a check that failed
+   * or did not answer in time). With no record the sign-in form shows, so every cause meets the
+   * member here: the text names none of them and no sign-out, opens as the start's stop for the same
+   * block (session-screens.ts), and gives the steps: reopening the app clears the causes that pass,
+   * and an administrator can look for what moves the folder (RV-E-B5).
+   */
+  dataFolder: "The app's folder on this PC could not be prepared, so signing in is turned off. Close and reopen the app. If this happens again, an administrator of this PC can check for a policy, an environment variable or a link that moves Microsoft Edge WebView2's data folder.",
   sessionChanged: "This PC signed in or out again while your sign-in was on its way, so it was not kept. Sign in again.",
   storage: "This PC could not save your sign-in, so it was not kept. Restart the app and try again.",
   restarting: "The app is restarting. Sign in again once it has opened.",
