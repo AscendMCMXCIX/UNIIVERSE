@@ -18,7 +18,8 @@
 //!   - `Cleanup`: in Memory, what lies under that folder is deleted at +5 s, +30 s and +120 s after
 //!     a web view process fails, every 60 s, and at exit, following no link and counting only;
 //!   - `inprivate_verdict`: in Memory, the web view's profile must read InPrivate within 5 s;
-//!   - `stops_key` and `keeps_menu_item`: Save As and Print are off on every PC (§3.10).
+//!   - `stops_key` and `keeps_menu_item`: Save As and Print are off on every PC (§3.10), and the
+//!     context menu keeps no item of the spelling group (RV-G2-B1).
 //!
 //! The rules are platform-free and tested here with injected readers; `win` holds the WebView2
 //! calls (Windows only).
@@ -64,13 +65,17 @@ pub const PROXY_SWITCHES: [&str; 4] = [
 /// Where WebView2's policies are read, under HKLM and then HKCU, followed by the policy's name.
 pub const POLICY_KEY: &str = r"Software\Policies\Microsoft\Edge\WebView2";
 
-/// The context menu's items kept, by WebView2's item names (`ICoreWebView2ContextMenuItem::Name`):
-/// cut, copy, paste, paste as plain text, select all, undo, redo, and the spelling suggestions.
-/// The names are WebView2's English labels in lower camel case, its spelling suggestions
-/// `spellCheck` (as recalled from ICoreWebView2ContextMenuItem's page; LM23 reads the menu on
-/// Windows). Paste as plain text is kept under both of the names it may carry: Chromium's command
+/// The context menu's items kept, by WebView2's item names (`ICoreWebView2ContextMenuItem::Name`),
+/// on every PC: cut, copy, paste, paste as plain text, select all, undo and redo, each only as a
+/// command (`keeps_menu_item`). The names are WebView2's English labels in lower camel case. Paste
+/// as plain text is kept under both of the names it may carry: Chromium's command
 /// (`pasteAndMatchStyle`) and its label (`pasteAsPlainText`). A name missed only removes an item.
-pub const MENU_ITEMS_KEPT: [&str; 9] = [
+/// Nothing of the spelling group is kept (RV-G2-B1): WebView2 names all of it `spellCheck`
+/// ("spellcheck items will be spellCheck", ICoreWebView2ContextMenuItem::get_Name), Add to
+/// dictionary included, which writes the word to the profile's custom dictionary and to the
+/// Windows spellchecker's (%APPDATA%\Microsoft\Spelling), outside every folder the app sweeps. The
+/// misspelled word stays underlined; only the menu's suggestions are lost.
+pub const MENU_ITEMS_KEPT: [&str; 8] = [
     "cut",
     "copy",
     "paste",
@@ -79,7 +84,6 @@ pub const MENU_ITEMS_KEPT: [&str; 9] = [
     "selectAll",
     "undo",
     "redo",
-    "spellCheck",
 ];
 
 /// After a web view process fails, in Memory: when what lies under the crash-report folder is
@@ -506,9 +510,21 @@ pub fn stops_key(key: u32, ctrl: bool, shift: bool, alt: bool) -> bool {
     ctrl && !alt && (key == u32::from(b'P') || key == u32::from(b'S'))
 }
 
-/// Whether the context menu keeps an item, by its name (`MENU_ITEMS_KEPT`).
-pub fn keeps_menu_item(name: &str) -> bool {
-    MENU_ITEMS_KEPT.contains(&name)
+/// A context menu item's kind (`COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MenuItemKind {
+    Command,
+    CheckBox,
+    Radio,
+    Separator,
+    Submenu,
+}
+
+/// Whether the context menu keeps an item: a command named in `MENU_ITEMS_KEPT`. A submenu goes
+/// whatever its name, since the filter never reads its children (RV-G2-B1), and so does any other
+/// kind, or one that could not be read (`None`).
+pub fn keeps_menu_item(name: &str, kind: Option<MenuItemKind>) -> bool {
+    kind == Some(MenuItemKind::Command) && MENU_ITEMS_KEPT.contains(&name)
 }
 
 /// The attempts stopped, for the log: counts only.
@@ -662,7 +678,10 @@ pub mod win {
         CreateCoreWebView2EnvironmentWithOptions, ICoreWebView2AcceleratorKeyPressedEventArgs,
         ICoreWebView2AcceleratorKeyPressedEventArgs2, ICoreWebView2ContextMenuRequestedEventArgs,
         ICoreWebView2Controller, ICoreWebView2Environment, ICoreWebView2EnvironmentOptions,
-        ICoreWebView2_11, ICoreWebView2_13, ICoreWebView2_25, COREWEBVIEW2_KEY_EVENT_KIND,
+        ICoreWebView2_11, ICoreWebView2_13, ICoreWebView2_25, COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND,
+        COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND_CHECK_BOX, COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND_COMMAND,
+        COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND_RADIO, COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND_SEPARATOR,
+        COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND_SUBMENU, COREWEBVIEW2_KEY_EVENT_KIND,
         COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN, COREWEBVIEW2_KEY_EVENT_KIND_SYSTEM_KEY_DOWN,
         COREWEBVIEW2_SCROLLBAR_STYLE_DEFAULT,
     };
@@ -692,7 +711,8 @@ pub mod win {
     use super::{
         browser_args, executable_name, inprivate_verdict, judge_crash_folder, judge_policies,
         keeps_menu_item, policies_line, policy_value_names, read_policies, stops_key, CrashReports,
-        Guard, Guards, Hive, InPrivate, ProtectionCheck, RegistryValue, Stopped, INPRIVATE_LIMIT,
+        Guard, Guards, Hive, InPrivate, MenuItemKind, ProtectionCheck, RegistryValue, Stopped,
+        INPRIVATE_LIMIT,
     };
     use crate::commands::Shell;
     use crate::protection::Item;
@@ -928,24 +948,30 @@ pub mod win {
         Ok(())
     }
 
-    /// ContextMenuRequested: keeps only `MENU_ITEMS_KEPT`, by name. A menu that cannot be read
-    /// through is not shown at all (`Handled`).
+    /// ContextMenuRequested: keeps only the commands `MENU_ITEMS_KEPT` names (`keeps_menu_item`):
+    /// by name and kind, so that a submenu, whose children are not read, goes whatever its name
+    /// (RV-G2-B1). A menu that cannot be read through is not shown at all (`Handled`).
     fn filter_menu(
         args: &ICoreWebView2ContextMenuRequestedEventArgs,
         stopped: &Stopped,
     ) -> windows_core::Result<()> {
         let mut removed = 0;
         // SAFETY: COM calls on the web view's thread, inside the event, with the arguments WebView2
-        // passes to it; each name WebView2 allocates is taken (and freed) by take_pwstr.
+        // passes to it; each name WebView2 allocates is taken (and freed) by take_pwstr, and each
+        // kind is written into a local.
         let filtered: windows_core::Result<()> = unsafe {
             (|| {
                 let items = args.MenuItems()?;
                 let mut count = 0u32;
                 items.Count(&mut count)?;
                 for index in (0..count).rev() {
+                    let item = items.GetValueAtIndex(index)?;
                     let mut name = PWSTR::null();
-                    items.GetValueAtIndex(index)?.Name(&mut name)?;
-                    if !keeps_menu_item(&take_pwstr(name)) {
+                    item.Name(&mut name)?;
+                    let name = take_pwstr(name);
+                    let mut kind = COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND::default();
+                    item.Kind(&mut kind)?;
+                    if !keeps_menu_item(&name, menu_item_kind(kind)) {
                         items.RemoveValueAtIndex(index)?;
                         removed += 1;
                     }
@@ -962,6 +988,18 @@ pub mod win {
             unsafe { args.SetHandled(true)? };
         }
         Ok(())
+    }
+
+    /// An item's kind as `keeps_menu_item` reads it; none for a kind this build does not know.
+    fn menu_item_kind(kind: COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND) -> Option<MenuItemKind> {
+        match kind {
+            COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND_COMMAND => Some(MenuItemKind::Command),
+            COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND_CHECK_BOX => Some(MenuItemKind::CheckBox),
+            COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND_RADIO => Some(MenuItemKind::Radio),
+            COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND_SEPARATOR => Some(MenuItemKind::Separator),
+            COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND_SUBMENU => Some(MenuItemKind::Submenu),
+            _ => None,
+        }
     }
 
     /// SaveAsUIShowing: cancelled every time (§3.10).
@@ -1637,7 +1675,7 @@ mod tests {
             assert!(!stops_key(key, true, true, false), "{key:#x}");
         }
         for name in MENU_ITEMS_KEPT {
-            assert!(keeps_menu_item(name), "{name}");
+            assert!(keeps_menu_item(name, Some(MenuItemKind::Command)), "{name}");
         }
         for name in [
             "saveAs",
@@ -1660,7 +1698,39 @@ mod tests {
             "Cut",
             "COPY",
         ] {
-            assert!(!keeps_menu_item(name), "{name}");
+            assert!(
+                !keeps_menu_item(name, Some(MenuItemKind::Command)),
+                "{name}"
+            );
+        }
+    }
+
+    /// RV-G2-B1: WebView2 names every item of the spelling group `spellCheck`
+    /// (ICoreWebView2ContextMenuItem::get_Name: "spellcheck items will be spellCheck"): the
+    /// suggestions, which only replace text, and Add to dictionary, which writes the word to the
+    /// profile's custom dictionary in the web folder and to the Windows spellchecker's own, under
+    /// %APPDATA%\Microsoft\Spelling, outside every folder the app sweeps. A name cannot tell them
+    /// apart, so the menu keeps none of them, on every PC.
+    #[test]
+    fn the_menu_keeps_no_spelling_item() {
+        assert!(!MENU_ITEMS_KEPT.contains(&"spellCheck"));
+        assert!(
+            !keeps_menu_item("spellCheck", Some(MenuItemKind::Command)),
+            "the spelling group"
+        );
+        // Only a command is kept: a submenu's children are never read, so a submenu goes whatever
+        // its name, and so do check boxes, radio items, separators and a kind not known here.
+        for name in MENU_ITEMS_KEPT {
+            assert!(keeps_menu_item(name, Some(MenuItemKind::Command)), "{name}");
+            for kind in [
+                Some(MenuItemKind::Submenu),
+                Some(MenuItemKind::CheckBox),
+                Some(MenuItemKind::Radio),
+                Some(MenuItemKind::Separator),
+                None,
+            ] {
+                assert!(!keeps_menu_item(name, kind), "{name}: {kind:?}");
+            }
         }
     }
 }

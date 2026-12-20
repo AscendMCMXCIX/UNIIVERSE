@@ -34,7 +34,8 @@
 //                                                          WebView2 process)
 //   native-check-win32.exe menu <pid>:<created> <class> [<ms>]
 //                                                          opens its context menu (Shift+F10), names
-//                                                          its items, and closes it (Escape)
+//                                                          its items (Active Accessibility, else UI
+//                                                          Automation), and closes it (Escape)
 //   native-check-win32.exe crash-thread <pid>:<created> <exe>
 //                                                          starts a thread at address 0 in that
 //                                                          process of the build under test
@@ -861,6 +862,63 @@ public static class NativeCheckWin32
         object Role(object child);
     }
 
+    // UI Automation's client interfaces (UIAutomationClient.h), declared here because the tool is
+    // compiled with no reference beyond the framework's own: each up to the last member the menu's
+    // read calls, in its vtable's order, the members before it named and never called.
+
+    /// IUIAutomation: ElementFromHandle (its 4th member) and CreateTrueCondition (its 19th).
+    [ComImport, Guid("30CBE57D-D9D0-452A-AB13-7AC5AC4825EE"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    public interface IUIAutomationMenu
+    {
+        void CompareElements();
+        void CompareRuntimeIds();
+        void GetRootElement();
+        IUIAutomationElementMenu ElementFromHandle(IntPtr hwnd);
+        void ElementFromPoint();
+        void GetFocusedElement();
+        void GetRootElementBuildCache();
+        void ElementFromHandleBuildCache();
+        void ElementFromPointBuildCache();
+        void GetFocusedElementBuildCache();
+        void CreateTreeWalker();
+        void GetControlViewWalker();
+        void GetContentViewWalker();
+        void GetRawViewWalker();
+        void GetRawViewCondition();
+        void GetControlViewCondition();
+        void GetContentViewCondition();
+        void CreateCacheRequest();
+        IUIAutomationConditionMenu CreateTrueCondition();
+    }
+
+    /// IUIAutomationElement: FindAll (its 4th member) and GetCurrentPropertyValue (its 8th).
+    [ComImport, Guid("D22108AA-8AC5-49A5-837B-37BBB3D7591E"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    public interface IUIAutomationElementMenu
+    {
+        void SetFocus();
+        void GetRuntimeId();
+        void FindFirst();
+        IUIAutomationElementArrayMenu FindAll(int scope, IUIAutomationConditionMenu condition);
+        void FindFirstBuildCache();
+        void FindAllBuildCache();
+        void BuildUpdatedCache();
+        object GetCurrentPropertyValue(int propertyId);
+    }
+
+    /// IUIAutomationElementArray: get_Length and GetElement.
+    [ComImport, Guid("14314595-B4BC-4055-95F2-58F2E42C9855"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    public interface IUIAutomationElementArrayMenu
+    {
+        int Length();
+        IUIAutomationElementMenu GetElement(int index);
+    }
+
+    /// IUIAutomationCondition: a condition, passed and never called.
+    [ComImport, Guid("352FFBA8-0973-437C-A61F-F64CAFD81DF9"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    public interface IUIAutomationConditionMenu
+    {
+    }
+
     [DllImport("advapi32.dll", EntryPoint = "CredEnumerateW", CharSet = CharSet.Unicode, SetLastError = true)]
     static extern bool EnumerateCredentials(string filter, uint flags, out uint count, out IntPtr credentials);
     [DllImport("advapi32.dll", EntryPoint = "CredDeleteW", CharSet = CharSet.Unicode, SetLastError = true)]
@@ -891,6 +949,12 @@ public static class NativeCheckWin32
     const uint OBJID_CLIENT = 0xFFFFFFFC;
     const int CHILDID_SELF = 0;
     const int ROLE_SYSTEM_MENUITEM = 12;
+    /// CUIAutomation, UI Automation's client object.
+    static readonly Guid CLSID_CUIAUTOMATION = new Guid("FF48DBA4-60EF-4201-AA87-54103EEF594E");
+    const int TREESCOPE_SUBTREE = 7;
+    const int UIA_CONTROLTYPE_PROPERTY = 30003;
+    const int UIA_NAME_PROPERTY = 30005;
+    const int UIA_MENUITEM_CONTROLTYPE = 50011;
     const uint PROCESS_CREATE_THREAD = 0x0002;
     const uint PROCESS_VM_OPERATION = 0x0008;
     const uint PROCESS_VM_READ = 0x0010;
@@ -1322,9 +1386,40 @@ public static class NativeCheckWin32
         return names;
     }
 
+    /// The names of the menu items in window `hwnd`, through UI Automation (none for a window that is
+    /// not a menu, or when UI Automation cannot read it): what Active Accessibility did not read of
+    /// WebView2's menu in runs 50538638294, 50546667108 and 50560316934.
+    static List<string> MenuItemsByAutomation(IntPtr hwnd)
+    {
+        List<string> names = new List<string>();
+        try
+        {
+            IUIAutomationMenu automation = (IUIAutomationMenu)Activator.CreateInstance(Type.GetTypeFromCLSID(CLSID_CUIAUTOMATION, true));
+            IUIAutomationElementMenu window = automation.ElementFromHandle(hwnd);
+            if (window == null) return names;
+            IUIAutomationElementArrayMenu found = window.FindAll(TREESCOPE_SUBTREE, automation.CreateTrueCondition());
+            int count = found == null ? 0 : found.Length();
+            for (int i = 0; i < count && names.Count < 64; i++)
+            {
+                IUIAutomationElementMenu element = found.GetElement(i);
+                if (element == null) continue;
+                object type = element.GetCurrentPropertyValue(UIA_CONTROLTYPE_PROPERTY);
+                if (!(type is int) || (int)type != UIA_MENUITEM_CONTROLTYPE) continue;
+                string name = element.GetCurrentPropertyValue(UIA_NAME_PROPERTY) as string;
+                if (!string.IsNullOrEmpty(name)) names.Add(name);
+            }
+        }
+        catch (Exception)
+        {
+            // UI Automation could not read the window: no item is named.
+        }
+        return names;
+    }
+
     /// Opens the app's context menu as the keyboard does (Shift+F10, once its window is the foreground
-    /// window), reads its items' names through Active Accessibility (the menu is WebView2's own
-    /// window, which appears as the menu opens), and closes it with Escape (LM23).
+    /// window), reads its items' names through Active Accessibility, else through UI Automation (the
+    /// menu is WebView2's own window, which appears as the menu opens), says which read them, and
+    /// closes it with Escape (LM23).
     static string Menu(string process, string cls, int timeoutMs)
     {
         IntPtr hwnd = AppWindow(process, cls);
@@ -1333,6 +1428,7 @@ public static class NativeCheckWin32
         Press(new ushort[] { VK_SHIFT, VK_F10 });
         Stopwatch clock = Stopwatch.StartNew();
         List<string> items = new List<string>();
+        string by = null;
         while (items.Count == 0 && clock.ElapsedMilliseconds < timeoutMs)
         {
             Thread.Sleep(100);
@@ -1340,13 +1436,19 @@ public static class NativeCheckWin32
             {
                 if (before.Contains(window)) continue;
                 items = MenuItems(window);
+                by = "accessibility";
+                if (items.Count == 0)
+                {
+                    items = MenuItemsByAutomation(window);
+                    by = "automation";
+                }
                 if (items.Count > 0) break;
             }
         }
         Press(new ushort[] { VK_ESCAPE });
         List<string> quoted = new List<string>();
         foreach (string item in items) quoted.Add(Str(item));
-        return "{\"foreground\":true,\"opened\":" + Bool(items.Count > 0) + ",\"items\":[" + string.Join(",", quoted.ToArray()) + "],\"ms\":" + Long(clock.ElapsedMilliseconds) + "}";
+        return "{\"foreground\":true,\"opened\":" + Bool(items.Count > 0) + ",\"items\":[" + string.Join(",", quoted.ToArray()) + "],\"by\":" + (items.Count > 0 ? Str(by) : "null") + ",\"ms\":" + Long(clock.ElapsedMilliseconds) + "}";
     }
 
     /// Starts a thread at address 0 in the process named by "<pid>:<created>" (LM24's recorded

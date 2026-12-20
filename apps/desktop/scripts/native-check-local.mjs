@@ -135,7 +135,7 @@ export const LOCAL_CHECKS = Object.freeze({
     step: "B",
   }),
   lm23: Object.freeze({
-    name: 'LM23: a Memory session (the access path removed; WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS set): copy "memory" for "off" on drive C, InPrivate held; markers in local storage, session storage, IndexedDB, Cache Storage and the member\'s name, the page\'s OPFS write refused, a picture shown, Ctrl+S, Ctrl+P, Ctrl+Shift+S and the context menu; during the session and after exit no marker on disk, no picture file, no snapshot, no log, no dialog, no new file and no Save As or Print item',
+    name: 'LM23: a Memory session (the access path removed; WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS set): copy "memory" for "off" on drive C, InPrivate held; markers in local storage, session storage, IndexedDB, Cache Storage and the member\'s name, the page\'s OPFS write refused, a picture shown, Ctrl+S, Ctrl+P, Ctrl+Shift+S and the context menu over a misspelled word; during the session and after exit no marker on disk (Windows\' spelling dictionaries among the places), no picture file, no snapshot, no log, no dialog, no new file, no Save As or Print item and no menu item the shell does not keep (a spelling suggestion or Add to dictionary among them)',
     step: "B",
   }),
   lm27: Object.freeze({
@@ -595,7 +595,8 @@ export function diskOffVerdict({ removed, off, added, on }) {
     rows show them by what the shell does. A Memory start whose web view reads InPrivate off is
     blocked (protection), so a start not blocked shows InPrivate held; no web view process ran with
     the logging switch and no debug.log was written, so the variable was removed; no dialog opened
-    and the menu has no Save As or Print item, so the attempts were stopped.
+    and the menu has no Save As or Print item, so the attempts were stopped; over a misspelled word,
+    the menu has no item the shell does not keep, so the spelling group was taken away (RV-G2-B1).
   - Phase 8's release build has no hook into its copy, and keeps there only what the start puts in
     it: the session's own marker is the member's display name, which the server's snapshot carries
     and the page shows.
@@ -692,6 +693,22 @@ export function describeProtection(status) {
  */
 export function savesOrPrints(items) {
   return items.filter((item) => /save|print/i.test(item)).length;
+}
+
+/**
+ * The labels WebView2 shows, in English, for the items the shell keeps (src-tauri/src/webview_env.rs,
+ * MENU_ITEMS_KEPT: commands only, nothing of the spelling group, RV-G2-B1), lower case.
+ */
+export const KEPT_MENU_LABELS = Object.freeze(["undo", "redo", "cut", "copy", "paste", "paste as plain text", "paste and match style", "select all"]);
+
+/**
+ * How many of a context menu's items the shell does not keep, by their labels: anything but
+ * KEPT_MENU_LABELS, the spelling group's suggestions and Add to dictionary included. A label is read
+ * without an accelerator's ampersand, a shortcut after a tab, or its case.
+ * @param {readonly string[]} items
+ */
+export function notKept(items) {
+  return items.filter((item) => !KEPT_MENU_LABELS.includes(item.split("\t")[0].replaceAll("&", "").trim().toLowerCase())).length;
 }
 
 /** A Memory start on the system drive for "off", not blocked. @param {ProtectionStatus | null} status */
@@ -870,7 +887,14 @@ export function lm23Verdict(seen) {
           const request = menu.requested === true ? "the page received the menu's request (contextmenu)" : menu.requested === false ? "the page received no request for a menu" : "whether the page received the menu's request not read";
           notes.push(`the context menu: no menu item could be read (the menu did not open, or its items have no names); ${request}`);
         }
-        else (savesOrPrints(menu.items) === 0 ? notes : problems).push(`the context menu: ${menu.items.length} item(s), ${savesOrPrints(menu.items)} saving or printing`);
+        else {
+          // Over the misspelled word in the check's own field (RV-G2-B1): an item the shell does not
+          // keep, a spelling suggestion or Add to dictionary among them, fails as Save As does.
+          const [saving, other] = [savesOrPrints(menu.items), notKept(menu.items)];
+          const said = other === 0 ? "each one the shell keeps" : `${other} the shell does not keep`;
+          const reader = menu.by === "automation" ? " (read through UI Automation)" : menu.by === "accessibility" ? " (read through Active Accessibility)" : "";
+          (saving === 0 && other === 0 ? notes : problems).push(`the context menu: ${menu.items.length} item(s)${reader}, ${said}, ${saving} saving or printing`);
+        }
       }
       const during = observedProblems(seen.during, "during the session", { running: true });
       problems.push(...during.problems);
