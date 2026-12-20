@@ -89,8 +89,10 @@
 # Its list names every suite phase 9 adds, by name, before it is written; the path filter names each
 # too, so a sub-step that adds its suite edits neither this file nor its test. The script passes
 # vitest only the listed suites that exist, starts it with Node itself and no shell, and prints
-# counts only: listed, present and passed (for a suite that did not pass, its name from the list and
-# counts), never a test's title, message or value. On every run, on PGlite in memory, right after
+# counts only: listed, present and passed, with the tests passed, failed and skipped (for a suite that
+# did not pass, its name from the list and counts), never a test's title, message or value. A suite
+# passes only when a test of each of its files ran and passed: one whose tests were all skipped (a
+# PostgreSQL-only body on PGlite, say) fails its step. On every run, on PGlite in memory, right after
 # the desktop unit tests (TEST_DATABASE_URL unset: no step but the next sets it). By hand with
 # local_server ticked, on the image's PostgreSQL 17, right after its start: the same list, each suite
 # on throw-away databases of its own that it drops, the server's version printed first; the script
@@ -428,7 +430,8 @@ jobs:
       # The sync suites on PGlite (PLAN-phase9 9a, K7 and K8), on every run: src/sync/ and the
       # replication suites of tests/db that exist, with the root's vitest and its configuration, each
       # suite's database PGlite in memory (TEST_DATABASE_URL unset: no step, job or workflow env here
-      # sets it). Counts only: listed, present and passed.
+      # sets it). Counts only: listed, present and passed, with the tests passed, failed and skipped; a
+      # suite that ran no test does not pass.
       - id: sync-pglite
         name: Sync tests on PGlite
         if: ${{ !cancelled() && steps.typecheck.outcome == 'success' }}

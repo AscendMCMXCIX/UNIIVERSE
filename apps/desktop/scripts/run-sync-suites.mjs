@@ -19,10 +19,13 @@
     makes throw-away databases of its own there and drops them (tests/db/helpers.ts, testDb). Without
     it, the suites run on PGlite in memory.
   - The repository is public, and so are its runs' logs. It prints counts, listed, present and passed,
-    and where they ran; for a present suite that did not pass, its name from this list and counts.
-    Never a test's title, a message, a value or the database's URL: vitest's own output is not shown
-    (a failure's message can hold a test's values); the runner reads vitest's JSON report, written in
-    a folder of its own that it removes.
+    with the tests passed, failed and skipped, and where they ran; for a present suite that did not
+    pass, its name from this list and counts. Never a test's title, a message, a value or the
+    database's URL: vitest's own output is not shown (a failure's message can hold a test's values);
+    the runner reads vitest's JSON report, written in a folder of its own that it removes.
+  - A suite passes only when a test of each of its files ran and passed. vitest gives a file whose
+    tests were all skipped the status passed (a PostgreSQL-only body on PGlite, say, or a stray
+    describe.skip), and a suite that ran no test is no evidence of anything (RV-A-1).
   - Its exit code is vitest's, and 1 when vitest passed but a present suite did not run or pass.
 */
 import { spawn } from "node:child_process";
@@ -126,13 +129,16 @@ function comparable(path) {
 }
 
 /**
- * @typedef {{ suite: string; files: number; tests: number; failed: number; passed: boolean }} SuiteOutcome
+ * @typedef {{ suite: string; files: number; tests: number; failed: number; skipped: number; errors: number; idle: number; passed: boolean }} SuiteOutcome
  */
 /**
  * What vitest's JSON report says of each present entry: its files run (a folder's, under it; a file's,
- * itself), their tests and the failed ones. An entry passed when at least one file of it ran and each
- * passed, with no error of its own and no failed test. A file vitest ran that is not on the list
- * counts for no entry.
+ * itself); their tests, the failed ones and the skipped ones (each that did not run: skipped, todo or
+ * pending); its files with an error of their own (one that did not load, or a hook that threw); and
+ * its idle files, with no such error, in which no test ran. An entry passed when at least one file of
+ * it ran and each passed, with no error of its own, no failed test and a test that passed: vitest
+ * gives a file whose tests were all skipped the status passed, and a suite, or a folder's file, that
+ * ran no test is no evidence (RV-A-1). A file vitest ran that is not on the list counts for no entry.
  * @param {unknown} report
  * @param {readonly string[]} present
  * @param {string} [root]
@@ -151,15 +157,22 @@ export function suiteOutcomes(report, present, root = ROOT) {
     const mine = ran.filter(({ path }) => path !== null && (key.endsWith("/") ? path.startsWith(key) : path === key));
     let tests = 0;
     let failed = 0;
-    let each = true;
+    let skipped = 0;
+    let errors = 0;
+    let idle = 0;
     for (const { file } of mine) {
       const assertions = Array.isArray(file.assertionResults) ? file.assertionResults : [];
-      const failures = assertions.filter((/** @type {{ status?: unknown }} */ test) => test?.status === "failed").length;
-      tests += assertions.length;
+      const statuses = assertions.map((/** @type {{ status?: unknown }} */ test) => test?.status);
+      const passes = statuses.filter((status) => status === "passed").length;
+      const failures = statuses.filter((status) => status === "failed").length;
+      tests += statuses.length;
       failed += failures;
-      if (file.status !== "passed" || (typeof file.message === "string" && file.message !== "") || failures > 0) each = false;
+      skipped += statuses.length - passes - failures;
+      // vitest's status is failed for a failed test too, which the count above has.
+      if ((file.status !== "passed" && failures === 0) || (typeof file.message === "string" && file.message !== "")) errors += 1;
+      else if (passes + failures === 0) idle += 1;
     }
-    return { suite, files: mine.length, tests, failed, passed: mine.length > 0 && each };
+    return { suite, files: mine.length, tests, failed, skipped, errors, idle, passed: mine.length > 0 && failed === 0 && errors === 0 && idle === 0 };
   });
 }
 
@@ -167,19 +180,32 @@ export function suiteOutcomes(report, present, root = ROOT) {
 const counted = (/** @type {number} */ count, /** @type {string} */ one, /** @type {string} */ many) => `${count} ${count === 1 ? one : many}`;
 
 /**
- * What the runner prints: the counts and where they ran; then, where it adds something, why none ran
- * or that vitest wrote no report, each present suite that did not pass (its name from the list and
- * counts), and vitest's code when it failed though each suite passed. Never anything of vitest's own.
+ * What the runner prints: the counts and where they ran, with the tests' counts once vitest wrote its
+ * report; then, where it adds something, why none ran or that vitest wrote no report, each present
+ * suite that did not pass (its name from the list and counts: that it did not run, failed or had an
+ * error of its own, and that it ran no test, in a folder's files that did not), and vitest's code when
+ * it failed though each suite passed. Never anything of vitest's own.
  * @param {{ where: string; listed: number; outcomes: readonly SuiteOutcome[]; reported: boolean; code?: number | null }} options
  */
 export function reportLines({ where, listed, outcomes, reported, code }) {
   const passed = outcomes.filter((outcome) => outcome.passed).length;
   const ended = code === null ? "a signal" : `code ${code}`;
-  const lines = [`Sync suites on ${where}: ${listed} listed, ${outcomes.length} present, ${passed} passed.`];
+  const sum = (/** @type {(outcome: SuiteOutcome) => number} */ count) => outcomes.reduce((total, outcome) => total + count(outcome), 0);
+  const failedTests = sum((outcome) => outcome.failed);
+  const skippedTests = sum((outcome) => outcome.skipped);
+  const tests = reported ? ` (tests: ${sum((outcome) => outcome.tests) - failedTests - skippedTests} passed, ${failedTests} failed, ${skippedTests} skipped)` : "";
+  const lines = [`Sync suites on ${where}: ${listed} listed, ${outcomes.length} present, ${passed} passed${tests}.`];
   if (outcomes.length === 0) lines.push("- None of the listed suites is present, so none ran.");
   else if (!reported) lines.push(`- vitest wrote no report${code === undefined ? "" : ` (it ended with ${ended})`}.`);
   for (const outcome of outcomes) {
-    if (!outcome.passed) lines.push(`- ${outcome.suite} did not pass: ${counted(outcome.files, "file", "files")} run, ${outcome.failed} of ${counted(outcome.tests, "test", "tests")} failed.`);
+    if (outcome.passed) continue;
+    // A suite whose only fault is that it ran no test, in each file or in some of a folder's, says so alone.
+    const onlyIdle = outcome.idle > 0 && outcome.failed === 0 && outcome.errors === 0;
+    if (!onlyIdle) lines.push(`- ${outcome.suite} did not pass: ${counted(outcome.files, "file", "files")} run, ${outcome.failed} of ${counted(outcome.tests, "test", "tests")} failed.`);
+    if (outcome.idle > 0) {
+      const inFiles = outcome.files > 1 ? ` in ${outcome.idle} of its ${outcome.files} files` : "";
+      lines.push(`- ${outcome.suite} ran no test${inFiles}: ${outcome.skipped} of ${counted(outcome.tests, "test", "tests")} skipped.`);
+    }
   }
   if (reported && outcomes.length > 0 && passed === outcomes.length && code !== undefined && code !== 0) lines.push(`- vitest ended with ${ended}, though each present suite passed.`);
   return lines;
