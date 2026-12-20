@@ -324,11 +324,21 @@ describe("every reason", () => {
 });
 
 describe("what the app's run may leave in the drive's free space (RV-X-A2)", () => {
-  const CRASH_REPORT = "If the app's web view crashes, its crash report stays on the drive for up to 2 minutes, and what is deleted can be read back until it is overwritten.";
+  const CRASH_REPORT = "If the app's web view crashes, its crash report stays on the drive until the app deletes it, within 2 minutes while the app stays open; what is deleted can be read back until it is overwritten.";
 
-  it("the panel's paragraph and the Memory start's line name the web view's crash report, which the app deletes within 2 minutes (webview_env.rs)", () => {
+  it("the panel's paragraph and the Memory start's line name the web view's crash report, which the app deletes within 2 minutes while it stays open (webview_env.rs)", () => {
     expect(PROTECTION_ADVICE.panel.paragraph).toContain(CRASH_REPORT);
     expect(PROTECTION_ADVICE.loading).toContain(CRASH_REPORT);
+  });
+
+  // The deletions after a crash run in the app's own process (webview_env.rs, Guards::deletions), so an
+  // app ended from Task Manager, or a PC that loses power, leaves the report until a later start removes
+  // its folder: the 2 minutes are the open app's (RV-X-AR4).
+  it("limit the 2 minutes to the open app, and promise nothing once it has stopped (RV-X-AR4)", () => {
+    for (const text of [PROTECTION_ADVICE.panel.paragraph, PROTECTION_ADVICE.loading]) {
+      expect(text).toContain("within 2 minutes while the app stays open");
+      expect(text).not.toMatch(/for up to 2 minutes/);
+    }
   });
 
   it("the panel, once the app has run, gives the entire drive while encryption is off, and the free-space wipe for every reason and once confirmed, on the drive it names", () => {
@@ -391,12 +401,12 @@ describe("the drive the steps name", () => {
 describe("the other texts, as encryption-gate.md §5 words them", () => {
   it("the Memory start's line, the account menu's line and its panel (§5.1, §5.2)", () => {
     expect(PROTECTION_ADVICE.loading).toBe(
-      "Loading your team's data into memory. This PC's drive is not confirmed encrypted, so the app keeps none of it on the drive, and starts more slowly. If the app's web view crashes, its crash report stays on the drive for up to 2 minutes, and what is deleted can be read back until it is overwritten.",
+      "Loading your team's data into memory. This PC's drive is not confirmed encrypted, so the app keeps none of it on the drive, and starts more slowly. If the app's web view crashes, its crash report stays on the drive until the app deletes it, within 2 minutes while the app stays open; what is deleted can be read back until it is overwritten.",
     );
     expect(PROTECTION_ADVICE.line).toBe("Kept in memory only: this PC's drive is not confirmed encrypted.");
     expect(PROTECTION_ADVICE.panel.title).toBe("Your team's data is kept in memory only");
     expect(PROTECTION_ADVICE.panel.paragraph).toBe(
-      "The app could not confirm that this PC's drive is encrypted, so it keeps none of your team's data on the drive. It loads the data again each time it starts, which is slower. If the app's web view crashes, its crash report stays on the drive for up to 2 minutes, and what is deleted can be read back until it is overwritten. Windows itself may still save parts of the app's memory on the drive, in its paging file, hibernation file or crash dumps. The app cannot prevent that.",
+      "The app could not confirm that this PC's drive is encrypted, so it keeps none of your team's data on the drive. It loads the data again each time it starts, which is slower. If the app's web view crashes, its crash report stays on the drive until the app deletes it, within 2 minutes while the app stays open; what is deleted can be read back until it is overwritten. Windows itself may still save parts of the app's memory on the drive, in its paging file, hibernation file or crash dumps. The app cannot prevent that.",
     );
     expect(PROTECTION_ADVICE.panel.stepsHeading).toBe("What an administrator of this PC can do");
     expect(PROTECTION_ADVICE.panel.closing).toBe("Once the drive is encrypted, the app keeps a copy on it from its next start, and starts faster.");
@@ -497,14 +507,8 @@ describe("what no text suggests (§5.6)", () => {
  */
 const COMMANDS = ["manage-bde -protectors -enable", "manage-bde -resume", "manage-bde -w"];
 
-/**
- * The commands PLAN.md §8 does not name yet: its row is 8x's, as lane X edits the hot documents
- * (PLAN-phase8 §0). Once the row names them, this list can be emptied.
- */
-const AWAITING_PLAN_ROW = ["manage-bde -protectors -enable", "manage-bde -resume", "manage-bde -w"];
-
 /** Whether TESTING.md records a run of the command on Windows Home: a line naming both. */
-const ranOnHome = (command: string) => TESTING.split("\n").some((line) => line.includes(`\`${command} `) && /\bWindows (11 )?Home\b/.test(line));
+const ranOnHome = (command: string, testing = TESTING) => testing.split("\n").some((line) => line.includes(`\`${command} `) && /\bWindows (11 )?Home\b/.test(line));
 
 /** Whether PLAN.md's §8 ("Found and tracked") names the command. */
 function trackedInPlan(command: string): boolean {
@@ -526,12 +530,31 @@ describe("the commands for Windows Home, which no one has run there yet (RV-X-A5
   it("are each given as an attempt with a fallback, and tracked, until TESTING.md records a run on Windows Home", () => {
     for (const command of COMMANDS) {
       if (ranOnHome(command)) continue;
-      expect(trackedInPlan(command) || AWAITING_PLAN_ROW.includes(command), `${command}: PLAN.md §8`).toBe(true);
+      expect(trackedInPlan(command), `${command}: PLAN.md §8 tracks it until phase 18 records its run (RV-X-AR2)`).toBe(true);
       const sentences = texts.flatMap((text) => text.split(/(?<=\.)\s+/)).filter((sentence) => sentence.includes(`\`${command} `));
       expect(sentences.length, command).toBeGreaterThan(0);
       const attempt = new RegExp(`\\bcan try \`${command} [A-Z]:\` in a command prompt run as administrator; if Windows says it is not available, \\S`);
       for (const sentence of sentences) expect(sentence, command).toMatch(attempt);
     }
+  });
+
+  // A line that says a command was not run must never read as its run: it would turn off the wording
+  // check above, and a sure step would pass (RV-X-AR3). A run counts only as phase 18 records it: a row
+  // of TESTING.md's whose first cell names the command, on Windows 11 Home, with exit code 0 and
+  // `manage-bde -status` before and after.
+  it("count as run on Windows Home only a recorded run that worked, never a line that says it was not run (RV-X-AR3)", () => {
+    const notRun = "- Not tested on Windows Home: `manage-bde -resume C:`, `manage-bde -protectors -enable C:` and `manage-bde -w C:` (the runner is Windows Server; phase 18).";
+    const plannedRow = "| `manage-bde -resume C:` | Not run yet on Windows 11 Home: phase 18 records its exit code and `manage-bde -status` before and after | — |";
+    const failedRow = "| `manage-bde -resume C:` | Windows 11 Home 24H2, on real hardware | exit code 1 | `manage-bde -status` before: Protection Off; after: Protection Off |";
+    const recordedRow = "| `manage-bde -resume C:` | Windows 11 Home 24H2, on real hardware | exit code 0 | `manage-bde -status` before: Protection Off; after: Protection On |";
+    for (const command of COMMANDS) {
+      expect(ranOnHome(command, notRun), `${command}: a line that says it was not run`).toBe(false);
+      expect(ranOnHome(command, plannedRow.replace("manage-bde -resume", command)), `${command}: a planned row`).toBe(false);
+      expect(ranOnHome(command, failedRow.replace("manage-bde -resume", command)), `${command}: a run that failed`).toBe(false);
+      expect(ranOnHome(command, recordedRow.replace("manage-bde -resume", command)), `${command}: a recorded run`).toBe(true);
+    }
+    // Another command's run is not this one's.
+    expect(ranOnHome("manage-bde -w", recordedRow)).toBe(false);
   });
 });
 

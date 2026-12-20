@@ -10,13 +10,13 @@ import { syncScope } from "@/server/sync/scope";
 /*
   The facts the owner words the privacy notice's desktop paragraph from (docs/2.0/DECISION_REGISTER.md,
   Q1a, "Phase 8's facts to word"), and the records that say the same: D4's "What is stored, and where"
-  and its crash reports, P8-R, ADR 0030's limits and LM12's row (docs/2.0/TESTING.md). A notice worded
-  from a fact that leaves out what the code keeps, what it leaves on the PC or what it reaches, or that
-  calls built what a later phase builds, promises what the app does not do. So each check reads what
-  the code does (the shell's sources, the server's own functions and constants) and holds the records
-  to it (RV-X-A3, B2, B5, B6), as certification-notes.test.ts holds CERTIFICATION.md to the panel's
-  text. When the code changes, the check's first expectation fails: change the records with it, and
-  this test.
+  and its crash reports, P8-R and the summary rows of P8-C and P8-M, ADR 0030's limits and LM12's row
+  (docs/2.0/TESTING.md). A notice worded from a fact that leaves out what the code keeps, what it
+  leaves on the PC or what it reaches, or that calls built what a later phase builds, promises what the
+  app does not do. So each check reads what the code does (the shell's sources, the server's own
+  functions and constants) and holds the records to it (RV-X-A3, B2, B5, B6 and B7, and the rechecks'
+  AR1, AR4 and BR2), as certification-notes.test.ts holds CERTIFICATION.md to the panel's text. When
+  the code changes, the check's first expectation fails: change the records with it, and this test.
 */
 
 const ROOT = path.resolve(__dirname, "../../..");
@@ -107,6 +107,39 @@ describe("the records of the desktop's data, against the code (Q1a's facts)", ()
     }
   });
 
+  it("say that a Memory start's web view leaves its crash report on the disk until the app deletes it, wherever they say WebView2 keeps nothing there (RV-X-AR1)", () => {
+    // A Memory start deletes the crash reports under the web folder: so they are written there first.
+    const guards = rustFn(read("apps/desktop/src-tauri/src/webview_env.rs"), "attach_guards");
+    expect(guards, "a Memory start deletes the crash reports: if it no longer does, change fact 9 and the Memory item").toMatch(/\(Mode::Memory, Some\(folder\)\) => \{\s*guards\.delete_reports_in\(folder\);/);
+    const memoryItem = lineStarting(MUST_STATE, "- on a PC where the app cannot confirm that protection");
+    const memoryBullet = lineStarting(fact(9), "   - WebView2 keeps");
+    for (const [where, text] of [
+      ["Q1a's Memory item", memoryItem],
+      ["Q1a's fact 9", memoryBullet],
+    ] as const) {
+      // Each clause that says WebView2 keeps nothing on the disk names the crash report beside it.
+      const clauses = text.split(/;\s*/).filter((clause) => /keeps nothing of the session on the disk/.test(clause));
+      expect(clauses.length, where).toBeGreaterThan(0);
+      for (const clause of clauses) expect(clause, where).toMatch(/crash report/);
+      expect(text, where).toMatch(/free space until overwritten/);
+    }
+  });
+
+  it("say that the app deletes a crash report within 2 minutes of the crash only while it runs (RV-X-AR4)", () => {
+    // The schedule: every 60 s, and at +5, +30 and +120 s after a failed web view process, in the
+    // app's own process (Guards::deletions), so an app that stops first leaves the report for a later start.
+    const webviewEnv = read("apps/desktop/src-tauri/src/webview_env.rs");
+    expect(webviewEnv).toMatch(/pub const CLEANUP_AFTER_FAILURE: \[Duration; 3\] = \[\s*Duration::from_secs\(5\),\s*Duration::from_secs\(30\),\s*Duration::from_secs\(120\),\s*\];/);
+    expect(webviewEnv).toContain("pub const CLEANUP_EVERY: Duration = Duration::from_secs(60);");
+    for (const [where, text] of [
+      ["Q1a's fact 7", fact(7)],
+      ["D4's crash reports", lineStarting(REGISTER, "- **Crash reports.**")],
+    ] as const) {
+      expect(text, where).toContain("every 60 s and within 2 minutes of a crash while the app runs");
+      expect(text, where).toMatch(/a later start removes/);
+    }
+  });
+
   it("mark as later phases' what the certification testers see and the Memory start's download, which phase 8 does not build (RV-X-B5)", async () => {
     // Phase 8 gives the certification account no scope at all: syncScope answers before any query.
     const unused = new Proxy({}, { get: () => { throw new Error("syncScope queried the database"); } }) as unknown as Db;
@@ -139,6 +172,9 @@ describe("the records of the desktop's data, against the code (Q1a's facts)", ()
       .filter((line) => line.includes("downloads"));
     expect(download).toHaveLength(1);
     expect(download[0], "Q1a's fact 9").toMatch(/phase 9\b/);
+    // The register's summary rows, which the owner answers from, say the same of P8-C's projection and
+    // P8-M's download (RV-X-BR2): the sections already do ("What phases 8 to 10 build", "What phases 8 and 9 build").
+    for (const row of ["| P8-C |", "| P8-M |"]) expect(lineStarting(REGISTER, row), row).toMatch(/phases? 9\b/);
   });
 
   it("say that a change made in SQL is reached once the housekeeping notes the PC's ended session (RV-X-B6)", () => {

@@ -1,6 +1,8 @@
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
+import { canEditPlayer, canManageRiotAccounts } from "@/server/auth/permissions";
+import { sessionFromUser } from "@/server/auth/session-record";
 import { CERTIFICATION_NOTES } from "./certification-notes";
 
 /*
@@ -27,5 +29,22 @@ describe("the notes for certification in docs/2.0/CERTIFICATION.md", () => {
     const file = path.join(ROOT, DOCUMENT);
     expect(existsSync(file), DOCUMENT).toBe(true);
     expect(textBlockAfter(readFileSync(file, "utf8"), HEADING)).toBe(CERTIFICATION_NOTES);
+  });
+});
+
+describe("what the notes say the certification account is shown", () => {
+  // The controls a tester is never offered, so the notes cannot send one to look for them (RV-X-BR1):
+  // the profile's Refresh goes to the player's own session or to one that may manage Riot accounts
+  // (profile-sections.tsx, refreshFor); Retry sync needs the accounts panel's editable, which is
+  // canManageRiotAccounts; Customise profile card, the card preview's one caller, needs canEditPlayer,
+  // the viewer's own roster card, or /welcome/personalise, which sends a session with no player away.
+  it("name no control the account is not offered: Refresh, Retry sync and the card preview", () => {
+    const session = sessionFromUser({ id: "c", role: "player", displayName: "Certification", playerId: null, username: "certification", hasPassword: false, mustChangePassword: false, setupCompletedAt: new Date(), certification: true });
+    expect(session.playerId).toBeNull();
+    for (const playerId of ["", "00000000-0000-4000-8000-000000000000"]) {
+      expect(canManageRiotAccounts(session, playerId), "Refresh and Retry sync: if the account may now manage Riot accounts, the notes can name them").toBe(false);
+      expect(canEditPlayer(session, playerId), "Customise profile card: if the account may now edit a player, the notes can name its preview").toBe(false);
+    }
+    expect(CERTIFICATION_NOTES).not.toMatch(/\brefresh\b|\bretry sync\b|\bsync buttons?\b|\bcard preview\b|\bcustomi[sz]e\b/i);
   });
 });
