@@ -2552,6 +2552,89 @@ async fn crash_points_sign_out() {
 }
 
 #[tokio::test]
+async fn crash_points_claim() {
+    // RV-F2-3. A first sign-in into the start's fresh folder (no owner): the claim writes the
+    // member as the folder's owner, the same folder, then the record, then the pictures (local-
+    // protection §3.4, step 4). Every prefix lands on a start row that sees the claim whole or not
+    // at all (§3.5): not begun, row 6; the state alone (owner T, no record), row 10, which condemns
+    // the claimed folder; from the record on, row 8, the member live in the claimed folder. No
+    // restart; a picture an earlier session left is out once the next process's status ran.
+    for prefix in PREFIXES {
+        let h = harness().await;
+        let fresh = h.state();
+        assert_eq!(
+            (fresh.owner.clone(), fresh.notice),
+            (None, None),
+            "a fresh folder"
+        );
+        h.picture_on_disk(&token(9));
+        if prefix != Prefix::Nothing {
+            let app = h.app.clone();
+            let reply = run_to(&h.app, prefix, async move {
+                sign_in_attempt(&app, &attempt(1), "demo", "a synthetic password").await
+            })
+            .await;
+            let state = h.state();
+            assert_eq!(state.owner, owned_by(USER), "{prefix:?}: claimed");
+            assert_eq!(state.folder, fresh.folder, "{prefix:?}: in place");
+            if prefix == Prefix::All {
+                let reply = reply.unwrap().unwrap();
+                assert_eq!(
+                    (reply.status, reply.body, reply.restarting),
+                    (200, json!({ "ok": true }), false)
+                );
+                assert_eq!(h.live().await, Some(token(1)));
+            }
+        }
+        assert_eq!(h.app.restarts(), 0, "{prefix:?}: a claim never restarts");
+        let h = h.next_process().await;
+        h.app.settle().await;
+        let state = h.state();
+        match prefix {
+            Prefix::Nothing => {
+                assert_eq!((h.plan.row, h.plan.outcome), (6, Outcome::Fresh));
+                assert_eq!(state, fresh);
+                assert!(h.record().is_none());
+            }
+            // The claimed folder with no record: condemned (a new folder, no owner) and swept.
+            Prefix::Cut(Step::State) => {
+                assert_eq!(
+                    (h.plan.row, h.plan.outcome),
+                    (10, Outcome::Condemned(Why::NoRecord))
+                );
+                assert_eq!(state.owner, None);
+                assert_ne!(state.folder, fresh.folder, "the claimed folder condemned");
+                assert!(h.record().is_none());
+                assert!(h.pending().await.is_empty(), "nothing pending");
+                assert!(h.ends().is_empty());
+            }
+            // The record took: the member, live in the claimed folder (row 8).
+            _ => {
+                assert_eq!(
+                    (h.plan.row, h.plan.outcome),
+                    (8, Outcome::Kept),
+                    "{prefix:?}"
+                );
+                assert_eq!(state.owner, owned_by(USER), "{prefix:?}");
+                assert_eq!(state.folder, fresh.folder, "{prefix:?}");
+                assert_eq!(h.live().await, Some(token(1)), "{prefix:?}");
+                assert!(h.pending().await.is_empty(), "{prefix:?}");
+                assert!(h.ends().is_empty(), "{prefix:?}");
+            }
+        }
+        // Only the folder in use is left, and none of the earlier session's pictures.
+        assert_eq!(
+            h.web_folders(),
+            vec![state.folder.as_str().to_owned()],
+            "{prefix:?}"
+        );
+        h.status().await;
+        assert!(!h.private_folders().contains(&key(&token(9))), "{prefix:?}");
+        assert_eq!(h.app.restarts(), 0, "{prefix:?}");
+    }
+}
+
+#[tokio::test]
 async fn crash_points_switch() {
     // A sign-in of another member than the folder's owner: the state (a new folder, the new owner),
     // then the record, then the pictures and the restart (local-protection §3.4, step 5).
@@ -2985,18 +3068,19 @@ async fn account_ended_store_stuck() {
 async fn a_state_that_cannot_be_kept_keeps_no_record() {
     // local-protection §3.4, step 6: a state that cannot be read as this process left it, or cannot
     // be written, stores no record; the new token goes to the pending end, and the reply is
-    // `storage`. Nothing restarts.
-    let other_folder = |h: &Harness| {
+    // `storage`. Nothing restarts. The claim's case (RV-F2-3) is a first sign-in into the start's
+    // folder with no owner, whose state cannot be written: no record at all, the folder unclaimed.
+    let other_folder = |h: &Harness| -> Option<Box<dyn Any>> {
         let mut state = h.state();
         state.folder = FolderId::try_from("00112233445566ff".to_owned()).unwrap();
         web_folder::write(h.app_folder(), &state).unwrap();
         None
     };
-    let damaged = |h: &Harness| {
+    let damaged = |h: &Harness| -> Option<Box<dyn Any>> {
         fs::write(h.app_folder().join(web_folder::STATE_FILE), b"{").unwrap();
         None
     };
-    let newer = |h: &Harness| {
+    let newer = |h: &Harness| -> Option<Box<dyn Any>> {
         let text = json!({ "format": FORMAT + 1, "folder": h.state().folder.as_str() });
         fs::write(
             h.app_folder().join(web_folder::STATE_FILE),
@@ -3008,17 +3092,27 @@ async fn a_state_that_cannot_be_kept_keeps_no_record() {
     // A switch whose new state cannot be written: `webview` is a file, so that no new folder can
     // be named (a path under a file is not a directory).
     #[cfg(not(windows))]
-    let no_new_state = |h: &Harness| {
+    let no_new_state = |h: &Harness| -> Option<Box<dyn Any>> {
         let root = h.app_folder().join(WEB_ROOT);
         fs::rename(&root, h.app_folder().join("webview-moved")).unwrap();
         fs::write(&root, b"").unwrap();
         None
     };
+    // A claim's state, written on the same folder, cannot be refused that way: at the state's
+    // temporary file's name, a folder the write cannot empty (`Unremovable`), where the write
+    // removes whatever it finds there.
+    #[cfg(not(windows))]
+    let claim_refused = |h: &Harness| -> Option<Box<dyn Any>> {
+        let temporary = h.app_folder().join(web_folder::TEMPORARY_FILE);
+        fs::create_dir(&temporary).unwrap();
+        fs::write(temporary.join("kept"), b"").unwrap();
+        Some(Box::new(Unremovable::new(temporary)))
+    };
     // Windows answers NotFound for a path under a file, a name the switch takes as free (run
     // 50507129353): there the state's temporary file is held open with no sharing, so that the
     // write cannot remove it.
     #[cfg(windows)]
-    let no_new_state = |h: &Harness| {
+    let no_new_state = |h: &Harness| -> Option<Box<dyn Any>> {
         use std::os::windows::fs::OpenOptionsExt;
         let held = fs::OpenOptions::new()
             .write(true)
@@ -3026,30 +3120,102 @@ async fn a_state_that_cannot_be_kept_keeps_no_record() {
             .share_mode(0)
             .open(h.app_folder().join(web_folder::TEMPORARY_FILE))
             .unwrap();
-        Some(held)
+        Some(Box::new(held))
     };
-    /// How a case breaks the state before the sign-in's commit: what it holds open meanwhile.
-    type Breaks<'a> = &'a dyn Fn(&Harness) -> Option<fs::File>;
-    let cases: [(&str, Breaks, &str); 4] = [
-        ("another folder", &other_folder, USER),
-        ("damaged", &damaged, USER),
-        ("newer", &newer, USER),
-        ("no new state", &no_new_state, OTHER_USER),
+    #[cfg(windows)]
+    let claim_refused = no_new_state;
+    /// How a case breaks the state before the sign-in's commit: what it holds meanwhile.
+    type Breaks<'a> = &'a dyn Fn(&Harness) -> Option<Box<dyn Any>>;
+    // Each case: its label, how it breaks the state, the member who signs in, and whether member
+    // 1 signed in first (otherwise the sign-in claims the start's folder with no owner).
+    let cases: [(&str, Breaks, &str, bool); 5] = [
+        ("another folder", &other_folder, USER, true),
+        ("damaged", &damaged, USER, true),
+        ("newer", &newer, USER, true),
+        ("no new state", &no_new_state, OTHER_USER, true),
+        ("a claim's state refused", &claim_refused, USER, false),
     ];
-    for (label, break_it, user) in cases {
+    for (label, break_it, user, first) in cases {
         let h = harness().await;
-        h.sign_in(1).await.unwrap();
-        h.app.settle().await;
-        let _held = break_it(&h);
+        let before = if first {
+            h.sign_in(1).await.unwrap();
+            h.app.settle().await;
+            Some(token(1))
+        } else {
+            None
+        };
+        let state = h.state();
+        let held = break_it(&h);
         let error = h.sign_in_as(2, user).await.unwrap_err();
+        drop(held);
         assert_eq!(error.kind(), "storage", "{label}");
-        assert_eq!(
-            h.live().await,
-            Some(token(1)),
-            "{label}: the record as it was"
-        );
+        assert_eq!(h.live().await, before, "{label}: the record as it was");
+        if !first {
+            assert!(h.record().is_none(), "{label}: no record");
+            assert_eq!(h.state(), state, "{label}: the folder not claimed");
+            assert_eq!(h.status().await, SessionState::None, "{label}");
+        }
         assert_eq!(h.pending().await, vec![token(2)], "{label}");
         assert_eq!(h.app.restarts(), 0, "{label}");
+    }
+}
+
+/// A folder that cannot be emptied while this lives (Linux): read-only, or, where the test runs as
+/// root, which permissions do not stop, immutable (`chattr +i`). Restored when dropped, so that the
+/// test's folder can be deleted.
+#[cfg(not(windows))]
+struct Unremovable {
+    path: PathBuf,
+    immutable: bool,
+}
+
+#[cfg(not(windows))]
+impl Unremovable {
+    fn new(path: PathBuf) -> Unremovable {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o555)).unwrap();
+        let mut held = Unremovable {
+            path,
+            immutable: false,
+        };
+        if !held.holds() {
+            let made = std::process::Command::new("chattr")
+                .arg("+i")
+                .arg(&held.path)
+                .status();
+            held.immutable = made.is_ok_and(|status| status.success());
+        }
+        assert!(
+            held.holds(),
+            "a folder that cannot be emptied (read-only, or immutable as root)"
+        );
+        held
+    }
+
+    /// Whether nothing can be added to the folder, nor removed from it.
+    fn holds(&self) -> bool {
+        let probe = self.path.join("probe");
+        match fs::write(&probe, b"") {
+            Ok(()) => {
+                let _ = fs::remove_file(&probe);
+                false
+            }
+            Err(_) => true,
+        }
+    }
+}
+
+#[cfg(not(windows))]
+impl Drop for Unremovable {
+    fn drop(&mut self) {
+        use std::os::unix::fs::PermissionsExt;
+        if self.immutable {
+            let _ = std::process::Command::new("chattr")
+                .arg("-i")
+                .arg(&self.path)
+                .status();
+        }
+        let _ = fs::set_permissions(&self.path, fs::Permissions::from_mode(0o755));
     }
 }
 
