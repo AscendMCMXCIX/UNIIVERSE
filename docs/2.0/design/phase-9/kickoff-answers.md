@@ -25,6 +25,30 @@
 - If the plan's checks cannot be met that way, 9ab stops and reports before building any command.
 - D2's check package carries the feature, as it carries phase 8's hook (RV-F2-R2). That is accepted and recorded in the sync record: the check package is signed with a throwaway certificate trusted only on the runner and never ships. The release build never carries it, and the release scan and its tests hold that.
 
+### §5.3, added after 9ab's wiring (20 Dec 2026)
+
+9ab's wiring (lane N: 8d7a459, recorded in 1002fc8; Windows run 50671059631 passed) stopped before the clock offset, as §5.3 asked, and showed that an offset set once per launch cannot serve SY14:
+- a constant offset moves both ends of every age by the same amount;
+- the connection state lives in the process, so a relaunch starts at `never`;
+- SY14's cases need time to pass after an applied pull in the same process (PLAN-phase9.md :1238, "advanced in steps"), and so does the plan's cargo test ("an advance moves both clocks and recomputes the grace timer").
+
+The answer is 9ab's option (b): the offset changes while the app runs, through a channel the page cannot reach.
+- **Still ADR 0031's kind of hook.** No command, no capability, nothing the page can reach. It is compiled only under `native-check-cuts`, phase 8's WebDriver-only feature, which both WebDriver builds and D2's check package carry and the release build never does. No new feature, so the builds, clippy's runs and the release scan's feature checks stay as they are.
+- **The channel: a file only the harness writes,** named by a variable in the launch's environment, as phase 8's cut switch reads `UNIIVERSE_CUT_AFTER` from the process's environment. Without the variable nothing of the hook runs: no thread, and the offset is 0.
+  - The file holds one line, `<step> <offset in ms>`: a step counter and the total offset since launch, never a difference, so reading the same line twice changes nothing. These change nothing either: a step not above the last one applied, a malformed line, an offset below the last one, a missing or unreadable file.
+  - A thread, started only when the variable is set, reads the file at a short fixed interval (100 ms). On a new step it moves both connection clocks to the new total and recomputes the grace timer at once. Then it writes the step's number to an acknowledgement file beside it, by writing a temporary file and renaming it.
+  - The harness writes each step the same way (temporary file, then rename). It waits, with a time limit, for that step's acknowledgement, and only then moves the page clock by the same amount. So one advance still moves both halves, in the plan's order. "A check that needs another offset relaunches" no longer applies.
+- **Tests:**
+  - the plan's cargo test stands: an advance moves both clocks and recomputes the grace timer;
+  - the channel's cargo tests: a new step is applied once and acknowledged; each change-nothing case above is ignored; no thread starts without the variable;
+  - `native-check-clock.mjs` and its Chromium test stay as planned, writing steps instead of calling a command;
+  - `webdriver-build.test.ts` holds that the WebDriver configuration grants no new command or permission.
+- **The release scan:** check (d) as planned (the page clock's global name joins `TEST_MARKERS`). Check (k)'s `--binary` finds none of the hook's names, the variable's at least, in a release shell built without the WebDriver configuration.
+- **What this replaces in the plan:** PLAN-phase9.md :399's "the capability for its command", and :1183–1186's command, registration, permission and capability. 9ad's sync record describes the hook as built: ADR 0031's kind, carried by D2's check package, which is signed with a throwaway certificate trusted only on the runner and never ships.
+- **Option (d), dropping SY14's clock cases in WebView2, is not taken.** The 10-minute read-only grace is the owner's requirement (ADR 0022, confirmed on 19 Dec 2026), and Windows comes first. The real-time timer itself stays covered by cargo tests with injected clocks, as the plan's residual records.
+- **9ab's reading of §5.3 was right.** "Before building any command" meant the offset's command; `connection_state` is the plan's wiring and stays.
+- **Who builds it, and when:** lane N, as the part `9ab-clock`, in a lane-N-only run after wave 01's RV-N has settled, and before 9ac needs it in wave 5. RV-N reviews its diff.
+
 ## §5.4 The write permit, and ADR 0032
 
 ADR 0032 is accepted at phase 8's close (the closing records after #411, 20 Dec 2026), so the sync record amends an accepted record in the usual way. X8's 45 s permit stays within ADR 0032's 60 s.
