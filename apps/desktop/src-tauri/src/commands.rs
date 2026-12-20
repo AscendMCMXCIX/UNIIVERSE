@@ -343,8 +343,9 @@ struct Readings {
     confirmed: Option<(Duration, bool)>,
     /// A full reading refused: in a Disk process, `changed` (§2.5).
     refused: bool,
-    /// The residual places that are not confirmed, from the latest full reading (§2.3).
-    residual: Vec<Residual>,
+    /// The residual places that are not confirmed, from the latest full reading (§2.3), with the
+    /// steady time it began: a later reading that is not full (item 6's, RV-E-B2) leaves them.
+    residual: Option<(Duration, Vec<Residual>)>,
     /// Run once `changed` (`when_changed`): kept under the same lock as `refused`, so that a hook
     /// set as a reading refuses is run by one of the two, or both.
     on_changed: Option<ChangedHook>,
@@ -371,8 +372,10 @@ impl ProtectionState {
     /// that fails (no reading) changes neither. A reading that began before the latest (the
     /// start's full reading, completed on its own thread after a write's renewal) replaces neither
     /// the latest nor the confirming one; a refusal still sets `changed`, and becomes the latest
-    /// whenever it began, so that the status's reason and drive say what refused. Whether this
-    /// reading set `changed`.
+    /// whenever it began, so that the status's reason and drive say what refused. The residual
+    /// places are the latest full reading's, by when each began as for the confirming one: a later
+    /// reading that is not full (item 6's, RV-E-B2) leaves them to a full one that began before it.
+    /// Whether this reading set `changed`.
     fn record(&self, reading: Reading, began: Duration) -> bool {
         let mut readings = lock(&self.readings);
         let was = readings.refused;
@@ -390,8 +393,13 @@ impl ProtectionState {
             } else if reading.decision.refused {
                 readings.refused = true;
             }
-            if newest {
-                readings.residual = reading.residual.clone();
+            if refusal
+                || readings
+                    .residual
+                    .as_ref()
+                    .is_none_or(|(latest, _)| began >= *latest)
+            {
+                readings.residual = Some((began, reading.residual.clone()));
             }
         }
         if newest {
@@ -483,6 +491,7 @@ impl ProtectionState {
         lock(&self.readings)
             .residual
             .iter()
+            .flat_map(|(_, places)| places)
             .map(|residual| ResidualPlace {
                 kind: residual.kind.name(),
                 drive: residual.drive.map(|drive| drive.to_string()),

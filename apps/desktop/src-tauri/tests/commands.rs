@@ -458,12 +458,43 @@ impl StartSteps for TestSteps {
     }
 }
 
+/// A Disk start's readings, as `web_folder::start` records them (RV-E-B2): the first, which
+/// decided Disk, and item 6's, the chosen folder resolved again just before the builder, which
+/// began `after` ms of the steady clock later.
+struct Resolved {
+    first: Reading,
+    item_6: Item6,
+    after: u64,
+}
+
+/// Item 6's reading of the chosen folder: one that did not confirm it, or, on Windows, this PC's
+/// own (`web_folder::resolve_web_folder`).
+enum Item6 {
+    Refusing(Reading),
+    #[cfg(windows)]
+    ThisPc,
+}
+
 impl Harness {
     /// A process: a new shell on what outlives it, and its start (8o; local-protection §3.2) in
     /// `mode`, carried out in its order, its early check's answer handled as `early` orders it,
     /// then what it did given to the commands (`Shell::after_start`). The folder check and the work
     /// after the window are the caller's.
     async fn process(parts: Parts, mode: Mode, early: Early) -> Harness {
+        Harness::process_resolved(parts, mode, early, None).await
+    }
+
+    /// `process`, whose start, given `resolved`, goes through item 6 and records its readings as
+    /// `web_folder::start` does: the plan resolved again (`plan_on_web_folder`), the mode and the
+    /// readings settled before anything is carried out (`settle_readings`), and the status's
+    /// `removed` once it is. The start's full reading, completed on its own thread in the app, is
+    /// the caller's to record.
+    async fn process_resolved(
+        parts: Parts,
+        mode: Mode,
+        early: Early,
+        resolved: Option<Resolved>,
+    ) -> Harness {
         let sessions = Sessions::start((parts.open)());
         let client = ServerClient::new(
             parse_origin(&parts.server.origin).unwrap(),
@@ -496,6 +527,7 @@ impl Harness {
         let holder = start_holder(&app).await;
         let live = matches!(holder, Holder::Member { live: true, .. });
         let state_refused = parts.refusals.state_reads.load(Ordering::SeqCst);
+        let steady = parts.steady.clone();
         let steps = TestSteps {
             app: app.clone(),
             app_folder: app_folder.clone(),
@@ -516,8 +548,49 @@ impl Harness {
             } else {
                 web_folder::read(&steps.app_folder)
             };
-            let plan = plan_start(true, found, &origin, holder, mode, fresh);
+            let plan_for = |mode| {
+                plan_start(
+                    true,
+                    found.clone(),
+                    &origin,
+                    holder.clone(),
+                    mode,
+                    fresh.clone(),
+                )
+            };
+            let Some(Resolved {
+                first,
+                item_6,
+                after,
+            }) = resolved
+            else {
+                let plan = plan_for(mode);
+                let started = carry_out(&plan, live, &mut steps);
+                steps.app.0.shell.after_start(&started);
+                return (plan, started);
+            };
+            let shell = &steps.app.0.shell;
+            let began = shell.steady();
+            let (plan, mode, refused) = web_folder::plan_on_web_folder(mode, plan_for, |folder| {
+                // Only this PC's reader, on Windows, reads the folder.
+                #[cfg(not(windows))]
+                let _ = folder;
+                steady.fetch_add(after, Ordering::SeqCst);
+                match item_6 {
+                    Item6::Refusing(reading) => Err(Some(Box::new((reading, shell.steady())))),
+                    #[cfg(windows)]
+                    Item6::ThisPc => web_folder::resolve_web_folder(
+                        shell,
+                        &web_folder::folder_path(&steps.app_folder, folder),
+                    ),
+                }
+            });
+            let refused = refused.flatten().map(|refused| *refused);
+            web_folder::settle_readings(shell, mode, Some(first), refused, began, true);
             let started = carry_out(&plan, live, &mut steps);
+            if plan.removed && !started.fell_back {
+                steps.app.0.shell.protection.mark_removed();
+            }
             steps.app.0.shell.after_start(&started);
             (plan, started)
         })
@@ -552,6 +625,22 @@ impl Harness {
     }
 
     async fn next_process_with(self, mode: Mode, early: Early) -> Harness {
+        self.next_process_of(mode, early, None).await
+    }
+
+    /// `next_process`, a Disk start through item 6 with `resolved`'s readings
+    /// (`process_resolved`).
+    async fn next_process_resolved(self, resolved: Resolved) -> Harness {
+        self.next_process_of(Mode::Disk, Early::Free, Some(resolved))
+            .await
+    }
+
+    async fn next_process_of(
+        self,
+        mode: Mode,
+        early: Early,
+        resolved: Option<Resolved>,
+    ) -> Harness {
         for task in std::mem::take(&mut *self.app.0.tasks.lock().unwrap()) {
             task.abort();
         }
@@ -567,7 +656,7 @@ impl Harness {
             folder: self.folder,
             timeouts: self.timeouts,
         };
-        let h = Harness::process(parts, mode, early).await;
+        let h = Harness::process_resolved(parts, mode, early, resolved).await;
         h.app.0.shell.data_folder.set(FolderState::Own);
         h.app.0.shell.protection.check.set(Ok(()));
         after_window(&h.app);
@@ -4991,4 +5080,164 @@ async fn status_shape() {
             "removed": false, "residual": [],
         })
     );
+}
+
+/// Member 1's next start in Disk mode (their folder kept, row 8) that item 6 sends to Memory: the
+/// first reading confirmed items 1 to 5, and the chosen folder, resolved again before the builder,
+/// lies on D:, whose protection is off. The status for the page (encryption-gate.md §3.11, §5.3).
+async fn sent_to_memory_by_item_6(first: Reading) -> (Harness, Duration) {
+    let (h, claimed, _) = member_1_in_their_folder().await;
+    assert!(
+        claimed.disk,
+        "member 1's session used the folder in Disk mode"
+    );
+    // The start's readings begin with the next process's start.
+    let began = Duration::from_millis(h.steady.load(Ordering::SeqCst));
+    let h = h
+        .next_process_resolved(Resolved {
+            first,
+            item_6: Item6::Refusing(reading(false, Some(Reason::Off), Some('D'))),
+            after: 300,
+        })
+        .await;
+    assert_eq!(
+        (h.plan.row, h.plan.removed),
+        (8, true),
+        "row 8 in Memory: member 1's Disk folder condemned"
+    );
+    (h, began)
+}
+
+/// A residual place, the page file on E:.
+fn paging_file_on_e() -> Vec<Residual> {
+    vec![Residual {
+        kind: ResidualKind::PagingFile,
+        drive: Some('E'),
+    }]
+}
+
+#[tokio::test]
+async fn a_start_item_6_sends_to_memory_says_why() {
+    // RV-E-B2: the reading that sent the start to Memory is the status's latest, so its reason and
+    // drive are item 6's, as for a start whose first reading did not confirm: the page reads off on
+    // D:, its removed text names D:, and its panel opens by itself for `off` (§5.3). Item 6 read one
+    // folder: the residual places stay the start's full reading's (§2.3).
+    let mut first = reading(true, None, None);
+    first.residual = paging_file_on_e();
+    let (h, _) = sent_to_memory_by_item_6(first).await;
+    let value = shown(&status(&h.app, false).await.unwrap());
+    assert_eq!(
+        value,
+        json!({
+            "state": "live", "userId": value["userId"], "signedInAt": value["signedInAt"],
+            "expiresAt": value["expiresAt"], "snapshot": value["snapshot"],
+            "facts": value["facts"], "server": value["server"], "updates": false,
+            "copy": "memory", "reason": "off", "drive": "D", "changed": false, "removed": true,
+            "residual": [{ "kind": "pagingFile", "drive": "E" }],
+        })
+    );
+}
+
+#[tokio::test]
+async fn item_6_s_reading_stays_the_latest_when_the_start_s_full_reading_comes_in() {
+    // RV-E-B2: the start's full reading, completed on its own thread after item 6's reading though
+    // it began before it, confirms items 1 to 5: it replaces neither item 6's reason and drive nor,
+    // as the latest full reading, gives up its residual places. The first reading was not full:
+    // the shell's veto had not answered when fveapi's answer decided Disk.
+    let mut first = reading(true, None, None);
+    first.full = false;
+    let (h, began) = sent_to_memory_by_item_6(first).await;
+    let shell = &h.app.0.shell;
+    let mut full = reading(true, None, None);
+    full.residual = paging_file_on_e();
+    assert!(!shell.record_reading(full, began, true));
+    let value = shown(&status(&h.app, false).await.unwrap());
+    assert_eq!(
+        (
+            &value["copy"],
+            &value["reason"],
+            &value["drive"],
+            &value["removed"]
+        ),
+        (&json!("memory"), &json!("off"), &json!("D"), &json!(true))
+    );
+    assert_eq!(value["changed"], false);
+    assert_eq!(
+        value["residual"],
+        json!([{ "kind": "pagingFile", "drive": "E" }]),
+        "the latest full reading's residual places"
+    );
+}
+
+/// On the Desktop workflow's runner (GitHub sets `CI`): its facts are required there.
+#[cfg(windows)]
+fn on_runner() -> bool {
+    std::env::var_os("CI").is_some()
+}
+
+#[cfg(windows)]
+#[tokio::test]
+async fn item_6_s_reading_of_this_pc_reaches_the_status() {
+    // RV-E-B2 on Windows, with this PC's own reader for item 6 (`resolve_web_folder`): member 1's
+    // kept folder, under the test's temporary folder, read again before the builder as the start
+    // reads it, the first reading given as confirming items 1 to 5. On the runner, whose volumes
+    // BitLocker does not protect (tests/protection_windows.rs, `fve_reads_runner_volumes`: off on
+    // C: and D:), the start goes to Memory and its status says off on the folder's drive. Elsewhere
+    // a PC whose volume is confirmed keeps Disk, with no reason.
+    let (h, _, _) = member_1_in_their_folder().await;
+    let letter = h
+        .app_folder()
+        .to_string_lossy()
+        .chars()
+        .next()
+        .map(|letter| letter.to_ascii_uppercase().to_string());
+    let h = h
+        .next_process_resolved(Resolved {
+            first: reading(true, None, None),
+            item_6: Item6::ThisPc,
+            after: 300,
+        })
+        .await;
+    let value = shown(&status(&h.app, false).await.unwrap());
+    let shown_now = (
+        h.plan.row,
+        h.plan.removed,
+        value["copy"].clone(),
+        value["reason"].clone(),
+        value["drive"].clone(),
+        value["removed"].clone(),
+    );
+    if on_runner() {
+        assert_eq!(
+            shown_now,
+            (
+                8,
+                true,
+                json!("memory"),
+                json!("off"),
+                json!(letter),
+                json!(true)
+            ),
+            "item 6's reading of the folder's drive says why the copy is in memory"
+        );
+    } else if h.plan.removed {
+        assert_eq!(
+            (&shown_now.2, shown_now.3.is_string(), &shown_now.5),
+            (&json!("memory"), true, &json!(true)),
+            "item 6's reading says why the copy is in memory"
+        );
+    } else {
+        assert_eq!(
+            shown_now,
+            (
+                8,
+                false,
+                json!("disk"),
+                json!(null),
+                json!(null),
+                json!(false)
+            ),
+            "a PC whose volume is confirmed keeps Disk"
+        );
+    }
 }

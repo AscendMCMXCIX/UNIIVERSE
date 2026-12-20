@@ -649,23 +649,30 @@ pub fn plan_start(
     )
 }
 
+/// What item 6's second resolution gives when it does not confirm the chosen folder's volume
+/// (`plan_on_web_folder`): the reading that said so, with the steady time it began, boxed (a
+/// reading is large); none where nothing could read it.
+pub type Refused = Option<Box<(protection::Reading, Duration)>>;
+
 /// The start's plan and mode once the chosen folder is resolved again, just before the builder
 /// (encryption-gate.md §2.1, item 6; PLAN-phase8.md 8ab): in Disk, a plan that sweeps (rows 3 to
 /// 10) and whose folder does not lie on a confirmed volume is made again in Memory with the same
-/// new id: a fresh folder, and a sweep. `plan` makes the plan for a mode; `confirmed` reads the
-/// folder's volume, asked only then. Rows 1 and 2 write nothing and use no session; a Memory start
-/// never goes to Disk.
-pub fn plan_on_web_folder(
+/// new id: a fresh folder, and a sweep. `plan` makes the plan for a mode; `resolve` reads the
+/// folder's volume, asked only then, and says why when it does not confirm it, which comes back
+/// with a start it sent to Memory (RV-E-B2). Rows 1 and 2 write nothing and use no session; a
+/// Memory start never goes to Disk.
+pub fn plan_on_web_folder<E>(
     mode: Mode,
     plan: impl Fn(Mode) -> Plan,
-    confirmed: impl FnOnce(&FolderId) -> bool,
-) -> (Plan, Mode) {
+    resolve: impl FnOnce(&FolderId) -> Result<(), E>,
+) -> (Plan, Mode, Option<E>) {
     let first = plan(mode);
     match (&first.folder, mode) {
-        (Some(folder), Mode::Disk) if first.sweep && !confirmed(folder) => {
-            (plan(Mode::Memory), Mode::Memory)
-        }
-        _ => (first, mode),
+        (Some(folder), Mode::Disk) if first.sweep => match resolve(folder) {
+            Ok(()) => (first, mode, None),
+            Err(why) => (plan(Mode::Memory), Mode::Memory, Some(why)),
+        },
+        _ => (first, mode, None),
     }
 }
 
@@ -1289,7 +1296,7 @@ pub fn start<R: Runtime>(app: &AppHandle<R>, app_folder: Option<&Path>, locked: 
         .ok()
         .map(|server| server.origin().origin().ascii_serialization());
     let (Some(app_folder), Some(origin)) = (app_folder, origin) else {
-        settle_mode(app, mode, readings, began, locked);
+        settle_mode(app, mode, readings, None, began, locked);
         shell.data_folder.set(FolderState::Unknown);
         note("[web folder] start: no app folder or no server; fell back to the default folder");
         return Started::fallback();
@@ -1302,8 +1309,9 @@ pub fn start<R: Runtime>(app: &AppHandle<R>, app_folder: Option<&Path>, locked: 
     let new_id = fresh.as_ref().map_or(placeholder.clone(), Clone::clone);
     let found = read(app_folder);
     // Item 6 (encryption-gate.md §2.1): in Disk, the chosen folder is resolved again before the
-    // builder. A placeholder is not resolved: its plan falls back to Tauri's default folder.
-    let (plan, mode) = plan_on_web_folder(
+    // builder. A placeholder is not resolved: its plan falls back to Tauri's default folder. The
+    // reading that sends the start to Memory goes to the status with the start's (RV-E-B2).
+    let (plan, mode, refused) = plan_on_web_folder(
         mode,
         |mode| {
             plan_start(
@@ -1315,9 +1323,16 @@ pub fn start<R: Runtime>(app: &AppHandle<R>, app_folder: Option<&Path>, locked: 
                 new_id.clone(),
             )
         },
-        |id| *id == placeholder || web_folder_confirmed(&folder_path(app_folder, id)),
+        |id| {
+            if *id == placeholder {
+                Ok(())
+            } else {
+                resolve_web_folder(&shell, &folder_path(app_folder, id))
+            }
+        },
     );
-    settle_mode(app, mode, readings, began, locked);
+    let refused = refused.flatten().map(|refused| *refused);
+    settle_mode(app, mode, readings, refused, began, locked);
     let started = if fresh.is_err() && plan.sweep && plan.folder.as_ref() == Some(&placeholder) {
         Started::fallback()
     } else {
@@ -1390,28 +1405,41 @@ fn request_for(places: &protection::Places) -> protection::Request {
     }
 }
 
-/// Item 6's second resolution (encryption-gate.md §2.1): whether the chosen folder lies on a
-/// confirmed volume (`volume_confirmed`).
+/// Item 6's second resolution (encryption-gate.md §2.1): the chosen folder on a confirmed volume,
+/// or the reading that did not confirm it, with the steady time it began (`volume_reading`), for
+/// the status (`settle_readings`).
 #[cfg(windows)]
-fn web_folder_confirmed(folder: &Path) -> bool {
-    volume_confirmed(protection::Item::WebFolder, folder)
+pub fn resolve_web_folder(shell: &Shell, folder: &Path) -> Result<(), Refused> {
+    let began = shell.steady();
+    let reading = volume_reading(protection::Item::WebFolder, folder);
+    if reading.decision.confirmed {
+        Ok(())
+    } else {
+        Err(Some(Box::new((reading, began))))
+    }
 }
 
-/// Whether `path`'s volume is confirmed, as a start's reading decides it (fveapi within its limit,
-/// the shell's veto within 250 ms more): item 6's second resolution, and item 7's, the crash-report
-/// folder outside the web folder in Disk (src/webview_env.rs). The process's one reader.
+/// Whether `path`'s volume is confirmed, as a start's reading decides it (`volume_reading`):
+/// item 7's, the crash-report folder outside the web folder in Disk (src/webview_env.rs).
 #[cfg(windows)]
 pub fn volume_confirmed(item: protection::Item, path: &Path) -> bool {
+    volume_reading(item, path).decision.confirmed
+}
+
+/// `path`'s volume read as a start's reading reads it (fveapi within its limit, the shell's veto
+/// within 250 ms more): item 6's second resolution, and item 7's. The process's one reader.
+#[cfg(windows)]
+fn volume_reading(item: protection::Item, path: &Path) -> protection::Reading {
     let list = vec![(item, path.to_path_buf())];
     let reading = reader().start(protection::Request::gate(list)).mode();
     protection::note(&reading);
-    reading.decision.confirmed
+    reading
 }
 
 /// No reader: never Disk, so never asked.
 #[cfg(not(windows))]
-fn web_folder_confirmed(_: &Path) -> bool {
-    false
+pub fn resolve_web_folder(_: &Shell, _: &Path) -> Result<(), Refused> {
+    Err(None)
 }
 
 /// The places the readings before writes read (8ab), once the start has chosen the window's
@@ -1469,26 +1497,26 @@ fn first_mode(
 }
 
 /// Sets the process's mode, once and before anything of the plan is carried out, then records the
-/// start's readings, which began at the steady time `began`: the first now, the status's latest
-/// until the full one, completed on its own thread, replaces it. The record's stored snapshot is stripped (encryption-gate.md §2.2): in
-/// Memory now; in Disk once the full reading is in, unless it lets the snapshot stay on the disk
-/// (`keep_snapshot`), and at once if that reading cannot come.
+/// start's readings (`settle_readings`), which began at the steady time `began`: the first now,
+/// with item 6's after it when it sent the start to Memory (`refused`); the full one, completed on
+/// its own thread, then replaces the first as the status's latest, unless item 6's began after it.
+/// The record's stored snapshot is stripped (encryption-gate.md §2.2): in Memory now; in Disk once
+/// the full reading is in, unless it lets the snapshot stay on the disk (`keep_snapshot`), and at
+/// once if that reading cannot come.
 fn settle_mode<R: Runtime>(
     app: &AppHandle<R>,
     mode: Mode,
     readings: Option<(protection::Reading, protection::Pending)>,
+    refused: Option<(protection::Reading, Duration)>,
     began: Duration,
     locked: bool,
 ) {
     let shell = app.state::<Shell>();
-    shell.protection.set_mode(mode);
-    if mode == Mode::Memory {
-        shell.strip_snapshot(locked);
-    }
-    let Some((first, pending)) = readings else {
+    let (first, pending) = readings.unzip();
+    settle_readings(&shell, mode, first, refused, began, locked);
+    let Some(pending) = pending else {
         return;
     };
-    shell.record_reading(first, began, locked);
     let app = app.clone();
     let completed = thread::Builder::new()
         .name("protection-start".to_owned())
@@ -1504,6 +1532,41 @@ fn settle_mode<R: Runtime>(
     // Without its thread the full reading never comes; the first stays the latest.
     if completed.is_err() {
         shell.strip_snapshot(locked);
+    }
+}
+
+/// The start's mode and readings, as the status gives them (encryption-gate.md §3.11), before
+/// anything of the plan is carried out: the mode set once; in Memory, the record's stored snapshot
+/// stripped (§2.2); the start's first reading, which began at the steady time `began`; then item
+/// 6's, which began later, when it sent the start to Memory (`refused`).
+///
+/// Item 6's reading is then the latest (RV-E-B2): the status's `reason` and `drive` say why the
+/// copy is in memory, as when the first reading did not confirm, and the page's panel and its
+/// `removed` text name that drive (§5.3); the start's full reading, which began before it, does not
+/// replace it unless it refuses. It read one folder, not the start's places: kept as a reading that
+/// is not full, it never serves a write nor sets `changed`, and the residual places stay the start's
+/// full reading's (§2.3).
+pub fn settle_readings(
+    shell: &Shell,
+    mode: Mode,
+    first: Option<protection::Reading>,
+    refused: Option<(protection::Reading, Duration)>,
+    began: Duration,
+    locked: bool,
+) {
+    shell.protection.set_mode(mode);
+    if mode == Mode::Memory {
+        shell.strip_snapshot(locked);
+    }
+    if let Some(first) = first {
+        shell.record_reading(first, began, locked);
+    }
+    if let Some((reading, at)) = refused {
+        let one_folder = protection::Reading {
+            full: false,
+            ..reading
+        };
+        shell.record_reading(one_folder, at, locked);
     }
 }
 
@@ -2450,8 +2513,9 @@ mod tests {
 
     /// Item 6's second resolution (encryption-gate.md §2.1; PLAN-phase8.md 8ab): just before the
     /// builder, a Disk plan's folder that does not lie on a confirmed volume sends the start to
-    /// Memory, planned again with the same new id: a fresh folder, and a sweep. A confirmed one
-    /// keeps the Disk plan. Rows 1 and 2, and a Memory start, are not resolved again.
+    /// Memory, planned again with the same new id: a fresh folder, and a sweep, and what the
+    /// resolution gave comes back with it, for the status (RV-E-B2). A confirmed one keeps the
+    /// Disk plan, and gives nothing back. Rows 1 and 2, and a Memory start, are not resolved again.
     #[test]
     fn replan_on_web_folder() {
         let fresh = id('f');
@@ -2474,16 +2538,20 @@ mod tests {
                     let mut asked = Vec::new();
                     let confirmed = plan_on_web_folder(Mode::Disk, plan, |folder| {
                         asked.push(folder.clone());
-                        true
+                        Ok::<(), &str>(())
                     });
-                    assert_eq!(confirmed, (disk.clone(), Mode::Disk), "{case}");
-                    let unconfirmed = plan_on_web_folder(Mode::Disk, plan, |_| false);
+                    assert_eq!(confirmed, (disk.clone(), Mode::Disk, None), "{case}");
+                    let unconfirmed = plan_on_web_folder(Mode::Disk, plan, |_| Err("off on D:"));
                     if disk.sweep {
                         // Resolved once, the folder the Disk plan chose.
                         assert_eq!(asked, vec![disk.folder.clone().unwrap()], "{case}");
                         rows.insert(disk.row);
                         let memory = plan(Mode::Memory);
-                        assert_eq!(unconfirmed, (memory.clone(), Mode::Memory), "{case}");
+                        assert_eq!(
+                            unconfirmed,
+                            (memory.clone(), Mode::Memory, Some("off on D:")),
+                            "{case}: Memory, with what the resolution gave"
+                        );
                         assert_eq!(memory.folder, Some(fresh.clone()), "{case}: fresh");
                         assert!(memory.sweep && memory.pictures_out, "{case}: swept");
                         assert!(!memory.state.unwrap().disk, "{case}");
@@ -2492,13 +2560,13 @@ mod tests {
                             asked.is_empty(),
                             "{case}: rows 1, 2 and 11 are not resolved"
                         );
-                        assert_eq!(unconfirmed, (disk, Mode::Disk), "{case}");
+                        assert_eq!(unconfirmed, (disk, Mode::Disk, None), "{case}");
                     }
                     // A Memory start is never resolved again, and never goes to Disk.
-                    let memory = plan_on_web_folder(Mode::Memory, plan, |_| {
+                    let memory = plan_on_web_folder(Mode::Memory, plan, |_| -> Result<(), &str> {
                         panic!("{case}: a Memory start is not resolved again")
                     });
-                    assert_eq!(memory, (plan(Mode::Memory), Mode::Memory), "{case}");
+                    assert_eq!(memory, (plan(Mode::Memory), Mode::Memory, None), "{case}");
                 }
             }
         }
@@ -2521,8 +2589,14 @@ mod tests {
             )
         };
         assert_eq!(plan(Mode::Disk).folder, Some(id('a')));
-        let (again, mode) = plan_on_web_folder(Mode::Disk, plan, |folder| *folder != id('a'));
-        assert_eq!(mode, Mode::Memory);
+        let (again, mode, refused) = plan_on_web_folder(Mode::Disk, plan, |folder| {
+            if *folder == id('a') {
+                Err(())
+            } else {
+                Ok(())
+            }
+        });
+        assert_eq!((mode, refused), (Mode::Memory, Some(())));
         assert_eq!((again.row, again.folder), (8, Some(fresh)));
         assert!(again.sweep && again.removed);
     }

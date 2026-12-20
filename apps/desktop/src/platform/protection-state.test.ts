@@ -264,3 +264,30 @@ describe("the residual lines (§5.5)", () => {
     expect(residualLines({ mode: "disk", residual: [{ kind: "pagingFile", drive: "DD" }] })).toEqual([]);
   });
 });
+
+describe("a start that item 6 sent to Memory (RV-E-B2)", () => {
+  /*
+    The status the shell gives now (src-tauri/tests/commands.rs, a_start_item_6_sends_to_memory_says_why):
+    the first reading confirmed items 1 to 5, and the chosen folder, resolved again before the
+    builder, lies on D:, whose protection is off. Until RV-E-B2 its reason and drive were null:
+    the panel said the drive was now confirmed encrypted, its removed text fell back to unknown on
+    the drive Windows is on, and it did not open by itself.
+  */
+  const status = { state: "live", copy: "memory", reason: "off", drive: "D", changed: false, removed: true, residual: [{ kind: "pagingFile", drive: "E" }] };
+
+  it("gives off's steps for D:, off's removed text naming D:, and the panel opens by itself", () => {
+    setProtection(readProtection(status));
+    const text = panelText(protectionNow()!);
+    expect(text).toMatchObject({
+      reason: "off",
+      stepsHeading: PROTECTION_ADVICE.panel.stepsHeading,
+      steps: PROTECTION_ADVICE.panel.steps("off", "D"),
+      closing: PROTECTION_ADVICE.panel.closing,
+      removed: PROTECTION_ADVICE.removed("off", "D"),
+    });
+    expect(text.removed).toContain("`manage-bde -w D:`");
+    const once = flag();
+    expect(openPanelIfRemoved(once)).toBe(true);
+    expect(protectionNow()?.panel.open).toBe(true);
+  });
+});
