@@ -1374,7 +1374,7 @@ The first Windows evidence (8a's attach probe, 8b's server on Windows) comes bef
   Every figure is labelled "local: no network, no cold start", and the third and fourth "local: synthetic data, no network, no cold start" (`docs/2.0/PERFORMANCE.md`; `encryption-gate.md` §7.4). No production request is made for these runs.
 - **Tests:**
   - one dispatch on the phase branch's head runs the server check, then local modes A and B;
-  - in the container: the server check against `next start` on PostgreSQL 16, and the LM checks that cross no restart (LM1–LM12, LM18, LM20) on WebKitGTK in launch mode.
+  - in the container: the server check against `next start` on PostgreSQL 16, and the LM checks that cross no restart (LM1–LM12 and LM20) on WebKitGTK in launch mode. LM18 is not among them: since 8p its sign-out restarts the app (K2), and 8u's LM18 follows that restart (8u's record, d7287aa).
 - **Level:** Tested on Windows (LM0–LM28, SC1–SC17); Tested in an isolated environment (D7, on both systems); the Linux subset Tested locally.
 - **Review:** RV-E reads the results.
 
