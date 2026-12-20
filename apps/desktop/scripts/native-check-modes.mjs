@@ -314,6 +314,37 @@ export function sessionEndsProblems({ expired, waited }) {
   return problems;
 }
 
+/** How soon the long-poll must answer for a version older than the one in force: at once, far inside its 30 s. */
+export const SINCE_ANSWERS_WITHIN = 5_000;
+
+/**
+ * CHECK.connectionState (9ab; client.md 3.8): the connection state of a process signed out, with no
+ * pull applied. `value` is connection_state's answer with neither argument; `since`, its answer to
+ * `since` one below that version, which took `sinceTookMs`; `forged`, the outcome of an `applied`
+ * the relay never gave ({ ok, kind }); `now`, the harness's clock. What failed, each in words; none
+ * when it passes. Only counts and booleans are named: never a time.
+ * @param {{ value: any, since: any, sinceTookMs: number, forged: any, now: number }} seen
+ * @returns {string[]}
+ */
+export function connectionStateProblems({ value, since, sinceTookMs, forged, now }) {
+  if (typeof value !== "object" || value === null) return ["connection_state did not answer"];
+  const whole = (n, least) => Number.isSafeInteger(n) && n >= least;
+  const problems = [];
+  if (!whole(value.version, 1)) problems.push("no version");
+  if (!whole(value.generation, 0)) problems.push("no generation");
+  if (value.locked !== true || value.why !== "never") problems.push(`${value.locked === true ? "locked" : "not locked"} as ${value.why}, not as never with no pull applied`);
+  if (value.lastAppliedMs !== null || value.ageMs !== null) problems.push("an applied pull, with none made");
+  if (value.graceMs !== 600_000) problems.push("a grace other than 600 s");
+  if (value.visible !== true) problems.push("the shown window is not in sight");
+  if (!whole(value.pageLoads, 1)) problems.push(`${value.pageLoads} page loads`);
+  if (!whole(value.bootMs, 1) || value.bootMs > now) problems.push("no boot time before now");
+  if (typeof since !== "object" || since === null || !whole(since.version, value.version)) problems.push("the long-poll for an older version gave no state as new");
+  else if (!(sinceTookMs < SINCE_ANSWERS_WITHIN)) problems.push(`the long-poll for an older version took ${Math.round(sinceTookMs / 1000)} s, not at once`);
+  if (forged?.ok === true) problems.push("a stamp the relay never gave was taken");
+  else if (forged?.kind !== "notRelayed") problems.push(`a stamp the relay never gave was refused as ${forged?.kind ?? "nothing"}, not notRelayed`);
+  return problems;
+}
+
 /**
  * Phase 8's N6 (CHECK.sessionRefreshed, 8v): the refresh while the app shows a session, in the release
  * build, through WebDriver. The window's focus, more than 10 minutes after the last refresh (the
@@ -502,6 +533,11 @@ export const CHECKS = Object.freeze({
   granted: { name: "a granted command answers (session_status)", mode: "both", hooks: false },
   refusedCommands: { name: "every command the capability does not grant is refused", mode: "both", hooks: false },
   updateCheck: { name: "the update check fails cleanly in a build without an update key", mode: "both", hooks: false },
+  connectionState: {
+    name: "the connection state answers (connection_state, 9ab): locked as never with no pull applied, the shown window in sight, its page load counted and the PC's boot time before now; the long-poll answers at once for an older version, and a stamp the relay never gave is refused as notRelayed",
+    mode: "both",
+    hooks: false,
+  },
   refusedCalls: { name: "refused server calls send nothing, and say why by kind", mode: "both", hooks: false },
   wrongSignIn: { name: "a refused sign-in stores nothing", mode: "both", hooks: false },
   signIn: { name: "sign-in keeps the token on the native side", mode: "both", hooks: false },

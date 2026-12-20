@@ -513,6 +513,56 @@ impl Connection {
     }
 }
 
+/// When the PC started, on the wall clock (`bootMs`, client.md 3.8): the wall clock's `now_ms`
+/// less the time since boot. 0 when that time is unknown or the result is not after the epoch,
+/// which the page reads as unknown.
+pub fn boot_ms(now_ms: i64, since_boot: Option<Duration>) -> i64 {
+    let since = since_boot.and_then(|since| i64::try_from(since.as_millis()).ok());
+    match since.and_then(|since| now_ms.checked_sub(since)) {
+        Some(boot) if boot > 0 => boot,
+        _ => 0,
+    }
+}
+
+/// The time since the PC started, sleep and hibernation included: `GetTickCount64` on Windows.
+#[cfg(windows)]
+pub fn since_boot() -> Option<Duration> {
+    // SAFETY: GetTickCount64 takes nothing, and only reads the system's tick count.
+    let ms = unsafe { windows::Win32::System::SystemInformation::GetTickCount64() };
+    Some(Duration::from_millis(ms))
+}
+
+/// The time since the PC started, suspend included: Linux's `/proc/uptime`, the boot clock
+/// (`CLOCK_BOOTTIME`), for the test shell.
+#[cfg(target_os = "linux")]
+pub fn since_boot() -> Option<Duration> {
+    std::fs::read_to_string("/proc/uptime")
+        .ok()
+        .as_deref()
+        .and_then(parse_uptime)
+}
+
+/// Elsewhere, not known.
+#[cfg(not(any(windows, target_os = "linux")))]
+pub fn since_boot() -> Option<Duration> {
+    None
+}
+
+/// `/proc/uptime`'s first field, seconds with a decimal fraction, read to the millisecond: digits,
+/// then a point and more digits, or none. Anything else is unread.
+#[cfg_attr(not(any(test, target_os = "linux")), allow(dead_code))]
+fn parse_uptime(text: &str) -> Option<Duration> {
+    let first = text.split_whitespace().next()?;
+    let (whole, fraction) = first.split_once('.').unwrap_or((first, "0"));
+    let digits = |part: &str| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit());
+    if !digits(whole) || !digits(fraction) {
+        return None;
+    }
+    let millis: String = fraction.chars().chain("000".chars()).take(3).collect();
+    let seconds = Duration::from_secs(whole.parse().ok()?);
+    Some(seconds + Duration::from_millis(millis.parse().ok()?))
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::atomic::{AtomicI64, Ordering};
@@ -1069,5 +1119,60 @@ mod tests {
         assert_eq!(connection.snapshot().why, Why::Never);
         assert!(!pull(&connection).locked);
         assert!(applied.version < connection.snapshot().version);
+    }
+
+    #[test]
+    fn the_boot_time_is_the_wall_clock_less_the_time_since_boot() {
+        assert_eq!(boot_ms(T0, Some(HOUR)), T0 - 3_600_000);
+        assert_eq!(boot_ms(T0, Some(Duration::ZERO)), T0);
+        // Unknown, or not after the epoch: 0, which the page reads as unknown.
+        assert_eq!(boot_ms(T0, None), 0);
+        assert_eq!(boot_ms(5_000, Some(10 * SECOND)), 0);
+        assert_eq!(boot_ms(5_000, Some(5 * SECOND)), 0);
+        assert_eq!(boot_ms(T0, Some(Duration::MAX)), 0);
+        assert_eq!(boot_ms(-1, Some(Duration::ZERO)), 0);
+    }
+
+    #[test]
+    fn the_time_since_boot_is_read_from_proc_uptime_s_first_field() {
+        // Linux's /proc/uptime: seconds since boot, suspend included (CLOCK_BOOTTIME), to the
+        // hundredth, then the idle time.
+        assert_eq!(
+            parse_uptime("12345.67 98765.43\n"),
+            Some(Duration::from_millis(12_345_670))
+        );
+        assert_eq!(parse_uptime("7 1"), Some(7 * SECOND));
+        assert_eq!(parse_uptime("0.5"), Some(500 * MS));
+        assert_eq!(
+            parse_uptime("1.23456 0"),
+            Some(Duration::from_millis(1_234))
+        );
+        for unread in [
+            "",
+            " ",
+            "-1.00 0",
+            "abc 0",
+            "1.2x 0",
+            ".5 0",
+            "1. 0",
+            "1e3 0",
+            "NaN 0",
+            // More seconds than a u64 holds.
+            "18446744073709551616 0",
+        ] {
+            assert_eq!(parse_uptime(unread), None, "{unread:?}");
+        }
+    }
+
+    #[cfg(any(windows, target_os = "linux"))]
+    #[test]
+    fn the_time_since_boot_is_read_on_this_system() {
+        // GetTickCount64 on Windows, /proc/uptime on Linux: the PC has been up for some time, and
+        // that time does not go back.
+        let first = since_boot().expect("read");
+        std::thread::sleep(Duration::from_millis(30));
+        let second = since_boot().expect("read");
+        assert!(first > Duration::ZERO);
+        assert!(second >= first, "{first:?} then {second:?}");
     }
 }

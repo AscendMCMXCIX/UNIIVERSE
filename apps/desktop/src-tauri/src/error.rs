@@ -66,6 +66,11 @@ pub enum Error {
     /// (encryption-gate.md §2.5): held this time; the next write reads again.
     #[error("the drive's protection could not be read before the write")]
     ProtectionUnread,
+    /// `connection_state`'s `applied` named no answer the relay stamped in this session, or one
+    /// already spent or older than the last one applied (src/connection.rs, `NotRelayed`;
+    /// client.md 3.8): nothing changed.
+    #[error("the answer reported as applied is not one the shell relayed in this session")]
+    NotRelayed,
 }
 
 impl Error {
@@ -91,6 +96,7 @@ impl Error {
             Error::Protection => "protection",
             Error::ProtectionChanged => "protectionChanged",
             Error::ProtectionUnread => "protectionUnread",
+            Error::NotRelayed => "notRelayed",
         }
     }
 
@@ -175,6 +181,7 @@ mod tests {
             (Error::Protection, "protection"),
             (Error::ProtectionChanged, "protectionChanged"),
             (Error::ProtectionUnread, "protectionUnread"),
+            (Error::NotRelayed, "notRelayed"),
         ];
         for (error, kind) in cases {
             let value = serde_json::to_value(&error).unwrap();

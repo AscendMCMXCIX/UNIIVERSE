@@ -61,7 +61,9 @@ export type NativeErrorKind =
   /** A copy-only route (phase 9) in a Disk process whose drive reading refused since it started: nothing was sent. */
   | "protectionChanged"
   /** A copy-only route (phase 9) whose reading before the write failed: its answer is not given, and reads as a failed pull. */
-  | "protectionUnread";
+  | "protectionUnread"
+  /** connection_state's `applied` named no answer the shell relayed in this session, or one already spent: nothing changed (client.md 3.8). */
+  | "notRelayed";
 
 const KINDS: ReadonlySet<string> = new Set<NativeErrorKind>([
   "origin",
@@ -84,6 +86,7 @@ const KINDS: ReadonlySet<string> = new Set<NativeErrorKind>([
   "protection",
   "protectionChanged",
   "protectionUnread",
+  "notRelayed",
 ]);
 
 /**
@@ -305,6 +308,41 @@ export type SessionStatus =
       serverTime?: number;
     });
 
+/** Why the window is locked (client.md 3.8): no pull applied in the session, the grace reached, the wall clock set back; "none" while it is not. */
+export type ConnectionWhy = "never" | "grace" | "clockBack" | "none";
+
+/** What woke the window: restored from minimised, activated, the session unlocked, the PC resumed, shown after being hidden. */
+export type WakeKind = "restore" | "activate" | "unlock" | "resume" | "shown";
+
+/**
+ * connection_state's answer (src-tauri/src/connection.rs, Snapshot): the shell's connection state.
+ * The shell decides the lock; the page reads it, and never decides it from its own clock.
+ */
+export interface ConnectionSnapshot {
+  /** One more at every change a page acts on: the long-poll waits for a version above the one it has. */
+  version: number;
+  /** The session generation: each change of the session locks the window until a pull is applied in the new one. */
+  generation: number;
+  /** When the last applied pull's answer arrived, on the shell's wall clock; null before one in this session. */
+  lastAppliedMs: number | null;
+  /** How old that answer is: the larger of the shell's wall-clock and monotonic differences. */
+  ageMs: number | null;
+  /** True unless the shell said unlocked, with no reason. */
+  locked: boolean;
+  why: ConnectionWhy;
+  graceMs: number;
+  /** Not minimised, not hidden, the Windows session not locked and the PC not suspended. Focus never counts. */
+  visible: boolean;
+  /** The process's last wake, numbered from 1; null before the first. */
+  wake: { seq: number; kind: WakeKind } | null;
+  /** The app's own pages that finished loading in the process. */
+  pageLoads: number;
+  /** Those of the last 10 minutes, the process's first left out. */
+  recentLoads: number;
+  /** When the PC started, on the wall clock; null when the shell could not tell. */
+  bootMs: number | null;
+}
+
 /** sign_in's answer: `{ok: true}` after a 200, otherwise the server's refusal, reduced to `{ok: false, error, message?, retryAfter?}`. Never the token. */
 export interface SignInReply {
   status: number;
@@ -354,6 +392,47 @@ function writePermit(given: unknown): WritePermit {
 /** A positive whole number, as the shell's stamps are; anything else, none. */
 function stampOf(given: unknown): number | null {
   return typeof given === "number" && Number.isSafeInteger(given) && given > 0 ? given : null;
+}
+
+/** A whole number no smaller than `least`; anything else, null. */
+function wholeOf(given: unknown, least: number): number | null {
+  return typeof given === "number" && Number.isSafeInteger(given) && given >= least ? given : null;
+}
+
+const WHYS: ReadonlySet<string> = new Set<ConnectionWhy>(["never", "grace", "clockBack", "none"]);
+const WAKES: ReadonlySet<string> = new Set<WakeKind>(["restore", "activate", "unlock", "resume", "shown"]);
+
+/**
+ * The connection state the shell gave, read so that a fault can only lock: unlocked only when the
+ * shell says `locked: false` with the reason "none" (a lock with no reason, or an unknown one, reads
+ * as "never"); in sight only when it says `visible: true`; counts and times only as whole numbers;
+ * a wake only of a known kind, numbered from 1. An answer with no version is not understood: thrown
+ * as `badResponse`, so that the page's loop waits before it asks again.
+ */
+function connectionOf(given: unknown): ConnectionSnapshot {
+  const fields = typeof given === "object" && given !== null ? (given as Record<string, unknown>) : null;
+  const version = fields ? wholeOf(fields.version, 0) : null;
+  if (!fields || version === null) throw new NativeError("badResponse", "the shell's connection state was not understood");
+  const named = typeof fields.why === "string" && WHYS.has(fields.why) ? (fields.why as ConnectionWhy) : "never";
+  const why: ConnectionWhy = named === "none" && fields.locked !== false ? "never" : named;
+  const wake = typeof fields.wake === "object" && fields.wake !== null ? (fields.wake as { seq?: unknown; kind?: unknown }) : null;
+  const seq = wake ? wholeOf(wake.seq, 1) : null;
+  const kind = wake && typeof wake.kind === "string" && WAKES.has(wake.kind) ? (wake.kind as WakeKind) : null;
+  const bootMs = wholeOf(fields.bootMs, 1);
+  return {
+    version,
+    generation: wholeOf(fields.generation, 0) ?? 0,
+    lastAppliedMs: wholeOf(fields.lastAppliedMs, Number.MIN_SAFE_INTEGER),
+    ageMs: wholeOf(fields.ageMs, 0),
+    locked: why !== "none",
+    why,
+    graceMs: wholeOf(fields.graceMs, 0) ?? 0,
+    visible: fields.visible === true,
+    wake: seq !== null && kind !== null ? { seq, kind } : null,
+    pageLoads: wholeOf(fields.pageLoads, 0) ?? 0,
+    recentLoads: wholeOf(fields.recentLoads, 0) ?? 0,
+    bootMs,
+  };
 }
 
 /**
@@ -422,6 +501,20 @@ export async function serverRequest(method: "GET" | "POST", path: string, body?:
   if (typeof reply !== "object" || reply === null) return reply;
   const { disk, stamp } = reply as { disk?: unknown; stamp?: unknown };
   return { ...reply, disk: disk === true, stamp: stampOf(stamp) };
+}
+
+/**
+ * The shell's connection state (client.md 3.8). With `applied`, the stamp of a sync answer the page
+ * has applied (`ServerReply.stamp`): the shell takes it only if it relayed it in this session,
+ * unspent and newer than the last one applied, and refuses it as `notRelayed` otherwise; it answers
+ * at once. With `since`, the long-poll: the state once its version is above `since`, or after 30 s
+ * as it is then. With neither, the state now. Read strictly (`connectionOf`).
+ */
+export async function connectionState(options: { applied?: number; since?: number } = {}): Promise<ConnectionSnapshot> {
+  const args: Record<string, number> = {};
+  if (options.applied !== undefined) args.applied = options.applied;
+  if (options.since !== undefined) args.since = options.since;
+  return connectionOf(await command<unknown>("connection_state", args));
 }
 
 export function updateCheck(): Promise<UpdateInfo | null> {

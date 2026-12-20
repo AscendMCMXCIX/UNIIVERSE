@@ -24,13 +24,14 @@ use serde_json::{json, Value};
 use tauri::http::{Method, Request, StatusCode};
 use tokio::sync::Semaphore;
 use uniiverse_desktop::commands::{
-    after_window, end_check, page_request, relay, route_of, send_pending_ends, sign_in_attempt,
-    sign_out_now, start_early_check, start_end_record, start_holder, status, status_for, Block,
-    CacheDir, Clock, EndCheck, Host, PageReply, Route, SessionState, SessionStatus, Shell,
-    SignInReply, SignedOut, Step, Task, Trigger, WriteGate, WritePermit, FOLDER_CHECK_LIMIT,
-    PERMIT_FRESH_FOR, PROTECTION_CHECK_LIMIT, READING_FRESH_FOR, RENEW_LIMIT,
+    after_window, connection_state_for, end_check, page_request, relay, route_of,
+    send_pending_ends, sign_in_attempt, sign_out_now, start_early_check, start_end_record,
+    start_holder, status, status_for, Block, CacheDir, Clock, EndCheck, Host, PageReply, Route,
+    SessionState, SessionStatus, Shell, SignInReply, SignedOut, Step, Task, Trigger, WriteGate,
+    WritePermit, FOLDER_CHECK_LIMIT, PERMIT_FRESH_FOR, PROTECTION_CHECK_LIMIT, READING_FRESH_FOR,
+    RENEW_LIMIT,
 };
-use uniiverse_desktop::connection::NotRelayed;
+use uniiverse_desktop::connection::{self, NotRelayed, Snapshot as ConnectionSnapshot, WakeKind};
 use uniiverse_desktop::error::Error;
 use uniiverse_desktop::images::Images;
 use uniiverse_desktop::protection::{Decision, Reading, Reason, Residual, ResidualKind};
@@ -5694,4 +5695,211 @@ async fn the_status_says_whether_the_server_answered_its_refresh() {
     assert_eq!(plain.answered, None);
     assert!(shown(&plain).get("answered").is_none());
     assert!(h.checks().is_empty());
+}
+
+// ---- 9ab: the connection state's command, and every change of the session locks it (X11) -------
+
+impl Harness {
+    /// The connection state as the page reads it: `connection_state` with neither argument.
+    async fn connection(&self) -> ConnectionSnapshot {
+        connection_state_for(&self.app, None, None).await.unwrap()
+    }
+
+    /// A pull through the relay: its 200's stamp, not yet reported applied.
+    async fn pulled(&self) -> u64 {
+        let reply = self.sync("/api/desktop/sync/pull").await.unwrap();
+        reply.stamp.expect("a sync route's 200 is stamped")
+    }
+
+    /// A pull applied, as the page reports it through the command (the window unlocked), then
+    /// another relayed and not reported: the state then, and that unspent stamp.
+    async fn unlocked(&self) -> (ConnectionSnapshot, u64) {
+        let stamp = self.pulled().await;
+        let applied = connection_state_for(&self.app, Some(stamp), None)
+            .await
+            .unwrap();
+        assert_eq!(
+            (applied.locked, applied.why),
+            (false, connection::Why::None)
+        );
+        let unspent = self.pulled().await;
+        (self.connection().await, unspent)
+    }
+
+    /// After a change of the session: locked as `never`, in phase 8's new generation, and
+    /// `unspent`, relayed before the change, refused as `notRelayed`.
+    async fn locked_since(&self, before: &ConnectionSnapshot, unspent: u64, change: &str) {
+        let after = self.connection().await;
+        assert_eq!(
+            (after.locked, after.why),
+            (true, connection::Why::Never),
+            "{change}"
+        );
+        assert_eq!(
+            (after.last_applied_ms, after.age_ms),
+            (None, None),
+            "{change}"
+        );
+        assert!(after.generation > before.generation, "{change}");
+        assert!(after.version > before.version, "{change}");
+        let phase_8 = self.app.0.shell.pending.lock().unwrap().generation();
+        assert_eq!(after.generation, phase_8, "{change}: phase 8's generation");
+        let refused = connection_state_for(&self.app, Some(unspent), None).await;
+        assert_eq!(
+            refused.map_err(|error| error.kind()),
+            Err("notRelayed"),
+            "{change}"
+        );
+    }
+}
+
+/// The command (client.md 3.8): with neither argument, the state; with `applied`, the stamp of an
+/// answer the page applied, taken only if the relay gave it in this session and it is unspent and
+/// newer than the last one applied (mutant 14), refused as `notRelayed` otherwise, with nothing
+/// changed. `applied` never waits, even with `since`.
+#[tokio::test]
+async fn the_connection_state_command_takes_only_a_stamp_the_relay_gave() {
+    let h = harness().await;
+    let start = h.connection().await;
+    assert_eq!(
+        (start.locked, start.why, start.grace_ms),
+        (true, connection::Why::Never, 600_000)
+    );
+    assert_eq!((start.last_applied_ms, start.age_ms), (None, None));
+    // `bootMs`: the shell's wall clock at its start (the harness's T0) less the time since the PC
+    // started, read then (client.md 3.8); 0, read as unknown, where that time is not known.
+    match connection::since_boot() {
+        Some(since) => {
+            let since = i64::try_from(since.as_millis()).unwrap();
+            assert!(
+                (T0 - since..=T0).contains(&start.boot_ms),
+                "the boot time is T0 less the time since boot"
+            );
+        }
+        None => assert_eq!(start.boot_ms, 0),
+    }
+    h.sign_in(1).await.unwrap();
+    let stamp = h.pulled().await;
+    let before = h.connection().await;
+    for forged in [0, stamp + 1, u64::MAX] {
+        let refused = connection_state_for(&h.app, Some(forged), None).await;
+        assert_eq!(
+            refused.map_err(|error| error.kind()),
+            Err("notRelayed"),
+            "{forged}"
+        );
+    }
+    assert_eq!(h.connection().await, before, "nothing changed");
+    // The stamp the relay gave: taken, and the age runs from its answer's arrival.
+    h.advance(2_000);
+    let applied = connection_state_for(&h.app, Some(stamp), None)
+        .await
+        .unwrap();
+    assert_eq!(
+        (applied.locked, applied.why, applied.age_ms),
+        (false, connection::Why::None, Some(2_000))
+    );
+    assert!(applied.version > before.version);
+    // Spent: refused, at once, though `since` names the version in force.
+    let again = tokio::time::timeout(
+        Duration::from_secs(5),
+        connection_state_for(&h.app, Some(stamp), Some(applied.version)),
+    )
+    .await
+    .expect("applied never waits");
+    assert_eq!(again.map_err(|error| error.kind()), Err("notRelayed"));
+}
+
+/// `since` (the long-poll): the state at once when its version is above `since`; otherwise each
+/// call waits, and all answer at the next change (here an activation, a wake).
+#[tokio::test]
+async fn the_connection_state_command_waits_for_a_newer_version() {
+    let h = harness().await;
+    let now = h.connection().await;
+    let at_once = connection_state_for(&h.app, None, Some(now.version - 1))
+        .await
+        .unwrap();
+    assert_eq!(at_once, now);
+    let waiting: Vec<_> = (0..2)
+        .map(|_| {
+            let app = h.app.clone();
+            tokio::spawn(async move { connection_state_for(&app, None, Some(now.version)).await })
+        })
+        .collect();
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(waiting.iter().all(|call| !call.is_finished()), "waiting");
+    h.app.0.shell.connection.activated();
+    for call in waiting {
+        let answered = tokio::time::timeout(Duration::from_secs(5), call)
+            .await
+            .expect("answered at the change")
+            .unwrap()
+            .unwrap();
+        assert_eq!(answered.version, now.version + 1);
+        assert_eq!(
+            answered.wake.map(|wake| wake.kind),
+            Some(WakeKind::Activate)
+        );
+    }
+}
+
+/// X11 (client.md 3.8 and 7.2, change 4): every change of the session locks the connection state,
+/// since no pull has been applied in the new one (`never`): a sign-in, the same member's again, a
+/// 401 that ends the session, a session the device's clock ended, another member's sign-in, an
+/// ended account's removal and a sign-out. Its generation is phase 8's new one, and an answer
+/// relayed before the change can no longer be reported applied.
+#[tokio::test]
+async fn every_change_of_the_session_locks_the_connection_state() {
+    let h = harness().await;
+    let start = h.connection().await;
+    h.sign_in(1).await.unwrap();
+    let signed_in = h.connection().await;
+    assert_eq!(signed_in.why, connection::Why::Never);
+    assert!(signed_in.generation > start.generation, "a sign-in");
+    // The same member's sign-in again.
+    let (before, unspent) = h.unlocked().await;
+    h.sign_in_as(2, USER).await.unwrap();
+    h.locked_since(&before, unspent, "the same member's sign-in")
+        .await;
+    // A 401 that ends the session, its token kept for the end check.
+    let (before, unspent) = h.unlocked().await;
+    Script::queue(&h.script.action, json_answer(401, refused("signed-out")));
+    assert!(h.action().await.unwrap().ended);
+    h.locked_since(&before, unspent, "a 401").await;
+    // A session the device's clock ended, as the status finds it.
+    h.sign_in_as(3, USER).await.unwrap();
+    let (before, unspent) = h.unlocked().await;
+    h.advance(25 * HOUR);
+    assert_eq!(
+        h.connection().await.why,
+        connection::Why::Grace,
+        "the grace ended first"
+    );
+    h.status().await;
+    h.locked_since(&before, unspent, "the device's clock").await;
+    assert_eq!(h.app.restarts(), 0);
+    // The changes that restart the app: each locks the state as it happens.
+    for change in [
+        "another member's sign-in",
+        "an ended account's removal",
+        "a sign-out",
+    ] {
+        let h = harness().await;
+        h.sign_in(1).await.unwrap();
+        let (before, unspent) = h.unlocked().await;
+        match change {
+            "another member's sign-in" => {
+                assert!(h.sign_in_as(2, OTHER_USER).await.unwrap().restarting);
+            }
+            "an ended account's removal" => {
+                Script::queue(&h.script.action, json_answer(401, refused("account-ended")));
+                assert!(h.action().await.unwrap().ended);
+            }
+            _ => {
+                assert!(sign_out_now(&h.app).await.unwrap().restarting);
+            }
+        }
+        assert_eq!(h.app.restarts(), 1, "{change}");
+        h.locked_since(&before, unspent, change).await;
+    }
 }

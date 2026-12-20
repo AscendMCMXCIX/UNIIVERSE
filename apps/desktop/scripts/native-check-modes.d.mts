@@ -70,6 +70,10 @@ export interface WatchedEnd {
 export declare const ENDED_SHOWN_WITHIN: number;
 /** Phase 8's N5 (sessionEnds): what failed, each in words; none when it passes. */
 export declare function sessionEndsProblems(seen: { expired: WatchedEnd & { requests: number }; waited: WatchedEnd & { moved: boolean; within: number | null } }): string[];
+/** How soon the long-poll must answer for a version older than the one in force. */
+export declare const SINCE_ANSWERS_WITHIN: number;
+/** 9ab's connectionState: what failed, each in words; none when it passes. */
+export declare function connectionStateProblems(seen: { value: unknown; since: unknown; sinceTookMs: number; forged: unknown; now: number }): string[];
 /** Phase 8's N6 (sessionRefreshed): what failed, each in words; none when it passes. */
 export declare function sessionRefreshProblems(seen: {
   changed: { mounted: boolean; before: boolean; refreshes: number; newDocument: boolean; after: boolean };

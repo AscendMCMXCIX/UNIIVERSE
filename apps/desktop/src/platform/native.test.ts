@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { IMAGE_BASE_OUTSIDE_SHELL, inShell, NativeError, onSignedOut, serverRequest, sessionStatus, signIn, signOut, updateCheck } from "./native";
+import { connectionState, IMAGE_BASE_OUTSIDE_SHELL, inShell, NativeError, onSignedOut, serverRequest, sessionStatus, signIn, signOut, updateCheck } from "./native";
 import { serverAnswers } from "./sync-status";
 
 /*
@@ -121,7 +121,7 @@ describe("the native wrapper", () => {
   });
 
   it("knows the shell's every error kind, the sign-in's invalid attempt among them, and the four the sign-in's message names from 8o and 8p", async () => {
-    for (const kind of ["origin", "path", "method", "invalid", "signedOut", "credentialStore", "unreachable", "noAnswer", "badResponse", "tooLarge", "update", "dataFolder", "sessionChanged", "storage", "restarting", "protection", "protectionChanged", "protectionUnread"]) {
+    for (const kind of ["origin", "path", "method", "invalid", "signedOut", "credentialStore", "unreachable", "noAnswer", "badResponse", "tooLarge", "update", "dataFolder", "sessionChanged", "storage", "restarting", "protection", "protectionChanged", "protectionUnread", "notRelayed"]) {
       shell(async () => Promise.reject({ kind, message: "m" }));
       await expect(signIn("not-a-uuid", "pat", "pw")).rejects.toMatchObject({ name: "NativeError", kind, message: "m" });
     }
@@ -317,6 +317,70 @@ describe("the native wrapper", () => {
     const before = serverAnswers();
     await expect(sessionStatus({ refresh: true })).rejects.toBeInstanceOf(NativeError);
     expect(serverAnswers() - before).toBe(0);
+  });
+
+  it("asks for the connection state with the stamp applied, or the version it waits beyond, or neither (client.md 3.8)", async () => {
+    const answer = {
+      version: 4,
+      generation: 2,
+      lastAppliedMs: 1_796_083_200_000,
+      ageMs: 1_500,
+      locked: false,
+      why: "none",
+      graceMs: 600_000,
+      visible: true,
+      wake: { seq: 3, kind: "activate" },
+      pageLoads: 2,
+      recentLoads: 1,
+      bootMs: 1_796_079_600_000,
+    };
+    const calls = shell(async () => answer);
+    expect(await connectionState()).toEqual(answer);
+    expect(await connectionState({ since: 3 })).toEqual(answer);
+    expect(await connectionState({ applied: 17 })).toEqual(answer);
+    expect(calls).toEqual([
+      { command: "connection_state", args: {} },
+      { command: "connection_state", args: { since: 3 } },
+      { command: "connection_state", args: { applied: 17 } },
+    ]);
+  });
+
+  it("reads the connection state strictly: locked unless the shell says unlocked and why none, in sight only when it says so", async () => {
+    const base = { version: 4, generation: 2, lastAppliedMs: 5, ageMs: 0, locked: false, why: "none", graceMs: 600_000, visible: true, wake: null, pageLoads: 1, recentLoads: 0, bootMs: 9 };
+    let given: Record<string, unknown> = base;
+    shell(async () => given);
+    const read = async (fields: Record<string, unknown>) => {
+      given = { ...base, ...fields };
+      return connectionState();
+    };
+    expect(await read({})).toMatchObject({ locked: false, why: "none", visible: true });
+    for (const why of ["never", "grace", "clockBack"]) expect(await read({ why }), why).toMatchObject({ locked: true, why });
+    // Locked unless `locked` is false; locked with no reason, or an unknown or missing one, reads as never.
+    for (const locked of [true, undefined, "false", 0]) expect(await read({ locked }), String(locked)).toMatchObject({ locked: true, why: "never" });
+    for (const why of ["None", undefined, 3]) expect(await read({ why }), String(why)).toMatchObject({ locked: true, why: "never" });
+    for (const visible of [undefined, "true", 1]) expect((await read({ visible })).visible, String(visible)).toBe(false);
+    // Counts and times: whole numbers as the shell gives them, anything else none.
+    expect(await read({ pageLoads: 1.5, recentLoads: -1, ageMs: -2, lastAppliedMs: "5", graceMs: null, bootMs: 0 })).toMatchObject({
+      pageLoads: 0,
+      recentLoads: 0,
+      ageMs: null,
+      lastAppliedMs: null,
+      graceMs: 0,
+      bootMs: null,
+    });
+    // A wake of a kind the shell gives, numbered from 1; anything else none.
+    for (const kind of ["restore", "activate", "unlock", "resume", "shown"]) expect((await read({ wake: { seq: 1, kind } })).wake).toEqual({ seq: 1, kind });
+    for (const wake of [{ seq: 0, kind: "shown" }, { seq: 1, kind: "focus" }, { kind: "shown" }, "shown", null]) expect((await read({ wake })).wake, JSON.stringify(wake)).toBeNull();
+    // No version, or not an object: not understood, so that no loop asks again at once.
+    for (const answer of [{ ...base, version: undefined }, { ...base, version: -1 }, { ...base, version: 1.5 }, null, "state"]) {
+      given = answer as Record<string, unknown>;
+      await expect(connectionState(), JSON.stringify(answer)).rejects.toMatchObject({ name: "NativeError", kind: "badResponse" });
+    }
+  });
+
+  it("passes a stamp the shell did not relay on as notRelayed", async () => {
+    shell(async () => Promise.reject({ kind: "notRelayed", message: "the answer reported as applied is not one the shell relayed in this session" }));
+    await expect(connectionState({ applied: 99 })).rejects.toMatchObject({ name: "NativeError", kind: "notRelayed" });
   });
 
   it("tells every listener, even when one fails", async () => {

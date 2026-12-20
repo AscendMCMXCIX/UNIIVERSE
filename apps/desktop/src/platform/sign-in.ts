@@ -97,9 +97,10 @@ function nativeFailure(kind: NativeErrorKind | null): string {
       return SIGN_IN_MESSAGES.restarting;
     case "protection":
       return SIGN_IN_MESSAGES.protection;
-    // Phase 9's copy-only routes' kinds: never a sign-in's.
+    // Phase 9's copy-only routes' kinds, and the connection state's: never a sign-in's.
     case "protectionChanged":
     case "protectionUnread":
+    case "notRelayed":
     case "invalid":
     case "path":
     case "method":

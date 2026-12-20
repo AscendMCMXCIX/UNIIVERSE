@@ -125,6 +125,7 @@ pub fn run() {
             commands::server_request,
             commands::update_check,
             commands::update_install,
+            commands::connection_state,
         ])
         .build(context)
         .expect("error while running the UNIIVERSE desktop app")

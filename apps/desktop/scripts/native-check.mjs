@@ -31,6 +31,10 @@
     state is damaged or off every screen; a new size and position is saved within a second, and the
     next launch opens there; closing the window saves it at once (src-tauri/src/window_state.rs);
   - the commands capabilities/main.json grants answer, and every other native command is refused;
+  - the connection state (connection_state, 9ab; client.md 3.8) answers as a process signed out
+    gives it: locked as never, the shown window in sight, its page load counted and the PC's boot
+    time before now; the long-poll answers at once for an older version; a stamp the relay never
+    gave is refused as notRelayed;
   - server calls go through the native side only, to the one route page script may use (POST
     /api/desktop/actions/run, K6): signed out nothing is sent; other methods, paths, the session's
     own routes, a query and a trailing slash are refused, sending nothing (phase 8's N9);
@@ -359,6 +363,7 @@ import {
   CHECK,
   CHECKS,
   connectionNeededStart,
+  connectionStateProblems,
   copyFound,
   copyNames,
   diskStoreWithoutOpfs,
@@ -4789,6 +4794,21 @@ try {
   record(CHECK.refusedCommands, answered.length === 0, answered.length ? `answered: ${answered.join(", ")}` : `${refusedCommands.length} refused`);
   const update = await invoke("update_check");
   record(CHECK.updateCheck, !update.ok && update.kind === "update" && typeof update.error === "string", update.ok ? "answered" : `${update.kind}: ${update.error}`);
+  // The connection state (9ab; client.md 3.8): signed out, so no pull applied in the session.
+  const connection = await invoke("connection_state");
+  const state = connection.ok ? connection.value : null;
+  const sinceStarted = Date.now();
+  const since = Number.isSafeInteger(state?.version) ? await invoke("connection_state", { since: state.version - 1 }) : null;
+  const sinceTookMs = Date.now() - sinceStarted;
+  const forged = await invoke("connection_state", { applied: 4_000_000_000 });
+  const connectionProblems = connectionStateProblems({ value: state, since: since?.ok ? since.value : null, sinceTookMs, forged, now: Date.now() });
+  record(
+    CHECK.connectionState,
+    connectionProblems.length === 0,
+    connectionProblems.length
+      ? connectionProblems.join("; ")
+      : `locked as never, in sight, ${state.pageLoads} page load(s), the boot time before now; the long-poll for an older version answered in ${sinceTookMs} ms; a forged stamp refused as notRelayed`,
+  );
 
   // ---- Server calls through the native side (K6: page script reaches the action call's route alone) ----
   /** A sign-in through the shell's command, with an attempt id of its own unless one is given (K11). */

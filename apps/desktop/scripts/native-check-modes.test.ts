@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import { defaultPaths } from "../build/release-scan.mjs";
 import { COPY_NAME, SEAL_NAME } from "../src/platform/copy-files";
 import { readSession } from "../src/platform/session-snapshot";
-import { buildMode, CHECK, CHECKS, checksOf, connectionNeededStart, copyFound, copyNames, diskStoreWithoutOpfs, dragOutProblems, ENDED_SHOWN_WITHIN, formSignInProblems, memoryStartProblems, MODES, mergePatch, NO_OPFS, ownCopy, refusalLayer, requestKind, runsIn, sessionEndsProblems, sessionRefreshProblems, shellOf, showsSignIn, signedOutStart, SIGNED_IN_REPLY, undecided, userAgentOf, userAgentProblems } from "./native-check-modes.mjs";
+import { buildMode, CHECK, CHECKS, checksOf, connectionNeededStart, connectionStateProblems, copyFound, copyNames, diskStoreWithoutOpfs, dragOutProblems, ENDED_SHOWN_WITHIN, formSignInProblems, memoryStartProblems, MODES, mergePatch, NO_OPFS, ownCopy, refusalLayer, requestKind, runsIn, sessionEndsProblems, sessionRefreshProblems, shellOf, showsSignIn, signedOutStart, SIGNED_IN_REPLY, undecided, userAgentOf, userAgentProblems } from "./native-check-modes.mjs";
 
 /*
   The native check's two modes (native-check-modes.mjs): which shell each checks, which checks each
@@ -172,6 +172,7 @@ describe("the checks each mode runs", () => {
       "granted",
       "refusedCommands",
       "updateCheck",
+      "connectionState",
       "refusedCalls",
       "wrongSignIn",
       "signIn",
@@ -1001,5 +1002,52 @@ describe("nothing dragged out of the window (release: dragOut, RV-G2-C2)", () =>
     expect(nativeCheck.indexOf('if (runs("dragOut")) {', start + 1)).toBe(-1);
     const block = nativeCheck.slice(start, nativeCheck.indexOf("\n  }\n", start));
     for (const step of ["await inPage(DRAG_OUT_PROBE)", "dragOutProblems(probe.value)", "record(dragOutName, problems.length === 0", "failUndecided([dragOutName], error)"]) expect(block).toContain(step);
+  });
+});
+
+describe("the connection state as a process gives it before any pull (CHECK.connectionState; client.md 3.8)", () => {
+  const now = 1_796_083_200_000;
+  const value = {
+    version: 3,
+    generation: 0,
+    lastAppliedMs: null,
+    ageMs: null,
+    locked: true,
+    why: "never",
+    graceMs: 600_000,
+    visible: true,
+    wake: { seq: 1, kind: "shown" },
+    pageLoads: 1,
+    recentLoads: 0,
+    bootMs: now - 3_600_000,
+  };
+  const seen = { value, since: value, sinceTookMs: 12, forged: { ok: false, kind: "notRelayed", error: "m" }, now };
+
+  it("passes: locked as never, the grace, in sight, a page load, the boot time before now; since at once; a forged stamp refused", () => {
+    expect(connectionStateProblems(seen)).toEqual([]);
+    expect(connectionStateProblems({ ...seen, value: { ...value, pageLoads: 4, recentLoads: 3, generation: 2 } })).toEqual([]);
+  });
+
+  it("names each thing that is wrong", () => {
+    const failing: Array<Record<string, unknown>> = [
+      { value: null },
+      { value: { ...value, version: 0 } },
+      { value: { ...value, locked: false, why: "none" } },
+      { value: { ...value, why: "grace" } },
+      { value: { ...value, lastAppliedMs: now, ageMs: 0 } },
+      { value: { ...value, graceMs: 60_000 } },
+      { value: { ...value, visible: false } },
+      { value: { ...value, pageLoads: 0 } },
+      { value: { ...value, bootMs: 0 } },
+      { value: { ...value, bootMs: now + 1 } },
+      { since: null },
+      { since: { ...value, version: 2 } },
+      { sinceTookMs: 30_000 },
+      { forged: { ok: true, value } },
+      { forged: { ok: false, kind: "refused", error: "m" } },
+    ];
+    for (const given of failing) expect(connectionStateProblems({ ...seen, ...given }), JSON.stringify(given)).not.toEqual([]);
+    expect(connectionStateProblems({ ...seen, value: { ...value, visible: false } })).toEqual(["the shown window is not in sight"]);
+    expect(connectionStateProblems({ ...seen, forged: { ok: true, value } })).toEqual(["a stamp the relay never gave was taken"]);
   });
 });

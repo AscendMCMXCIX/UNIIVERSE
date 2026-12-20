@@ -13,6 +13,7 @@ fn main() {
             "server_request",
             "update_check",
             "update_install",
+            "connection_state",
         ]),
     ))
     .expect("failed to run tauri-build");

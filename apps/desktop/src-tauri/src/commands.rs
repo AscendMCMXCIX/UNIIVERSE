@@ -23,6 +23,10 @@
 //!     with: `account-ended` removes the record and restarts the app (K3), any other 401 ends a
 //!     live one, keeping its token for the end check. A sync route's 200 is stamped as it arrives
 //!     (`Connection`, src/connection.rs), so that the page reports it applied by its stamp.
+//!   - `connection_state` gives the connection state (client.md 3.8): how old the last applied
+//!     pull is, whether the window is locked and visible, its wakes and page loads. The page reports
+//!     an answer applied there by its stamp, and waits there for the next change (the long-poll).
+//!     Every change of the session locks it (X11, `session_changed`).
 //!   - Identity changes (a sign-in's commit, a sign-out, a removal) take the `identity` lock and
 //!     write `web-folder.json` before the record, so that a process cut after any step leaves what
 //!     the next start finishes (local-protection §3.5). Once one has asked for the restart, the
@@ -49,7 +53,9 @@ use serde_json::{json, Map, Value};
 use tauri::{AppHandle, Manager, Runtime, Window, WindowEvent};
 use tauri_plugin_updater::Update;
 
-use crate::connection::Connection;
+use crate::connection::{
+    self, Connection, NotRelayed, Snapshot as ConnectionSnapshot, LONG_POLL_LIMIT,
+};
 use crate::error::{Error, Result};
 use crate::images::Images;
 use crate::instance::InstanceLock;
@@ -657,9 +663,10 @@ impl Shell {
             let (rule, steady) = (Arc::clone(&protection), clock.clone());
             sessions.keep_snapshot_when(Arc::new(move || rule.keep_snapshot(steady.steady())));
         }
-        // The PC's boot time is 9ab's wiring (client.md 3.8's `bootMs`, read with the
-        // `connection_state` command it adds); nothing reads it before then.
-        let connection = Arc::new(Connection::new(clock.clone(), 0));
+        // When the PC started, on the wall clock (client.md 3.8's `bootMs`): 0 where it cannot be
+        // told, which the page reads as unknown.
+        let boot_ms = connection::boot_ms(clock.now(), connection::since_boot());
+        let connection = Arc::new(Connection::new(clock.clone(), boot_ms));
         Shell {
             server,
             sessions,
@@ -1002,6 +1009,7 @@ impl<R: Runtime> Host for AppHandle<R> {
         window_state::save_now(self);
         if let Some(window) = self.get_webview_window(crate::window::MAIN) {
             let _ = window.hide();
+            self.shell().connection.hidden(true);
         }
         let app = self.clone();
         let later = std::thread::Builder::new()
@@ -1263,12 +1271,19 @@ fn refusal_body(body: &Value) -> Value {
     Value::Object(out)
 }
 
-/// A change of the session: no early check, a new update generation, no update, and the members'
+/// A change of the session: no early check, a new generation, no update, the connection state
+/// locked until a pull is applied in the new generation (X11; client.md 3.8), and the members'
 /// pictures moved to match (`live_key`, the new live session's key, keeps its folder alone; None keeps none).
 async fn session_changed<H: Host>(host: &H, live_key: Option<String>) {
     // The early check was the previous session's: the next check sends anew.
     lock(&host.shell().early).take();
-    host.shell().pending_update().changed();
+    {
+        // Under the update's lock, so that the connection state's generations follow phase 8's in
+        // order: the answers relayed in an earlier one can no longer be reported applied.
+        let mut pending = host.shell().pending_update();
+        pending.changed();
+        host.shell().connection.reset(pending.generation());
+    }
     let images = host.images();
     match live_key {
         Some(key) => images.signed_in(Some(key), host.cache_dir()).await,
@@ -2122,11 +2137,26 @@ pub fn after_window<H: Host>(host: &H) {
     start_end_check(host, Trigger::Start);
 }
 
-/// The window's events the session follows: the main window regaining focus starts an end check,
-/// at most hourly (K3).
+/// The main window's events the shell follows: regaining focus starts an end check, at most hourly
+/// (K3), and is a wake of the connection state (`activate`), which never changes its visibility; a
+/// resize tells the connection state whether the window is minimised (client.md 3.8: tauri's
+/// `Resized` and `is_minimized`, read on the main thread, where this runs).
 pub fn on_window_event<R: Runtime>(window: &Window<R>, event: &WindowEvent) {
-    if window.label() == crate::window::MAIN && matches!(event, WindowEvent::Focused(true)) {
-        start_end_check(window.app_handle(), Trigger::Focus);
+    if window.label() != crate::window::MAIN {
+        return;
+    }
+    let app = window.app_handle();
+    match event {
+        WindowEvent::Focused(true) => {
+            app.shell().connection.activated();
+            start_end_check(app, Trigger::Focus);
+        }
+        WindowEvent::Resized(_) => {
+            if let Ok(minimised) = window.is_minimized() {
+                app.shell().connection.minimised(minimised);
+            }
+        }
+        _ => {}
     }
 }
 
@@ -2162,6 +2192,37 @@ pub async fn server_request(
     body: Option<Value>,
 ) -> Result<PageReply> {
     page_request(&app, &method, &path, body).await
+}
+
+/// `connection_state` (client.md 3.8). With `applied`, the stamp of a sync answer the page has
+/// applied: taken only if the relay gave it in this session, unspent and newer than the last one
+/// applied, and refused as `notRelayed` otherwise, with nothing changed (mutant 14); it never
+/// waits, even with `since`. With `since` alone, the long-poll: the state as soon as its version
+/// is above `since`, or after `LONG_POLL_LIMIT` as it is then. With neither, the state now. The
+/// state holds no token and no member data: it is given without the instance lock, and while the
+/// app restarts.
+pub async fn connection_state_for<H: Host>(
+    host: &H,
+    applied: Option<u64>,
+    since: Option<u64>,
+) -> Result<ConnectionSnapshot> {
+    let connection = &host.shell().connection;
+    match (applied, since) {
+        (Some(stamp), _) => connection
+            .applied(stamp)
+            .map_err(|NotRelayed| Error::NotRelayed),
+        (None, Some(since)) => Ok(connection.wait(since, LONG_POLL_LIMIT).await),
+        (None, None) => Ok(connection.snapshot()),
+    }
+}
+
+#[tauri::command]
+pub async fn connection_state(
+    app: AppHandle,
+    applied: Option<u64>,
+    since: Option<u64>,
+) -> Result<ConnectionSnapshot> {
+    connection_state_for(&app, applied, since).await
 }
 
 /// Checks for an update with the live session's token. The generation is read before the token,

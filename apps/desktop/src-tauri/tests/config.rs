@@ -1,5 +1,5 @@
 //! The shell's configuration stays narrow: one capability for the main window granting the app's
-//! own six commands and nothing else, a content security policy that lets the web view's commands
+//! own seven commands and nothing else, a content security policy that lets the web view's commands
 //! through Tauri's IPC protocol and reach no remote server, and load no image from another host but
 //! through the shell's image scheme, no
 //! asset protocol, no global Tauri object, the https scheme on Windows
@@ -50,13 +50,16 @@ fn sources() -> Vec<(String, String)> {
     out
 }
 
-const COMMANDS: [&str; 6] = [
+const COMMANDS: [&str; 7] = [
     "allow-session-status",
     "allow-sign-in",
     "allow-sign-out",
     "allow-server-request",
     "allow-update-check",
     "allow-update-install",
+    // Phase 9's connection state (src/connection.rs; client.md 3.8): its own command, with its
+    // own permission (PLAN-phase9.md 9ab).
+    "allow-connection-state",
 ];
 
 #[test]
@@ -456,6 +459,59 @@ fn the_window_s_size_and_position_are_recorded_from_the_main_window_s_events() {
 }
 
 #[test]
+fn the_connection_state_hears_of_the_window() {
+    // client.md 3.8: the app's own pages that finished loading, counted in the page-load hook that
+    // shows the window; the window shown, and hidden by an identity change's restart; on Windows,
+    // the subclass, installed once the window is built; and the main window's activation and
+    // resizes, from the app's window events (lib.rs calls commands::on_window_event).
+    let window = text("src/window.rs");
+    let load = &window[position(&window, ".on_page_load(move |window, page| {")..];
+    let load = &load[..position(load, ".build()?;")];
+    let finished = position(load, "if should_show(page.event(), page.url(), &origins) {");
+    let counted = position(load, "loads.page_loaded();");
+    let shown = position(load, "if first_load.fire() {");
+    assert!(finished < counted && counted < shown);
+    assert!(window.contains(
+        "    if window.show().is_ok() {\n        window.state::<Shell>().connection.hidden(false);\n    }"
+    ));
+    let built = position(&window, ".build()?;");
+    let installed = position(
+        &window,
+        "subclass::install(handle.0, Arc::clone(&app.state::<Shell>().connection));",
+    );
+    assert!(built < installed);
+    let setup = &window[position(&window, "pub fn setup(app: &mut App)")..];
+    let setup = &setup[..position(setup, "\n}\n")];
+    assert_eq!(setup.matches("subclass::install(").count(), 1);
+    let commands = text("src/commands.rs");
+    let restart = &commands[position(&commands, "    fn restart(&self) {\n")..];
+    let restart = &restart[..position(restart, "\n    }\n")];
+    let hidden = position(restart, "let _ = window.hide();");
+    let told = position(restart, "self.shell().connection.hidden(true);");
+    assert!(hidden < told);
+    let events = &commands[position(
+        &commands,
+        "pub fn on_window_event<R: Runtime>(window: &Window<R>, event: &WindowEvent) {",
+    )..];
+    let events = &events[..position(events, "\n}\n")];
+    for arm in [
+        "if window.label() != crate::window::MAIN {\n        return;\n    }",
+        "WindowEvent::Focused(true) => {\n            app.shell().connection.activated();\n            start_end_check(app, Trigger::Focus);\n        }",
+        "WindowEvent::Resized(_) => {\n            if let Ok(minimised) = window.is_minimized() {\n                app.shell().connection.minimised(minimised);\n            }\n        }",
+    ] {
+        assert!(events.contains(arm), "on_window_event holds {arm}");
+    }
+    let lib = text("src/lib.rs");
+    let handler = &lib[position(
+        &lib,
+        "fn window_event<R: Runtime>(window: &Window<R>, event: &WindowEvent) {",
+    )..];
+    assert!(
+        handler[..position(handler, "\n}\n")].contains("commands::on_window_event(window, event);")
+    );
+}
+
+#[test]
 fn the_window_s_size_and_position_are_saved_before_an_update_installs() {
     // On Windows the updater starts the installer and exits the process inside
     // download_and_install: no window event or exit handler runs after it.
@@ -479,7 +535,7 @@ fn the_window_s_size_and_position_are_saved_before_an_update_installs() {
 
 /// Every print in the shell: the file under src/, the line, and why it holds no address. A print
 /// that is not here fails the_shell_prints_no_address until it is listed with its reason.
-const PRINTS: [(&str, &str, &str); 13] = [
+const PRINTS: [(&str, &str, &str); 14] = [
     (
         "protection.rs",
         "eprintln!(\"{}\", describe(reading));",
@@ -557,6 +613,12 @@ const PRINTS: [(&str, &str, &str); 13] = [
         "the sweep's note in development builds: counts only, never a path or a folder's name \
          (src/web_folder.rs, sweep_line, and its test \
          sweep_runs_on_its_own_thread_and_notes_counts_only)",
+    ),
+    (
+        "window.rs",
+        "eprintln!(\"{UNREGISTERED}\");",
+        "the window subclass's note in development builds on Windows when the window could not be \
+         registered for the session's lock (client.md 3.8): its fixed text, UNREGISTERED, alone",
     ),
 ];
 

@@ -184,6 +184,7 @@ const ALL_KINDS = Object.keys({
   protection: 1,
   protectionChanged: 1,
   protectionUnread: 1,
+  notRelayed: 1,
 } satisfies Record<NativeErrorKind, 1>) as NativeErrorKind[];
 
 describe("a native error", () => {
@@ -200,9 +201,10 @@ describe("a native error", () => {
       storage: SIGN_IN_MESSAGES.storage,
       restarting: SIGN_IN_MESSAGES.restarting,
       protection: SIGN_IN_MESSAGES.protection,
-      // Phase 9's copy-only routes' kinds (8ab): never a sign-in's.
+      // Phase 9's copy-only routes' kinds (8ab), and the connection state's (9ab): never a sign-in's.
       protectionChanged: SIGN_IN_MESSAGES.failed,
       protectionUnread: SIGN_IN_MESSAGES.failed,
+      notRelayed: SIGN_IN_MESSAGES.failed,
       invalid: "Signing in failed. Try again in a few minutes.",
       path: SIGN_IN_MESSAGES.failed,
       method: SIGN_IN_MESSAGES.failed,
