@@ -1190,7 +1190,7 @@ describe("what the records say the native check reads of the protection line (RV
     const comment = oneLine(read("../src/platform/protection-line.tsx"));
     const said = /In WebView2, the native check's LM25 and LM26 \(8w\) read ([^.]+)\./.exec(comment);
     expect(said, "the sentence that names what LM25 and LM26 read").not.toBeNull();
-    expect(said![1].split(/, | and /).map((id) => id.trim()).sort()).toEqual(readByScripts);
+    expect((said?.[1] ?? "").split(/, | and /).map((id) => id.trim()).sort()).toEqual(readByScripts);
     expect(comment).toContain("release.spec.ts reads every one of them");
   });
 
@@ -1202,6 +1202,6 @@ describe("what the records say the native check reads of the protection line (RV
     expect(rowsIn(bullet!)).toEqual(["LM25", "LM26"]);
     const sentence = /the protection line's texts get a WebView2 result only (?:with|from) ([^.;]+)/.exec(oneLine(read("../e2e/release.spec.ts")));
     expect(sentence, "release.spec.ts's sentence on the line's WebView2 result").not.toBeNull();
-    expect(rowsIn(sentence![1])).toEqual(["LM25", "LM26"]);
+    expect(rowsIn(sentence?.[1] ?? "")).toEqual(["LM25", "LM26"]);
   });
 });
