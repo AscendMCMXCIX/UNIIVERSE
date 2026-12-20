@@ -648,7 +648,8 @@ describe("F0 in native-check.mjs", () => {
 
   it("starts the WebDriver build itself, with no WEBVIEW2_* variable and the run's refusing proxy, never through tauri-driver's launch", () => {
     const start = between("async function startAttached(", "\n}\n");
-    expect(start).toContain("const env = attachEnvironment(process.env, refusingProxy);");
+    // cutEnvironment changes the cut switch alone (LM15; native-check-local.test.ts): set where the launch names a step.
+    expect(start).toContain("const env = cutEnvironment(attachEnvironment(process.env, refusingProxy), cut);");
     // The disk pass (K18) puts TEMP and TMP on its volume's drive, and changes nothing else.
     expect(start).toContain('spawn(app, [], { env: launchTemp ? withVariable(withVariable(env, "TEMP", launchTemp), "TMP", launchTemp) : env, stdio: "ignore" })');
     expect(start.match(/\bspawn\(/g)).toHaveLength(1);

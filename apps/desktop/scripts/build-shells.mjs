@@ -20,7 +20,8 @@
   which step 3's link writes again, and a linker may write it in place.
 
   --webdriver merges the WebDriver build's configuration into both (scripts/webdriver-build.mjs:
-  WebView2's DevTools port, which msedgedriver needs on Windows). Both shells are then for the
+  WebView2's DevTools port, which msedgedriver needs on Windows), and turns on the native check's
+  cut switch in both (webdriver-build.mjs, CUT_FEATURE; RV-F2-1). Both shells are then for the
   native check only: build again without it before running either as the app.
 
     node scripts/build-shells.mjs [--webdriver]
@@ -30,7 +31,7 @@ import { copyFileSync, mkdirSync, readFileSync, statSync, unlinkSync, writeFileS
 import { createRequire } from "node:module";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { webdriverConfig } from "./webdriver-build.mjs";
+import { webdriverArgs, webdriverConfig } from "./webdriver-build.mjs";
 
 /** Each shell: its binary's name in the target directory's release/, and the configuration merged over tauri.conf.json (none for the release shell). */
 export const SHELLS = Object.freeze({
@@ -77,13 +78,13 @@ export function targetDirectory(tauriDir, run = spawnSync) {
  * The steps that build both shells, in order: the test shell, its binary moved to its own name, then
  * the release shell, all in the target directory's release/. Every configuration file is given by
  * its absolute path.
- * @param {{ root: string, windows: boolean, targetDir: string, webdriverConfig?: string | null }} options the desktop app's folder; cargo's target directory (targetDirectory); with webdriverConfig, the WebDriver build's configuration file, merged into both
+ * @param {{ root: string, windows: boolean, targetDir: string, webdriverConfig?: string | null }} options the desktop app's folder; cargo's target directory (targetDirectory); with webdriverConfig, the WebDriver build's configuration file, merged into both, and the cut switch's feature on in both (webdriverArgs)
  * @returns {Step[]}
  */
 export function shellSteps({ root, windows, targetDir, webdriverConfig: webdriver = null }) {
   const tauriDir = join(root, "src-tauri");
   const release = join(targetDir, "release");
-  const extra = webdriver ? ["--config", webdriver] : [];
+  const extra = webdriver ? webdriverArgs(webdriver) : [];
   return [
     { kind: "tauri", what: "the test shell", args: ["build", "--no-bundle", "--config", join(tauriDir, /** @type {string} */ (SHELLS.test.config)), ...extra] },
     { kind: "move", what: "the test shell's binary, to its own name", from: join(release, shellBinary("release", windows)), to: join(release, shellBinary("test", windows)) },

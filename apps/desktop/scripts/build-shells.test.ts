@@ -55,11 +55,13 @@ describe("the shells' build", () => {
     expect([shellBinary("release", true), shellBinary("test", true), shellBinary("release", false), shellBinary("test", false)]).toEqual(["uniiverse.exe", "uniiverse-test.exe", "uniiverse", "uniiverse-test"]);
   });
 
-  it("with the WebDriver build's configuration, merges it into both shells, after the test shell's own", () => {
+  it("with the WebDriver build's configuration, merges it into both shells, after the test shell's own, and turns the cut switch on in both (RV-F2-1)", () => {
     const webdriver = join(targetDir, "webdriver.conf.json");
     const steps = shellSteps({ root, windows: true, targetDir, webdriverConfig: webdriver });
-    expect(tauriStep(steps[0]).args).toEqual(["build", "--no-bundle", "--config", join(tauriDir, "tauri.test.conf.json"), "--config", webdriver]);
-    expect(tauriStep(steps[2]).args).toEqual(["build", "--no-bundle", "--config", webdriver]);
+    expect(tauriStep(steps[0]).args).toEqual(["build", "--no-bundle", "--config", join(tauriDir, "tauri.test.conf.json"), "--config", webdriver, "--features", "native-check-cuts"]);
+    expect(tauriStep(steps[2]).args).toEqual(["build", "--no-bundle", "--config", webdriver, "--features", "native-check-cuts"]);
+    // Without --webdriver, no feature: the shells people run have no cut switch.
+    for (const step of shellSteps({ root, windows: true, targetDir })) if (step.kind === "tauri") expect(step.args).not.toContain("--features");
   });
 
   it("moves the binary Cargo builds: the release shell's name is Cargo.toml's one binary", () => {

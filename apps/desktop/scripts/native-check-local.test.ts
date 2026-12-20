@@ -9,6 +9,9 @@ import type { RecordedRequest } from "./local-server.mjs";
 import {
   APP_PAGE,
   CONNECTION_MESSAGE,
+  CUT_EXIT_CODE,
+  CUT_STEPS,
+  CUT_VARIABLE,
   LAUNCH_TEMP,
   LOCAL_CHECKS,
   LOCAL_STEPS,
@@ -17,6 +20,7 @@ import {
   SESSION_PATHS,
   SETUP_BUTTONS,
   appOpened,
+  cutEnvironment,
   dataFolderProblem,
   describeOutcome,
   describeReset,
@@ -28,6 +32,7 @@ import {
   folderHolds,
   gateReading,
   interruptedOutcome,
+  interruptedPoint,
   lm0,
   lm10,
   lm11,
@@ -829,6 +834,8 @@ interface Faults {
   deleteWhenSignedOut?: boolean;
   /** A start that finds a folder with no owner beside a record keeps the record (row 7 broken: RV-F2-1's mutant). */
   row7KeepsRecord?: boolean;
+  /** The build has no cut switch: a sign-out in a launch with it runs to its end, and the app restarts. */
+  noCut?: boolean;
 }
 
 function identityWorld(faults: Faults = {}) {
@@ -853,6 +860,8 @@ function identityWorld(faults: Faults = {}) {
     autofill: new Map<string, number>(),
     running: false,
     page: { path: null as string | null, screen: null as string | null },
+    /** The cut switch the running process was launched with. */
+    cut: null as string | null,
   };
   const send = (method: string, path: string, bearer: boolean, status: number | null) =>
     w.requests.push({ method, path, requestHeaders: bearer ? ["authorization", "user-agent"] : ["user-agent"], responseHeaders: [], status });
@@ -914,15 +923,16 @@ function identityWorld(faults: Faults = {}) {
   const ok = { ok: true, refused: null, processes: { before: 0, after: 0 }, folder: { before: false, after: false }, credentials: { before: 0, deleted: 0, after: 0 }, authFailures: { cleared: 0, left: 0 } };
   const context: IdentityContext = {
     reset: async () => {
-      Object.assign(w, { web: null, record: null, kept: false, pending: [], running: false });
+      Object.assign(w, { web: null, record: null, kept: false, pending: [], running: false, cut: null });
       w.folders.clear();
       return ok;
     },
-    launch: async ({ keep = false, restarts = false } = {}) => {
+    launch: async ({ keep = false, restarts = false, cut = null } = {}) => {
       if (!keep) {
         w.web = null;
         w.folders.clear();
       }
+      w.cut = cut;
       const again = boot();
       if (restarts) return { attached: false, why: null, restart: again ? restart() : { process: false, exited: false, ms: 15_000 } };
       return { attached: true, why: null };
@@ -961,15 +971,38 @@ function identityWorld(faults: Faults = {}) {
       w.kept = false;
       return { restarting: true, problem: null, restart: restart() };
     },
+    // An interruption from outside lands before the sign-out's native work (under 50 ms), or after all of it; from 200 ms
+    // the restart has come too, and its new process's start ran before the interruption ended it.
     interruptSignOut: async (_how, after) => {
+      let restarted = false;
       if (after >= 50) {
         if (faults.mix) w.web = { ...w.web!, owner: null };
         else newFolder();
         if (w.record) w.pending.push(w.record.who);
         w.record = null;
         w.kept = false;
+        if (after >= 200 && !faults.noRestart) {
+          restart();
+          restarted = true;
+        }
       }
       w.running = false;
+      return { restarted };
+    },
+    // The sign-out's steps in their order up to the switch's (the state, the record, the pictures), then the switch's
+    // exit; a build without the switch runs them all and restarts.
+    cutSignOut: async () => {
+      const cut = faults.noCut ? null : w.cut;
+      if (faults.mix) w.web = { ...w.web!, owner: null };
+      else newFolder();
+      if (cut !== "state") {
+        if (w.record) w.pending.push(w.record.who);
+        w.record = null;
+        w.kept = false;
+      }
+      if (cut === null) restart();
+      w.running = false;
+      return { exited: true, code: cut === null ? 0 : CUT_EXIT_CODE, ms: cut === null ? 250 : 40 };
     },
     page: async () => ({ ...w.page }),
     press: async () => {
@@ -1084,6 +1117,85 @@ describe("8p's identity checks (LM13-LM17, LM21-LM21c), against a model of the s
       expect(verdict.status, `${value}: ${verdict.detail}`).toBe("fail");
       expect(verdict.detail, String(value)).toMatch(/cut after the state/);
     }
+  });
+
+  it("LM15 counts where each interrupted sign-out stopped before its relaunch, then cuts one after each step: rows 7, 6 and 6 (RV-F2-1)", async () => {
+    // 0, 100 and 200 ms in turn: not begun, after the record (no restart yet), done (the restart's start ran).
+    const afters = [0, 0.25, 0.5];
+    let round = 0;
+    const verdict = await lm15(identityWorld().context, { random: () => afters[round++ % afters.length]! });
+    expect(verdict.status, verdict.detail).toBe("pass");
+    expect(verdict.detail).toContain(
+      "stopped 4 not begun, 0 after the state, 3 after the record, 3 done, 0 at no point of the order; after the relaunch 4 signed in, in the same folder, with the credential; 6 signed out, the old folder gone; 0 a mix",
+    );
+    for (const [step, row, point, pending] of [
+      ["state", 7, "after the state", "absent"],
+      ["record", 6, "after the record", "present"],
+      ["pictures", 6, "after the record", "present"],
+    ] as const) {
+      expect(verdict.detail).toContain(`the cut after the ${step}: the process exited with ${CUT_EXIT_CODE} after`);
+      expect(verdict.detail).toContain(`the cut after the ${step}, before the relaunch: stopped ${point} (web-folder.json: owner none, notice none; the credential ${step === "state" ? "present" : "absent"}; the pending entry ${pending})`);
+      expect(verdict.detail).toContain(`the cut after the ${step}, after the relaunch (row ${row}): signed out`);
+      expect(verdict.detail).toContain(
+        `the cut after the ${step}: the server told (POST /api/desktop/session/end with a bearer); the pending entry gone; the member's desktop session rows: 0; the private picture folders hold 0 entr(ies), the trash 0`,
+      );
+    }
+  });
+
+  it("LM15 fails when the build has no cut switch: the sign-out runs to its end and restarts (RV-F2-1)", async () => {
+    const verdict = await lm15(identityWorld({ noCut: true }).context, { random: () => 0.5 });
+    expect(verdict.status).toBe("fail");
+    expect(verdict.detail).toMatch(/the cut after the state: the process exited with 0 after/);
+    expect(verdict.detail).toMatch(/the cut after the state, before the relaunch: stopped after the record/);
+  });
+
+  it("tells where an interrupted sign-out stopped from web-folder.json, the credential and the restart (RV-F2-1)", () => {
+    const before = { web: { folder: "a", owner: "t", notice: null }, tag: "t", folder: "a", main: true, restarted: false };
+    const fresh = { folder: "b", owner: null, notice: null };
+    expect(interruptedPoint(before)).toBe("notBegun");
+    expect(interruptedPoint({ ...before, web: fresh })).toBe("afterState");
+    expect(interruptedPoint({ ...before, web: fresh, main: false })).toBe("afterRecord");
+    expect(interruptedPoint({ ...before, web: fresh, main: false, restarted: true })).toBe("done");
+    for (const other of [
+      { ...before, web: null },
+      { ...before, restarted: true },
+      { ...before, main: false },
+      { ...before, web: { folder: "b", owner: "t", notice: null } },
+      { ...before, web: { folder: "a", owner: null, notice: null } },
+      { ...before, web: { folder: "a", owner: null, notice: null }, main: false },
+      { ...before, web: { folder: "b", owner: "u", notice: null }, main: false },
+      { ...before, web: fresh, restarted: true },
+    ]) expect(interruptedPoint(other), JSON.stringify(other)).toBe("other");
+  });
+
+  it("puts the cut switch only in the environment of a launch that names a step, in place of any of its name in another case (RV-F2-1)", () => {
+    const env = { PATH: "p", uniiverse_cut_after: "state", Uniiverse_Cut_After: "record", HTTPS_PROXY: "x" };
+    expect(cutEnvironment(env, null)).toEqual({ PATH: "p", HTTPS_PROXY: "x" });
+    for (const step of CUT_STEPS) expect(cutEnvironment(env, step)).toEqual({ PATH: "p", HTTPS_PROXY: "x", [CUT_VARIABLE]: step });
+    expect(() => cutEnvironment(env, "all" as never)).toThrow(/no step of an identity change/);
+  });
+
+  it("names the shell's own switch: its variable, its exit code and its steps in the order of an identity change (src-tauri/src/commands.rs)", () => {
+    const commands = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "..", "src-tauri", "src", "commands.rs"), "utf8");
+    expect(commands).toContain(`pub const CUT_VARIABLE: &str = "${CUT_VARIABLE}";`);
+    expect(commands).toContain(`pub const CUT_EXIT_CODE: i32 = ${CUT_EXIT_CODE};`);
+    const variant = (step: string) => step[0]!.toUpperCase() + step.slice(1);
+    const cutStep = commands.slice(commands.indexOf("pub fn cut_step("));
+    const arms = [...cutStep.slice(0, cutStep.indexOf("\n}\n")).matchAll(/"([a-z]+)" => Some\(Step::([A-Za-z]+)\)/g)].map((arm) => [arm[1], arm[2]]);
+    expect(arms).toEqual(CUT_STEPS.map((step) => [step, variant(step)]));
+    const steps = commands.slice(commands.indexOf("pub enum Step {"));
+    const variants = [...steps.slice(0, steps.indexOf("\n}\n")).matchAll(/^ {4}([A-Z][a-z]+),$/gm)].map((line) => line[1]);
+    expect(variants).toEqual(CUT_STEPS.map(variant));
+  });
+
+  it("native-check.mjs gives the switch to the launch that names it alone (RV-F2-1)", () => {
+    // Every launch's environment comes from the check's own, which loses the switch as the check starts; only the
+    // attached launch that names a step gets it back.
+    const nativeCheck = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "native-check.mjs"), "utf8");
+    const cleared = nativeCheck.indexOf("for (const key of Object.keys(process.env)) if (key.toUpperCase() === CUT_VARIABLE) delete process.env[key];");
+    expect(cleared).toBeGreaterThan(0);
+    expect(cleared).toBeLessThan(nativeCheck.indexOf("spawn(app, "));
+    expect(nativeCheck).toContain("const env = cutEnvironment(attachEnvironment(process.env, refusingProxy), cut);");
   });
 
   it("LM16 fails when the notice does not show again for B, and when A's markers are left", async () => {

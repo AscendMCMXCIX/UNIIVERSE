@@ -131,6 +131,15 @@ export declare const RESTART_WITHIN: number;
 export declare const FOLDER_GONE_WITHIN: number;
 export declare const SERVER_TOLD_WITHIN: number;
 export declare const INTERRUPTIONS: Readonly<{ count: number; longest: number }>;
+/** A step of an identity change the cut switch can stop after (src-tauri/src/commands.rs, cut_step). */
+export type CutStep = "state" | "record" | "pictures";
+export declare const CUT_VARIABLE: string;
+export declare const CUT_EXIT_CODE: number;
+export declare const CUT_STEPS: readonly CutStep[];
+export declare const CUT_WITHIN: number;
+export declare function cutEnvironment(env: Record<string, string | undefined>, cut: CutStep | null): Record<string, string | undefined>;
+/** Where an interrupted sign-out stopped, read before the relaunch (interruptedPoint). */
+export type InterruptedPoint = "notBegun" | "afterState" | "afterRecord" | "done" | "other";
 /** web-folder.json's fields the checks compare. */
 export interface WebState {
   folder: string;
@@ -156,8 +165,9 @@ export interface IdentityContext {
   /**
    * Starts the app: attached (K8), its page ready; with keep, on the folder web-folder.json names (else the profile goes
    * first); with restarts, not attached: the launch's restart is awaited instead (RESTART_WITHIN), and attach() follows.
+   * With cut, the launch's environment holds the cut switch at that step (CUT_VARIABLE); no other launch's does.
    */
-  launch(options?: { keep?: boolean; restarts?: boolean }): Promise<{ attached: boolean; why: string | null; restart?: RestartSeen | null }>;
+  launch(options?: { keep?: boolean; restarts?: boolean; cut?: CutStep | null }): Promise<{ attached: boolean; why: string | null; restart?: RestartSeen | null }>;
   /** A session attached to the app that runs now (after a restart): whether it attached, and why not. */
   attach(): Promise<{ attached: boolean; why: string | null }>;
   /**
@@ -174,8 +184,18 @@ export interface IdentityContext {
   until(state: string, within: number): Promise<boolean>;
   /** The sign-out through the page's own invoke: its reply (restarting, or the problem), and the restart that follows. */
   signOut(): Promise<{ restarting: boolean | null; problem: string | null; restart: RestartSeen | null }>;
-  /** A sign-out through the page's own invoke, interrupted after `after` ms by WM_CLOSE or TerminateProcess; then every process of the app ended. */
-  interruptSignOut(how: "close" | "terminate", after: number): Promise<void>;
+  /**
+   * A sign-out through the page's own invoke, interrupted after `after` ms by WM_CLOSE or TerminateProcess; then every
+   * process of the app ended. Whether a process of the app the launch had not started ran once the launch's had exited:
+   * the restart's, so the sign-out had finished.
+   */
+  interruptSignOut(how: "close" | "terminate", after: number): Promise<{ restarted: boolean }>;
+  /**
+   * A sign-out through the page's own invoke in a launch with the cut switch (launch's cut): whether the launch's process
+   * exited within CUT_WITHIN, its exit code, and after how long; then every process of the app ended. Throws when the app
+   * that runs is not a launch of the check's own.
+   */
+  cutSignOut(): Promise<{ exited: boolean; code: number | null; ms: number }>;
   /** The start's outcome, once settled (30 s at most). */
   page(): Promise<PageSeen>;
   /** Presses a start screen's button, then the page it leads to. */
@@ -232,6 +252,7 @@ export declare function interruptedOutcome(seen: {
   credential: boolean;
   gone: boolean | null;
 }): { kind: "signedIn" | "signedOut" | "mix"; said: string };
+export declare function interruptedPoint(seen: { web: WebState | null; tag: string; folder: string; main: boolean; restarted: boolean }): InterruptedPoint;
 type LocalVerdict = Promise<{ status: "pass" | "fail" | "skip"; detail: string }>;
 export declare function lm13(context: IdentityContext): LocalVerdict;
 export declare function lm14(context: IdentityContext): LocalVerdict;
