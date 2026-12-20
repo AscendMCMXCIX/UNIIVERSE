@@ -6,11 +6,62 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { COPY_NAME, SEAL_NAME } from "../src/platform/copy-files";
 import { hideOpfs } from "../src/platform/opfs-guard";
 import { ACTION_LABELS, sessionScreen } from "../src/platform/session-screens";
+import { explainLoginFailure } from "@/domain/login-messages";
+import { parseBranding } from "@/domain/branding";
+import { tooManyAttempts } from "@/server/auth/sign-in";
+import { DEFAULT_INSTALLATION_NAME } from "../build/installation-name";
 import { SIGN_IN_MESSAGES } from "../src/platform/sign-in";
 import type { RecordedRequest } from "./local-server.mjs";
+import { tokenFormsInText, type TokenScan } from "./native-check-scan.mjs";
 import {
   APP_PAGE,
   BACK_WITHIN,
+  BRAND_NAME,
+  END_CHECK_SETTLE,
+  END_CHECK_WITHIN,
+  GENERIC_REFUSAL,
+  INSTALLATION_NAME,
+  LOGIN_ALERT,
+  LOGIN_SUBMIT,
+  PAGE_PLACES,
+  PAGE_TOKENS,
+  SUBMIT_IDLE,
+  THROTTLE_AFTER,
+  THROTTLE_MESSAGE,
+  THROTTLE_WINDOW_MINUTES,
+  TOKEN_SCAN_WITHIN,
+  atSignIn,
+  describeAlert,
+  describePage,
+  lm1,
+  lm12,
+  lm12Verdict,
+  lm1Verdict,
+  lm2,
+  lm20,
+  lm20Verdict,
+  lm2Verdict,
+  lm3,
+  lm3Verdict,
+  lm4,
+  lm4Verdict,
+  lm5,
+  lm5Verdict,
+  lm9,
+  lm9Verdict,
+  pageOpened,
+  throttleMinutes,
+  type Lm12Seen,
+  type Lm1Seen,
+  type Lm20Seen,
+  type Lm2Seen,
+  type Lm3Seen,
+  type Lm4Seen,
+  type Lm9Seen,
+  type PageSeen,
+  type Refusal,
+  type ResetResult,
+  type SignInContext,
   CONNECTION_MESSAGE,
   COPY_DIRECTORY,
   COPY_READ,
@@ -588,7 +639,7 @@ describe("LM0's reading of the shell's status", () => {
 });
 
 describe("LM0", () => {
-  const SIGN_IN = { method: "POST", path: "/api/desktop/session", requestHeaders: ["host", "user-agent", "content-type", "content-length"], responseHeaders: ["content-type"], status: 401 };
+  const SIGN_IN = { method: "POST", path: "/api/desktop/session", requestHeaders: ["host", "user-agent", "content-type", "content-length"], responseHeaders: ["content-type"], status: 401, desktopAgent: true, tokenInTarget: false };
   const clear = { processes: 0, folder: false, credentials: 0, authFailures: 0 };
   /** A stand-in harness where everything works: the app starts, /login renders, the sign-in is recorded and refused, the reset clears what was made. */
   const harness = (overrides: Partial<LocalContext> = {}, { leaveCredential = false } = {}) => {
@@ -671,7 +722,7 @@ describe("LM0", () => {
 });
 
 describe("LM19 (F1, 8o): the web view runs only on the folder the app chose", () => {
-  const SIGN_IN = { method: "POST", path: "/api/desktop/session", requestHeaders: ["host", "user-agent", "content-type", "content-length"], responseHeaders: ["content-type"], status: 200 };
+  const SIGN_IN = { method: "POST", path: "/api/desktop/session", requestHeaders: ["host", "user-agent", "content-type", "content-length"], responseHeaders: ["content-type"], status: 200, desktopAgent: true, tokenInTarget: false };
   const done = { ok: true, refused: null, processes: { before: 0, after: 0 }, folder: { before: false, after: false }, credentials: { before: 0, deleted: 0, after: 0 }, authFailures: { cleared: 0, left: 0 } };
   /** A stand-in harness where everything works: the launch elsewhere is refused its sign-in, sending nothing; the attached launch runs on its own folder, and its sign-in goes through. */
   const harness = (overrides: Partial<Lm19Context> = {}) => {
@@ -784,24 +835,15 @@ describe("LM19 (F1, 8o): the web view runs only on the folder the app chose", ()
     }
   });
 
-  it("runs in step A, after LM0 and the disk pass's first check, and native-check.mjs decides it on Windows and skips it elsewhere with its reason", () => {
+  it("runs last in step A, after LM0, the disk pass's first check and 8v's and 8w's rows (8w's table), and native-check.mjs decides it on Windows and skips it elsewhere with its reason", () => {
     const nativeCheck = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "native-check.mjs"), "utf8");
     expect(LOCAL_CHECKS.lm19!.step).toBe("A");
     expect(LOCAL_CHECKS.lm19!.name).toMatch(/^LM19 \(F1\): /);
-    expect(localChecksOf("A")).toEqual([
-      LOCAL_CHECKS.lm0!.name,
-      LOCAL_CHECKS.diskOn!.name,
-      LOCAL_CHECKS.lm19!.name,
-      LOCAL_CHECKS.lm6!.name,
-      LOCAL_CHECKS.lm7!.name,
-      LOCAL_CHECKS.lm8!.name,
-      LOCAL_CHECKS.lm10!.name,
-      LOCAL_CHECKS.lm11!.name,
-      LOCAL_CHECKS.lm18!.name,
-    ]);
+    expect(localChecksOf("A")).toEqual(["lm0", "diskOn", "lm1", "lm2", "lm3", "lm4", "lm5", "lm6", "lm7", "lm8", "lm9", "lm10", "lm11", "lm12", "lm18", "lm19"].map((id) => LOCAL_CHECKS[id]!.name));
     expect(nativeCheck).toMatch(/if \(!windows\) skip\(LOCAL_CHECKS\.lm19\.name, /);
-    expect(nativeCheck).toContain("decide(LOCAL_CHECKS.lm19.name, await lm19(lm19Context));");
-    expect(nativeCheck.indexOf("LOCAL_CHECKS.lm19.name")).toBeGreaterThan(nativeCheck.indexOf("record(LOCAL_CHECKS.diskOn.name, "));
+    expect(nativeCheck).toContain('else await run("lm19", async () => decide(LOCAL_CHECKS.lm19.name, await lm19(lm19Context)));');
+    expect(nativeCheck.indexOf("LOCAL_CHECKS.lm19.name")).toBeGreaterThan(nativeCheck.indexOf("decide(LOCAL_CHECKS.lm18.name, await lm18(sessionContext))"));
+    expect(nativeCheck.indexOf("decide(LOCAL_CHECKS.lm18.name, await lm18(sessionContext))")).toBeGreaterThan(nativeCheck.indexOf("record(LOCAL_CHECKS.diskOn.name, "));
   });
 
   it("launches elsewhere with WEBVIEW2_USER_DATA_FOLDER over the attach start's environment, and finds its DevTools port under that folder's EBWebView", () => {
@@ -874,7 +916,7 @@ function identityWorld(faults: Faults = {}) {
     deactivated: new Set<string>(),
     revoked: new Set<string>(),
     serverUp: true,
-    requests: [] as Array<{ method: string; path: string; requestHeaders: string[]; responseHeaders: string[]; status: number | null }>,
+    requests: [] as RecordedRequest[],
     markers: new Map<string, string>(),
     /** The folders holding a copy of the team's data, made at the notice's Continue: its roster holds every member's display name, which is a synthetic member's username (local-server.mjs). */
     copies: new Set<string>(),
@@ -883,7 +925,7 @@ function identityWorld(faults: Faults = {}) {
     page: { path: null as string | null, screen: null as string | null },
   };
   const send = (method: string, path: string, bearer: boolean, status: number | null) =>
-    w.requests.push({ method, path, requestHeaders: bearer ? ["authorization", "user-agent"] : ["user-agent"], responseHeaders: [], status });
+    w.requests.push({ method, path, requestHeaders: bearer ? ["authorization", "user-agent"] : ["user-agent"], responseHeaders: [], status, desktopAgent: true, tokenInTarget: false });
   const newFolder = (notice: string | null = null) => {
     const id = fresh();
     w.web = { folder: id, owner: null, notice };
@@ -1202,7 +1244,8 @@ describe("8p's identity checks (LM13-LM17, LM21-LM21c), against a model of the s
     // 8ab's protection rows run after them, each from a reset of its own (runProtectionRows): step B's
     // list is the order the step runs, which the tally's "no outcome" pass and a calibration's skips follow.
     const protection = ["lm28", "lm23", "lm27", "lm25", "lm26", "lm24"];
-    expect(localChecksOf("B")).toEqual([LOCAL_CHECKS.diskOff!.name, ...[...names, ...protection].map((name) => LOCAL_CHECKS[name]!.name)]);
+    // LM20 (8w) last, after every other row's sign-ins: the throttle.
+    expect(localChecksOf("B")).toEqual([LOCAL_CHECKS.diskOff!.name, ...[...names, ...protection, "lm20"].map((name) => LOCAL_CHECKS[name]!.name)]);
     let at = nativeCheck.indexOf("record(LOCAL_CHECKS.diskOff.name, ");
     expect(at).toBeGreaterThan(0);
     for (const name of names) {
@@ -1210,7 +1253,9 @@ describe("8p's identity checks (LM13-LM17, LM21-LM21c), against a model of the s
       expect(decided, name).toBeGreaterThan(at);
       at = decided;
     }
-    expect(nativeCheck.indexOf('if (step === "B" && !CALIBRATION_BUILD) await runProtectionRows(harness, decide, diskPass !== null);')).toBeGreaterThan(at);
+    const protectionRows = nativeCheck.indexOf('if (step === "B" && !CALIBRATION_BUILD) await runProtectionRows(harness, decide, diskPass !== null);');
+    expect(protectionRows).toBeGreaterThan(at);
+    expect(nativeCheck.indexOf('if (step === "B" && !CALIBRATION_BUILD) await run("lm20", async () => decide(LOCAL_CHECKS.lm20.name, await lm20(sessionContext)));')).toBeGreaterThan(protectionRows);
     expect(nativeCheck).toMatch(/if \(!windows\) for \(const name of IDENTITY_CHECKS\) skip\(LOCAL_CHECKS\[name\]\.name, /);
   });
 
@@ -1672,7 +1717,7 @@ describe("8v's local checks: the session while the app is open (LM6, LM7, LM8, L
     made: number;
   };
   const record = (world: World, method: string, path: string, status: number | null) =>
-    world.recorded.push({ method, path, requestHeaders: ["host", "user-agent"], responseHeaders: [], status });
+    world.recorded.push({ method, path, requestHeaders: ["host", "user-agent"], responseHeaders: [], status, desktopAgent: true, tokenInTarget: false });
   /** The app opened at `path` (row 14): a Disk start opens its copy, made now if the folder has none. */
   const openApp = (world: World, path: string): StartOutcome => {
     if (world.mode === "disk" && world.copy === null) {
@@ -2370,5 +2415,785 @@ describe("8v's local checks: the session while the app is open (LM6, LM7, LM8, L
     expect(shown.status).toBe("fail");
     expect(shown.detail).toMatch(/^with the server back, the encryption notice showed again, in a web folder where it had shown/);
     expect(marker.up).toBe(true);
+  });
+});
+
+/*
+  8w's sign-in rows (LM1-LM5, LM9, LM12, LM20) against stand-ins: LM1, LM2 and LM20 against a signed-out
+  app (SessionContext) whose server refuses a wrong password with its sentence and throttles after 8;
+  LM3, LM4, LM5, LM9 and LM12 against 8p's model of the shell (identityWorld) with what they read
+  added: the start's notice and the copy on disk, the attempt asked again, the server's rows, the
+  token's places, the picture and the refusals. Each passes against its stand-in, and fails when the
+  stand-in breaks the rule the row is there for; each verdict says no username, password, token,
+  member id or copyId.
+*/
+/** A desktop token's shape (d1. and 43 base64url characters), made here: never a real token. */
+const TOKEN_SHAPE = `d1.${"Ab9_-".repeat(9).slice(0, 43)}`;
+const COPY_ONE = "c0ffee00-0000-4000-8000-000000000001";
+const COPY_TWO = "c0ffee00-0000-4000-8000-000000000002";
+const signInPage = (overrides: Partial<StartOutcome> = {}): StartOutcome => ({ path: "/login", heading: "Sign in", screen: null, buttons: [], stop: null, alert: null, failed: false, named: false, document: null, ...overrides });
+const signInRequest = (status: number | null, overrides: Partial<RecordedRequest> = {}): RecordedRequest => ({
+  method: "POST",
+  path: "/api/desktop/session",
+  requestHeaders: ["host", "content-type", "user-agent"],
+  responseHeaders: status === 429 ? ["content-type", "retry-after"] : ["content-type"],
+  status,
+  desktopAgent: true,
+  tokenInTarget: false,
+  ...overrides,
+});
+const machineState = (credentials: number, authFailures = 0) => ({ processes: 1, folder: true, credentials, authFailures });
+const copyOf = (copyId: string | null, member = true): CopyOnDisk => (copyId === null ? { directory: false, sealed: false, member: false, copyId: null } : { directory: true, sealed: true, member, copyId });
+const appPage = (path = "/overview"): PageSeen => ({ path, screen: null });
+const claimedBy = (owner: string | null, folder = "f1"): WebState => ({ folder, owner, notice: null });
+const resetDone = (): ResetResult => ({ ok: true, refused: null, processes: { before: 0, after: 0 }, folder: { before: false, after: false }, credentials: { before: 0, deleted: 0, after: 0 }, authFailures: { cleared: 0, left: 0 } });
+/** A verdict says no username, password, token, member id or copyId. */
+const saysNothingOfTheMember = (detail: string) => {
+  for (const secret of ["member-5e1f0a2b3c4d", "a-password-of-the-member", "d1.", "00000000-0000-4000-8000-0000000000b2", "c0ffee00"]) expect(detail).not.toContain(secret);
+};
+
+interface SignedOutFaults {
+  /** Where the start and "/" land (the gate not applied). */
+  landAt?: string;
+  /** The frame's brand text. */
+  name?: string | null;
+  /** A copy on disk in the fresh folder. */
+  copy?: boolean;
+  /** A refused sign-in stores a credential. */
+  stores?: boolean;
+  /** The form shows another text for a refusal. */
+  otherText?: boolean;
+  /** The throttle never refuses. */
+  noThrottle?: boolean;
+  /** The sign-in carries a cookie. */
+  cookie?: boolean;
+  /** The throttle's refusal has no Retry-After. */
+  noRetryAfter?: boolean;
+  /** Every reset clears the throttle's rows, asked to keep them or not. */
+  clearsAlways?: boolean;
+  mode?: "disk" | "memory";
+  diskPass?: boolean;
+  reset?: ResetResult;
+}
+
+/** A signed-out app and its server (sign-in.ts, throttle.ts), for LM1, LM2 and LM20. */
+function signedOutWorld(faults: SignedOutFaults = {}) {
+  const mode = faults.mode ?? "disk";
+  const w = { recorded: [] as RecordedRequest[], failures: 0, rows: 0, credentials: 0, page: null as StartOutcome | null, typed: {} as Record<string, string>, alert: null as string | null, started: false, resets: [] as boolean[] };
+  const at = (path: string) => (w.page = signInPage(path === "/login" ? {} : { path, heading: "The team" }));
+  const context: Partial<SessionContext> = {
+    reset: async ({ keepAuthFailures = false } = {}) => {
+      w.resets.push(keepAuthFailures);
+      if (faults.reset) return faults.reset;
+      const cleared = keepAuthFailures && !faults.clearsAlways ? null : { cleared: w.rows, left: 0 };
+      if (cleared) w.rows = 0;
+      w.credentials = 0;
+      return { ...resetDone(), authFailures: cleared };
+    },
+    state: async () => ({ processes: w.started ? 1 : 0, folder: w.started, credentials: w.credentials, authFailures: w.rows }),
+    start: async () => {
+      w.started = true;
+      at(faults.landAt ?? "/login");
+    },
+    end: async () => {},
+    requests: () => w.recorded.map((request) => ({ ...request, requestHeaders: [...request.requestHeaders], responseHeaders: [...request.responseHeaders] })),
+    member: async (kind) => {
+      const member = { id: "00000000-0000-4000-8000-0000000000b2", kind } as CheckMember;
+      Object.defineProperties(member, { username: { value: "member-5e1f0a2b3c4d", enumerable: false }, password: { value: "a-password-of-the-member", enumerable: false } });
+      return member;
+    },
+    open: async (path) => at(path === "/" ? (faults.landAt ?? "/login") : path),
+    now: async () => w.page,
+    waitFor: async (test) => {
+      for (let i = 0; i < 3; i += 1) {
+        const value = await test();
+        if (value) return value;
+      }
+      return null;
+    },
+    status: async () => ({ state: "none", member: false, mustChangePassword: null, copy: mode }),
+    copyOnDisk: async () => (mode !== "disk" ? null : faults.copy ? { directory: true, sealed: true, member: false, copyId: COPY_ONE } : { directory: false, sealed: false, member: false, copyId: null }),
+    inDiskPass: () => faults.diskPass ?? mode === "disk",
+    type: async (selector, text) => {
+      w.typed[selector] = text;
+    },
+    // The form's submit: the shell's sign_in, then the server's throttle (its claim first) and the password's check.
+    click: async (selector) => {
+      if (selector !== LOGIN_SUBMIT || w.page?.path !== "/login") throw new Error("WebDriver POST /element: no such element");
+      if (w.typed["#username"] !== "member-5e1f0a2b3c4d" || !w.typed["#password"]) return;
+      const headers = ["host", "content-type", "user-agent", ...(faults.cookie ? ["cookie"] : [])];
+      if (!faults.noThrottle && w.failures >= THROTTLE_AFTER) {
+        w.recorded.push(signInRequest(429, { requestHeaders: headers, responseHeaders: faults.noRetryAfter ? ["content-type"] : ["content-type", "retry-after"] }));
+        w.alert = tooManyAttempts(14 * 60 + 10);
+      } else {
+        w.failures += 1;
+        w.rows += 2;
+        w.recorded.push(signInRequest(401, { requestHeaders: headers }));
+        w.alert = faults.otherText ? "Something went wrong." : GENERIC_REFUSAL;
+      }
+      if (faults.stores) w.credentials += 1;
+      w.typed["#password"] = "";
+    },
+    text: async (selector) => {
+      if (selector === LOGIN_SUBMIT) return w.page?.path === "/login" ? SUBMIT_IDLE : null;
+      if (selector === LOGIN_ALERT) return w.alert;
+      if (selector === BRAND_NAME) return faults.name === undefined ? "UNIIVERSE" : faults.name;
+      return null;
+    },
+  };
+  return { context: context as SessionContext, w };
+}
+
+interface SignInFaults extends Faults {
+  mode?: "disk" | "memory";
+  diskPass?: boolean;
+  /** The page's reply to the sign-in holds the token. */
+  tokenToPage?: boolean;
+  /** The copy is made at the sign-in, before the notice's Continue. */
+  copyBeforeNotice?: boolean;
+  /** Each start that opens the app makes a new copy (another copyId). */
+  newCopy?: boolean;
+  /** A token's shape in the page's local storage, in a file, in the server's output. */
+  pageToken?: boolean;
+  fileToken?: boolean;
+  serverToken?: boolean;
+  /** Every request carries this header too. */
+  extraHeader?: string;
+  /** The picture's fetch goes without its bearer. */
+  pictureWithoutBearer?: boolean;
+  /** The SQL deactivation writes a note. */
+  note?: boolean;
+  /** The refusal's end check ends the account (it deletes), as account-ended would. */
+  endDeletes?: boolean;
+  /** A refusal starts no end check. */
+  noEndCheck?: boolean;
+}
+
+/** 8p's model (identityWorld) with what 8w's sign-in rows read added (SignInContext). */
+function signInWorld(faults: SignInFaults = {}) {
+  const { context: base, w } = identityWorld(faults);
+  const mode = faults.mode ?? "disk";
+  const s = {
+    page: { path: "/login", screen: null } as PageSeen,
+    /** The web folders where the notice showed, and the copy on disk in each. */
+    shown: new Set<string>(),
+    copies: new Map<string, { copyId: string; account: string }>(),
+    made: 0,
+    inactive: new Set<string>(["inactive"]),
+    attempts: new Set<string>(),
+    alert: null as string | null,
+  };
+  const folder = () => w.web!.folder;
+  const makeCopy = (who: string) => {
+    s.made += 1;
+    s.copies.set(folder(), { copyId: `c0ffee00-0000-4000-8000-${String(s.made).padStart(12, "0")}`, account: who });
+  };
+  /** The start's page for the record as it stands: a Disk start's notice before the folder's first copy, then the app (decideStart's rows 13 and 14). */
+  const startPage = () => {
+    if (!w.record?.live) s.page = { path: "/login", screen: null };
+    else if (mode === "disk" && !faults.noNotice && !s.shown.has(folder())) s.page = { path: "/", screen: NOTICE_SCREEN };
+    else {
+      if (mode === "disk" && (!s.copies.has(folder()) || faults.newCopy)) makeCopy(w.record.who);
+      s.page = appPage();
+    }
+  };
+  const bearer = (method: string, path: string, status: number | null) =>
+    w.requests.push({ method, path, requestHeaders: ["authorization", "user-agent"], responseHeaders: [], status, desktopAgent: true, tokenInTarget: false });
+  /** The server's refusal (an inactive account), then the refusal's end check (commands.rs, Trigger::Refused): only with an ended record's token. */
+  const refuse = () => {
+    w.requests.push(signInRequest(401, { requestHeaders: ["user-agent"], responseHeaders: [] }));
+    s.alert = GENERIC_REFUSAL;
+    if (w.record && !w.record.live && !faults.noEndCheck) {
+      bearer("GET", "/api/desktop/session", 401);
+      if (faults.endDeletes) {
+        w.record = null;
+        w.kept = false;
+        w.web = { folder: `${folder()}-ended`, owner: null, notice: "accountEnded" };
+        w.folders.add(w.web.folder);
+      }
+    }
+    return { status: null, kind: "alert", restarting: false, restart: null };
+  };
+  const context: SignInContext = {
+    ...base,
+    launch: async (options) => {
+      const launched = await base.launch(options);
+      startPage();
+      return launched;
+    },
+    signIn: async (who, options = {}) => {
+      s.alert = null;
+      if (s.inactive.has(who)) return refuse();
+      if (options.attempt) s.attempts.add(options.attempt);
+      const answer = await base.signIn(who, options);
+      if (faults.copyBeforeNotice && mode === "disk" && !s.copies.has(folder())) makeCopy(who);
+      if (answer.status === 200 && !answer.restarting) startPage();
+      return answer;
+    },
+    notice: async () => {
+      if (s.page.screen !== NOTICE_SCREEN) return { shown: false, screen: s.page.screen };
+      s.shown.add(folder());
+      startPage();
+      return { shown: true, screen: null };
+    },
+    page: async () => ({ ...s.page }),
+    press: async (action) => {
+      if (s.page.screen !== NOTICE_SCREEN) return (s.page = await base.press(action));
+      s.shown.add(folder());
+      startPage();
+      return { ...s.page };
+    },
+    call: async () => {
+      const answer = await base.call();
+      bearer("POST", "/api/desktop/actions/run", answer.status);
+      if (answer.status === 401) startPage();
+      return answer;
+    },
+    inDiskPass: () => faults.diskPass ?? mode === "disk",
+    mode: async () => mode,
+    copy: async (who) => {
+      if (mode !== "disk") return null;
+      const copy = s.copies.get(folder());
+      return copy ? { directory: true, sealed: true, member: copy.account === who, copyId: copy.copyId } : { directory: false, sealed: false, member: false, copyId: null };
+    },
+    replay: async (attempt) => (s.attempts.has(attempt) ? { status: 200, restarting: false, tokens: faults.tokenToPage ? ["utf8"] : [], sent: 0 } : { status: 400, restarting: false, tokens: [], sent: 1 }),
+    statusRead: async (who) => ({ snapshot: w.record?.live ? w.record.who === who : null, tokens: [] }),
+    sessions: async (who) => {
+      const rows = w.rows.get(who) ?? 0;
+      return { rows, desktop: rows, agent: rows };
+    },
+    alert: async () => s.alert,
+    credentialCount: async () => (w.kept ? 1 : 0) + w.pending.length,
+    pageTokens: async () => PAGE_PLACES.map((place, index) => ({ place, forms: faults.pageToken && index === 0 ? ["utf8"] : [] })),
+    fileTokens: async () => ({ files: 120, older: 4, unreadable: 0, codes: {}, holding: faults.fileToken ? 1 : 0, found: faults.fileToken ? [{ encoding: "utf16le", place: "the app's folder", files: 1 }] : [], unfinished: false }),
+    serverTokens: () => (faults.serverToken ? ["utf8"] : []),
+    picture: async (who) => {
+      w.requests.push({ method: "GET", path: `/api/desktop/images/avatars/${who}`, requestHeaders: faults.pictureWithoutBearer ? ["user-agent"] : ["authorization", "user-agent"], responseHeaders: [], status: 200, desktopAgent: true, tokenInTarget: false });
+      return { loaded: true, ms: 40 };
+    },
+    requests: () => w.requests.map((request) => ({ ...request, requestHeaders: [...request.requestHeaders, ...(faults.extraHeader ? [faults.extraHeader] : [])] })),
+    deactivate: async (who) => {
+      // By SQL: the account inactive, so its token gets 401 signed-out (no note: K3's interim); the model's 401 for a token with no live row.
+      s.inactive.add(who);
+      w.rows.set(who, 0);
+      return { done: true, notes: faults.note ? 1 : 0 };
+    },
+    waitFor: async (test) => {
+      for (let i = 0; i < 3; i += 1) {
+        const value = await test();
+        if (value) return value;
+      }
+      return null;
+    },
+    sleep: async () => {},
+  };
+  return { context, w, s };
+}
+
+describe("8w's sign-in rows (LM1-LM5, LM9, LM12, LM20)", () => {
+  const here = dirname(fileURLToPath(import.meta.url));
+  const source = (path: string) => readFileSync(join(here, path), "utf8");
+
+  it("names each row by its id and its sources, LM1-LM12 in step A and LM20 last of step B", () => {
+    const rows: Record<string, string> = { lm1: "LM1 (L1, N1): ", lm2: "LM2 (R5, L2): ", lm3: "LM3 (R1, L3, N2, N12, F2): ", lm4: "LM4 (R2, SC12): ", lm5: "LM5 (R3, L13): ", lm9: "LM9 (L6, F2): ", lm12: "LM12 (L9, ", lm20: "LM20 (R6, L10): " };
+    for (const [id, prefix] of Object.entries(rows)) {
+      expect(LOCAL_CHECKS[id]!.name.startsWith(prefix), id).toBe(true);
+      expect(LOCAL_CHECKS[id]!.step, id).toBe(id === "lm20" ? "B" : "A");
+    }
+    expect(localChecksOf("B").at(-1)).toBe(LOCAL_CHECKS.lm20!.name);
+  });
+
+  it("runs step A's rows in native-check.mjs in the table's order, each through run() with its start limit and its time", () => {
+    const nativeCheck = source("native-check.mjs");
+    let at = nativeCheck.indexOf('else if (step === "A") {');
+    expect(at).toBeGreaterThan(0);
+    for (const name of ["lm0", "lm1", "lm2", "lm3", "lm4", "lm5", "lm6", "lm7", "lm8", "lm9", "lm10", "lm11", "lm12", "lm18", "lm19"]) {
+      const wired = nativeCheck.indexOf(`await run("${name}", async () => decide(LOCAL_CHECKS.${name}.name, await ${name}(`, at);
+      expect(wired, name).toBeGreaterThan(at);
+      at = wired;
+    }
+    // The disk pass's first status check right after LM0, once LM0's last reset has ended the app.
+    const diskOn = nativeCheck.indexOf("record(LOCAL_CHECKS.diskOn.name, ");
+    expect(diskOn).toBeGreaterThan(nativeCheck.indexOf('await run("lm0", '));
+    expect(diskOn).toBeLessThan(nativeCheck.indexOf('await run("lm1", '));
+    // One start limit for both steps (13 of a step's 15 minutes), its step named, and each check's time said.
+    expect(nativeCheck.match(/const STARTS_BY_S = 13 \* 60;/g)).toHaveLength(1);
+    expect(nativeCheck).toContain("(desktop.yml's local-${step.toLowerCase()})");
+    expect(nativeCheck).toContain("info(`${name} took ${Math.round(process.uptime() - at)} s`);");
+    // LM3, LM4, LM5, LM9 and LM12 sign in through the form and follow the app as 8p's rows do: attached sessions (K8), Windows only.
+    for (const name of ["lm3", "lm4", "lm5", "lm9", "lm12"]) expect(nativeCheck, name).toContain(`else skip(LOCAL_CHECKS.${name}.name, SIGN_IN_ATTACHED);`);
+    expect(nativeCheck).toContain('for (const key of ["lm3", "lm4", "lm5", "lm9", "lm12"]) members[key] = await createSyntheticMember(local.sql, { kind: "normal" });');
+  });
+
+  it("reads, in native-check.mjs's harness, the page's places and the app's files for the token, the attempt asked again, the rows, the picture and the deactivation by SQL", () => {
+    const nativeCheck = source("native-check.mjs");
+    const harness = nativeCheck.slice(nativeCheck.indexOf("const signInContext = {"), nativeCheck.indexOf("/** A local check's outcome, as record and skip take it. */"));
+    expect(harness).toContain("inPage(PAGE_TOKENS)");
+    expect(harness).toContain("scanForTokens(everywhere(), { caseless: windows, deadline: Date.now() + TOKEN_SCAN_WITHIN })");
+    expect(harness).toContain("tokenFormsInText(local.output())");
+    expect(harness).toContain('[{ attempt, username: "", password: "" }]');
+    expect(harness).toContain("UPDATE users SET is_active = false WHERE id = ${members[key].id} RETURNING id");
+    expect(harness).toContain("FROM ended_desktop_sessions WHERE user_id = ${members[key].id}");
+    expect(harness).toContain("user_agent LIKE 'UNIIVERSE-Desktop/%'");
+    expect(harness).toContain("inPage(PICTURE_DRAW, [members[key].id, ");
+    expect(harness).toContain("copyOnDiskFor(read.value, members[key].id)");
+    // The form's attempt id, set in the form's document before its submit (K11), as stub mode's N2 sets it.
+    const changes = nativeCheck.slice(nativeCheck.indexOf("const changes = {"), nativeCheck.indexOf("let makeMember = null;"));
+    expect(changes).toContain('inPage("const id = arguments[0]; crypto.randomUUID = () => id; return crypto.randomUUID() === id;", [attempt])');
+    // The reset's keep option, passed through (LM20).
+    expect(nativeCheck).toContain("resetMachine(ops, { ci: inCi, first: !firstResetPassed, keepAuthFailures })");
+  });
+
+  it("expects the server's own sentences, the throttle's numbers, the installation's name and the form's own parts, as their sources give them", () => {
+    expect(GENERIC_REFUSAL).toBe(explainLoginFailure("member-0a1b2c3d4e5f"));
+    for (const seconds of [1, 59, 60, 61, 119, 840, 899, 900]) {
+      expect(tooManyAttempts(seconds), String(seconds)).toMatch(THROTTLE_MESSAGE);
+      expect(throttleMinutes(tooManyAttempts(seconds)), String(seconds)).toBe(Math.ceil(seconds / 60));
+    }
+    expect(throttleMinutes(GENERIC_REFUSAL)).toBeNull();
+    expect(throttleMinutes(null)).toBeNull();
+    const throttle = source("../../../src/server/auth/throttle.ts");
+    expect(throttle).toContain(`const MAX_FAILURES = ${THROTTLE_AFTER};`);
+    expect(throttle).toContain(`const WINDOW_MS = ${THROTTLE_WINDOW_MINUTES} * 60 * 1000;`);
+    expect(INSTALLATION_NAME).toBe(parseBranding({ productName: DEFAULT_INSTALLATION_NAME, teamName: DEFAULT_INSTALLATION_NAME, shortName: DEFAULT_INSTALLATION_NAME }).shortName);
+    expect(BRAND_NAME).toBe('[data-testid="brand-wordmark-text"]');
+    expect(source("../../../src/components/auth/brand-frame-view.tsx")).toMatch(/data-testid="brand-wordmark-text">\s*\{b\.shortName\}/);
+    const form = source("../../../src/app/login/login-form.tsx");
+    expect(LOGIN_ALERT).toBe('[data-testid="login-error"]');
+    expect(form).toContain('data-testid="login-error"');
+    expect(LOGIN_SUBMIT).toBe('[data-testid="login-form"] button[type="submit"]');
+    expect(form).toContain('data-testid="login-form"');
+    expect(form).toContain(`{pending ? "Signing in…" : "${SUBMIT_IDLE}"}`);
+    expect(END_CHECK_WITHIN).toBeGreaterThan(END_CHECK_SETTLE);
+    expect(TOKEN_SCAN_WITHIN).toBeLessThanOrEqual(3 * 60_000);
+  });
+
+  it("names an alert by what it is, never by its text", () => {
+    expect(describeAlert(null)).toBe("nothing");
+    expect(describeAlert(GENERIC_REFUSAL)).toMatch(/server's sentence/);
+    expect(describeAlert(tooManyAttempts(840))).toMatch(/throttle's sentence, 14 minutes/);
+    expect(describeAlert(tooManyAttempts(30))).toMatch(/throttle's sentence, 1 minute\b/);
+    expect(describeAlert(CONNECTION_MESSAGE)).toMatch(/connection message/);
+    expect(describeAlert("member-0a1b2c3d4e5f was not recognised")).toBe("another text");
+  });
+
+  it("counts a start at the sign-in only at /login with its own heading, nothing of a member and no screen; a page opened only off the sign-in and the password step, with no screen", () => {
+    expect(atSignIn(signInPage())).toBe(true);
+    for (const outcome of [null, signInPage({ path: "/public" }), signInPage({ heading: "Welcome" }), signInPage({ named: true }), signInPage({ screen: "connectionNeeded" }), signInPage({ stop: "unsupported" }), signInPage({ failed: true })]) expect(atSignIn(outcome), JSON.stringify(outcome)).toBe(false);
+    expect(pageOpened(appPage())).toBe(true);
+    for (const seen of [null, { path: null, screen: null }, appPage("/login"), appPage("/welcome"), { path: "/", screen: NOTICE_SCREEN }, { path: "/", screen: "accountEnded" }]) expect(pageOpened(seen), JSON.stringify(seen)).toBe(false);
+    expect(describePage(appPage())).toBe("opened at /overview");
+    expect(describePage({ path: "/", screen: NOTICE_SCREEN })).toBe(`at the ${NOTICE_SCREEN} screen`);
+    expect(describePage(null)).toBe("with no page");
+  });
+
+  it("reads the page's places for a token's shape in the window's own document, in each encoding: each place said, the token never", async () => {
+    type Page = { local?: Record<string, string>; session?: Record<string, string>; databases?: string[]; cookie?: string; href?: string; html?: string };
+    const storage = (values: Record<string, string> = {}) => ({ length: Object.keys(values).length, key: (index: number) => Object.keys(values)[index] ?? null, getItem: (key: string) => values[key] ?? null });
+    const AsyncFunction = Object.getPrototypeOf(async () => {}).constructor as new (...args: string[]) => (...values: unknown[]) => Promise<Array<{ place: string; forms: string[] }>>;
+    const read = (page: Page) =>
+      new AsyncFunction("localStorage", "sessionStorage", "indexedDB", "document", "location", PAGE_TOKENS)(
+        storage(page.local),
+        storage(page.session),
+        { databases: async () => (page.databases ?? []).map((name) => ({ name, version: 1 })) },
+        { cookie: page.cookie ?? "", documentElement: { outerHTML: page.html ?? "<html><body><h1>Settings</h1></body></html>" } },
+        { href: page.href ?? "http://tauri.localhost/settings" },
+      );
+    const clean = await read({ local: { "uniiverse:theme": "dark" }, databases: ["uniiverse-copy"] });
+    expect(clean.map((place) => place.place)).toEqual([...PAGE_PLACES]);
+    expect(clean.every((place) => place.forms.length === 0)).toBe(true);
+    const seen = await read({
+      local: { "uniiverse:x": TOKEN_SHAPE },
+      session: { carried: Buffer.from(JSON.stringify({ token: TOKEN_SHAPE })).toString("base64url") },
+      databases: [`copy-${TOKEN_SHAPE}`],
+      cookie: `t=${TOKEN_SHAPE.replace(".", "%2E")}`,
+      href: `http://tauri.localhost/settings?t=${TOKEN_SHAPE}`,
+      html: `<html><body><p>${TOKEN_SHAPE}</p></body></html>`,
+    });
+    expect(Object.fromEntries(seen.map((place) => [place.place, place.forms]))).toEqual({
+      "local storage": ["utf8"],
+      "session storage": ["base64url"],
+      "IndexedDB's databases": ["utf8"],
+      cookies: ["percent"],
+      "the address": ["utf8"],
+      "the document": ["utf8"],
+    });
+    // Self-contained: the window runs the scan's own source, and the source holds no token's shape itself.
+    expect(PAGE_TOKENS).toContain(String(tokenFormsInText));
+    expect(tokenFormsInText(PAGE_TOKENS)).toEqual([]);
+  });
+
+  it("LM1's verdict: the start and \"/\" at the sign-in, the installation's name, nothing stored, and no copy in a Disk start", () => {
+    const good = (): Lm1Seen => ({ landed: signInPage(), opened: signInPage(), name: INSTALLATION_NAME, state: "none", copy: "disk", onDisk: copyOf(null), credentials: 0, inDiskPass: true });
+    expect(lm1Verdict(good())).toMatchObject({ status: "pass" });
+    const broken: Array<[string, Partial<Lm1Seen>]> = [
+      ["the start lands on the team page", { landed: signInPage({ path: "/public", heading: "The team" }) }],
+      ["nothing read at the start", { landed: null }],
+      ['"/" opens a member\'s page', { opened: signInPage({ path: "/overview", heading: "Overview", named: true }) }],
+      ["the website's neutral name", { name: "TEAM HUB" }],
+      ["no name", { name: null }],
+      ["a session", { state: "live" }],
+      ["a credential", { credentials: 1 }],
+      ["a copy on disk", { onDisk: copyOf(COPY_ONE, false) }],
+      ["a directory left", { onDisk: { directory: true, sealed: false, member: false, copyId: null } }],
+      ["the copy unread in a Disk start", { onDisk: null }],
+      ["a Memory start in the disk pass", { copy: "memory", onDisk: null }],
+    ];
+    for (const [label, change] of broken) expect(lm1Verdict({ ...good(), ...change }).status, label).toBe("fail");
+    const memory = lm1Verdict({ ...good(), copy: "memory", onDisk: null, inDiskPass: false });
+    expect(memory.status).toBe("pass");
+    expect(memory.detail).toMatch(/Disk start's/);
+    expect(lm1Verdict({ ...good(), name: "member-5e1f0a2b3c4d" }).detail).not.toContain("member-5e1f0a2b3c4d");
+  });
+
+  it("LM2's verdict: one sign-in as the desktop's, answered 401, the server's sentence, and nothing stored", () => {
+    const good = (): Lm2Seen => ({ form: signInPage(), attempt: { request: signInRequest(401), alert: GENERIC_REFUSAL }, sent: 1, before: machineState(0), after: machineState(0), state: "none" });
+    expect(lm2Verdict(good())).toMatchObject({ status: "pass" });
+    const broken: Array<[string, Partial<Lm2Seen>]> = [
+      ["no form", { form: null, attempt: null, sent: 0 }],
+      ["no request recorded", { attempt: { request: null, alert: null }, sent: 0 }],
+      ["answered 200", { attempt: { request: signInRequest(200), alert: null } }],
+      ["with Authorization", { attempt: { request: signInRequest(401, { requestHeaders: ["user-agent", "authorization"] }), alert: GENERIC_REFUSAL } }],
+      ["with Cookie", { attempt: { request: signInRequest(401, { requestHeaders: ["user-agent", "cookie"] }), alert: GENERIC_REFUSAL } }],
+      ["another agent", { attempt: { request: signInRequest(401, { desktopAgent: false }), alert: GENERIC_REFUSAL } }],
+      ["no agent", { attempt: { request: signInRequest(401, { requestHeaders: ["host"], desktopAgent: false }), alert: GENERIC_REFUSAL } }],
+      ["another text", { attempt: { request: signInRequest(401), alert: "Something went wrong." } }],
+      ["no text", { attempt: { request: signInRequest(401), alert: null } }],
+      ["sent twice", { sent: 2 }],
+      ["a credential stored", { after: machineState(1) }],
+      ["a session", { state: "live" }],
+    ];
+    for (const [label, change] of broken) expect(lm2Verdict({ ...good(), ...change }).status, label).toBe("fail");
+  });
+
+  it("LM20's verdict: 8 refusals with the server's sentence, then 429 with Retry-After and the throttle's wait, nothing stored, the throttle's rows kept by a reset inside LM20", () => {
+    const refusals = (count: number) => Array.from({ length: count }, () => ({ request: signInRequest(401), alert: GENERIC_REFUSAL }));
+    const throttled = (overrides: Partial<RecordedRequest> = {}, alert: string | null = tooManyAttempts(14 * 60)) => ({ request: signInRequest(429, overrides), alert });
+    const kept = (): ResetResult => ({ ...resetDone(), authFailures: null });
+    const good = (): Lm20Seen => ({ form: signInPage(), attempts: [...refusals(THROTTLE_AFTER), throttled()], sent: THROTTLE_AFTER + 1, before: machineState(0, 0), after: machineState(0, 2 * THROTTLE_AFTER), state: "none", kept: kept(), left: 2 * THROTTLE_AFTER });
+    expect(lm20Verdict(good())).toMatchObject({ status: "pass" });
+    const broken: Array<[string, Partial<Lm20Seen>]> = [
+      ["throttled after 7", { attempts: [...refusals(THROTTLE_AFTER - 1), throttled(), throttled()] }],
+      ["never throttled", { attempts: refusals(THROTTLE_AFTER + 1) }],
+      ["stopped early", { attempts: [...refusals(THROTTLE_AFTER - 2), { request: null, alert: null }], sent: THROTTLE_AFTER - 2 }],
+      ["no Retry-After", { attempts: [...refusals(THROTTLE_AFTER), throttled({ responseHeaders: ["content-type"] })] }],
+      ["the generic sentence at the 9th", { attempts: [...refusals(THROTTLE_AFTER), throttled({}, GENERIC_REFUSAL)] }],
+      ["no wait", { attempts: [...refusals(THROTTLE_AFTER), throttled({}, "Too many failed attempts. Try again in 0 minutes.")] }],
+      ["a wait past the window", { attempts: [...refusals(THROTTLE_AFTER), throttled({}, "Too many failed attempts. Try again in 16 minutes.")] }],
+      ["the 9th with Authorization", { attempts: [...refusals(THROTTLE_AFTER), throttled({ requestHeaders: ["user-agent", "authorization"] })] }],
+      ["a 401 with Cookie", { attempts: [{ request: signInRequest(401, { requestHeaders: ["user-agent", "cookie"] }), alert: GENERIC_REFUSAL }, ...refusals(THROTTLE_AFTER - 1), throttled()] }],
+      ["a tenth sent", { sent: THROTTLE_AFTER + 2 }],
+      ["a credential stored", { after: machineState(1, 2 * THROTTLE_AFTER) }],
+      ["a session", { state: "live" }],
+      ["rows before the first attempt", { before: machineState(0, 3) }],
+      ["no rows after", { after: machineState(0, 0), left: 0 }],
+      ["the reset cleared them", { kept: { ...resetDone(), authFailures: { cleared: 16, left: 0 } }, left: 0 }],
+      ["the reset not ok", { kept: { ...kept(), ok: false } }],
+      ["no reset", { kept: null, left: null }],
+    ];
+    for (const [label, change] of broken) expect(lm20Verdict({ ...good(), ...change }).status, label).toBe("fail");
+  });
+
+  it("LM3's verdict: one sign-in as the desktop's, the page's 200 with no token, the notice before any copy, the session live in its folder claimed in place, one desktop row with the desktop's agent", () => {
+    const good = (): Lm3Seen => ({
+      who: "lm3",
+      tag: "tag-lm3",
+      inDiskPass: true,
+      mode: "disk",
+      before: claimedBy(null),
+      answer: { status: 200, kind: null, restarting: false },
+      signIns: [signInRequest(200)],
+      replay: { status: 200, restarting: false, tokens: [], sent: 0 },
+      shown: { path: "/", screen: NOTICE_SCREEN },
+      opened: appPage(),
+      atNotice: copyOf(null),
+      made: copyOf(COPY_ONE),
+      status: { state: "live", member: "lm3" },
+      snapshot: true,
+      statusTokens: [],
+      after: claimedBy("tag-lm3"),
+      rows: { rows: 1, desktop: 1, agent: 1 },
+    });
+    expect(lm3Verdict(good())).toMatchObject({ status: "pass" });
+    const broken: Array<[string, Partial<Lm3Seen>]> = [
+      ["refused", { answer: { status: null, kind: "alert", restarting: false } }],
+      ["a restart", { answer: { status: 200, kind: null, restarting: true } }],
+      ["two sign-ins", { signIns: [signInRequest(200), signInRequest(200)] }],
+      ["none recorded", { signIns: [] }],
+      ["with Authorization", { signIns: [signInRequest(200, { requestHeaders: ["user-agent", "authorization"] })] }],
+      ["with Cookie", { signIns: [signInRequest(200, { requestHeaders: ["user-agent", "cookie"] })] }],
+      ["another agent", { signIns: [signInRequest(200, { desktopAgent: false })] }],
+      ["the page's reply holds the token", { replay: { status: 200, restarting: false, tokens: ["utf8"], sent: 0 } }],
+      ["the attempt sent again", { replay: { status: 200, restarting: false, tokens: [], sent: 1 } }],
+      ["the attempt not kept", { replay: { status: 400, restarting: false, tokens: [], sent: 1 } }],
+      ["no replay", { replay: null }],
+      ["the status holds the token", { statusTokens: ["base64url"] }],
+      ["another member's snapshot", { snapshot: false }],
+      ["no snapshot", { snapshot: null }],
+      ["no notice in a Disk start", { shown: appPage() }],
+      ["a copy before Continue", { atNotice: copyOf(COPY_ONE) }],
+      ["the copy unread at the notice", { atNotice: null }],
+      ["Continue does not open the app", { opened: { path: "/", screen: NOTICE_SCREEN } }],
+      ["no copy made", { made: copyOf(null) }],
+      ["a copy for another account", { made: copyOf(COPY_ONE, false) }],
+      ["the session ended", { status: { state: "ended", member: "lm3" } }],
+      ["another member's session", { status: { state: "live", member: "normal" } }],
+      ["the folder not claimed", { after: claimedBy(null) }],
+      ["another member's folder", { after: claimedBy("tag-normal") }],
+      ["a new folder", { after: claimedBy("tag-lm3", "f2") }],
+      ["claimed before", { before: claimedBy("tag-normal") }],
+      ["web-folder.json unread", { before: null }],
+      ["two rows", { rows: { rows: 2, desktop: 2, agent: 2 } }],
+      ["a website row", { rows: { rows: 1, desktop: 0, agent: 0 } }],
+      ["another agent stored", { rows: { rows: 1, desktop: 1, agent: 0 } }],
+      ["a Memory start in the disk pass", { mode: "memory" }],
+    ];
+    for (const [label, change] of broken) expect(lm3Verdict({ ...good(), ...change }).status, label).toBe("fail");
+    const memory = (change: Partial<Lm3Seen> = {}) => lm3Verdict({ ...good(), mode: "memory", inDiskPass: false, shown: appPage(), opened: appPage(), atNotice: null, made: null, ...change });
+    expect(memory().status).toBe("pass");
+    expect(memory().detail).toMatch(/Disk start's/);
+    expect(memory({ shown: { path: "/", screen: NOTICE_SCREEN } }).status).toBe("fail");
+  });
+
+  it("LM4's verdict: no token's shape in the page's places, the app's files or the server's output; a file it could not read is said, not failed", () => {
+    const scan = (change: Partial<TokenScan> = {}): TokenScan => ({ files: 120, older: 4, unreadable: 0, codes: {}, holding: 0, found: [], unfinished: false, ...change });
+    const good = (): Lm4Seen => ({ page: PAGE_PLACES.map((place) => ({ place, forms: [] })), files: scan(), server: [] });
+    expect(lm4Verdict(good())).toMatchObject({ status: "pass" });
+    const locked = lm4Verdict({ ...good(), files: scan({ unreadable: 2, codes: { EBUSY: 2 } }) });
+    expect(locked.status).toBe("pass");
+    expect(locked.detail).toMatch(/2 could not be read \(EBUSY 2\)/);
+    const broken: Array<[string, Partial<Lm4Seen>]> = [
+      ["the page unread", { page: null }],
+      ["a place unread", { page: PAGE_PLACES.slice(1).map((place) => ({ place, forms: [] })) }],
+      ["in local storage", { page: PAGE_PLACES.map((place, index) => ({ place, forms: index === 0 ? ["utf8"] : [] })) }],
+      ["in the address, percent-encoded", { page: PAGE_PLACES.map((place) => ({ place, forms: place === "the address" ? ["percent"] : [] })) }],
+      ["in a file", { files: scan({ holding: 1, found: [{ encoding: "utf16le", place: "the app's folder", files: 1 }] }) }],
+      ["the scan unfinished", { files: scan({ unfinished: true }) }],
+      ["no file read", { files: scan({ files: 0 }) }],
+      ["in the server's output", { server: ["base64url"] }],
+    ];
+    for (const [label, change] of broken) expect(lm4Verdict({ ...good(), ...change }).status, label).toBe("fail");
+    expect(lm4Verdict({ ...good(), files: scan({ holding: 1, found: [{ encoding: "utf8", place: "%TEMP%", files: 1 }] }) }).detail).toMatch(/%TEMP% as utf8 1/);
+  });
+
+  it("LM5's verdict: the recording's headers, request by request, the picture's included", () => {
+    const recorded = (method: string, path: string, headers: string[], change: Partial<RecordedRequest> = {}): RecordedRequest => ({ method, path, requestHeaders: headers, responseHeaders: ["content-type"], status: 200, desktopAgent: true, tokenInTarget: false, ...change });
+    const PICTURE = "/api/desktop/images/avatars/00000000-0000-4000-8000-0000000000c3";
+    const good = (): RecordedRequest[] => [
+      recorded("POST", "/api/desktop/session", ["host", "content-type", "user-agent"]),
+      recorded("GET", "/api/desktop/session", ["host", "authorization", "user-agent"]),
+      recorded("GET", PICTURE, ["host", "authorization", "user-agent"]),
+      recorded("POST", "/api/desktop/actions/run", ["host", "authorization", "content-type", "user-agent"]),
+    ];
+    expect(lm5Verdict(good())).toMatchObject({ status: "pass" });
+    const broken: Array<[string, RecordedRequest[]]> = [
+      ["nothing recorded", []],
+      ["no sign-in", good().slice(1)],
+      ["no picture", good().filter((request) => request.path !== PICTURE)],
+      ["a sign-in with Authorization", [recorded("POST", "/api/desktop/session", ["authorization", "user-agent"]), ...good().slice(1)]],
+      ["a sign-in with Cookie", [recorded("POST", "/api/desktop/session", ["cookie", "user-agent"]), ...good().slice(1)]],
+      ["Authorization outside /api/desktop/", [...good(), recorded("GET", "/api/health", ["authorization", "user-agent"])]],
+      ["the picture without its bearer", good().map((request) => (request.path === PICTURE ? { ...request, requestHeaders: ["host", "user-agent"] } : request))],
+      ["the action call without its bearer", good().map((request) => (request.path === "/api/desktop/actions/run" ? { ...request, requestHeaders: ["host", "user-agent"] } : request))],
+      ["a check without its bearer", [...good(), recorded("GET", "/api/desktop/session", ["user-agent"])]],
+      ["an Origin", good().map((request, index) => (index === 3 ? { ...request, requestHeaders: [...request.requestHeaders, "origin"] } : request))],
+      ["a Sec-Fetch-Site on the picture", good().map((request) => (request.path === PICTURE ? { ...request, requestHeaders: [...request.requestHeaders, "sec-fetch-site"] } : request))],
+      ["a Cookie on the picture", good().map((request) => (request.path === PICTURE ? { ...request, requestHeaders: [...request.requestHeaders, "cookie"] } : request))],
+      ["a token's shape in a target", good().map((request, index) => (index === 2 ? { ...request, tokenInTarget: true } : request))],
+      ["a Set-Cookie", good().map((request, index) => (index === 0 ? { ...request, responseHeaders: ["content-type", "set-cookie"] } : request))],
+      ["no User-Agent", good().map((request, index) => (index === 1 ? { ...request, requestHeaders: ["host", "authorization"], desktopAgent: false } : request))],
+      ["another agent", good().map((request, index) => (index === 2 ? { ...request, desktopAgent: false } : request))],
+    ];
+    for (const [label, requests] of broken) expect(lm5Verdict(requests).status, label).toBe("fail");
+  });
+
+  it("LM9's verdict: the same folder and the same copy after a relaunch, and after a session that ended without a sign-out, with no notice again", () => {
+    const live = { state: "live", member: "lm9" };
+    const good = (): Lm9Seen => ({
+      who: "lm9",
+      tag: "tag-lm9",
+      inDiskPass: true,
+      mode: "disk",
+      folder: "f1",
+      first: { notice: true, page: appPage(), made: copyOf(COPY_ONE) },
+      back: { page: appPage(), status: live, web: claimedBy("tag-lm9"), copy: copyOf(COPY_ONE) },
+      ended: { deleted: 1, call: 401, ended: true },
+      again: { answer: { status: 200, kind: null, restarting: false }, page: appPage(), status: live, web: claimedBy("tag-lm9"), copy: copyOf(COPY_ONE) },
+    });
+    expect(lm9Verdict(good())).toMatchObject({ status: "pass" });
+    const again = (change: Partial<Lm9Seen["again"]>): Partial<Lm9Seen> => ({ again: { ...good().again, ...change } });
+    const back = (change: Partial<Lm9Seen["back"]>): Partial<Lm9Seen> => ({ back: { ...good().back, ...change } });
+    const broken: Array<[string, Partial<Lm9Seen>]> = [
+      ["no notice in a Disk start", { first: { notice: false, page: appPage(), made: copyOf(COPY_ONE) } }],
+      ["no copy made", { first: { notice: true, page: appPage(), made: copyOf(null) } }],
+      ["the relaunch at the sign-in", back({ page: appPage("/login") })],
+      ["the relaunch's session ended", back({ status: { state: "ended", member: "lm9" } })],
+      ["the relaunch in another folder", back({ web: claimedBy("tag-lm9", "f2") })],
+      ["the relaunch on another copy", back({ copy: copyOf(COPY_TWO) })],
+      ["no row deleted", { ended: { deleted: 0, call: 200, ended: false } }],
+      ["the next call answered", { ended: { deleted: 1, call: 200, ended: false } }],
+      ["the session not ended", { ended: { deleted: 1, call: 401, ended: false } }],
+      ["the sign-in refused", again({ answer: { status: null, kind: "alert", restarting: false } })],
+      ["the sign-in restarts", again({ answer: { status: 200, kind: null, restarting: true } })],
+      ["the notice again", again({ page: { path: "/", screen: NOTICE_SCREEN } })],
+      ["not live", again({ status: { state: "ended", member: "lm9" } })],
+      ["a new folder", again({ web: claimedBy("tag-lm9", "f2") })],
+      ["the folder unclaimed", again({ web: claimedBy(null) })],
+      ["another copyId", again({ copy: copyOf(COPY_TWO) })],
+      ["the copy unread", again({ copy: null })],
+      ["a Memory start in the disk pass", { mode: "memory" }],
+    ];
+    for (const [label, change] of broken) expect(lm9Verdict({ ...good(), ...change }).status, label).toBe("fail");
+    const memory = lm9Verdict({ ...good(), mode: "memory", inDiskPass: false, first: { notice: false, page: appPage(), made: null }, back: { ...good().back, copy: null }, again: { ...good().again, copy: null } });
+    expect(memory.status).toBe("pass");
+    expect(memory.detail).toMatch(/Disk start's/);
+  });
+
+  it("LM12's verdict: both refusals with the server's sentence and nothing stored; the deactivation by SQL with no note; one end check after the refusal, and nothing deleted", () => {
+    const refusal = (change: Partial<Refusal> = {}): Refusal => ({ alert: GENERIC_REFUSAL, statuses: [401], credentials: { before: 0, after: 0 }, state: "none", endChecks: null, ...change });
+    const ended = (change: Partial<Refusal> = {}) => refusal({ credentials: { before: 1, after: 1 }, state: "ended", endChecks: [401], ...change });
+    const good = (): Lm12Seen => ({
+      who: "lm12",
+      tag: "tag-lm12",
+      inDiskPass: true,
+      mode: "disk",
+      inactive: refusal(),
+      folder: "f1",
+      opened: appPage(),
+      made: copyOf(COPY_ONE),
+      written: { written: 4, of: 4 },
+      control: { found: 4, said: "4 of 4 found" },
+      deactivated: { done: true, notes: 0 },
+      ended: true,
+      refresh: [401],
+      hidden: copyOf(COPY_ONE),
+      refused: ended(),
+      after: { state: "ended", web: claimedBy("tag-lm12"), credential: true, copy: copyOf(COPY_ONE) },
+      kept: { found: 4, said: "4 of 4 found" },
+    });
+    expect(lm12Verdict(good())).toMatchObject({ status: "pass" });
+    const after = (change: Partial<Lm12Seen["after"]>): Partial<Lm12Seen> => ({ after: { ...good().after, ...change } });
+    const broken: Array<[string, Partial<Lm12Seen>]> = [
+      ["the inactive member's other text", { inactive: refusal({ alert: "Something went wrong." }) }],
+      ["the inactive member signed in", { inactive: refusal({ alert: null, statuses: [200], state: "live" }) }],
+      ["the inactive member's credential", { inactive: refusal({ credentials: { before: 0, after: 1 } }) }],
+      ["the app not opened", { opened: appPage("/login") }],
+      ["no copy made", { made: copyOf(null) }],
+      ["a marker not written", { written: { written: 3, of: 4 } }],
+      ["the control finds none", { control: { found: 0, said: "none found" } }],
+      ["not deactivated", { deactivated: { done: false, notes: 0 } }],
+      ["a note written", { deactivated: { done: true, notes: 1 } }],
+      ["the session not ended", { ended: false }],
+      ["no 401 at the relaunch", { refresh: [200] }],
+      ["the copy replaced at the end", { hidden: copyOf(COPY_TWO) }],
+      ["the copy gone at the end", { hidden: copyOf(null) }],
+      ["no text at the refusal", { refused: ended({ alert: null }) }],
+      ["two sign-ins", { refused: ended({ statuses: [401, 401] }) }],
+      ["the credential deleted", { refused: ended({ credentials: { before: 1, after: 0 } }) }],
+      ["the session state changed", { refused: ended({ state: "none" }) }],
+      ["no end check", { refused: ended({ endChecks: [] }) }],
+      ["two end checks", { refused: ended({ endChecks: [401, 401] }) }],
+      ["an unanswered end check", { refused: ended({ endChecks: [null] }) }],
+      ["an end check answered 200", { refused: ended({ endChecks: [200] }) }],
+      ["signed out after", after({ state: "none" })],
+      ["a new folder", after({ web: claimedBy(null, "f2") })],
+      ["the owner gone", after({ web: claimedBy(null) })],
+      ["the credential gone", after({ credential: false })],
+      ["the copy gone", after({ copy: copyOf(null) })],
+      ["the markers gone", { kept: { found: 0, said: "none found" } }],
+      ["a Memory start in the disk pass", { mode: "memory" }],
+    ];
+    for (const [label, change] of broken) expect(lm12Verdict({ ...good(), ...change }).status, label).toBe("fail");
+    const memory = lm12Verdict({ ...good(), mode: "memory", inDiskPass: false, made: null, hidden: null, written: { written: 0, of: 0 }, control: { found: 0, said: "not read" }, after: { ...good().after, copy: null }, kept: { found: 0, said: "not read" } });
+    expect(memory.status).toBe("pass");
+    expect(memory.detail).toMatch(/Disk start's/);
+  });
+
+  it("LM1, LM2 and LM20 pass against a signed-out app that does what 8s, 8t and the throttle build, and say nothing of the member", async () => {
+    for (const check of [lm1, lm2, lm20]) {
+      const { context } = signedOutWorld();
+      const verdict = await check(context);
+      expect(verdict, check.name).toMatchObject({ status: "pass" });
+      saysNothingOfTheMember(verdict.detail);
+    }
+    // LM20: 8 wrong sign-ins of one member, then the 9th; the reset inside LM20 keeps the throttle's rows.
+    const { context, w } = signedOutWorld();
+    expect((await lm20(context)).status).toBe("pass");
+    expect(w.recorded.filter((request) => request.status === 401)).toHaveLength(THROTTLE_AFTER);
+    expect(w.recorded.filter((request) => request.status === 429)).toHaveLength(1);
+    expect(w.resets).toEqual([false, true]);
+    expect(w.rows).toBe(2 * THROTTLE_AFTER);
+  });
+
+  it("LM1, LM2 and LM20 fail when the signed-out app or its server breaks their rule", async () => {
+    const fails = async (check: (context: SessionContext) => Promise<{ status: string; detail: string }>, faults: SignedOutFaults) => {
+      const verdict = await check(signedOutWorld(faults).context);
+      expect(verdict.status, `${check.name} ${JSON.stringify(faults)}`).toBe("fail");
+      saysNothingOfTheMember(verdict.detail);
+    };
+    await fails(lm1, { landAt: "/public" });
+    await fails(lm1, { name: "TEAM HUB" });
+    await fails(lm1, { copy: true });
+    await fails(lm1, { mode: "memory", diskPass: true });
+    await fails(lm2, { otherText: true });
+    await fails(lm2, { stores: true });
+    await fails(lm2, { cookie: true });
+    await fails(lm20, { noThrottle: true });
+    await fails(lm20, { noRetryAfter: true });
+    await fails(lm20, { stores: true });
+    await fails(lm20, { clearsAlways: true });
+    // A reset that refuses fails each before it starts anything.
+    for (const check of [lm1, lm2, lm20]) {
+      const { context, w } = signedOutWorld({ reset: { ...resetDone(), ok: false, refused: "the app's data folder was there before the run" } });
+      expect((await check(context)).detail, check.name).toMatch(/^the reset refused: /);
+      expect(w.started, check.name).toBe(false);
+    }
+  });
+
+  it("LM3, LM4, LM5, LM9 and LM12 pass against 8p's model of the shell with what 8t, 8o and 8k build", async () => {
+    for (const check of [lm3, lm4, lm5, lm9, lm12]) {
+      const { context } = signInWorld();
+      const verdict = await check(context);
+      expect(verdict, check.name).toMatchObject({ status: "pass" });
+      saysNothingOfTheMember(verdict.detail);
+    }
+    // LM12: one end check after the refusal, answered 401 (signed-out), and nothing deleted.
+    const { context, w } = signInWorld();
+    expect((await lm12(context)).status).toBe("pass");
+    const refused = w.requests.map((request, index) => ({ request, index })).filter(({ request }) => request.method === "POST" && request.path === "/api/desktop/session" && request.status === 401).at(-1)!.index;
+    expect(w.requests.slice(refused + 1).filter((request) => request.method === "GET" && request.requestHeaders.includes("authorization")).map((request) => request.status)).toEqual([401]);
+    // A Memory start, outside the disk pass, passes on the rest of each row.
+    for (const check of [lm3, lm4, lm5, lm9, lm12]) expect((await check(signInWorld({ mode: "memory" }).context)).status, `${check.name} in a Memory start`).toBe("pass");
+  });
+
+  it("LM3, LM4, LM5, LM9 and LM12 fail when the shell, the page or the server breaks their rule", async () => {
+    const fails = async (check: (context: SignInContext) => Promise<{ status: string; detail: string }>, faults: SignInFaults) => {
+      const verdict = await check(signInWorld(faults).context);
+      expect(verdict.status, `${check.name} ${JSON.stringify(faults)}`).toBe("fail");
+      saysNothingOfTheMember(verdict.detail);
+    };
+    await fails(lm3, { tokenToPage: true });
+    await fails(lm3, { copyBeforeNotice: true });
+    await fails(lm3, { noNotice: true });
+    await fails(lm3, { mode: "memory", diskPass: true });
+    await fails(lm4, { pageToken: true });
+    await fails(lm4, { fileToken: true });
+    await fails(lm4, { serverToken: true });
+    await fails(lm5, { extraHeader: "origin" });
+    await fails(lm5, { extraHeader: "sec-fetch-site" });
+    await fails(lm5, { extraHeader: "cookie" });
+    await fails(lm5, { pictureWithoutBearer: true });
+    await fails(lm9, { newCopy: true });
+    await fails(lm9, { noNotice: true });
+    await fails(lm12, { note: true });
+    await fails(lm12, { endDeletes: true });
+    await fails(lm12, { noEndCheck: true });
+    // A reset that refuses fails each before it launches anything.
+    for (const check of [lm3, lm4, lm5, lm9, lm12]) {
+      const { context, w } = signInWorld();
+      const refusing: SignInContext = { ...context, reset: async () => ({ ...resetDone(), ok: false, refused: "the app's data folder was there before the run" }) };
+      expect((await check(refusing)).detail, check.name).toMatch(/^the reset refused: /);
+      expect(w.running, check.name).toBe(false);
+    }
   });
 });

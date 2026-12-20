@@ -308,8 +308,10 @@ import {
   gateReading,
   LAUNCH_TEMP,
   lm0,
+  lm1,
   lm10,
   lm11,
+  lm12,
   lm13,
   lm14,
   lm15,
@@ -317,26 +319,35 @@ import {
   lm17,
   lm18,
   lm19,
+  lm2,
+  lm20,
   lm21,
   lm21b,
   lm21c,
   lm22,
+  lm3,
+  lm4,
+  lm5,
   lm6,
   lm7,
   lm8,
+  lm9,
   LOCAL_CHECKS,
   localChecksOf,
   localStep,
+  LOGIN_ALERT,
   namesIdentifier,
   openLogin,
+  PAGE_TOKENS,
   processesNaming,
   READ_ONLY_MESSAGE,
   reset as resetMachine,
   serverMode,
   signedInOf,
+  TOKEN_SCAN_WITHIN,
   webState,
 } from "./native-check-local.mjs";
-import { describeScan, newMarker, scanForMarkers } from "./native-check-scan.mjs";
+import { describeScan, newMarker, scanForMarkers, scanForTokens, tokenFormsInText } from "./native-check-scan.mjs";
 import {
   buildMode,
   CHECK,
@@ -1968,8 +1979,33 @@ function readGate(temp) {
  */
 const CALIBRATION_BUILD = false;
 if (CALIBRATION_BUILD && server === "local" && step) for (const name of protection.calibrationChecksOf(step)) ofThisMode.add(name);
+/**
+ * Why 8w's sign-in rows through the form (LM3, LM4, LM5, LM9, LM12) run on Windows only: they follow
+ * the app as 8p's rows do, and read its credentials through the Win32 tool.
+ */
+const SIGN_IN_ATTACHED =
+  "8w's sign-in rows follow the app as 8p's do: attached sessions only (K8, WebView2's DevTools port), and LM9 and LM12 launch the app again on its folder; WebKitGTK has no origin-private file system either, so a signed-in start shows its unsupported screen";
 /** The picture the rows' members are given: a size of its own, so that the one drawn is told from any other. */
 const ROW_PICTURE = Object.freeze({ width: 6, height: 5 });
+/**
+ * The member's picture (arguments[0], its id) drawn by the page through the shell's image scheme at a
+ * version (arguments[1]) not drawn before, so the shell fetches it from the server's bearer route: the
+ * outcome ("load", "error", or "none" after 15 s), its size and the time it took.
+ */
+const PICTURE_DRAW = `const image = document.createElement("img");
+  image.alt = "";
+  image.style.cssText = "position:fixed;left:0;top:0;width:8px;height:8px;opacity:0;pointer-events:none";
+  const started = performance.now();
+  const outcome = await new Promise((resolve) => {
+    const timer = setTimeout(() => resolve("none"), 15000);
+    image.addEventListener("load", () => { clearTimeout(timer); resolve("load"); });
+    image.addEventListener("error", () => { clearTimeout(timer); resolve("error"); });
+    image.src = window.__TAURI_INTERNALS__.convertFileSrc("", "imagecache") + "server/api/avatars/" + arguments[0] + "?v=" + arguments[1];
+    document.body.append(image);
+  });
+  const drawn = { outcome, width: image.naturalWidth, height: image.naturalHeight, ms: Math.round(performance.now() - started) };
+  image.remove();
+  return drawn;`;
 /** How long the control waits for the copy's marker in the web folder's files (a writer's close puts it there). */
 const MARK_FOUND_WITHIN = 15_000;
 /** How long after the shell's crash its reports are looked for: Windows Error Reporting writes after the process has gone. */
@@ -2130,23 +2166,7 @@ function protectionHarness({ reset, inPage, invoke, outcomeNow, settledOutcome, 
   /** The member's picture, drawn by the page at a version not drawn before. */
   const picture = async () => {
     if (row.member === null) return { loaded: false, ms: null };
-    const drawn = await inPage(
-      `const image = document.createElement("img");
-      image.alt = "";
-      image.style.cssText = "position:fixed;left:0;top:0;width:8px;height:8px;opacity:0;pointer-events:none";
-      const started = performance.now();
-      const outcome = await new Promise((resolve) => {
-        const timer = setTimeout(() => resolve("none"), 15000);
-        image.addEventListener("load", () => { clearTimeout(timer); resolve("load"); });
-        image.addEventListener("error", () => { clearTimeout(timer); resolve("error"); });
-        image.src = window.__TAURI_INTERNALS__.convertFileSrc("", "imagecache") + "server/api/avatars/" + arguments[0] + "?v=" + arguments[1];
-        document.body.append(image);
-      });
-      const drawn = { outcome, width: image.naturalWidth, height: image.naturalHeight, ms: Math.round(performance.now() - started) };
-      image.remove();
-      return drawn;`,
-      [row.member.id, String(randomInt(1, 2 ** 31))],
-    ).catch(() => null);
+    const drawn = await inPage(PICTURE_DRAW, [row.member.id, String(randomInt(1, 2 ** 31))]).catch(() => null);
     const value = drawn?.ok ? drawn.value : null;
     return { loaded: value?.outcome === "load" && value.width === ROW_PICTURE.width && value.height === ROW_PICTURE.height, ms: value?.ms ?? null };
   };
@@ -2733,8 +2753,9 @@ async function runLocalMode() {
   };
   /** LM0's harness (native-check-local.mjs, LocalContext). */
   const context = {
-    reset: async () => {
-      const result = await resetMachine(ops, { ci: inCi, first: !firstResetPassed });
+    // keepAuthFailures: LM20's reset at its end, which keeps the throttle's rows it counts.
+    reset: async ({ keepAuthFailures = false } = {}) => {
+      const result = await resetMachine(ops, { ci: inCi, first: !firstResetPassed, keepAuthFailures });
       if (result.ok) firstResetPassed = true;
       return result;
     },
@@ -2963,13 +2984,14 @@ async function runLocalMode() {
         return { attached: false, why: attachError(error) };
       }
     },
-    signIn: async (key, { form = true } = {}) => {
+    // attempt: the page's attempt id for this sign-in (K11), as LM3 asks it of the shell again; a new one otherwise.
+    signIn: async (key, { form = true, attempt = null } = {}) => {
       const member = members[key];
       if (!form) {
         const answer = await inPage(
           `try { const reply = await window.__TAURI_INTERNALS__.invoke("sign_in", arguments[0]); return { status: typeof reply?.status === "number" ? reply.status : null, kind: null, restarting: reply?.restarting === true }; }
           catch (error) { return { status: null, kind: error && typeof error === "object" && typeof error.kind === "string" ? error.kind : "unknown", restarting: false }; }`,
-          [{ attempt: randomUUID(), username: member.username, password: member.password }],
+          [{ attempt: attempt ?? randomUUID(), username: member.username, password: member.password }],
         );
         return { ...(answer.ok && answer.value ? answer.value : { status: null, kind: null, restarting: false }), restart: null };
       }
@@ -2978,6 +3000,11 @@ async function runLocalMode() {
       await wd("POST", `/session/${session}/url`, { url: `${origin}/login` });
       await until("the sign-in form", async () => (await inPage(`return document.querySelector('[data-testid="login-form"] #username') !== null;`)).value === true, 60_000);
       await inPage("window.__nativeCheckForm = true; return true;");
+      // The form's sign-in takes its attempt id from the document's crypto.randomUUID (desktopLoginAction), as stub mode's N2 sets it.
+      if (attempt !== null) {
+        const set = await inPage("const id = arguments[0]; crypto.randomUUID = () => id; return crypto.randomUUID() === id;", [attempt]);
+        if (!set.ok || set.value !== true) throw new Error("the form's attempt id could not be set in its document");
+      }
       await typeInto("#username", member.username);
       await typeInto("#password", member.password);
       const before = await appProcesses();
@@ -3443,6 +3470,89 @@ async function runLocalMode() {
     halt: () => local.halt(),
     resume: () => local.resume(),
   };
+  /**
+   * 8w's sign-in rows' harness (native-check-local.d.mts, SignInContext): 8p's (changes), with what
+   * LM3, LM4, LM5, LM9 and LM12 read besides. Windows only, attached sessions (K8). Each row's member
+   * is its own (members[key]); a username, a password, a token or a copy's id is compared here and
+   * never printed.
+   */
+  const signInContext = {
+    ...changes,
+    inDiskPass: () => diskPass !== null,
+    mode: async () => {
+      const now = await invoke("session_status").catch(() => null);
+      return copyModeOf(now?.ok ? now.value : null);
+    },
+    // The copy's two entries, read in the window's own document (COPY_READ), three looks at most, as 8v's copyOnDisk reads them.
+    copy: async (key) => {
+      for (let look = 0; look < 3; look += 1) {
+        if (look > 0) await sleep(500);
+        const read = await inPage(COPY_READ, [COPY_DIRECTORY, COPY_SEAL]).catch(() => null);
+        if (read?.ok && read.value) return copyOnDiskFor(read.value, members[key].id);
+      }
+      return null;
+    },
+    // The page's attempt asked of the shell again (K11): the shell answers a known attempt from its cache, before any check of
+    // the username or password and with no request, so the reply is the one the page had. It never leaves the page's document.
+    replay: async (attempt) => {
+      const from = local.requests().length;
+      const asked = await inPage(
+        `try { const reply = await window.__TAURI_INTERNALS__.invoke("sign_in", arguments[0]); return { reply }; }
+        catch (error) { return { reply: null, kind: error && typeof error === "object" && typeof error.kind === "string" ? error.kind : "unknown" }; }`,
+        [{ attempt, username: "", password: "" }],
+      ).catch(() => null);
+      const reply = asked?.ok && asked.value ? asked.value.reply : null;
+      const sent = local
+        .requests()
+        .slice(from)
+        .filter((r) => r.method === "POST" && r.path === "/api/desktop/session").length;
+      return {
+        status: typeof reply?.status === "number" ? reply.status : null,
+        restarting: typeof reply?.restarting === "boolean" ? reply.restarting : null,
+        tokens: tokenFormsInText(JSON.stringify(reply ?? null)),
+        sent,
+      };
+    },
+    statusRead: async (key) => {
+      const now = await invoke("session_status").catch(() => null);
+      const value = now?.ok ? now.value : null;
+      const username = value?.state === "live" && typeof value.snapshot?.username === "string" ? value.snapshot.username : null;
+      return { snapshot: username === null ? null : username === members[key].username, tokens: tokenFormsInText(JSON.stringify(value ?? null)) };
+    },
+    sessions: async (key) => {
+      const [row] =
+        await local.sql`SELECT count(*)::int AS rows, (count(*) FILTER (WHERE client = 'desktop'))::int AS desktop, (count(*) FILTER (WHERE client = 'desktop' AND user_agent LIKE 'UNIIVERSE-Desktop/%'))::int AS agent FROM sessions WHERE user_id = ${members[key].id}`;
+      return { rows: Number(row.rows), desktop: Number(row.desktop), agent: Number(row.agent) };
+    },
+    alert: async () => (await inPage("return document.querySelector(arguments[0])?.textContent.trim() ?? null;", [LOGIN_ALERT]).catch(() => null))?.value ?? null,
+    credentialCount: () => ops.credentials(),
+    // Read in the window's document: only the encodings each place holds come back.
+    pageTokens: async () => {
+      const read = await inPage(PAGE_TOKENS).catch(() => null);
+      return read?.ok && Array.isArray(read.value) ? read.value : null;
+    },
+    // LM17's places (everywhere): the app's folder (the WebView2 folder in use is inside it), %APPDATA%\<identifier>, and %TEMP%'s files newer than the run.
+    fileTokens: async () => scanForTokens(everywhere(), { caseless: windows, deadline: Date.now() + TOKEN_SCAN_WITHIN }),
+    serverTokens: () => tokenFormsInText(local.output()),
+    // The member's picture, of ROW_PICTURE's size, then drawn by the page as lane G's rows draw theirs.
+    picture: async (key) => {
+      const avatar = png(ROW_PICTURE.width, ROW_PICTURE.height, [randomInt(256), randomInt(256), randomInt(256)]);
+      await local.sql`INSERT INTO user_avatars (user_id, content_type, data) VALUES (${members[key].id}, 'image/png', ${avatar})
+        ON CONFLICT (user_id) DO UPDATE SET content_type = EXCLUDED.content_type, data = EXCLUDED.data, updated_at = now()`;
+      const drawn = await inPage(PICTURE_DRAW, [members[key].id, String(randomInt(1, 2 ** 31))]).catch(() => null);
+      const value = drawn?.ok ? drawn.value : null;
+      return { loaded: value?.outcome === "load" && value.width === ROW_PICTURE.width && value.height === ROW_PICTURE.height, ms: value?.ms ?? null };
+    },
+    requests: () => local.requests(),
+    // is_active false and nothing else (K3's interim): a deactivation by SQL writes no note.
+    deactivate: async (key) => {
+      const done = (await local.sql`UPDATE users SET is_active = false WHERE id = ${members[key].id} RETURNING id`).length === 1;
+      const [row] = await local.sql`SELECT count(*)::int AS n FROM ended_desktop_sessions WHERE user_id = ${members[key].id}`;
+      return { done, notes: Number(row.n) };
+    },
+    waitFor: (test, ms) => until("the window", test, ms).catch(() => null),
+    sleep,
+  };
   /** A local check's outcome, as record and skip take it. */
   const decide = (name, verdict) => (verdict.status === "skip" ? skip(name, verdict.detail) : record(name, verdict.status === "pass", verdict.detail));
   /** 8ab's rows' harness (protectionHarness): LM23-LM28 in step B, and the calibration in its build. */
@@ -3486,43 +3596,62 @@ async function runLocalMode() {
       stopDriver();
       await local?.stop().catch(() => {});
     });
+    /**
+     * A step has 15 minutes (desktop.yml's local-a and local-b; 8w sets the limits from the times
+     * measured): a check is not started once 13 have passed since the run began, so that one cut off by
+     * the limit cannot take the server's stop and the run's database with it. Each check's time is said, for 8w.
+     */
+    const STARTS_BY_S = 13 * 60;
+    /** Runs one check, failing it with what stopped it when it throws. */
+    const run = async (name, decideIt) => {
+      const at = process.uptime();
+      if (at > STARTS_BY_S) {
+        record(LOCAL_CHECKS[name].name, false, `not started: ${Math.round(at)} s of the step's 900 had passed (desktop.yml's local-${step.toLowerCase()}), past the ${STARTS_BY_S} s by which a check may start`);
+        return;
+      }
+      try {
+        await decideIt();
+      } catch (error) {
+        failUndecided([LOCAL_CHECKS[name].name], error);
+      }
+      info(`${name} took ${Math.round(process.uptime() - at)} s`);
+    };
     if (CALIBRATION_BUILD) await runCalibration(harness, { decide, inDiskPass: diskPass !== null, requests: () => local.requests(), dataDirectory: async () => (await local.sql`SHOW data_directory`)[0]?.data_directory ?? null });
     else if (step === "A") {
-      try {
-        decide(LOCAL_CHECKS.lm0.name, await lm0(context));
-      } catch (error) {
-        failUndecided([LOCAL_CHECKS.lm0.name], error);
-      }
+      await run("lm0", async () => decide(LOCAL_CHECKS.lm0.name, await lm0(context)));
       if (!diskPass) skip(LOCAL_CHECKS.diskOn.name, windows ? "no --disk-pass state: disk-pass.ps1 makes the volume, in the Desktop workflow's dispatch-only steps" : "the disk pass is Windows' (a BitLocker volume mounted at the app's folder), in the Desktop workflow's dispatch-only steps");
       else {
         // Once LM0's last reset has ended the app: its folder and TEMP as its launches had them.
         const verdict = diskOnVerdict(readGate(diskPass.temp));
         record(LOCAL_CHECKS.diskOn.name, verdict.pass, verdict.detail);
       }
-      // LM19 (F1, 8o): a launch whose web view runs elsewhere, then one on the app's own folder.
+      // 8w's sign-in rows through the form, each with a normal account of its own: so each starts from a member never signed in, and the rows it counts are its own.
+      if (windows) {
+        for (const key of ["lm3", "lm4", "lm5", "lm9", "lm12"]) members[key] = await createSyntheticMember(local.sql, { kind: "normal" });
+        info("8w's members: five more normal accounts, their passwords random per run");
+      }
+      // 8w's and 8v's rows in 8w's table's order, each from a reset of its own (native-check-local.mjs).
+      await run("lm1", async () => decide(LOCAL_CHECKS.lm1.name, await lm1(sessionContext)));
+      await run("lm2", async () => decide(LOCAL_CHECKS.lm2.name, await lm2(sessionContext)));
+      if (windows) await run("lm3", async () => decide(LOCAL_CHECKS.lm3.name, await lm3(signInContext)));
+      else skip(LOCAL_CHECKS.lm3.name, SIGN_IN_ATTACHED);
+      if (windows) await run("lm4", async () => decide(LOCAL_CHECKS.lm4.name, await lm4(signInContext)));
+      else skip(LOCAL_CHECKS.lm4.name, SIGN_IN_ATTACHED);
+      if (windows) await run("lm5", async () => decide(LOCAL_CHECKS.lm5.name, await lm5(signInContext)));
+      else skip(LOCAL_CHECKS.lm5.name, SIGN_IN_ATTACHED);
+      await run("lm6", async () => decide(LOCAL_CHECKS.lm6.name, await lm6(sessionContext)));
+      await run("lm7", async () => decide(LOCAL_CHECKS.lm7.name, await lm7(sessionContext)));
+      await run("lm8", async () => decide(LOCAL_CHECKS.lm8.name, await lm8(sessionContext)));
+      if (windows) await run("lm9", async () => decide(LOCAL_CHECKS.lm9.name, await lm9(signInContext)));
+      else skip(LOCAL_CHECKS.lm9.name, SIGN_IN_ATTACHED);
+      await run("lm10", async () => decide(LOCAL_CHECKS.lm10.name, await lm10(sessionContext)));
+      await run("lm11", async () => decide(LOCAL_CHECKS.lm11.name, await lm11(sessionContext)));
+      if (windows) await run("lm12", async () => decide(LOCAL_CHECKS.lm12.name, await lm12(signInContext)));
+      else skip(LOCAL_CHECKS.lm12.name, SIGN_IN_ATTACHED);
+      await run("lm18", async () => decide(LOCAL_CHECKS.lm18.name, await lm18(sessionContext)));
+      // LM19 (F1, 8o), last of step A (8w's table): a launch whose web view runs elsewhere, then one on the app's own folder.
       if (!windows) skip(LOCAL_CHECKS.lm19.name, "WEBVIEW2_USER_DATA_FOLDER and the folder check are WebView2's (ICoreWebView2Environment7's UserDataFolder): elsewhere the shell's check answers its own folder, and WebKitGTK reads no such variable");
-      else {
-        try {
-          decide(LOCAL_CHECKS.lm19.name, await lm19(lm19Context));
-        } catch (error) {
-          failUndecided([LOCAL_CHECKS.lm19.name], error);
-        }
-      }
-      // 8v's: the session while the app is open, each from a reset of its own (native-check-local.mjs).
-      for (const [check, run] of [
-        [LOCAL_CHECKS.lm6, lm6],
-        [LOCAL_CHECKS.lm7, lm7],
-        [LOCAL_CHECKS.lm8, lm8],
-        [LOCAL_CHECKS.lm10, lm10],
-        [LOCAL_CHECKS.lm11, lm11],
-        [LOCAL_CHECKS.lm18, lm18],
-      ]) {
-        try {
-          decide(check.name, await run(sessionContext));
-        } catch (error) {
-          failUndecided([check.name], error);
-        }
-      }
+      else await run("lm19", async () => decide(LOCAL_CHECKS.lm19.name, await lm19(lm19Context)));
     } else {
       const first = await context.reset();
       info(describeReset(first));
@@ -3545,26 +3674,6 @@ async function runLocalMode() {
         for (const key of ["second", "lm21", "lm21b", "lm21c"]) members[key] = await createSyntheticMember(local.sql, { kind: "normal" });
         members.admin = await createSyntheticMember(local.sql, { kind: "administrator" });
         info("8p's members: four more normal accounts and an administrator (is_admin), their passwords random per run");
-        /**
-         * Step B has 15 minutes (desktop.yml's local-b; 8w sets the limits from the times measured): a check
-         * is not started once 13 have passed since the run began, so that one cut off by the limit cannot
-         * take the server's stop and the run's database with it. Each check's time is said, for 8w.
-         */
-        const STARTS_BY_S = 13 * 60;
-        /** Runs one check, failing it with what stopped it when it throws. */
-        const run = async (name, decideIt) => {
-          const at = process.uptime();
-          if (at > STARTS_BY_S) {
-            record(LOCAL_CHECKS[name].name, false, `not started: ${Math.round(at)} s of the step's 900 had passed (desktop.yml's local-b), past the ${STARTS_BY_S} s by which a check may start`);
-            return;
-          }
-          try {
-            await decideIt();
-          } catch (error) {
-            failUndecided([LOCAL_CHECKS[name].name], error);
-          }
-          info(`${name} took ${Math.round(process.uptime() - at)} s`);
-        };
         await run("lm13", async () => decide(LOCAL_CHECKS.lm13.name, await lm13(changes)));
         await run("lm14", async () => decide(LOCAL_CHECKS.lm14.name, await lm14(changes)));
         await run("lm15", async () => decide(LOCAL_CHECKS.lm15.name, await lm15(changes)));
@@ -3579,6 +3688,8 @@ async function runLocalMode() {
     }
     // 8ab's rows (LM28, LM23, LM27, LM25, LM26, LM24), each from a reset of its own; the calibration's build ran its own checks.
     if (step === "B" && !CALIBRATION_BUILD) await runProtectionRows(harness, decide, diskPass !== null);
+    // LM20 (8w), last of step B, after every other row's sign-ins: the throttle, from a reset that cleared auth_failures.
+    if (step === "B" && !CALIBRATION_BUILD) await run("lm20", async () => decide(LOCAL_CHECKS.lm20.name, await lm20(sessionContext)));
     if (CALIBRATION_BUILD) for (const name of localChecksOf(step)) if (!results.some((r) => r.name === name)) skip(name, "a calibration run (lane G's throwaway build): only the calibration's checks run");
     for (const name of localChecksOf(step)) if (!results.some((r) => r.name === name)) record(name, false, "no outcome: no branch of the check decided it");
     exitCode = results.length > 0 && results.every((r) => r.status !== "fail") ? 0 : 1;

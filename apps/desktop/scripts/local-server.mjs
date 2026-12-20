@@ -24,8 +24,10 @@
     `ledger` gives counts and idx numbers only;
   - with `record`, puts a pass-through proxy on 127.0.0.1:3000, the WebDriver build's own server
     (record: true, or { port }), in front of next start on `port`. For each request it records the
-    method, the path without its query, the request's header names, the answer's header names and
-    the status, and nothing else: no header's value. It adds no header (no X-Forwarded-For, which
+    method, the path without its query, the request's header names, the answer's header names,
+    the status and two booleans (whether its User-Agent is the desktop's, `UNIIVERSE-Desktop/<version>`
+    first as the server reads it, and whether its target, path or query, holds a desktop token's
+    shape in any of its forms: R3, LM5), and nothing else: no header's value. It adds no header (no X-Forwarded-For, which
     next start would keep and the sign-in throttle keys on: P8-ATK-6) and answers nothing itself:
     when the server does not answer, the client's connection is closed, as a stopped server's is.
 
@@ -91,6 +93,8 @@ import { pipeline } from "node:stream";
 import { fileURLToPath } from "node:url";
 import postgres from "postgres";
 import { embeddedMigrations } from "../../../scripts/migrations-embedding.ts";
+import { desktopVersion } from "../../../src/server/desktop/client-version.ts";
+import { tokenFormsInText } from "./native-check-scan.mjs";
 import { buildWin32Tool, describeEnd, endProcessTree, identity, processTree, runWin32Tool } from "./native-check-win32.mjs";
 
 /** The repository's root, where the website's production build (.next) is. */
@@ -554,6 +558,13 @@ export async function closeSyntheticWindow(sql) {
 }
 
 // ---- The recording proxy ----
+/** @typedef {{ method: string, path: string, requestHeaders: string[], responseHeaders: string[], status: number | null, desktopAgent: boolean, tokenInTarget: boolean }} Recorded */
+/**
+ * What the recording keeps as the path of a request whose path holds a desktop token's shape, in
+ * place of the path, so the recording, and anything printed from it, never holds a token (R3: the
+ * check then fails on `tokenInTarget`). It starts with no "/", so no check takes it for a path.
+ */
+export const WITHHELD_PATH = "(withheld: the path holds a token's shape)";
 /** @param {string[]} raw a message's raw headers @returns {string[]} their names, in order, in lower case */
 const namesOf = (raw) => raw.filter((_, i) => i % 2 === 0).map((name) => name.toLowerCase());
 /** @param {string} target a request's target @returns {string} its path, without the query */
@@ -572,17 +583,33 @@ const originOf = (host, port) => `http://${host.includes(":") ? `[${host}]` : ho
  * A pass-through proxy on `host`:`port` in front of `upstream` (P8-ATK-6): each request goes on as
  * it came, its raw headers and body as they are, with no header added; each answer comes back as
  * the server gave it. It records only the method, the path without its query, the request's and
- * the answer's header names and the status (null when the server gave no answer: the client's
+ * the answer's header names, two booleans (`desktopAgent`: the User-Agent starts with the desktop's
+ * product token and a version, as src/server/desktop/client-version.ts reads it; `tokenInTarget`:
+ * the request's whole target, its query included, holds a desktop token's shape as text,
+ * percent-encoded or in base64, as native-check-scan.mjs finds it; a path that holds one is
+ * recorded as WITHHELD_PATH) and the status (null when the server gave no answer: the client's
  * connection is then closed, and nothing is answered in the server's place; null too when the
  * client left before the answer came back: the server's side is then ended, as the client's own
  * connection to it would have been). `records`, when given,
  * is where it records: a proxy started again on the same port with them goes on where the one
  * before it stopped (the harness's halt and resume, LM18).
- * @param {{ host?: string, port?: number, upstream: { host: string, port: number }, records?: Array<{ method: string, path: string, requestHeaders: string[], responseHeaders: string[], status: number | null }> }} options
+ * @param {{ host?: string, port?: number, upstream: { host: string, port: number }, records?: Array<Recorded> }} options
  */
 export async function startRecordingProxy({ host = "127.0.0.1", port = RECORD_PORT, upstream, records = [] }) {
   const server = createServer((request, response) => {
-    const entry = { method: request.method ?? "", path: pathOf(request.url ?? ""), requestHeaders: namesOf(request.rawHeaders), responseHeaders: /** @type {string[]} */ ([]), status: /** @type {number | null} */ (null) };
+    const agent = request.headers["user-agent"];
+    const target = request.url ?? "";
+    const path = pathOf(target);
+    /** @type {Recorded} */
+    const entry = {
+      method: request.method ?? "",
+      path: tokenFormsInText(path).length > 0 ? WITHHELD_PATH : path,
+      requestHeaders: namesOf(request.rawHeaders),
+      responseHeaders: [],
+      status: null,
+      desktopAgent: desktopVersion(typeof agent === "string" ? agent : null) !== null,
+      tokenInTarget: tokenFormsInText(target).length > 0,
+    };
     records.push(entry);
     response.sendDate = false;
     const forward = httpRequest({ host: upstream.host, port: upstream.port, method: request.method, path: request.url, headers: request.rawHeaders, setHost: false, agent: false });
@@ -681,7 +708,7 @@ export async function startLocalServer({ databaseUrl, port, host = "127.0.0.1", 
   /** @type {Awaited<ReturnType<typeof startRecordingProxy>> | null} */
   let proxy = null;
   /** The recording, kept across the proxy's stops (halt and resume). */
-  /** @type {Array<{ method: string, path: string, requestHeaders: string[], responseHeaders: string[], status: number | null }>} */
+  /** @type {Array<Recorded>} */
   const recorded = [];
   let created = false;
   /** @type {string[]} */
