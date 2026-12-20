@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { AUDIT, figure, gamePlan, LABEL, linuxTree, processKind, pullPlan, summary, ussBytes, windowsAppMemory } from "./memory-prototype-plan.mjs";
+import { AUDIT, figure, gamePlan, LABEL, linuxTree, pictureKind, processKind, pullPlan, summary, ussBytes, windowsAppMemory } from "./memory-prototype-plan.mjs";
 
 /*
   The memory-only prototype's plan (PLAN-phase8 8ac; memory-prototype-plan.mjs): how production's
@@ -60,11 +60,29 @@ describe("the figures", () => {
     expect(summary([])).toBeNull();
   });
 
-  it("carry the label every figure of the prototype has", () => {
-    expect(LABEL).toBe("local: synthetic data, no network");
-    expect(figure("load", 1234.5, "ms")).toBe("load: 1235 ms (local: synthetic data, no network)");
-    expect(figure("app memory", 402_653_184, "MB")).toBe("app memory: 384.0 MB (local: synthetic data, no network)");
-    expect(figure("app memory", null, "MB")).toBe("app memory: not read (local: synthetic data, no network)");
+  it("carry the label every figure of the prototype has (8w: no cold start either, ADR 0022)", () => {
+    expect(LABEL).toBe("local: synthetic data, no network, no cold start");
+    expect(figure("load", 1234.5, "ms")).toBe("load: 1235 ms (local: synthetic data, no network, no cold start)");
+    expect(figure("app memory", 402_653_184, "MB")).toBe("app memory: 384.0 MB (local: synthetic data, no network, no cold start)");
+    expect(figure("app memory", null, "MB")).toBe("app memory: not read (local: synthetic data, no network, no cold start)");
+  });
+});
+
+describe("the pictures the page asks the image scheme for (8w: P, encryption-gate.md §6.3)", () => {
+  it("names each by its kind: members' avatars and banners, public or not, the team's branding, Data Dragon's and CommunityDragon's art", () => {
+    expect(pictureKind("https://imagecache.localhost/server/api/avatars/u1?v=3")).toBe("avatar");
+    expect(pictureKind("https://imagecache.localhost/server/api/public/avatars/u1?v=3")).toBe("avatar");
+    expect(pictureKind("http://imagecache.localhost/server/api/card-banners/u1?v=2")).toBe("banner");
+    expect(pictureKind("https://imagecache.localhost/server/api/public/card-banners/u1?v=2")).toBe("banner");
+    expect(pictureKind("https://imagecache.localhost/server/api/branding/logo?v=1")).toBe("branding");
+    expect(pictureKind("https://imagecache.localhost/ddragon/cdn/14.1.1/img/champion/Ahri.png")).toBe("ddragon");
+    expect(pictureKind("imagecache://localhost/cdragon/latest/x.png")).toBe("cdragon");
+    expect(pictureKind("https://imagecache.localhost:4321/server/api/avatars/u1")).toBe("avatar");
+    expect(pictureKind("https://imagecache.localhost/server/api/other/u1")).toBe("other");
+  });
+
+  it("names nothing that is not the image scheme's", () => {
+    for (const url of ["https://tauri.localhost/team", "https://imagecache.example/server/api/avatars/u1", "https://example.com/server/api/avatars/u1", "data:image/png;base64,AAAA", "not a url"]) expect(pictureKind(url), url).toBeNull();
   });
 });
 

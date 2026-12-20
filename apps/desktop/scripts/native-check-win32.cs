@@ -28,7 +28,10 @@
 //                                                          whether a session record of that build and
 //                                                          host is there, and holds a snapshot: booleans
 //   native-check-win32.exe keys <pid>:<created> <class> <ctrl+s|ctrl+p|ctrl+shift+s>...
-//                                                          sends each combination to the window
+//                                                          sends each combination to the window, then
+//                                                          counts the dialogs that opened (new visible
+//                                                          top-level windows of the app or of a
+//                                                          WebView2 process)
 //   native-check-win32.exe menu <pid>:<created> <class> [<ms>]
 //                                                          opens its context menu (Shift+F10), names
 //                                                          its items, and closes it (Escape)
@@ -1185,15 +1188,24 @@ public static class NativeCheckWin32
         return GetForegroundWindow() == hwnd;
     }
 
+    /// How long `keys` waits after the last combination before it counts the dialogs.
+    const int DIALOGS_AFTER_MS = 1500;
+
     /// Sends each combination to the app's window (LM23), once it is the foreground window and while
-    /// it stays so: how many were sent.
+    /// it stays so: how many were sent, and how many dialogs then opened: visible top-level windows
+    /// that were not there before the keys, of the app's process or of a WebView2 process
+    /// (msedgewebview2.exe), counted DIALOGS_AFTER_MS after the last key.
     static string Keys(string process, string cls, string[] args, int first)
     {
         List<ushort[]> combinations = new List<ushort[]>();
         for (int i = first; i < args.Length; i++) combinations.Add(Combination(args[i]));
         if (combinations.Count == 0) throw new ArgumentException("keys needs at least one combination");
         IntPtr hwnd = AppWindow(process, cls);
-        if (!Foreground(hwnd)) return "{\"foreground\":false,\"sent\":0}";
+        uint pid;
+        long created;
+        Identity(process, out pid, out created);
+        List<IntPtr> before = VisibleTopLevel();
+        if (!Foreground(hwnd)) return "{\"foreground\":false,\"sent\":0,\"dialogs\":0}";
         int sent = 0;
         foreach (ushort[] keys in combinations)
         {
@@ -1201,7 +1213,32 @@ public static class NativeCheckWin32
             if (Press(keys) == keys.Length * 2) sent++;
             Thread.Sleep(300);
         }
-        return "{\"foreground\":true,\"sent\":" + I(sent) + "}";
+        Thread.Sleep(DIALOGS_AFTER_MS);
+        int dialogs = 0;
+        foreach (IntPtr window in VisibleTopLevel())
+        {
+            if (!before.Contains(window) && OfTheApp(window, pid)) dialogs++;
+        }
+        return "{\"foreground\":true,\"sent\":" + I(sent) + ",\"dialogs\":" + I(dialogs) + "}";
+    }
+
+    /// Whether a window belongs to the app's process `pid` or to a WebView2 process.
+    static bool OfTheApp(IntPtr window, uint pid)
+    {
+        uint owner;
+        GetWindowThreadProcessId(window, out owner);
+        if (owner == pid) return true;
+        IntPtr handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, owner);
+        if (handle == IntPtr.Zero) return false;
+        try
+        {
+            string image = ImageOf(handle);
+            return image != null && string.Equals(Path.GetFileName(image), "msedgewebview2.exe", StringComparison.OrdinalIgnoreCase);
+        }
+        finally
+        {
+            CloseHandle(handle);
+        }
     }
 
     /// Every visible top-level window.

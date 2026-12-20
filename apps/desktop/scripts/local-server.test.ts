@@ -7,11 +7,15 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { inspect } from "node:util";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { CERTIFICATION_DISPLAY_NAME, CERTIFICATION_PASSWORD_ALPHABET, CERTIFICATION_USERNAME, WINDOW_DAYS } from "@/server/auth/certification-account";
+import { SESSION_MAX_AGE_MS } from "@/server/auth/config";
 import { verifyPassword } from "@/server/auth/password";
 import { EMBEDDED_MIGRATIONS } from "@/server/db/migrations.generated";
 import { USERNAME_PATTERN } from "@/server/repositories/users";
 import { expectSameList } from "../build/migration-checks";
 import {
+  CERTIFICATION_ACCOUNT,
+  closeSyntheticWindow,
   createSyntheticMember,
   databaseHostProblem,
   endLaunched,
@@ -30,6 +34,8 @@ import {
   startRecordingProxy,
   win32Tool,
   type Launched,
+  type RecordedRequest,
+  WITHHELD_PATH,
 } from "./local-server.mjs";
 import { runWin32Tool } from "./native-check-win32.mjs";
 
@@ -206,11 +212,19 @@ function fakeSql(rows: (text: string) => Array<Record<string, unknown>>) {
 describe("the synthetic members", () => {
   const rows = (text: string) =>
     text.startsWith("SELECT id FROM teams") ? [] : text.startsWith("INSERT INTO teams") ? [{ id: "team-id" }] : text.startsWith("INSERT INTO players") ? [{ id: "player-id" }] : text.startsWith("INSERT INTO users") ? [{ id: "user-id" }] : [];
+  /** The kinds that are members of the team: each but the certification account (8z), which has no profile. */
+  const MEMBERS = ["normal", "temporary", "unfinished", "inactive", "administrator"] as const;
 
-  it("makes the four kinds, each a player with a profile, as the website makes one, and with a password of its own", async () => {
-    expect(Object.keys(MEMBER_KINDS)).toEqual(["normal", "temporary", "unfinished", "inactive"]);
+  it("has six kinds: the four of 8b, an administrator and the certification account (8w)", () => {
+    expect(Object.keys(MEMBER_KINDS)).toEqual([...MEMBERS, "certification"]);
+    expect(MEMBER_KINDS.administrator).toEqual({ active: true, temporary: false, setUp: true, admin: true, certification: false });
+    expect(MEMBER_KINDS.certification).toEqual({ active: true, temporary: false, setUp: true, admin: false, certification: true });
+    for (const kind of MEMBERS) expect(MEMBER_KINDS[kind].certification, kind).toBe(false);
+  });
+
+  it("makes each member kind a player with a profile, as the website makes one, the administrator with is_admin, and each with a password of its own", async () => {
     const seen = new Set<string>();
-    for (const kind of Object.keys(MEMBER_KINDS) as Array<keyof typeof MEMBER_KINDS>) {
+    for (const kind of MEMBERS) {
       const { sql, calls } = fakeSql(rows);
       const member = await createSyntheticMember(sql, { kind });
       expect(member).toMatchObject({ id: "user-id", playerId: "player-id", kind });
@@ -218,17 +232,18 @@ describe("the synthetic members", () => {
       expect(calls.map((c) => c.text.split(" (")[0]!.split(" VALUES")[0])).toEqual(["SELECT id FROM teams ORDER BY created_at, id LIMIT 1", "INSERT INTO teams", "INSERT INTO players", "INSERT INTO users"]);
       const users = calls[3]!;
       expect(users.text).toBe(
-        "INSERT INTO users (username, display_name, password_hash, role, player_id, is_active, must_change_password, temporary_password_expires_at, setup_completed_at) VALUES ($, $, $, 'player', $, $, $, $, $) RETURNING id",
+        "INSERT INTO users (username, display_name, password_hash, role, player_id, is_active, must_change_password, temporary_password_expires_at, setup_completed_at, is_admin) VALUES ($, $, $, 'player', $, $, $, $, $, $) RETURNING id",
       );
-      const [username, displayName, hash, playerId, active, temporary, expires, setUp] = users.values as [string, string, string, string, boolean, boolean, Date | null, Date | null];
+      const [username, displayName, hash, playerId, active, temporary, expires, setUp, admin] = users.values as [string, string, string, string, boolean, boolean, Date | null, Date | null, boolean];
       expect(username).toBe(member.username);
       expect(displayName).toBe(member.username);
       expect(username).toMatch(USERNAME_PATTERN);
       expect(playerId).toBe("player-id");
       expect(calls[2]!.values).toEqual(["team-id", member.username]);
-      // The kind's account, as the website stores it.
+      // The kind's account, as the website stores it: never the certification account's mark (NULL for every other account, migration 0077).
       const shape = MEMBER_KINDS[kind];
-      expect({ active, temporary, setUp: setUp !== null }).toEqual(shape);
+      expect({ active, temporary, setUp: setUp !== null, admin, certification: false }).toEqual(shape);
+      expect(users.text).not.toContain("certification");
       if (shape.temporary) {
         // A temporary password lasts TEMPORARY_PASSWORD_DAYS, 7 (src/server/repositories/users.ts).
         expect(Math.abs(expires!.getTime() - (Date.now() + 7 * 86_400_000))).toBeLessThan(60_000);
@@ -242,7 +257,44 @@ describe("the synthetic members", () => {
       seen.add(member.username).add(member.password);
     }
     // A username and a password of their own for each.
-    expect(seen.size).toBe(8);
+    expect(seen.size).toBe(2 * MEMBERS.length);
+  });
+
+  it("makes the certification account as 8z's module does, switched on: one statement, the account and an open window of 7 days by the database's clock, with the window's password random per run, in the module's format, as its hash alone", async () => {
+    const passwords = new Set<string>();
+    for (let run = 0; run < 3; run += 1) {
+      const { sql, calls } = fakeSql((text) => (text.startsWith("WITH account AS") ? [{ id: "certification-id" }] : []));
+      const member = await createSyntheticMember(sql, { kind: "certification" });
+      expect(member).toMatchObject({ id: "certification-id", playerId: null, kind: "certification" });
+      // No team and no profile: the account is no member's (users_certification_plain).
+      expect(calls).toHaveLength(1);
+      const [made] = calls;
+      expect(made!.text).toBe(
+        [
+          "WITH account AS ( INSERT INTO users (username, display_name, password_hash, role, player_id, is_active, must_change_password, temporary_password_expires_at, setup_completed_at, permission_preset_id, custom_capabilities, access_groups, is_admin, certification)",
+          "VALUES ($, $, NULL, 'player', NULL, true, false, NULL, now(), NULL, '[]'::jsonb, '[]'::jsonb, false, true) RETURNING id ),",
+          "opened AS ( INSERT INTO certification_windows (user_id, password_hash, opened_at, ends_at) SELECT id, $, now(), now() + $::double precision * interval '1 day' FROM account )",
+          "SELECT id FROM account",
+        ].join(" "),
+      );
+      const [username, displayName, hash, days] = made!.values as [string, string, string, number];
+      expect({ username, displayName, days }).toEqual({ username: CERTIFICATION_USERNAME, displayName: CERTIFICATION_DISPLAY_NAME, days: WINDOW_DAYS });
+      expect(member.username).toBe(CERTIFICATION_USERNAME);
+      // XXXXX-XXXXX-XXXXX-XXXXX from the module's alphabet (certificationPassword), checked against the window's hash, in the website's format.
+      const letter = `[${CERTIFICATION_PASSWORD_ALPHABET}]`;
+      expect(member.password).toMatch(new RegExp(`^${letter}{5}-${letter}{5}-${letter}{5}-${letter}{5}$`));
+      expect(hash).toMatch(/^scrypt\$16384\$/);
+      expect(await verifyPassword(member.password, hash)).toBe(true);
+      expect(made!.text).not.toContain(member.password);
+      expect(made!.values).not.toContain(member.password);
+      for (const printed of [JSON.stringify(member), inspect(member), String(Object.keys(member)), `${member}`]) expect(printed).not.toContain(member.password);
+      passwords.add(member.password);
+    }
+    expect(passwords.size).toBe(3);
+  });
+
+  it("names the certification account and its window as 8z's module does (src/server/auth/certification-account.ts)", () => {
+    expect(CERTIFICATION_ACCOUNT).toEqual({ username: CERTIFICATION_USERNAME, displayName: CERTIFICATION_DISPLAY_NAME, windowDays: WINDOW_DAYS, alphabet: CERTIFICATION_PASSWORD_ALPHABET, sessionMaxAgeMs: SESSION_MAX_AGE_MS });
   });
 
   it("uses the team there is, and keeps the username and the password out of anything that prints the member", async () => {
@@ -262,6 +314,45 @@ describe("the synthetic members", () => {
     const { sql, calls } = fakeSql(rows);
     await expect(createSyntheticMember(sql, { kind: "owner" as never })).rejects.toThrow(/no synthetic member of kind "owner"/);
     expect(calls).toEqual([]);
+  });
+});
+
+/** The fake sql tag with postgres.js's begin: the transaction's queries are marked as its own. */
+function fakeSqlWithBegin(rows: (text: string) => Array<Record<string, unknown>>) {
+  const outside = fakeSql(rows);
+  const inside = fakeSql(rows);
+  const sql = Object.assign(outside.sql, { begin: async <T,>(work: (tx: typeof inside.sql) => Promise<T>) => work(inside.sql) });
+  return { sql, outside: outside.calls, inside: inside.calls };
+}
+
+describe("the certification window's close by SQL (8w; 8z's Switch off now)", () => {
+  const LOCK = "SELECT id, is_active AS active FROM users WHERE certification = true FOR NO KEY UPDATE";
+  const WINDOWS = "SELECT count(*)::int AS n FROM certification_windows WHERE user_id = $";
+  const ENDED = [
+    "WITH gone AS ( DELETE FROM sessions WHERE user_id = $ RETURNING token_hash, user_id, client, created_at, expires_at ),",
+    "noted AS ( INSERT INTO ended_desktop_sessions (token_hash, user_id, ended_at) SELECT token_hash, user_id, least(expires_at, created_at + $::double precision * interval '1 millisecond') FROM gone WHERE client = 'desktop' ON CONFLICT (token_hash) DO NOTHING )",
+    "SELECT count(*)::int AS deleted FROM gone",
+  ].join(" ");
+
+  it("does what closeCertificationWindow does, in one transaction: the account's row locked first; the account inactive; its sessions deleted, each desktop one noted with the end of its 24 hours; the window's row deleted", async () => {
+    const { sql, outside, inside } = fakeSqlWithBegin((text) =>
+      text === LOCK ? [{ id: "certification-id", active: true }] : text === WINDOWS ? [{ n: 1 }] : text.startsWith("WITH gone AS") ? [{ deleted: 2 }] : [],
+    );
+    expect(await closeSyntheticWindow(sql)).toEqual({ closed: true, ended: 2 });
+    expect(outside).toEqual([]);
+    expect(inside.map((call) => call.text)).toEqual([LOCK, WINDOWS, "UPDATE users SET is_active = false, updated_at = now() WHERE id = $", ENDED, "DELETE FROM certification_windows WHERE user_id = $"]);
+    expect(inside.slice(1).map((call) => call.values)).toEqual([["certification-id"], ["certification-id"], ["certification-id", SESSION_MAX_AGE_MS], ["certification-id"]]);
+  });
+
+  it("closes an account left active with no window, and changes nothing when there is no account, or one already off", async () => {
+    const active = fakeSqlWithBegin((text) => (text === LOCK ? [{ id: "certification-id", active: true }] : text === WINDOWS ? [{ n: 0 }] : text.startsWith("WITH gone AS") ? [{ deleted: 0 }] : []));
+    expect(await closeSyntheticWindow(active.sql)).toEqual({ closed: true, ended: 0 });
+    const none = fakeSqlWithBegin(() => []);
+    expect(await closeSyntheticWindow(none.sql)).toEqual({ closed: false, ended: 0 });
+    expect(none.inside.map((call) => call.text)).toEqual([LOCK]);
+    const off = fakeSqlWithBegin((text) => (text === LOCK ? [{ id: "certification-id", active: false }] : text === WINDOWS ? [{ n: 0 }] : []));
+    expect(await closeSyntheticWindow(off.sql)).toEqual({ closed: false, ended: 0 });
+    expect(off.inside.map((call) => call.text)).toEqual([LOCK, WINDOWS]);
   });
 });
 
@@ -297,7 +388,7 @@ describe("the recording proxy", () => {
     });
   }
 
-  it("passes each request through as it came, adding no header, and records only its method, its path without the query, the header names and the status", async () => {
+  it("passes each request through as it came, adding no header, and records only its method, its path without the query, the header names, the status and two booleans", async () => {
     const proxy = await startRecordingProxy({ host: "127.0.0.1", port: 0, upstream: { host: "127.0.0.1", port: upstreamPort } });
     try {
       received.length = 0;
@@ -314,9 +405,9 @@ describe("the recording proxy", () => {
       expect(viaFetch.status).toBe(200);
       const records = proxy.requests();
       expect(records).toEqual([
-        { method: "POST", path: "/api/desktop/actions/run", requestHeaders: ["host", "authorization", "x-custom", "connection", "content-type", "content-length"], responseHeaders: expect.arrayContaining(["content-type", "x-upstream", "set-cookie"]), status: 200 },
-        { method: "GET", path: "/missing/page", requestHeaders: ["host", "connection"], responseHeaders: expect.arrayContaining(["content-type"]), status: 404 },
-        { method: "GET", path: "/api/health", requestHeaders: expect.arrayContaining(["host", "cookie"]), responseHeaders: expect.arrayContaining(["x-upstream"]), status: 200 },
+        { method: "POST", path: "/api/desktop/actions/run", requestHeaders: ["host", "authorization", "x-custom", "connection", "content-type", "content-length"], responseHeaders: expect.arrayContaining(["content-type", "x-upstream", "set-cookie"]), status: 200, desktopAgent: false, tokenInTarget: false },
+        { method: "GET", path: "/missing/page", requestHeaders: ["host", "connection"], responseHeaders: expect.arrayContaining(["content-type"]), status: 404, desktopAgent: false, tokenInTarget: false },
+        { method: "GET", path: "/api/health", requestHeaders: expect.arrayContaining(["host", "cookie"]), responseHeaders: expect.arrayContaining(["x-upstream"]), status: 200, desktopAgent: false, tokenInTarget: false },
       ]);
       // Names only: no value of any header, no query, anywhere in what it recorded.
       const recorded = JSON.stringify(records);
@@ -333,8 +424,47 @@ describe("the recording proxy", () => {
     }
   });
 
+  it("records whether each request's agent is the desktop's and whether its target holds a desktop token's shape, as two booleans and no value, and withholds a path that holds one (R3, LM5)", async () => {
+    const proxy = await startRecordingProxy({ host: "127.0.0.1", port: 0, upstream: { host: "127.0.0.1", port: upstreamPort } });
+    try {
+      // A made-up string of the token's shape (d1. and 43 base64url characters): no session's.
+      const shape = `d1.${"Qw".repeat(10)}_${"x9".repeat(10)}-Z`;
+      expect(shape).toMatch(/^d1\.[A-Za-z0-9_-]{43}$/);
+      const percent = [...shape].map((c) => `%${c.charCodeAt(0).toString(16).padStart(2, "0")}`).join("");
+      const base64url = Buffer.from(`token=${shape}`).toString("base64url");
+      const agent = (value: string | null) => (value === null ? [] : ["User-Agent", value]);
+      const cases: Array<[string, string | null, string, boolean, boolean]> = [
+        // [target, agent, the path recorded, desktopAgent, tokenInTarget]
+        ["/api/desktop/images/avatars/0f8c1d2e-1234-4567-89ab-cdef01234567?v=3", "UNIIVERSE-Desktop/2.0.0-alpha.0", "/api/desktop/images/avatars/0f8c1d2e-1234-4567-89ab-cdef01234567", true, false],
+        ["/api/desktop/session", "UNIIVERSE-Desktop/2.0.0 (Windows NT 10.0; Win64; x64)", "/api/desktop/session", true, false],
+        // In the path, as text or percent-encoded: the path is withheld, so the recording never holds it.
+        [`/api/desktop/images/${shape}`, "UNIIVERSE-Desktop/2.0.0", WITHHELD_PATH, true, true],
+        [`/api/desktop/images/${percent}/x`, "UNIIVERSE-Desktop/2.0.0", WITHHELD_PATH, true, true],
+        // In the query, in each form: the path, which holds none, is kept.
+        [`/api/health?t=${shape}`, "Mozilla/5.0 UNIIVERSE-Desktop/1.0.0", "/api/health", false, true],
+        [`/api/health?t=${percent}`, "UNIIVERSE-Desktop/2.0", "/api/health", false, true],
+        [`/api/branding/logo?x=${base64url}`, null, "/api/branding/logo", false, true],
+        // A leading space is no part of a header's value (HTTP strips it), so these differ in the value itself.
+        ["/api/branding/logo?v=7", "UNIIVERSE-Desktop/02.0.0", "/api/branding/logo", false, false],
+        ["/api/branding/logo?v=8", "uniiverse-desktop/2.0.0", "/api/branding/logo", false, false],
+      ];
+      for (const [target, value] of cases) await send(proxy.port, "GET", target, ["Host", "127.0.0.1", ...agent(value)]);
+      const records = proxy.requests();
+      expect(records.map((record) => [record.path, record.desktopAgent, record.tokenInTarget])).toEqual(cases.map(([, , path, desktop, token]) => [path, desktop, token]));
+      expect(records.map((record) => record.requestHeaders.includes("user-agent"))).toEqual(cases.map(([, value]) => value !== null));
+      // Every request still reached the server as it was sent.
+      expect(received.slice(-cases.length).map((request) => request.url)).toEqual(cases.map(([target]) => target));
+      // Booleans only: neither the shape, in any form, nor an agent's value is in what it recorded.
+      const recorded = JSON.stringify(records);
+      for (const value of [shape, percent, base64url, "Mozilla", "UNIIVERSE-Desktop", "Windows NT"]) expect(recorded).not.toContain(value);
+      expect(WITHHELD_PATH.startsWith("/")).toBe(false);
+    } finally {
+      await proxy.close();
+    }
+  });
+
   it("keeps one recording across its stops: started again on the same port and records, it goes on from where it stopped, and while it is stopped nothing listens there (LM18, 8v)", async () => {
-    const records: Array<{ method: string; path: string; requestHeaders: string[]; responseHeaders: string[]; status: number | null }> = [];
+    const records: RecordedRequest[] = [];
     const first = await startRecordingProxy({ host: "127.0.0.1", port: 0, upstream: { host: "127.0.0.1", port: upstreamPort }, records });
     const port = first.port;
     await send(port, "GET", "/api/health", ["Host", "127.0.0.1"]);
@@ -356,6 +486,56 @@ describe("the recording proxy", () => {
     }
   });
 
+  it("outlives a client that closes its connection before the server answers (LM15's interrupted sign-outs): the server's late answer goes nowhere, nothing is thrown, and the next request goes through", async () => {
+    // A server that answers /held only once released, after the client has gone, and writes its answer
+    // even then: it reaches no one (that the proxy ends the server's side is the next test's).
+    let release = () => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    let arrived = () => {};
+    const reached = new Promise<void>((resolve) => (arrived = resolve));
+    const slow = createServer((req, res) => {
+      req.resume();
+      req.on("end", () => {
+        const answer = () => {
+          res.writeHead(200, { "Content-Type": "text/plain" });
+          res.end(req.url === "/held" ? "late" : "on time");
+        };
+        if (req.url !== "/held") return answer();
+        arrived();
+        void held.then(answer);
+      });
+    });
+    await new Promise<void>((resolve) => slow.listen(0, "127.0.0.1", resolve));
+    const slowPort = (slow.address() as AddressInfo).port;
+    const proxy = await startRecordingProxy({ host: "127.0.0.1", port: 0, upstream: { host: "127.0.0.1", port: slowPort } });
+    const thrown: unknown[] = [];
+    const caught = (error: unknown) => thrown.push(error);
+    process.on("uncaughtException", caught);
+    try {
+      // The whole request sent, then the client gone before the answer, as an app ended mid-request is.
+      const client = httpRequest({ host: "127.0.0.1", port: proxy.port, method: "POST", path: "/held", agent: false });
+      client.on("error", () => undefined);
+      client.end("x");
+      await reached;
+      client.destroy();
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      release();
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      expect(thrown.map((error) => (error instanceof Error ? error.message : String(error)))).toEqual([]);
+      const next = await send(proxy.port, "GET", "/after", ["Host", `127.0.0.1:${proxy.port}`]);
+      expect(next).toMatchObject({ status: 200, body: "on time" });
+      // /held has no status: no answer came back before the client left.
+      expect(proxy.requests().map((r) => [r.method, r.path, r.status])).toEqual([
+        ["POST", "/held", null],
+        ["GET", "/after", 200],
+      ]);
+    } finally {
+      process.off("uncaughtException", caught);
+      await proxy.close();
+      await new Promise<void>((resolve) => slow.close(() => resolve()));
+    }
+  });
+
   it("answers nothing itself: when the server does not answer, the client's connection is closed, and the request is recorded with no status", async () => {
     const closed = createServer();
     await new Promise<void>((resolve) => closed.listen(0, "127.0.0.1", resolve));
@@ -364,9 +544,61 @@ describe("the recording proxy", () => {
     const proxy = await startRecordingProxy({ host: "127.0.0.1", port: 0, upstream: { host: "127.0.0.1", port: downPort } });
     try {
       await expect(fetch(`${proxy.origin}/api/desktop/session/end`, { method: "POST" })).rejects.toThrow();
-      expect(proxy.requests()).toEqual([{ method: "POST", path: "/api/desktop/session/end", requestHeaders: expect.any(Array), responseHeaders: [], status: null }]);
+      expect(proxy.requests()).toEqual([{ method: "POST", path: "/api/desktop/session/end", requestHeaders: expect.any(Array), responseHeaders: [], status: null, desktopAgent: false, tokenInTarget: false }]);
     } finally {
       await proxy.close();
+    }
+  });
+
+  // Desktop run 50537823650 (Node 24 on the Windows runner): LM15 ends the app mid-request, the
+  // server's answer came back to a client that had gone, and Node 24's pipeline threw
+  // ERR_STREAM_UNABLE_TO_PIPE out of the proxy's handler, which ended local mode B.
+  it("ends the server's side when the client leaves before the answer, as a client's own connection would (an app ended mid-request: LM15), throws nothing, and goes on serving", async () => {
+    let arrived!: () => void;
+    const reached = new Promise<void>((resolve) => (arrived = resolve));
+    let answer!: () => void;
+    const answerNow = new Promise<void>((resolve) => (answer = resolve));
+    let ended!: (how: "left" | "finished") => void;
+    const serverSide = new Promise<"left" | "finished">((resolve) => (ended = resolve));
+    const slow = createServer((req, res) => {
+      req.resume();
+      req.on("end", () => {
+        res.once("close", () => ended(res.writableFinished ? "finished" : "left"));
+        arrived();
+        // It answers when the test says so, on a connection the proxy has not closed.
+        void answerNow.then(() => {
+          if (res.destroyed) return;
+          res.writeHead(200, { "Content-Type": "text/plain" });
+          res.end("late");
+        });
+      });
+    });
+    await new Promise<void>((resolve) => slow.listen(0, "127.0.0.1", resolve));
+    const proxy = await startRecordingProxy({ host: "127.0.0.1", port: 0, upstream: { host: "127.0.0.1", port: (slow.address() as AddressInfo).port } });
+    const uncaught: unknown[] = [];
+    const onUncaught = (error: unknown) => void uncaught.push(error);
+    process.on("uncaughtException", onUncaught);
+    try {
+      const client = httpRequest({ host: "127.0.0.1", port: proxy.port, method: "POST", path: "/api/desktop/session/end", headers: { "Content-Length": "0" }, agent: false });
+      client.on("error", () => undefined);
+      client.end();
+      await reached;
+      // The app's process ended: its connection reset, as TerminateProcess leaves it.
+      client.socket!.resetAndDestroy();
+      const told = await Promise.race([serverSide, new Promise<"not told">((resolve) => setTimeout(() => resolve("not told"), 2000))]);
+      answer();
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      const after = await send(proxy.port, "GET", "/api/health", ["Host", "127.0.0.1"]);
+      expect({ told, uncaught: uncaught.map((error) => (error as NodeJS.ErrnoException).code ?? String(error)), after: after.status }).toEqual({ told: "left", uncaught: [], after: 200 });
+      // The request is recorded, with no status: no answer came back before the client left.
+      expect(proxy.requests().map((record) => [record.method, record.path, record.status])).toEqual([
+        ["POST", "/api/desktop/session/end", null],
+        ["GET", "/api/health", 200],
+      ]);
+    } finally {
+      process.off("uncaughtException", onUncaught);
+      await proxy.close();
+      await new Promise<void>((resolve) => slow.close(() => resolve()));
     }
   });
 });

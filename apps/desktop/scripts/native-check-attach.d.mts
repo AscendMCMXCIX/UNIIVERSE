@@ -34,6 +34,8 @@ export declare function waitForPort(options: {
 }): Promise<{ ok: true; port: number; browser: string; folder: string; from: "top-level" | "web-folder.json"; ms: number } | { ok: false; why: string; ms: number }>;
 export declare function pageTarget(targets: unknown, where: { port: number; origin: string }): { socket: string } | null;
 export declare function cdpEvaluate(port: number, expression: string, options: { origin: string; within?: number; fetch?: typeof fetch; WebSocket?: typeof WebSocket }): Promise<unknown>;
+/** A renderer crash of the app's page over the DevTools protocol (LM24): whether it crashed, and why not. Never throws. */
+export declare function cdpCrashPage(port: number, options: { origin: string; within?: number; fetch?: typeof fetch; WebSocket?: typeof WebSocket }): Promise<{ crashed: boolean; why: string | null }>;
 export declare function retryUntil<T>(
   attempt: () => T | Promise<T>,
   accept: (value: T) => true | string,

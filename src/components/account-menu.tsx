@@ -7,6 +7,7 @@ import { ACCOUNT_LINKS, ADMIN_ACCOUNT_LINKS, isActivePath } from "@/lib/nav";
 import { Avatar } from "./ui/avatar";
 import { Menu, MenuInlineLink, MenuItem, MenuLabel, MenuLink, MenuNote, MenuSeparator } from "./ui/menu";
 import { announceAccountChange, markAccountChange } from "./account-guard";
+import { AccountMenuLine } from "./account-menu-line";
 import { releaseEarlyTaps } from "./early-taps";
 import { InstallAppEntry } from "./install/install-app";
 import { ModeSwitch } from "./mode-switch";
@@ -91,6 +92,8 @@ export function AccountMenu({ user, showSignOut, variant = "sidebar", adminMode 
         )
       }
     >
+      {/* The desktop app's line about how this PC keeps the team's data; the website has none (account-menu-line.tsx). */}
+      <AccountMenuLine />
       <MenuLabel>
         <span className="block">Signed in as</span>
         <span className="block truncate text-sm font-semibold text-fg">{user.name}</span>

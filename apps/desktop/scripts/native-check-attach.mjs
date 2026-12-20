@@ -185,12 +185,11 @@ export function ownerTag(userId) {
 }
 
 /**
- * web-folder.json's text with its folder claimed for the owner `tag`, as 8p's sign-in will write it
+ * web-folder.json's text with its folder claimed for the owner `tag`, as 8p's sign-in writes it
  * (local-protection.md §3.4, the claim: the state with owner = tag): the same format, origin, folder
- * and disk, no notice, in the shell's field order. Until 8p a sign-in claims nothing, so the native
- * check plants the claim where it needs a relaunch to keep a live record (N14). Null unless `text` is
- * a fresh folder's format 1 state (no owner and no notice: F1, a folder is claimed once) and `tag` a
- * tag.
+ * and disk, no notice, in the shell's field order. The native check compares the state a sign-in left
+ * with it (N14). Null unless `text` is a fresh folder's format 1 state (no owner and no notice: F1, a
+ * folder is claimed once) and `tag` a tag.
  * @param {string} text
  * @param {string} tag
  * @returns {string | null}
@@ -426,6 +425,71 @@ export async function cdpEvaluate(port, expression, { origin, within = CDP_WITHI
       });
       socket.addEventListener("error", () => done(() => reject(new Error("the DevTools socket failed"))));
       socket.addEventListener("close", () => done(() => reject(new Error("the DevTools socket closed before the answer"))));
+    });
+  } finally {
+    try {
+      socket.close();
+    } catch {
+      // Already closed.
+    }
+  }
+}
+
+/**
+ * Crashes the renderer of the app's page over the DevTools protocol (LM24, PLAN-phase8 8w: a
+ * renderer crash by Page.crash). Lists the browser's targets (/json/list on 127.0.0.1:<port>), opens
+ * a WebSocket to the page of `origin` (pageTarget), enables the Inspector domain, then sends
+ * Page.crash, which never answers: the page crashed once Inspector.targetCrashed comes, or its socket
+ * fails or closes after Page.crash. Whether it crashed within `within`, and why not; the socket is
+ * closed whatever happens. Never throws.
+ * @param {number} port
+ * @param {{ origin: string, within?: number, fetch?: typeof fetch, WebSocket?: typeof WebSocket }} options
+ * @returns {Promise<{ crashed: boolean, why: string | null }>}
+ */
+export async function cdpCrashPage(port, { origin, within = CDP_WITHIN, fetch: get = fetch, WebSocket: Socket = globalThis.WebSocket }) {
+  if (typeof Socket !== "function") return { crashed: false, why: "this Node has no WebSocket of its own (Node 22 and later have one)" };
+  const end = Date.now() + within;
+  const left = () => Math.max(0, end - Date.now());
+  /** @type {unknown} */
+  let targets;
+  try {
+    const response = await get(`http://127.0.0.1:${port}/json/list`, { signal: AbortSignal.timeout(left()), redirect: "error" });
+    if (!response.ok) throw new Error(`answered ${response.status}`);
+    targets = await response.json();
+  } catch (error) {
+    const name = /** @type {Error} */ (error)?.name;
+    return { crashed: false, why: name === "TimeoutError" || name === "AbortError" ? `no answer from /json/list in ${seconds(within)}` : `/json/list: ${messageOf(error)}` };
+  }
+  const target = pageTarget(targets, { port, origin });
+  if (!target) return { crashed: false, why: "no page of the app's origin among the DevTools targets" };
+  const socket = new Socket(target.socket);
+  let sent = false;
+  try {
+    return await new Promise((resolve) => {
+      /** @param {{ crashed: boolean, why: string | null }} outcome */
+      const done = (outcome) => {
+        clearTimeout(timer);
+        resolve(outcome);
+      };
+      const timer = setTimeout(() => done({ crashed: false, why: sent ? `the page did not crash within ${seconds(within)} of Page.crash` : `no answer over the DevTools protocol in ${seconds(within)}` }), left());
+      socket.addEventListener("open", () => socket.send(JSON.stringify({ id: 1, method: "Inspector.enable" })));
+      socket.addEventListener("message", (event) => {
+        /** @type {{ id?: unknown, method?: unknown, error?: { message?: unknown } }} */
+        let message;
+        try {
+          message = JSON.parse(String(event.data));
+        } catch {
+          return;
+        }
+        if (message?.method === "Inspector.targetCrashed") return done({ crashed: true, why: null });
+        if (message?.id === 1) {
+          if (message.error) return done({ crashed: false, why: `Inspector.enable: ${String(message.error.message).slice(0, 200)}` });
+          sent = true;
+          socket.send(JSON.stringify({ id: 2, method: "Page.crash" }));
+        } else if (message?.id === 2 && message.error) done({ crashed: false, why: `Page.crash: ${String(message.error.message).slice(0, 200)}` });
+      });
+      socket.addEventListener("error", () => done(sent ? { crashed: true, why: null } : { crashed: false, why: "the DevTools socket failed" }));
+      socket.addEventListener("close", () => done(sent ? { crashed: true, why: null } : { crashed: false, why: "the DevTools socket closed before Page.crash" }));
     });
   } finally {
     try {

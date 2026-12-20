@@ -119,6 +119,7 @@ describe("the checks each mode runs", () => {
       "external",
       "refused",
       "apiNavigation",
+      "apiForms",
       "newWindow",
       "imageBranding",
       "imageAvatar",
@@ -634,10 +635,12 @@ describe("phase 8's N14: a live record's start with the server absent (8o; ADR 0
     expect(nativeCheck).toMatch(/finally \{\n\s+serverAbsent = false;\n/);
   });
 
-  it("relaunches on the same web folder: the profile kept on Windows, and the claim planted only in a fresh folder's state", () => {
+  it("relaunches on the same web folder: the profile kept on Windows, and the folder claimed by the sign-in itself (8p), never planted by the check", () => {
     expect(nativeCheck).toContain("await endSession({ keepProfile: true });");
     expect(nativeCheck).toContain("(await startSession({ keepProfile: true })).sessionId;");
-    expect(nativeCheck).toMatch(/const claim = fresh === null \? null : claimedState\(fresh, ownerTag\(MEMBER\)\);/);
+    // The state after the sign-in is the fresh one before it with the member's tag: nothing else changed.
+    expect(nativeCheck).toMatch(/const unclaimed = readText\(stateFile\);\n[\s\S]*?signedIn = await signIn\(\);[\s\S]*?const fresh = readText\(stateFile\);\n\s+const claimed = unclaimed !== null && fresh !== null && fresh === claimedState\(unclaimed, ownerTag\(MEMBER\)\);/);
+    expect(nativeCheck).not.toMatch(/writeFileSync\(stateFile/);
     expect(nativeCheck.match(/\bremoveProfile\("before an attached start"\)/g)).toHaveLength(1);
     expect(nativeCheck).toMatch(/if \(!keepProfile\) removeProfile\("before an attached start"\);/);
     expect(nativeCheck).toMatch(/if \(!keepProfile\) removeProfile\("once its session ended"\);/);
@@ -664,6 +667,30 @@ describe("the end of a run", () => {
     const signOut = blockFrom("\nasync function signOutAtEnd() {\n");
     expect(signOut).toContain('invoke("sign_out", {})');
     expect(signOut).toMatch(/\bwd\("POST", `\/session\/\$\{session\}\/execute\/async`, [^\n]*, \d+_000\)/);
+    // The sign-out restarts the app (8p, K2): the new process, which no driver holds, is ended here,
+    // so that nothing of the build outlives the run.
+    const steps8p = ["const before = await appProcesses();", 'invoke("sign_out", {})', "const restart = answer?.restarting ? await awaitRestart(before) : null;", "if (restart) await endRestarted(restart);"].map((step) => signOut.indexOf(step));
+    expect(steps8p.every((at) => at >= 0)).toBe(true);
+    expect(steps8p).toEqual([...steps8p].sort((a, b) => a - b));
+  });
+
+  it("follows a sign-out's restart (8p, K2): a new process of the build, which no driver holds, is waited for and ended on both platforms", () => {
+    const awaited = blockFrom("\nasync function awaitRestart(before) {\n");
+    expect(awaited).toContain("const fresh = now.filter((p) => !old.has(p.name));");
+    expect(awaited).toContain("const exited = !now.some((p) => old.has(p.name));");
+    expect(awaited).toContain("Date.now() - from >= RESTART_WITHIN");
+    expect(nativeCheck).toContain("const RESTART_WITHIN = 15_000;");
+    const ended = blockFrom("\nasync function endRestarted(restart) {\n");
+    // Windows: as a member ends it, then anything of the build left; Linux: SIGTERM, then SIGKILL, to it and what it started.
+    for (const step of ["await endAttached(restarted.process)", "await endAppsOnWindows(", '["SIGTERM", "SIGKILL"]', "startedBy(restarted.pid)", "processesOfApp()"]) expect(ended).toContain(step);
+    // The sign-out check: the answer, the restart, the end at the server sent by the next process, then the next session's state.
+    const check = nativeCheck.slice(nativeCheck.indexOf("const { answer: signOut, restart: signOutRestart } = await signOutRestarting();"));
+    const order = ["await signOutRestarting();", '"the session\'s end at the server"', "await endRestarted(signOutRestart);", "await nextSession();", "const afterSignOut = await status();", "CHECK.signOut,"].map((step) => check.indexOf(step));
+    expect(order.every((at) => at >= 0)).toBe(true);
+    expect(order).toEqual([...order].sort((a, b) => a - b));
+    expect(check).toContain('JSON.stringify(signOut.value) === JSON.stringify({ restarting: true }) && signOutRestart?.process != null && signOutRestart.exited && endedAtServer && afterSignOut?.state === "none"');
+    // No sign-out of the release checks goes on in the session it ended.
+    expect(nativeCheck).not.toMatch(/await invoke\("sign_out"\)\.catch/);
   });
 });
 
@@ -714,8 +741,9 @@ describe("the User-Agent rule", () => {
 
 /*
   The image checks (review R5a). What each claims is what it looks at, and the document the picture is
-  drawn in is named: phase 7's sign-out reloads nothing (src/platform/native.ts), a document keeps the
-  images it drew whatever their headers, so only a new document shows what the shell serves.
+  drawn in is named: a document keeps the images it drew whatever their headers, so only a new
+  document shows what the shell serves. Since 8p the sign-out restarts the app (K2), so the document
+  imageSignOut draws in is the next launch's.
 */
 describe("the image checks", () => {
   /** The image checks' block of native-check.mjs, from the step that opens `from` to the next record after it. */
@@ -734,7 +762,7 @@ describe("the image checks", () => {
   it("imageAvatar and imageSignOut name the places their scan looks in, and imageSignOut the document its picture is drawn in", () => {
     expect(CHECK.imageAvatar).toMatch(/kept in its session's private folder alone: no other file the scan could read in the app's, the web view's or the run's folders holds it/);
     expect(CHECK.imageSignOut).toMatch(/within 10 s no file the scan could read in the app's, the web view's or the run's folders holds the member's picture/);
-    expect(CHECK.imageSignOut).toMatch(/in a new document \(the check's own reload: phase 7's sign-out makes none\)/);
+    expect(CHECK.imageSignOut).toMatch(/in the next launch's document the picture fires 'error' without a request/);
     // Its old claim, "leaves no copy of the member's picture", looked at two paths only.
     expect(CHECK.imageSignOut).not.toMatch(/leaves no copy/);
   });
@@ -743,7 +771,7 @@ describe("the image checks", () => {
     // A running web view keeps some files open with no read sharing: no scan reads them while it runs.
     expect(CHECK.imageAvatar).not.toMatch(/no other file in the app's/);
     expect(CHECK.imageSignOut).not.toMatch(/within 10 s no file in the app's/);
-    expect(CHECK.imageSignOut).toMatch(/once the app and its web view have exited, a scan that reads every file and lists every folder there finds none holding it/);
+    expect(CHECK.imageSignOut).toMatch(/once the restarted app and its web view have exited, a scan that reads every file and lists every folder there finds none holding it/);
   });
 
   it("imageAvatar requires the scan to find the picture where the process's copy mode keeps it, by pictureKept, which takes the verdict it shares with imageSignOut (8ab)", () => {
@@ -777,31 +805,29 @@ describe("the image checks", () => {
     order(n13, ["const signedAgain = await signIn();", 'const n13Status = await invoke("session_status");', "const drawnForN13 = await drawImage(", "CHECK.credentialGone,\n", "cached === pictureOnDisk(n13Copy) &&"]);
   });
 
-  it("imageSignOut draws the picture in the document the sign-out left and reports it, scans, and judges the shell in a new document", () => {
-    const signOut = step("const signedOutForImages = await invoke(\"sign_out\");");
+  it("imageSignOut follows the sign-out's restart: scans while the restarted app runs, ends it and scans once it has exited, and judges the picture in the next launch's document (8p)", () => {
+    const signOut = step("const { answer: signedOutForImages, restart: imagesRestart } = await signOutRestarting();");
     order(signOut, [
-      'await invoke("sign_out")',
-      "const inLeftDocument = await drawImage(`${base}${avatarAt}`);",
-      "info(",
-      "phase 8 adds the reload at sign-out and sign-in",
+      "await signOutRestarting();",
+      "const leftInPrivate = namesIn(privateFolder);",
       "let leftScan = pictureScan();",
-      "const newDocument = await reloadPage();",
+      "const exitedScan = await scanOnceExited(imagesRestart ?? { process: null });",
+      "await nextSession();",
       "const afterSignOut = await drawImage(`${base}${avatarAt}`);",
       "const askedNothing = seen.length === mark && proxied.length === network;",
-      "const exitedScan = await scanOnceExited();",
       "CHECK.imageSignOut",
       'pictureVerdict(leftScan, { holders: "none" }) &&',
-      'pictureVerdict(exitedScan, { holders: "none", complete: true })',
+      'pictureVerdict(exitedScan, { holders: "none", complete: true }) &&',
     ]);
-    for (const required of ["newDocument &&", 'afterSignOut?.outcome === "error" &&', "askedNothing &&"]) expect(signOut).toContain(required);
-    // The document the sign-out left is reported, never judged: phase 7 has no reload to judge.
-    expect(signOut.slice(0, signOut.lastIndexOf("record(", signOut.indexOf("CHECK.imageSignOut")))).not.toMatch(/record\(/);
-    // The app's own sign-out reloads nothing in phase 7: no comment may say it does.
+    for (const required of ["signedOutForImages.value?.restarting === true &&", "imagesRestart?.process != null &&", 'afterSignOut?.outcome === "error" &&', "askedNothing,"]) expect(signOut).toContain(required);
+    // No document of the old process is left to draw in, nor a reload standing in for one.
+    expect(signOut).not.toContain("inLeftDocument");
+    expect(signOut).not.toContain("reloadPage()");
     expect(nativeCheck).not.toMatch(/as the app's own sign-out reloads/);
   });
 
   it("imageSignOut's last scan comes once the app and its web view's processes have exited, and on Windows before the session goes, with its profile (M1-VER-2)", () => {
-    const at = nativeCheck.indexOf("const scanOnceExited = async () => {");
+    const at = nativeCheck.indexOf("const scanOnceExited = async (restart = null) => {");
     expect(at, "native-check.mjs has scanOnceExited").toBeGreaterThan(0);
     const body = nativeCheck.slice(at, nativeCheck.indexOf("\n  };\n", at));
     // Windows: the window closed as its close button does, the app's processes and those it started
@@ -810,12 +836,14 @@ describe("the image checks", () => {
     order(body, ["if (windows) {", 'win(["close", sessionApp, IDENTIFIER, ENDED_WITHIN]', '"wait-exit"', "endOnWindows(", "let scan = pictureScan();", 'wd("DELETE", `/session/${session}`']);
     // Linux: WebKitWebDriver ends the app and the check waits for its processes (endSession); the profile is the run's own.
     order(body, ["await endSession()", "let scan = pictureScan();"]);
+    // After a sign-out (8p), the app its restart started, which no driver holds, is ended first.
+    order(body, ["if (restart) {", "await endRestarted(restart)", "} else if (windows) {", "let scan = pictureScan();"]);
     // Scanned again while a file could not be read, within the same bound as the scans while it ran.
     expect(body).toContain("while (scan.unreadable > 0 && Date.now() - from < LEFT_WITHIN)");
   });
 
   it("the image checks after imageSignOut run in the next session, a new launch whose app and document the checks then read (M1-VER-2)", () => {
-    order(nativeCheck, ["CHECK.imageSignOut,", "await nextSession();", "CHECK.imageSeeded"]);
+    order(nativeCheck.slice(nativeCheck.indexOf("await signOutRestarting();\n      const leftInPrivate")), ["await scanOnceExited(", "await nextSession();", "CHECK.imageSignOut,", "CHECK.imageSeeded"]);
     const at = nativeCheck.indexOf("const nextSession = async () => {");
     expect(at, "native-check.mjs has nextSession").toBeGreaterThan(0);
     const body = nativeCheck.slice(at, nativeCheck.indexOf("\n  };\n", at));
@@ -894,5 +922,41 @@ describe("the native title check after the start's outcome (release: title; 8s r
     expect(nativeCheck.indexOf("const startSettled = ")).toBeLessThan(nativeCheck.indexOf('if (runs("title")) {'));
     expect(helper).toContain("title: document.title");
     expect(helper).toContain("Date.now() - since >= 1000");
+  });
+});
+
+describe("N8's form half (8u; desktop-session.md's N8): a form's POST on the app's own origin goes nowhere", () => {
+  const check = nativeCheck.slice(nativeCheck.indexOf('if (runs("apiForms")) {'), nativeCheck.indexOf("const newWindowName = CHECK.newWindow;"));
+
+  it("runs in release mode, right after the script half, with a name that says both of its parts", () => {
+    const ids = Object.keys(CHECKS);
+    expect(ids.indexOf("apiForms")).toBe(ids.indexOf("apiNavigation") + 1);
+    expect(CHECKS.apiForms).toMatchObject({ mode: "release", hooks: false });
+    expect(CHECK.apiForms).toMatch(/\(phase 8's N8, its form half\)$/);
+    expect(check).toMatch(/^if \(runs\("apiForms"\)\) \{/);
+    expect(nativeCheck.indexOf('if (runs("apiForms")) {')).toBeGreaterThan(nativeCheck.indexOf('if (runs("apiNavigation")) {'));
+  });
+
+  it("posts the sign-out form only with form.submit(), which fires no submit event and so escapes the page's handler: a requestSubmit to /api/auth/logout would sign out and restart the app", () => {
+    expect(check).toContain('const escaped = "/api/auth/logout";');
+    expect(check).toContain("form.submit();");
+    expect(check).toContain("form.requestSubmit();");
+    // The one requestSubmit posts to another of the app's /api routes, which the page's handler only prevents.
+    expect(check).toContain('const handled = "/api/native-check-n8";');
+    expect(check).not.toMatch(/requestSubmit\([^)]/);
+    expect(check.match(/requestSubmit\(\)/g)).toHaveLength(1);
+    expect(check).toContain("form.action = ${JSON.stringify(handled)};");
+    expect(check).toContain("form.action = ${JSON.stringify(escaped)};");
+    expect(check.indexOf("form.action = ${JSON.stringify(escaped)};")).toBe(check.lastIndexOf("form.action = ${JSON.stringify(escaped)};"));
+    expect(check.slice(check.indexOf("form.action = ${JSON.stringify(escaped)};")).indexOf("requestSubmit()")).toBe(-1);
+  });
+
+  it("passes only when the page stayed for both, the handler prevented the one it sees, nothing reached the server or the opener, and no sign-out was asked", () => {
+    expect(check).toContain("prevented === true");
+    expect(check).toContain("stayed(afterHandled)");
+    expect(check).toContain("stayed(afterEscaped)");
+    expect(check).toContain("added.length === 0");
+    expect(check).toContain("seen.length === requests");
+    expect(check).toContain("!restarted");
   });
 });

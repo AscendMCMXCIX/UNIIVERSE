@@ -4,6 +4,7 @@
 - **Amended by [ADR 0014](0014-desktop-images.md)**, 11 Dec 2026: one more seam swapped by file, `src/lib/image-src.ts`, which maps the images' addresses onto the image scheme.
 - **Amended by [ADR 0015](0015-release-build.md)**, 11 Dec 2026: two more seams swapped by file, the Riot client and the jobs' index, so the release build carries neither; `src/server/db/create.ts` stays a standing swap.
 - **Amended by [ADR 0018](0018-build-settings-and-version-gate.md)**, 11 Dec 2026: two more seams swapped by file, the time zone setting and the website's address, and two more facts from the server (`timeZone`, `defaultRiotPlatform`), read as the web's default until the server has said.
+- **Amended by [ADR 0030](0030-desktop-sign-in-and-sessions.md)**, 19 Dec 2026 (phase 8): a third list beside the catalogue and `NOT_ON_DESKTOP`, `NATIVE_ON_DESKTOP`, for an action the device runs itself (sign-in); and Q2's branch: a signed-out `/` goes to `/login`.
 
 ## Context
 

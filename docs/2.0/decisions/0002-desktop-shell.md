@@ -6,6 +6,7 @@
 - **Amended by [ADR 0014](0014-desktop-images.md)**, 11 Dec 2026: the page loads no image from another host. Images come through one URI scheme the shell answers, in front of a disk cache, so "Images also from Riot's Data Dragon" (Decision) ends. The scheme is a native handler with a recorded permission-equivalent and tests, not a named command.
 - **Amended by [ADR 0018](0018-build-settings-and-version-gate.md)**, 11 Dec 2026: the server address fixed at build time also reaches the page build, under one rule for both. Saving an export needs no named command (Consequences): it is WebView2's own download.
 - **Amended by [ADR 0022](0022-connectivity-required.md)**, 11 Dec 2026: the desktop requires the internet. The image cache (phase 7) is there for speed, not for offline use, so "until the offline image cache lands" (Decision) reads "until the image cache lands".
+- **Amended by [ADR 0030](0030-desktop-sign-in-and-sessions.md)**, 19 Dec 2026 (phase 8): no new command. Sign-in takes an attempt id; new error kinds (`invalid`, `dataFolder`, `sessionChanged`, `storage`, `restarting`); `server_request` allows one request, `POST /api/desktop/actions/run`; identity changes run under the instance lock.
 
 ## Context
 

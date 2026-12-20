@@ -16,7 +16,7 @@
       sets, summed over the shell's process tree; in Chromium the browser's processes' private pages),
       against PERFORMANCE.md's 400 MB.
   The data (pnpm memory-data) reaches the page through the DevTools protocol, never a network, and
-  every figure says "local: synthetic data, no network". The app's own https requests go to a proxy
+  every figure says "local: synthetic data, no network, no cold start". The app's own https requests go to a proxy
   that refuses them; the page's requests to any host but this machine are refused in Chromium and
   counted in both. It prints figures, counts and booleans only: no page text, name or address of the
   data. It fails when a start or a pull fails, not when a figure misses its target.
@@ -35,7 +35,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "@playwright/test";
 import { shellBinary, targetDirectory } from "./build-shells.mjs";
-import { figure, LABEL, linuxTree, processKind, summary, ussBytes, windowsAppMemory } from "./memory-prototype-plan.mjs";
+import { figure, LABEL, linuxTree, pictureKind, processKind, summary, ussBytes, windowsAppMemory } from "./memory-prototype-plan.mjs";
 import { endProcessTree } from "./native-check-win32.mjs";
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
@@ -164,23 +164,31 @@ function shellAppMemory(/** @type {number} */ shellPid) {
 
 // ---- A start: a browser or a shell of its own, the prototype's page, its data, its first page ------
 /**
- * @typedef {{ page: import("@playwright/test").Page, appMemory: () => { processes: number, bytes: number, committed?: number | null, unread: number, kinds: Record<string, number> } | null, close: () => Promise<void>, foreign: () => Record<string, number>, images: () => number }} Running
+ * @typedef {{ page: import("@playwright/test").Page, appMemory: () => { processes: number, bytes: number, committed?: number | null, unread: number, kinds: Record<string, number> } | null, close: () => Promise<void>, foreign: () => Record<string, number>, images: () => number, pictures: () => Record<string, number> }} Running
  */
 /**
  * The app's image scheme (src/platform/image-src.ts): the shell serves it in WebView2, and a plain
  * browser has nothing behind it. Counted apart from the other hosts.
  */
 const IMAGE_SCHEME = /^(?:https?:\/\/imagecache\.localhost[:/]|imagecache:)/;
-/** The page's requests to hosts other than this machine's and the app's own: a count by host (an upstream's name, never an address of the data), and the image scheme's apart. */
+/**
+ * The page's requests to hosts other than this machine's and the app's own: a count by host (an
+ * upstream's name, never an address of the data), and the image scheme's apart, also counted by the
+ * picture's kind (pictureKind: members' avatars and banners are P's, encryption-gate.md §6.3).
+ */
 function foreignCounter(/** @type {RegExp} */ local) {
   /** @type {Record<string, number>} */
   const hosts = {};
+  /** @type {Record<string, number>} */
+  const pictures = {};
   let images = 0;
   return {
     see(/** @type {string} */ url) {
       if (local.test(url)) return;
       if (IMAGE_SCHEME.test(url)) {
         images++;
+        const kind = pictureKind(url) ?? "other";
+        pictures[kind] = (pictures[kind] ?? 0) + 1;
         return;
       }
       let host = "?";
@@ -193,8 +201,15 @@ function foreignCounter(/** @type {RegExp} */ local) {
     },
     count: () => ({ ...hosts }),
     images: () => images,
+    pictures: () => ({ ...pictures }),
   };
 }
+/** The picture counts by kind, as a line prints them; members' pictures (avatars and banners: P's) first. @param {Record<string, number>} counts */
+const describePictures = (counts) => {
+  const members = (counts.avatar ?? 0) + (counts.banner ?? 0);
+  const rest = Object.entries(counts).sort((a, b) => b[1] - a[1]);
+  return `members' pictures ${members} (avatars ${counts.avatar ?? 0}, banners ${counts.banner ?? 0})${rest.length ? `; by kind: ${rest.map(([kind, n]) => `${kind} ${n}`).join(", ")}` : ""}`;
+};
 let preview = null;
 let base = "";
 async function freePort() {
@@ -243,7 +258,7 @@ async function launchChromium() {
     await browser.close().catch(() => {});
     await server.close();
   };
-  return { page, appMemory: () => (pid ? linuxAppMemory(pid) : null), close, foreign: foreign.count, images: foreign.images };
+  return { page, appMemory: () => (pid ? linuxAppMemory(pid) : null), close, foreign: foreign.count, images: foreign.images, pictures: foreign.pictures };
 }
 /** @returns {Promise<Running>} */
 async function launchShell() {
@@ -280,7 +295,7 @@ async function launchShell() {
   }
   const foreign = foreignCounter(/^(?:https?:\/\/(?:tauri\.localhost|127\.0\.0\.1|ipc\.localhost)[:/]|tauri:|ipc:|data:|blob:)/);
   page.on("request", (request) => foreign.see(request.url()));
-  return { page, appMemory: () => shellAppMemory(/** @type {number} */ (shell.pid)), close, foreign: foreign.count, images: foreign.images };
+  return { page, appMemory: () => shellAppMemory(/** @type {number} */ (shell.pid)), close, foreign: foreign.count, images: foreign.images, pictures: foreign.pictures };
 }
 const launch = () => (target === "shell" ? launchShell() : launchChromium());
 
@@ -377,7 +392,7 @@ try {
       const running = await launch();
       try {
         const started = await startPrototype(running, way);
-        results.starts[way].push({ ...started.times, firstPageMs: started.total - started.times.createMs - started.times.prepareMs - started.times.loadMs, totalMs: started.total });
+        results.starts[way].push({ ...started.times, firstPageMs: started.total - started.times.createMs - started.times.prepareMs - started.times.loadMs, totalMs: started.total, pictures: running.pictures() });
       } catch (error) {
         failed = true;
         say(`- a ${way} start failed: ${why(error)}`);
@@ -398,6 +413,11 @@ try {
       if (s) say(`- ${figure(`${part}, median`, s.median, "ms")}; p95 ${Math.round(s.p95)} ms; max ${Math.round(s.max)} ms`);
     }
     if (runs[0]) say(`- migrations applied: ${runs[0].applied}; rows loaded: ${runs[0].rows}`);
+    // P (encryption-gate.md §6.3): the pictures the start's first page asked the image scheme for, summed over the starts (counts: no route serves their bytes here).
+    /** @type {Record<string, number>} */
+    const asked = {};
+    for (const run of runs) for (const [kind, n] of Object.entries(run.pictures ?? {})) asked[kind] = (asked[kind] ?? 0) + n;
+    say(`- pictures the first page asked the image scheme for, over ${runs.length} start(s): ${describePictures(asked)} (${LABEL})`);
   }
 
   if (MINUTES > 0) {
@@ -451,7 +471,7 @@ try {
       }
       const afterHour = await reading(running);
       samples.push({ minute: Math.round((Date.now() - began) / 60_000), app: afterHour.app?.bytes ?? null, committed: afterHour.app?.committed ?? null, pglite: afterHour.pgliteBytes, heap: afterHour.jsHeap?.used ?? null });
-      results.hour = { afterLoad, afterHour, samples, navigations, stalled, unsettled: Object.fromEntries(unsettled), pageErrors, pulls, foreignRequests: running.foreign(), imageRequests: running.images() };
+      results.hour = { afterLoad, afterHour, samples, navigations, stalled, unsettled: Object.fromEntries(unsettled), pageErrors, pulls, foreignRequests: running.foreign(), imageRequests: running.images(), pictureRequests: running.pictures() };
       if (pulls.length < pullsDue) failed = true;
       say(`## ${MINUTES} minute(s) of use: ${navigations} navigations (${stalled} did not arrive and settle within 20 s), ${pulls.length} pulls applied, ${pageErrors} page errors`);
       for (const [when, r] of /** @type {const} */ ([
@@ -478,7 +498,7 @@ try {
       const hosts = Object.entries(running.foreign()).sort((a, b) => b[1] - a[1]);
       say(
         `- the page's requests to other hosts: ${hosts.reduce((n, [, count]) => n + count, 0)}${hosts.length ? ` (${hosts.map(([host, count]) => `${host} ${count}`).join(", ")})` : ""}; ` +
-          `to the app's image scheme: ${running.images()} (${target === "shell" ? "the shell's" : "nothing behind it in a plain browser"}); the app's own https requests refused: ${refused}`,
+          `to the app's image scheme: ${running.images()} (${target === "shell" ? "the shell's" : "nothing behind it in a plain browser"}; ${describePictures(running.pictures())}); the app's own https requests refused: ${refused}`,
       );
       if (unsettled.size) say(`- pages that did not arrive and settle within 20 s at least once: ${[...unsettled.entries()].map(([href, n]) => `${href} ${n}`).join(", ")}`);
     } catch (error) {

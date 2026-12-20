@@ -15,10 +15,15 @@
   volume mounted at a folder is that folder), reads each file once however the places nest, can limit
   a place to files written since the run started (%TEMP%), and counts a file it cannot read apart:
   never as holding nothing. What it says is counts and booleans: never a marker, never a path.
+
+  A desktop token is never the check's to know: the app reads it from its credential, which the
+  check never reads, and the recording keeps no header's value. So scanForTokens looks for its shape
+  instead (DESKTOP_TOKEN: d1. and 43 base64url characters, server.md §3.3), in the same four
+  encodings and the same places, walked the same way (LM4; server.md R2, SC12).
 */
 import { randomBytes } from "node:crypto";
 import { closeSync, lstatSync, openSync, readdirSync, readSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { join, relative, resolve } from "node:path";
 
 /** The encodings every marker is searched in, as the plan names them. */
 export const ENCODINGS = Object.freeze(["utf8", "utf16le", "percent", "base64url"]);
@@ -30,6 +35,10 @@ const SHORTEST = 16;
 const PIECE = 64 * 1024;
 /** node:fs's own calls, unless a test gives others. */
 const FILE_SYSTEM = Object.freeze({ lstatSync, readdirSync, openSync, readSync, closeSync });
+/** A desktop token's shape (server.md §3.3; server-check.mjs's DESKTOP_TOKEN_TEXT): d1. and 43 base64url characters. */
+export const DESKTOP_TOKEN = /d1\.[A-Za-z0-9_-]{43}/;
+/** How much of the piece before a token scan keeps with each read: more than any of a token's forms is long (its percent-encoding, 138 bytes), so that a form across two reads is found. */
+const TOKEN_OVERLAP = 4096;
 
 /**
  * A marker made for the run: `kind` (a few letters, saying what it marks, never printed with it) and
@@ -125,43 +134,42 @@ function needlesIn(path, needles, fs) {
 }
 
 /**
- * @typedef {{ path: string, place: string, newerThan?: number }} Place
+ * @typedef {{ path: string, place: string, newerThan?: number, except?: readonly string[] }} Place
  *   a folder to scan, the words that name it in the output (never its path), and, for a place such
- *   as %TEMP%, the time (ms) before which a file's last write leaves it out
+ *   as %TEMP%, the time (ms) before which a file's last write leaves it out; the folders under it
+ *   the scan never enters (`except`, by their full paths)
  * @typedef {{ name: string, text: string }} Marker
  *   a marker's name, which the output may print, and its text, which it never prints
  * @typedef {{ marker: string, encoding: string, place: string, files: number }} Found
+ * @typedef {{ place: string, path: string }} Holder
+ *   a file that held a marker: its place's words, and its path under the place
  * @typedef {{ files: number, older: number, unreadable: number, codes: Record<string, number>,
- *   holding: number, found: Found[], byMarker: Record<string, number>, markers: number }} MarkerScan
+ *   holding: number, found: Found[], byMarker: Record<string, number>, markers: number,
+ *   unfinished: boolean, holders?: Record<string, Holder[]> }} MarkerScan
  */
 
 /**
- * Every file under `places` that holds a marker, in any of its forms (encodedForms): each regular
- * file of each folder, never through a link, each once however the places nest (the first place
- * that reaches a file names it). A place that is not there holds nothing. A file or folder that
- * cannot be read is counted in `unreadable`, by its error's code; one that went while the scan ran
- * is not counted. A file of a place with `newerThan` last written before it is counted in `older`
- * and not read.
+ * Walks every regular file of `places`, never through a link, each once however the places nest
+ * (the first place that reaches a file names it), and hands each to `read` (its place and path),
+ * which reads it or throws. A place that is not there holds nothing. A file or folder that cannot be
+ * read is counted in `unreadable`, by its error's code; one that went while the walk ran is not
+ * counted. A file of a place with `newerThan` last written before it is counted in `older` and not
+ * read; a folder a place's `except` names (in any case with `caseless`) is never entered. With
+ * `deadline` (a time, ms), the walk stops there, and says it did not finish.
  * @param {readonly Place[]} places
- * @param {readonly Marker[]} markers
- * @param {{ fs?: typeof FILE_SYSTEM }} [options]
- * @returns {MarkerScan}
+ * @param {{ fs: typeof FILE_SYSTEM, caseless: boolean, deadline: number }} options
+ * @param {(place: Place, path: string) => void} read
  */
-export function scanForMarkers(places, markers, { fs = FILE_SYSTEM } = {}) {
-  if (markers.length === 0) throw new Error("a scan needs at least one marker");
-  const needles = markers.flatMap((marker, m) => encodedForms(marker.text).map((form) => ({ marker: m, encoding: form.encoding, bytes: form.bytes })));
-  const bytes = needles.map((needle) => needle.bytes);
-  /** @type {Map<string, number>} files by marker, encoding and place */
-  const counts = new Map();
-  /** @type {number[]} files holding each marker */
-  const perMarker = markers.map(() => 0);
+function walkFiles(places, { fs, caseless, deadline }, read) {
   /** @type {Record<string, number>} */
   const codes = {};
   const visited = new Set();
   let files = 0;
   let older = 0;
   let unreadable = 0;
-  let holding = 0;
+  let unfinished = false;
+  /** @param {string} path */
+  const keyOf = (path) => (caseless ? resolve(path).toLowerCase() : resolve(path));
   /** @param {unknown} error */
   const notRead = (error) => {
     const code = codeOf(error);
@@ -175,9 +183,13 @@ export function scanForMarkers(places, markers, { fs = FILE_SYSTEM } = {}) {
    * @param {"folder" | "file" | null} known
    */
   const visit = (place, path, known) => {
-    const key = resolve(path);
+    const key = keyOf(path);
     if (visited.has(key)) return;
     visited.add(key);
+    if (Date.now() > deadline) {
+      unfinished = true;
+      return;
+    }
     let kind = known;
     if (kind === null) {
       try {
@@ -190,6 +202,7 @@ export function scanForMarkers(places, markers, { fs = FILE_SYSTEM } = {}) {
       if (kind === null) return;
     }
     if (kind === "folder") {
+      if (place.except?.some((folder) => keyOf(folder) === key)) return;
       let entries;
       try {
         entries = fs.readdirSync(path, { withFileTypes: true });
@@ -208,37 +221,79 @@ export function scanForMarkers(places, markers, { fs = FILE_SYSTEM } = {}) {
         older += 1;
         return;
       }
-      const found = needlesIn(path, bytes, fs);
+      read(place, path);
       files += 1;
-      if (found.size === 0) return;
-      holding += 1;
-      /** @type {Set<string>} */
-      const pairs = new Set();
-      /** @type {Set<number>} */
-      const held = new Set();
-      for (const i of found) {
-        const needle = needles[i];
-        if (!needle) continue;
-        held.add(needle.marker);
-        pairs.add(`${needle.marker}\u0000${needle.encoding}`);
-      }
-      for (const pair of pairs) {
-        const countKey = `${pair}\u0000${place.place}`;
-        counts.set(countKey, (counts.get(countKey) ?? 0) + 1);
-      }
-      for (const m of held) perMarker[m] = (perMarker[m] ?? 0) + 1;
     } catch (error) {
       notRead(error);
     }
   };
   for (const place of places) visit(place, place.path, null);
+  return { files, older, unreadable, codes, unfinished };
+}
+
+/**
+ * Every file under `places` that holds a marker, in any of its forms (encodedForms), each file
+ * walked as walkFiles walks it. With `holders`, each file that held a marker is named by its place
+ * and its path under the place (the calibration's record alone asks for it: never a check's
+ * verdict). With `deadline` (a time, ms), the scan stops there, and says it did not finish.
+ * @param {readonly Place[]} places
+ * @param {readonly Marker[]} markers
+ * @param {{ fs?: typeof FILE_SYSTEM, holders?: boolean, caseless?: boolean, deadline?: number }} [options]
+ * @returns {MarkerScan}
+ */
+export function scanForMarkers(places, markers, { fs = FILE_SYSTEM, holders = false, caseless = false, deadline = Number.POSITIVE_INFINITY } = {}) {
+  if (markers.length === 0) throw new Error("a scan needs at least one marker");
+  const needles = markers.flatMap((marker, m) => encodedForms(marker.text).map((form) => ({ marker: m, encoding: form.encoding, bytes: form.bytes })));
+  const bytes = needles.map((needle) => needle.bytes);
+  /** @type {Map<string, number>} files by marker, encoding and place */
+  const counts = new Map();
+  /** @type {number[]} files holding each marker */
+  const perMarker = markers.map(() => 0);
+  let holding = 0;
+  /** @type {Record<string, Holder[]>} */
+  const held = Object.fromEntries(markers.map((marker) => [marker.name, []]));
+  const walked = walkFiles(places, { fs, caseless, deadline }, (place, path) => {
+    const found = needlesIn(path, bytes, fs);
+    if (found.size === 0) return;
+    holding += 1;
+    /** @type {Set<string>} */
+    const pairs = new Set();
+    /** @type {Set<number>} */
+    const holds = new Set();
+    for (const i of found) {
+      const needle = needles[i];
+      if (!needle) continue;
+      holds.add(needle.marker);
+      pairs.add(`${needle.marker}\u0000${needle.encoding}`);
+    }
+    for (const pair of pairs) {
+      const countKey = `${pair}\u0000${place.place}`;
+      counts.set(countKey, (counts.get(countKey) ?? 0) + 1);
+    }
+    for (const m of holds) {
+      perMarker[m] = (perMarker[m] ?? 0) + 1;
+      const name = markers[m]?.name;
+      if (holders && name !== undefined) held[name]?.push({ place: place.place, path: relative(place.path, path) });
+    }
+  });
   /** @type {Found[]} */
   const found = [...counts.entries()].map(([countKey, count]) => {
     const [m, encoding, place] = countKey.split("\u0000");
     return { marker: markers[Number(m)]?.name ?? "?", encoding: encoding ?? "?", place: place ?? "?", files: count };
   });
   const byMarker = Object.fromEntries(markers.map((marker, m) => [marker.name, perMarker[m] ?? 0]));
-  return { files, older, unreadable, codes, holding, found, byMarker, markers: markers.length };
+  return {
+    files: walked.files,
+    older: walked.older,
+    unreadable: walked.unreadable,
+    codes: walked.codes,
+    holding,
+    found,
+    byMarker,
+    markers: markers.length,
+    unfinished: walked.unfinished,
+    ...(holders ? { holders: held } : {}),
+  };
 }
 
 /**
@@ -249,11 +304,138 @@ export function scanForMarkers(places, markers, { fs = FILE_SYSTEM } = {}) {
 export function describeScan(scan) {
   const named = Object.entries(scan.byMarker).filter(([, count]) => count > 0);
   const read = `${scan.files} file(s) read${scan.older ? `, ${scan.older} older than the run left out` : ""}`;
-  const unread = scan.unreadable ? `; ${scan.unreadable} could not be read (${Object.entries(scan.codes).map(([code, count]) => `${code} ${count}`).join(", ")})` : "";
+  const unread = `${scan.unreadable ? `; ${scan.unreadable} could not be read (${Object.entries(scan.codes).map(([code, count]) => `${code} ${count}`).join(", ")})` : ""}${scan.unfinished ? "; the scan stopped at its deadline, unfinished" : ""}`;
   if (named.length === 0) return `none of ${scan.markers} marker(s) found in ${read}${unread}`;
   const where = named.map(([name, count]) => {
     const at = scan.found.filter((found) => found.marker === name).map((found) => `${found.place} as ${found.encoding} ${found.files}`);
     return `${name}: ${count} file(s) (${at.join(", ")})`;
   });
   return `${named.length} of ${scan.markers} marker(s) found in ${scan.holding} of ${read}${unread}: ${where.join("; ")}`;
+}
+
+// ---- A desktop token's shape (LM4) ----
+/**
+ * The encodings in which `text` holds a desktop token's shape (DESKTOP_TOKEN): as the text itself
+ * ("utf8"); once its percent-escapes are decoded, in upper or lower case ("percent"); and inside
+ * base64url or base64 it carries ("base64url": each run of 60 or more of their characters, decoded
+ * from each of its first four characters, so whichever offset the token's bytes started at). A
+ * token's own characters are all unreserved, so encodeURIComponent leaves it as it is: the percent
+ * form is an escaped one, a dot or any character. Self-contained: native-check.mjs runs its own
+ * source in the window's document, so it closes over nothing of this module.
+ * @param {string} text
+ * @returns {string[]}
+ */
+export function tokenFormsInText(text) {
+  const shape = /d1\.[A-Za-z0-9_-]{43}/g;
+  const count = (/** @type {string} */ seen) => (seen.match(shape) ?? []).length;
+  const forms = [];
+  const plain = count(text);
+  if (plain > 0) forms.push("utf8");
+  if (text.includes("%") && count(text.replace(/%([0-9A-Fa-f]{2})/g, (_, hex) => String.fromCharCode(parseInt(hex, 16)))) > plain) forms.push("percent");
+  const carried = (text.match(/[A-Za-z0-9+/_-]{60,}/g) ?? []).some((run) => {
+    const standard = run.replace(/-/g, "+").replace(/_/g, "/");
+    for (let start = 0; start < 4; start += 1) {
+      const part = standard.slice(start);
+      // Its last group whole: padded as base64 pads it, or one character dropped where none could be.
+      const rest = part.length % 4;
+      try {
+        if (count(atob(rest === 0 ? part : rest === 1 ? part.slice(0, -1) : `${part}${"=".repeat(4 - rest)}`)) > 0) return true;
+      } catch {
+        // Not base64 from this character: the next one.
+      }
+    }
+    return false;
+  });
+  if (carried) forms.push("base64url");
+  return forms;
+}
+
+/**
+ * The encodings in which `bytes` hold a desktop token's shape: tokenFormsInText's, of the bytes read
+ * as Latin-1 (a token is ASCII, so its UTF-8 bytes read as themselves), and "utf16le" when the bytes
+ * read as UTF-16LE from either of their first two bytes hold any of them. In ENCODINGS' order.
+ * @param {Buffer} bytes
+ * @returns {string[]}
+ */
+export function tokenFormsInBytes(bytes) {
+  const forms = new Set(tokenFormsInText(bytes.toString("latin1")));
+  for (const shift of [0, 1]) {
+    const end = bytes.length - ((bytes.length - shift) % 2);
+    if (end - shift >= 92 && tokenFormsInText(bytes.subarray(shift, end).toString("utf16le")).length > 0) forms.add("utf16le");
+  }
+  return ENCODINGS.filter((encoding) => forms.has(encoding));
+}
+
+/**
+ * The encodings in which one file holds a desktop token's shape: read in pieces of PIECE bytes, each
+ * after the last TOKEN_OVERLAP bytes of the one before, so that a form across two pieces is found.
+ * @param {string} path
+ * @param {typeof FILE_SYSTEM} fs
+ * @returns {Set<string>}
+ */
+function tokenFormsIn(path, fs) {
+  /** @type {Set<string>} */
+  const found = new Set();
+  const fd = fs.openSync(path, "r");
+  try {
+    const buffer = Buffer.alloc(PIECE + TOKEN_OVERLAP);
+    let kept = 0;
+    for (;;) {
+      const read = fs.readSync(fd, buffer, kept, PIECE, null);
+      if (read === 0) return found;
+      const end = kept + read;
+      for (const form of tokenFormsInBytes(buffer.subarray(0, end))) found.add(form);
+      if (found.size === ENCODINGS.length) return found;
+      kept = Math.min(TOKEN_OVERLAP, end);
+      buffer.copy(buffer, 0, end - kept, end);
+    }
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
+/**
+ * @typedef {{ encoding: string, place: string, files: number }} TokenFound
+ * @typedef {{ files: number, older: number, unreadable: number, codes: Record<string, number>,
+ *   holding: number, found: TokenFound[], unfinished: boolean }} TokenScan
+ */
+
+/**
+ * Every file under `places` that holds a desktop token's shape, in any of the four encodings
+ * (tokenFormsInBytes), each file walked as scanForMarkers walks it (walkFiles): never through a link,
+ * each once, a file it cannot read counted apart, a place's `newerThan` and `except` kept. The files
+ * that held one, by encoding and place.
+ * @param {readonly Place[]} places
+ * @param {{ fs?: typeof FILE_SYSTEM, caseless?: boolean, deadline?: number }} [options]
+ * @returns {TokenScan}
+ */
+export function scanForTokens(places, { fs = FILE_SYSTEM, caseless = false, deadline = Number.POSITIVE_INFINITY } = {}) {
+  /** @type {Map<string, number>} files by encoding and place */
+  const counts = new Map();
+  let holding = 0;
+  const walked = walkFiles(places, { fs, caseless, deadline }, (place, path) => {
+    const forms = tokenFormsIn(path, fs);
+    if (forms.size === 0) return;
+    holding += 1;
+    for (const encoding of forms) {
+      const key = `${encoding}\u0000${place.place}`;
+      counts.set(key, (counts.get(key) ?? 0) + 1);
+    }
+  });
+  const found = [...counts.entries()].map(([key, files]) => {
+    const [encoding, place] = key.split("\u0000");
+    return { encoding: encoding ?? "?", place: place ?? "?", files };
+  });
+  return { files: walked.files, older: walked.older, unreadable: walked.unreadable, codes: walked.codes, holding, found, unfinished: walked.unfinished };
+}
+
+/**
+ * A token scan in words: counts, encodings and places only, never a token or a path.
+ * @param {TokenScan} scan
+ */
+export function describeTokenScan(scan) {
+  const read = `${scan.files} file(s) read${scan.older ? `, ${scan.older} older than the run left out` : ""}`;
+  const unread = `${scan.unreadable ? `; ${scan.unreadable} could not be read (${Object.entries(scan.codes).map(([code, count]) => `${code} ${count}`).join(", ")})` : ""}${scan.unfinished ? "; the scan stopped at its deadline, unfinished" : ""}`;
+  if (scan.holding === 0) return `no token's shape, in any of the ${ENCODINGS.length} encodings, in ${read}${unread}`;
+  return `a token's shape found in ${scan.holding} of ${read}${unread}: ${scan.found.map((found) => `${found.place} as ${found.encoding} ${found.files}`).join(", ")}`;
 }
