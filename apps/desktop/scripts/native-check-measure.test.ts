@@ -423,7 +423,7 @@ describe("the folder's outcome (encryption-gate.md §3.1)", () => {
 // ---- The series (measureStarts), on a context that plays the machine ------------------------------
 type Call = string;
 /** A launch the fake machine makes: shown at `shown` s, its first page at `page` ms, the check answered at 1,700 ms. */
-function machine({ limitMs = 15 * 60_000, elapsedMs = 3 * 60_000, step = 0, signIn = { copy: "disk" as "disk" | "memory" | null, why: null as string | null }, memorySignIn = { copy: "memory" as "disk" | "memory" | null, why: null as string | null }, throwAt = -1, throwWith = "the Win32 tool's watch gave no answer", resetThrowsAt = -1, gate = true } = {}) {
+function machine({ limitMs = 15 * 60_000, elapsedMs = 3 * 60_000, step = 0, signIn = { copy: "disk" as "disk" | "memory" | null, why: null as string | null }, memorySignIn = { copy: "memory" as "disk" | "memory" | null, why: null as string | null }, throwAt = -1, throwWith = "the Win32 tool's watch gave no answer", resetThrowsAt = -1, gate = true, lateAt = [] as number[] } = {}) {
   const calls: Call[] = [];
   const lines: string[] = [];
   let removed = false;
@@ -459,7 +459,7 @@ function machine({ limitMs = 15 * 60_000, elapsedMs = 3 * 60_000, step = 0, sign
       const first = removed ? (named ? 4000 + n : 1500 + (folder ? 0 : 300)) : 2000 + n;
       return {
         watch: watch(removed ? 1.4 : 0.9),
-        page: { kind: "page", screen: null, at: createdMs + first, origin, already: false },
+        page: { kind: "page", screen: null, at: createdMs + first, origin, already: lateAt.includes(n) },
         timings: timings(origin),
         closed: true,
         why: null,
@@ -563,6 +563,14 @@ describe("the series (measureStarts)", () => {
     expect(measured.memory.warm).toHaveLength(0);
     expect(measured.problems).toEqual(["the Disk start's sign-in: the start was a Memory start, not a Disk start", "the Memory start's sign-in: the app's page did not open"]);
     expect(calls).toContain("AddPath");
+  });
+
+  it("says how many of a folder kind's launches its figures count, a late one left out (run 50560316934: 4 of 5)", async () => {
+    // Launches 0-9 are the Disk start's; 10 is the fresh folders' uncounted first, 11-15 the counted ones; 16 the kept folder's first.
+    const { context } = machine({ lateAt: [12] });
+    const text = describeMeasured(await measureStarts(context)).join("\n");
+    expect(text).toMatch(/a fresh folder at each start, as the build makes it, 5 launches \(4 counted; 1 late, left out\), 1,800 ms median/);
+    expect(text).toMatch(/one folder kept between launches \(WEBVIEW2_USER_DATA_FOLDER\), 5 launches, 1,500 ms median/);
   });
 
   it("describes each series with its label, its counts and its targets, and prints no path", async () => {

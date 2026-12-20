@@ -22,6 +22,9 @@
   Every figure is labelled "local: no network, no cold start" (PERFORMANCE.md; encryption-gate.md
   §7.4) and said to be the Windows runner's, with Defender's real-time protection off. The output is
   counts, milliseconds and the app's own words: no path, no name, nothing of a member.
+  First made on Windows in Desktop run 50560316934 (at 87d11b1, Defender's real-time protection read
+  off): 30 counted launches and 6 purges in 190 s at local mode A's end; its "8w's" lines and JSON
+  line are the figures 8x records.
 */
 import { spawnSync } from "node:child_process";
 import { existsSync, writeFileSync } from "node:fs";
@@ -542,6 +545,23 @@ function startFigures(launches) {
 }
 
 /**
+ * How many launches a series had and, when its figures do not count them all, how many they count
+ * and why the others are left out.
+ * @param {import("./native-check-measure.d.mts").LaunchFigures[]} launches
+ * @param {string} page the page a counted launch reached
+ */
+function launchCount(launches, page) {
+  const counted = launches.filter((launch) => launch.reached && !launch.late && !launch.reloaded).length;
+  if (counted === launches.length) return `${launches.length} launches`;
+  const late = launches.filter((launch) => launch.reached && (launch.late || launch.reloaded)).length;
+  const missed = launches.filter((launch) => !launch.reached).length;
+  const parts = [`${counted} counted`];
+  if (late) parts.push(`${late} late, left out`);
+  if (missed) parts.push(`${missed} that did not reach ${page}`);
+  return `${launches.length} launches (${parts.join("; ")})`;
+}
+
+/**
  * A start's line: what reached the member's page, then each figure.
  * @param {string} name
  * @param {import("./native-check-measure.d.mts").LaunchFigures[]} launches
@@ -623,8 +643,8 @@ export function describeMeasured(measured) {
   const freshShown = summaryOf(memory.fresh.map((l) => l.shownMs));
   const keptShown = summaryOf(memory.kept.map((l) => l.shownMs));
   lines.push(
-    `the fresh folder's cost (Memory, signed out, launch to the sign-in page): a fresh folder at each start, as the build makes it, ${memory.fresh.length} launches, ${spread(fresh)}; ` +
-      `one folder kept between launches (WEBVIEW2_USER_DATA_FOLDER), ${memory.kept.length} launches, ${spread(kept)}: ` +
+    `the fresh folder's cost (Memory, signed out, launch to the sign-in page): a fresh folder at each start, as the build makes it, ${launchCount(memory.fresh, "the sign-in page")}, ${spread(fresh)}; ` +
+      `one folder kept between launches (WEBVIEW2_USER_DATA_FOLDER), ${launchCount(memory.kept, "the sign-in page")}, ${spread(kept)}: ` +
       `${fresh && kept ? `${ms(fresh.median - kept.median)} ms at the median` : "not measured"} (window shown ${spread(freshShown)} against ${spread(keptShown)})${label}`,
   );
   const memoryWarm = startLine("Memory start, warm", memory.warm);
