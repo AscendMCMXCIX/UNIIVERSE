@@ -29,6 +29,7 @@ import type { loginAction, LoginState } from "@/server/actions/auth";
 import { explainLoginFailure } from "@/domain/login-messages";
 import { safeReturnPath } from "@/lib/return-path";
 import { loadDocument } from "../router/document";
+import { PROTECTION_ADVICE } from "./device-advice";
 import { NativeError, signIn, type NativeErrorKind, type SignInReply } from "./native";
 
 /** The longest username the shell sends, in UTF-8 bytes (src-tauri/src/commands.rs, MAX_USERNAME_BYTES). */
@@ -52,8 +53,11 @@ export const SIGN_IN_MESSAGES = {
   sessionChanged: "This PC signed in or out again while your sign-in was on its way, so it was not kept. Sign in again.",
   storage: "This PC could not save your sign-in, so it was not kept. Restart the app and try again.",
   restarting: "The app is restarting. Sign in again once it has opened.",
-  /** encryption-gate.md §3.2 and §5.7: the web view could not be set up to keep the team's data off the drive. */
-  protection: "Signing in is turned off on this PC: the app's web view could not be set up to keep your team's data off the drive. Make sure Windows is up to date, then reopen the app.",
+  /**
+   * encryption-gate.md §3.2 and §5.7: the web view could not be set up to keep the team's data off
+   * the drive. Its text is the device advice's, with the stop's steps (device-advice.ts; RV-G2-A2).
+   */
+  protection: PROTECTION_ADVICE.signInOff,
   /** invalid, and anything else. */
   failed: "Signing in failed. Try again in a few minutes.",
 } as const;

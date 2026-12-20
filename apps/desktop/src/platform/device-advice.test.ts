@@ -116,6 +116,7 @@ function appTexts(): string[] {
     PROTECTION_ADVICE.panel.closing,
     PROTECTION_ADVICE.panel.confirmed,
     PROTECTION_ADVICE.stop,
+    PROTECTION_ADVICE.signInOff,
     DEVICE_ADVICE.title,
     ...DEVICE_ADVICE.paragraphs,
   ];
@@ -438,6 +439,18 @@ describe("the other texts, as encryption-gate.md §5 words them", () => {
       "The app cannot start safely on this PC: its web view could not be set up to keep your team's data off the drive. Make sure Windows is up to date, then reopen the app. If this happens again, an administrator of this PC can check its policies for Microsoft Edge WebView2.",
     );
   });
+
+  // A start with no record shows the sign-in form, not the stop, so a WebView2 policy that blocks the
+  // start meets the member at the sign-in: its refusal gives the stop's steps, the administrator's,
+  // which leads to the policy, among them (RV-G2-A2).
+  it("the sign-in's refusal for the same reason: its own first sentence, then the stop's steps, word for word (RV-G2-A2)", () => {
+    expect(PROTECTION_ADVICE.signInOff).toBe(
+      "Signing in is turned off on this PC: the app's web view could not be set up to keep your team's data off the drive. Make sure Windows is up to date, then reopen the app. If this happens again, an administrator of this PC can check its policies for Microsoft Edge WebView2.",
+    );
+    const steps = (text: string) => text.split(/(?<=\.)\s+/).slice(1);
+    expect(steps(PROTECTION_ADVICE.signInOff)).toEqual(steps(PROTECTION_ADVICE.stop));
+    expect(steps(PROTECTION_ADVICE.stop)).toHaveLength(2);
+  });
 });
 
 /**
@@ -595,14 +608,9 @@ function copiesIn(source: string): Array<{ line: number; sentence: string }> {
   return textLiterals(source).flatMap(({ text, line }) => ADVICE_SENTENCES.filter((sentence) => plain(text).includes(sentence)).map((sentence) => ({ line, sentence })));
 }
 
-/**
- * A sentence of the advice another module writes out, with its reason. sign-in.ts's `protection`
- * message (8ab) is the sign-in form's own refusal, which no design text words: it repeats the stop's
- * advice to update Windows (encryption-gate.md §5.7). The screens' copies were RV-P-3's; this one is
- * the sign-in's, outside it.
- */
-const WRITTEN_ELSEWHERE: ReadonlyArray<{ path: string; sentence: string }> = [{ path: "platform/sign-in.ts", sentence: "Make sure Windows is up to date, then reopen the app." }];
-
+// No module is an exception (RV-G2-A2): sign-in.ts's refusal for the start's protection, which once
+// wrote out the stop's first step and left out the administrator's, now takes its whole text from
+// here (PROTECTION_ADVICE.signInOff), and the scan holds it like every other module.
 describe("where the advice is written (RV-P-3)", () => {
   it("finds a sentence of it written out in a string, a template or JSX, and none in a comment", () => {
     expect(ADVICE_SENTENCES.length).toBeGreaterThan(40);
@@ -620,18 +628,9 @@ describe("where the advice is written (RV-P-3)", () => {
     const modules = pageModules();
     // The screens that draw the advice are among the modules read.
     expect(modules).toEqual(expect.arrayContaining(["platform/session-screens.ts", "platform/start-screen.tsx", "platform/protection-line.tsx", "platform/protection-state.ts"]));
-    const copies = modules.flatMap((path) =>
-      copiesIn(readFileSync(new URL(path, SRC), "utf8"))
-        .filter(({ sentence }) => !WRITTEN_ELSEWHERE.some((allowed) => allowed.path === path && allowed.sentence === sentence))
-        .map(({ line, sentence }) => `${path}, line ${line}: ${sentence}`),
-    );
+    // The sign-in's form is read too: its refusals are the page's texts (RV-G2-A2).
+    expect(modules).toContain("platform/sign-in.ts");
+    const copies = modules.flatMap((path) => copiesIn(readFileSync(new URL(path, SRC), "utf8")).map(({ line, sentence }) => `${path}, line ${line}: ${sentence}`));
     expect(copies).toEqual([]);
-    // An exception stays only while its module still writes the sentence out.
-    for (const allowed of WRITTEN_ELSEWHERE) {
-      expect(
-        copiesIn(readFileSync(new URL(allowed.path, SRC), "utf8")).map(({ sentence }) => sentence),
-        `${allowed.path} no longer writes it out: drop it from WRITTEN_ELSEWHERE`,
-      ).toContain(allowed.sentence);
-    }
   });
 });
