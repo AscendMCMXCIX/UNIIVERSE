@@ -85,6 +85,7 @@ function appTexts(): string[] {
     texts.push(PROTECTION_ADVICE.changed(reason));
     for (const drive of DRIVES) texts.push(PROTECTION_ADVICE.panel.steps(reason, drive), PROTECTION_ADVICE.removed(reason, drive));
   }
+  for (const reason of [...PROTECTION_REASONS, null]) for (const drive of DRIVES) texts.push(PROTECTION_ADVICE.panel.afterUse(reason, drive));
   for (const kind of RESIDUAL_KINDS) {
     const line = PROTECTION_ADVICE.residual(kind, "D");
     if (line) texts.push(line);
@@ -162,17 +163,27 @@ describe("every reason", () => {
     }
   });
 
-  it("removed: the free-space advice, and the panel opening by itself, only after encryption was turned off (§5.3)", () => {
+  // RV-X-A2 changed §5.3's rule: the free-space advice also follows converting and unknown, for a
+  // drive whose encryption may have been turned off since the copy was made. The panel still opens
+  // by itself only after encryption was turned off.
+  it("removed: the free-space advice after encryption was turned off, and if it may have been (converting, unknown); the panel opens by itself only after it was (§5.3, RV-X-A2)", () => {
     const turnedOff: ProtectionReason[] = ["off", "decrypting"];
+    const mayHaveBeen: ProtectionReason[] = ["converting", "unknown"];
+    const wipe =
+      "to wipe the drive's free space once encryption is on, an administrator can try `manage-bde -w C:` in a command prompt run as administrator; if Windows says it is not available, what was deleted can be read back until it is overwritten.";
     for (const reason of PROTECTION_REASONS) {
       const off = turnedOff.includes(reason);
+      const maybe = mayHaveBeen.includes(reason);
       expect(PROTECTION_ADVICE.removedOpensPanel(reason), reason).toBe(off);
+      expect(PROTECTION_ADVICE.removedWipes(reason), reason).toBe(off || maybe);
       expect(PROTECTION_ADVICE.removed(reason, null), reason).toBe(
         off
-          ? "The app removed its data from this drive, because the drive is no longer confirmed encrypted. When encryption is turned back on, an administrator can choose to encrypt the entire drive, in **Manage BitLocker** (Windows Pro), so that nothing deleted can be read back. Otherwise, to wipe the drive's free space once encryption is on, an administrator can try `manage-bde -w C:` in a command prompt run as administrator; if Windows says it is not available, what was deleted can be read back until it is overwritten."
-          : "The app removed its copy from this drive because it could not confirm the drive's encryption when it started. Nothing else is needed: once the drive is confirmed encrypted, the app keeps a copy again from its next start.",
+          ? `The app removed its data from this drive, because the drive is no longer confirmed encrypted. When encryption is turned back on, an administrator can choose to encrypt the entire drive, in **Manage BitLocker** (Windows Pro), so that nothing deleted can be read back. Otherwise, ${wipe}`
+          : maybe
+            ? `The app removed its copy from this drive because it could not confirm the drive's encryption when it started. If this drive's encryption was turned off at any time since the app made its copy, then ${wipe} Otherwise nothing else is needed: once the drive is confirmed encrypted, the app keeps a copy again from its next start.`
+            : "The app removed its copy from this drive because it could not confirm the drive's encryption when it started. Nothing else is needed: once the drive is confirmed encrypted, the app keeps a copy again from its next start.",
       );
-      if (off) expect(PROTECTION_ADVICE.removed(reason, "D")).toContain(" can try `manage-bde -w D:` in a command prompt");
+      expect(PROTECTION_ADVICE.removed(reason, "D").includes(" can try `manage-bde -w D:` in a command prompt"), reason).toBe(off || maybe);
     }
   });
 
@@ -183,6 +194,35 @@ describe("every reason", () => {
           ? "Windows has paused this drive's encryption, usually to finish an update. Restart the PC when you can, and the app keeps its copy. To go on now, close and reopen the app: it then keeps the data in memory only until the restart."
           : "This PC's drive is no longer confirmed encrypted, so the app has stopped saving team data to it. Close and reopen the app: it will then keep the data in memory only.",
       );
+    }
+  });
+});
+
+describe("what the app's run may leave in the drive's free space (RV-X-A2)", () => {
+  const CRASH_REPORT = "If the app's web view crashes, its crash report stays on the drive for up to 2 minutes, and what is deleted can be read back until it is overwritten.";
+
+  it("the panel's paragraph and the Memory start's line name the web view's crash report, which the app deletes within 2 minutes (webview_env.rs)", () => {
+    expect(PROTECTION_ADVICE.panel.paragraph).toContain(CRASH_REPORT);
+    expect(PROTECTION_ADVICE.loading).toContain(CRASH_REPORT);
+  });
+
+  it("the panel, once the app has run, gives the entire drive while encryption is off, and the free-space wipe for every reason and once confirmed, on the drive it names", () => {
+    for (const drive of DRIVES) {
+      const words = drive ? `drive ${drive}:` : "the drive Windows is on";
+      for (const reason of [...PROTECTION_REASONS, null]) {
+        const text = PROTECTION_ADVICE.panel.afterUse(reason, drive);
+        const off = reason === "off" || reason === "decrypting";
+        expect(text, String(reason)).toMatch(/^Because the app has already run on this PC, /);
+        expect(text, String(reason)).toContain(`\`manage-bde -w ${drive ?? "C"}:\``);
+        expect(text, String(reason)).toContain(off ? `an administrator turning encryption on for ${words} can choose to encrypt the entire drive` : `if ${words} was not encrypted at any time while it ran, `);
+      }
+    }
+  });
+
+  it("removed: converting and unknown give the free-space wipe, for a drive whose encryption was turned off since the copy was made", () => {
+    for (const reason of ["converting", "unknown"] as const) {
+      expect(PROTECTION_ADVICE.removed(reason, null), reason).toContain("`manage-bde -w C:`");
+      expect(PROTECTION_ADVICE.removed(reason, null), reason).toContain("If this drive's encryption was turned off at any time since the app made its copy, ");
     }
   });
 });
@@ -217,6 +257,7 @@ describe("the drive the steps name", () => {
         expect(PROTECTION_ADVICE.panel.steps(reason, odd), JSON.stringify(odd)).toBe(PROTECTION_ADVICE.panel.steps(reason, null));
         expect(PROTECTION_ADVICE.removed(reason, odd), JSON.stringify(odd)).toBe(PROTECTION_ADVICE.removed(reason, null));
       }
+      for (const reason of [...PROTECTION_REASONS, null]) expect(PROTECTION_ADVICE.panel.afterUse(reason, odd), JSON.stringify(odd)).toBe(PROTECTION_ADVICE.panel.afterUse(reason, null));
       for (const kind of RESIDUAL_KINDS) expect(PROTECTION_ADVICE.residual(kind, odd), JSON.stringify(odd)).toBeNull();
     }
   });
@@ -224,11 +265,13 @@ describe("the drive the steps name", () => {
 
 describe("the other texts, as encryption-gate.md §5 words them", () => {
   it("the Memory start's line, the account menu's line and its panel (§5.1, §5.2)", () => {
-    expect(PROTECTION_ADVICE.loading).toBe("Loading your team's data into memory. This PC's drive is not confirmed encrypted, so the app keeps none of it on the drive, and starts more slowly.");
+    expect(PROTECTION_ADVICE.loading).toBe(
+      "Loading your team's data into memory. This PC's drive is not confirmed encrypted, so the app keeps none of it on the drive, and starts more slowly. If the app's web view crashes, its crash report stays on the drive for up to 2 minutes, and what is deleted can be read back until it is overwritten.",
+    );
     expect(PROTECTION_ADVICE.line).toBe("Kept in memory only: this PC's drive is not confirmed encrypted.");
     expect(PROTECTION_ADVICE.panel.title).toBe("Your team's data is kept in memory only");
     expect(PROTECTION_ADVICE.panel.paragraph).toBe(
-      "The app could not confirm that this PC's drive is encrypted, so it keeps none of your team's data on the drive. It loads the data again each time it starts, which is slower. Windows itself may still save parts of the app's memory on the drive, in its paging file, hibernation file or crash dumps. The app cannot prevent that.",
+      "The app could not confirm that this PC's drive is encrypted, so it keeps none of your team's data on the drive. It loads the data again each time it starts, which is slower. If the app's web view crashes, its crash report stays on the drive for up to 2 minutes, and what is deleted can be read back until it is overwritten. Windows itself may still save parts of the app's memory on the drive, in its paging file, hibernation file or crash dumps. The app cannot prevent that.",
     );
     expect(PROTECTION_ADVICE.panel.stepsHeading).toBe("What an administrator of this PC can do");
     expect(PROTECTION_ADVICE.panel.closing).toBe("Once the drive is encrypted, the app keeps a copy on it from its next start, and starts faster.");

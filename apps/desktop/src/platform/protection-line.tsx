@@ -5,9 +5,10 @@
     - in Memory, one line, always: "Kept in memory only: this PC's drive is not confirmed
       encrypted." It is an item of the menu, which opens the panel (§5.2): its title, its paragraph,
       after a start that removed the copy that reason's text (§5.3), the steps for the reason and the
-      drive under their heading, and the closing. The panel reads the status again as it opens, for
-      its own text (protection-state.ts); once that reading confirms the drive, its steps go and its
-      closing says so;
+      drive under their heading, the closing, and what the app's run may have left in the drive's
+      free space (RV-X-A2), unless the removed text said it. The panel reads the status again as it
+      opens, for its own text (protection-state.ts); once that reading confirms the drive, its steps
+      go and its closing says so;
     - a change mid-session (`changed`, a Disk process): the line for its reason (§5.4), here and under
       the page header (ProtectionNotices, beside the app: start.ts);
     - in Disk mode, a line for each residual place that names a drive (§5.5), as the encryption
@@ -17,7 +18,7 @@
   Test ids, stable for the native check's LM25 and LM26 (8w): protection-line (data-reason),
   protection-menu-changed and protection-changed (data-change), protection-residual (data-kind),
   protection-panel (data-reason, data-removed), protection-removed, protection-steps and
-  protection-closing.
+  protection-closing; and protection-after-use (RV-X-A2), which they do not read.
 */
 import { Fragment, useId, type ReactNode } from "react";
 import { ShieldAlert } from "lucide-react";
@@ -102,6 +103,11 @@ function ProtectionPanel({ view }: { view: ProtectionView }) {
           </section>
         ) : null}
         <p data-testid="protection-closing">{text.closing}</p>
+        {text.afterUse ? (
+          <p data-testid="protection-after-use">
+            <Marked text={text.afterUse} />
+          </p>
+        ) : null}
       </div>
     </Dialog>
   );

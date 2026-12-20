@@ -165,6 +165,7 @@ describe("the panel", () => {
       stepsHeading: PROTECTION_ADVICE.panel.stepsHeading,
       steps: PROTECTION_ADVICE.panel.steps(reason, "D"),
       closing: PROTECTION_ADVICE.panel.closing,
+      afterUse: PROTECTION_ADVICE.panel.afterUse(reason, "D"),
       reason,
     });
   });
@@ -180,6 +181,29 @@ describe("the panel", () => {
   it.each(PROTECTION_REASONS)("after a start that removed the copy (%s), adds that reason's removed text, with the start's drive", (reason) => {
     setProtection(read({ reason, drive: "E", removed: true }));
     expect(panelText(protectionNow()!).removed).toBe(PROTECTION_ADVICE.removed(reason, "E"));
+  });
+
+  it("after the closing, what the app's run may have left in the drive's free space: for the reason the panel reads, on the start's drive once confirmed (RV-X-A2)", async () => {
+    setProtection(read({ reason: "off", drive: "D" }));
+    expect(panelText(protectionNow()!).afterUse).toBe(PROTECTION_ADVICE.panel.afterUse("off", "D"));
+    // A reading with a reason names its drive: none is the drive Windows is on, not the start's.
+    setProtectionReader(async () => ({ state: "live", copy: "memory", reason: "unknown" }));
+    openProtectionPanel();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(panelText(protectionNow()!).afterUse).toBe(PROTECTION_ADVICE.panel.afterUse("unknown", null));
+    closeProtectionPanel();
+    // Confirmed: the reading names no drive, and the app's data is where the start found it.
+    setProtectionReader(async () => ({ state: "live", copy: "memory", reason: null }));
+    openProtectionPanel();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(panelText(protectionNow()!)).toMatchObject({ reason: null, afterUse: PROTECTION_ADVICE.panel.afterUse(null, "D") });
+  });
+
+  it.each(PROTECTION_REASONS)("after a start that removed the copy (%s), gives the free-space wipe once: in the removed text when it has it, else after the closing (RV-X-A2)", (reason) => {
+    setProtection(read({ reason, drive: "E", removed: true }));
+    const text = panelText(protectionNow()!);
+    expect(text.afterUse).toBe(PROTECTION_ADVICE.removedWipes(reason) ? null : PROTECTION_ADVICE.panel.afterUse(reason, "E"));
+    expect([text.removed, text.afterUse].join(" ").split("`manage-bde -w E:`")).toHaveLength(2);
   });
 });
 

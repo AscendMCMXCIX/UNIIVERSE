@@ -61,6 +61,26 @@ const STEPS: Record<ProtectionReason, (words: DriveWords) => string> = {
 /** The reasons whose removal follows encryption turned off: their removed text adds the free-space advice, and 8u's panel opens by itself for them (§5.3). */
 const TURNED_OFF: ReadonlySet<ProtectionReason> = new Set<ProtectionReason>(["off", "decrypting"]);
 
+/**
+ * The reasons whose removal may follow encryption turned off and on again (RV-X-A2): a copy that was
+ * decrypted where it lies, and deleted while Windows encrypts the drive again, stays in the free
+ * space, which encryption of the used space alone leaves as it is; and the app cannot tell what a
+ * drive it cannot read went through. Their removed text adds the free-space advice, for that case. A
+ * paused or locked drive stayed encrypted, and one waiting for activation has finished encrypting
+ * what it holds.
+ */
+const MAY_HAVE_BEEN_OFF: ReadonlySet<ProtectionReason> = new Set<ProtectionReason>(["converting", "unknown"]);
+
+/**
+ * The free-space wipe, as an attempt with a fallback until it has run on Windows Home (RV-X-A5):
+ * the rest of a sentence that says "to" before it.
+ */
+const wipeFreeSpace = (command: string): string =>
+  `wipe the drive's free space once encryption is on, an administrator can try \`manage-bde -w ${command}\` in a command prompt run as administrator; if Windows says it is not available, what was deleted can be read back until it is overwritten.`;
+
+/** The web view's crash report, which the app deletes within 2 minutes of the crash (webview_env.rs; the register's fact 7): RV-X-A2. */
+const CRASH_REPORT = "If the app's web view crashes, its crash report stays on the drive for up to 2 minutes, and what is deleted can be read back until it is overwritten.";
+
 const RESIDUAL_NAMES: Record<ResidualKind, string> = { pagingFile: "paging file", hibernation: "hibernation file", crashDump: "crash dumps" };
 
 /** The Disk-mode notice (D4 #1; the encryptionNotice start screen, decideStart's row 13): encryption-gate.md §5.5. */
@@ -79,26 +99,46 @@ export const DEVICE_ADVICE = {
 /** What the app says while the drive is not confirmed encrypted, and when its protection cannot be set up: encryption-gate.md §5.1-5.5 and §5.7. */
 export const PROTECTION_ADVICE = {
   /** A Memory start: the start screen's line, under its progress (§5.1). */
-  loading: "Loading your team's data into memory. This PC's drive is not confirmed encrypted, so the app keeps none of it on the drive, and starts more slowly.",
+  loading: `Loading your team's data into memory. This PC's drive is not confirmed encrypted, so the app keeps none of it on the drive, and starts more slowly. ${CRASH_REPORT}`,
   /** The account menu's line, always shown in Memory (§5.2). */
   line: "Kept in memory only: this PC's drive is not confirmed encrypted.",
   /** The panel the line opens (§5.2). */
   panel: {
     title: "Your team's data is kept in memory only",
-    paragraph:
-      "The app could not confirm that this PC's drive is encrypted, so it keeps none of your team's data on the drive. It loads the data again each time it starts, which is slower. Windows itself may still save parts of the app's memory on the drive, in its paging file, hibernation file or crash dumps. The app cannot prevent that.",
+    paragraph: `The app could not confirm that this PC's drive is encrypted, so it keeps none of your team's data on the drive. It loads the data again each time it starts, which is slower. ${CRASH_REPORT} Windows itself may still save parts of the app's memory on the drive, in its paging file, hibernation file or crash dumps. The app cannot prevent that.`,
     stepsHeading: "What an administrator of this PC can do",
     /** The steps for the status's reason and drive. */
     steps: (reason: ProtectionReason, drive: string | null): string => STEPS[reason](driveWords(drive)),
     closing: "Once the drive is encrypted, the app keeps a copy on it from its next start, and starts faster.",
     /** The closing once the latest reading confirms the drive (reason: null). */
     confirmed: "This PC's drive is now confirmed encrypted. From the app's next start, it keeps a copy on the drive and starts faster.",
+    /**
+     * After the closing, in the panel alone: the app has run on this PC, and what it deleted may be in
+     * the drive's free space (RV-X-A2; ADR 0019). For the reason the panel reads (null: confirmed)
+     * and the drive the app's data is on. The install instructions, read before the app has run,
+     * leave it out.
+     */
+    afterUse: (reason: ProtectionReason | null, drive: string | null): string => {
+      const words = driveWords(drive);
+      return reason !== null && TURNED_OFF.has(reason)
+        ? `Because the app has already run on this PC, an administrator turning encryption on for ${words.drive} can choose to encrypt the entire drive, in **Manage BitLocker** (Windows Pro). Otherwise, to ${wipeFreeSpace(words.command)}`
+        : `Because the app has already run on this PC, if ${words.drive} was not encrypted at any time while it ran, then to ${wipeFreeSpace(words.command)}`;
+    },
   },
   /** After a Memory start that removed a copy from the drive (`removed`), the panel's paragraph for the reason (§5.3). */
-  removed: (reason: ProtectionReason, drive: string | null): string =>
-    TURNED_OFF.has(reason)
-      ? `The app removed its data from this drive, because the drive is no longer confirmed encrypted. When encryption is turned back on, an administrator can choose to encrypt the entire drive, in **Manage BitLocker** (Windows Pro), so that nothing deleted can be read back. Otherwise, to wipe the drive's free space once encryption is on, an administrator can try \`manage-bde -w ${driveWords(drive).command}\` in a command prompt run as administrator; if Windows says it is not available, what was deleted can be read back until it is overwritten.`
-      : "The app removed its copy from this drive because it could not confirm the drive's encryption when it started. Nothing else is needed: once the drive is confirmed encrypted, the app keeps a copy again from its next start.",
+  removed: (reason: ProtectionReason, drive: string | null): string => {
+    const { command } = driveWords(drive);
+    if (TURNED_OFF.has(reason)) {
+      return `The app removed its data from this drive, because the drive is no longer confirmed encrypted. When encryption is turned back on, an administrator can choose to encrypt the entire drive, in **Manage BitLocker** (Windows Pro), so that nothing deleted can be read back. Otherwise, to ${wipeFreeSpace(command)}`;
+    }
+    const removed = "The app removed its copy from this drive because it could not confirm the drive's encryption when it started.";
+    const again = "once the drive is confirmed encrypted, the app keeps a copy again from its next start.";
+    return MAY_HAVE_BEEN_OFF.has(reason)
+      ? `${removed} If this drive's encryption was turned off at any time since the app made its copy, then to ${wipeFreeSpace(command)} Otherwise nothing else is needed: ${again}`
+      : `${removed} Nothing else is needed: ${again}`;
+  },
+  /** Whether the removed text for the reason gives the free-space wipe: the panel then leaves its own out (RV-X-A2). */
+  removedWipes: (reason: ProtectionReason): boolean => TURNED_OFF.has(reason) || MAY_HAVE_BEEN_OFF.has(reason),
   /** Whether the panel opens by itself, once, at a start that removed a copy for this reason (§5.3). */
   removedOpensPanel: (reason: ProtectionReason): boolean => TURNED_OFF.has(reason),
   /** A change mid-session (`changed`): in the account menu, and as a line under the page header (§5.4). */
