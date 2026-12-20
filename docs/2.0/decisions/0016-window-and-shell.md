@@ -5,6 +5,7 @@
 - **Amended by [ADR 0028](0028-window-state-read-retries-a-missing-file.md)**, 19 Dec 2026: the window state's read tries a missing file (NotFound) again too, within the same bound of five attempts and 37 ms, after Windows was seen to leave the file's name empty for a moment while a save's rename replaced it. The evidence below states the rule before it.
 - **Amended by [ADR 0030](0030-desktop-sign-in-and-sessions.md)**, 19 Dec 2026 (phase 8): the website's server routes (`/api` and below) are never loaded as a document on the app's origin, and general autofill is off. Whether the show rule meets the frame's 1 s median on Windows is measured in phase 8 (8w).
 - **Amended by [ADR 0031](0031-one-web-folder-per-member-session.md)**, 19 Dec 2026 (phase 8): the window's data directory is the web folder the start chose before the window's builder ran, one per member session, and the app restarts at sign-out, at a member switch and at an `account-ended` removal.
+- **Amended by [ADR 0032](0032-encryption-gate-and-memory-only-mode.md)**, 20 Dec 2026 (phase 8): the window's WebView2 environment is the shell's own, built before the window, with WebView2's custom crash reporting on, so the web view's crash reports stay on the PC, where the app deletes them as ADR 0032 says. On every PC the web view's Save As and Print are off, its context menu keeps only the editing commands, and nothing is dragged out of the window. In Memory mode the web view's profile is InPrivate, in a fresh folder at each start.
 
 ## Context
 

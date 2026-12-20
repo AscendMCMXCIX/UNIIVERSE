@@ -548,7 +548,7 @@ Items found and not yet fixed, with the phase that owns each.
 | The catalogue's offline classes become read and write marks; `stores` stays, and `consequential` marks the writes that need a guard; `mayWrite`'s answer is unchanged for every action, held by a test (ADR 0022) | 10, or a small pull request before it |
 | The lineup actions overwrite a slot whatever it holds now, except on the bench path (`src/server/repositories/team.ts`), on the website too: an expected-player guard, and a guard for each write marked † that needs one (ADR 0022) | 10 |
 | The start's first pull and a return after 10 minutes are on members' paths: measured warm and cold locally, and with the network at phase 18 (ADR 0022) | 9, 18 |
-| A PC whose encryption is not confirmed (Memory: ADR 0032, a draft) syncs in full at each start: a limit of its own, a daily count, and the owner told when more such PCs run than the egress allows (ADR 0022). The in-memory prototype is done (8ac, run 50466646710). Phase 9: the copy chosen from the status's `copy`; the sync's writes only to a copy the shell marks `disk`, and none after `protectionChanged`; copy-only routes refused with `protectionChanged` or `protectionUnread`; full syncs counted per day by cause, with their bytes, and Memory starts by reason class; members' pictures (P) in the limit's count; the lever pulled before phase 18 if the predicted count reaches N − 1 | 9 |
+| A PC whose encryption is not confirmed (Memory: ADR 0032) syncs in full at each start: a limit of its own, a daily count, and the owner told when more such PCs run than the egress allows (ADR 0022). The in-memory prototype is done (8ac, run 50466646710). Phase 9: the copy chosen from the status's `copy`; the sync's writes only to a copy the shell marks `disk`, and none after `protectionChanged`; copy-only routes refused with `protectionChanged` or `protectionUnread`; full syncs counted per day by cause, with their bytes, and Memory starts by reason class; members' pictures (P) in the limit's count; the lever pulled before phase 18 if the predicted count reaches N − 1 | 9 |
 | A hidden copy lasts at most 30 days, whatever retention the server sends (`HIDDEN_COPY_MAX_DAYS`, in the build; ADR 0022). Phase 8 built the bound (8q): the start removes a record whose copy has been hidden for the server's change-log retention or 30 days, whichever is shorter (`hidden_bound_ms`; tested on the Windows runner, run 50535264170). RV-F2 checked the token such a removal drops (`stale_record_condemns_folder` asserts the drop): its server session ends at its own 24-hour limit, as a token lost in a switch's cut does, and RV-F2 found no fault in that. Phase 9 sends the retention | 9 |
 | Members' pictures stay per session (decided in phase 8, ADR 0031: a sign-in fetches them again; the cost is phase 13's row below). Phase 8 closed the rest: no member picture served once the session has expired (8k: RC9, N13), and a new document at sign-in and sign-out (8t's `loadDocument`, 8p's restart). Still open: a test of its own that a session's folder in `v1/private` is a real folder, not a link (ADR 0014); the store makes and checks its folders as real ones (`real_dir`, `real_folder`) | 8 |
 | Whether production sets `NEXT_PUBLIC_UNIIVERSE_TIME_ZONE` or `RIOT_DEFAULT_PLATFORM` (the owner's information question): without an answer, phase 8's facts carry the server's own values. Production's image host is Data Dragon's default, read from its page policy on 11 Dec 2026 (the register's INFO and Q1b), so `DDRAGON_BASE_URL` names no other host there | 8 |
@@ -638,7 +638,7 @@ The documents the directive lists (§19), where each is or will be, and its stat
 | Environment variables | `.env.example`, `docs/DEPLOYMENT.md`; the desktop's build variables | 1.0; the desktop's one build setting in `apps/desktop/README.md` (phase 7); the server's facts in phase 8 |
 | Database | `docs/DATABASE_PERMISSIONS.md`, `docs/UNIIVERSE_TECHNICAL_HANDOVER.md`; ADR 0004 | 1.0; the sync table in phase 9 |
 | Synchronisation protocol | `SYNC.md` | The prototype; kept current as it is built |
-| Authentication and security | ADR 0006, ADRs 0030–0032, `SECURITY.md` | Phase 8's records written as built (0032 a draft until 8w's measurements); `SECURITY.md` in phase 14 |
+| Authentication and security | ADR 0006, ADRs 0030–0032, `SECURITY.md` | Phase 8's records, written as built and accepted at phase 8's close; `SECURITY.md` in phase 14 |
 | The Store certification account's notes | `docs/2.0/CERTIFICATION.md` | A draft until phase 16; its notes held equal to the Owner's panel by a test |
 | Riot integration | `docs/RIOT_COMPLIANCE.md`, ADR 0007 | 1.0; a desktop section in phase 20 |
 | Feature parity | `FEATURE_PARITY.md` | Written; kept current as rows are implemented |
@@ -650,7 +650,7 @@ The documents the directive lists (§19), where each is or will be, and its stat
 | Incident recovery | `PRESERVATION.md` §5, `SECURITY.md`; the desktop's (revoking sessions, withdrawing an update) | Phases 16 and 18 |
 | Infrastructure and costs | ADR 0009, `docs/HOSTING_USAGE.md` | Limits checked; measured costs in phases 9 and 18 |
 | Known limitations, outstanding work | This plan, §7 and §8 | Kept current |
-| Decision records | `decisions/` | 0001–0031, and 0032 as a draft |
+| Decision records | `decisions/` | 0001–0032 |
 
 ## 10. Progress log
 
