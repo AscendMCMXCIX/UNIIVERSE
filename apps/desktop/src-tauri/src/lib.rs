@@ -6,6 +6,7 @@
 //! which answers the main window's image requests alone.
 
 pub mod commands;
+pub mod connection;
 pub mod error;
 pub mod images;
 pub mod instance;

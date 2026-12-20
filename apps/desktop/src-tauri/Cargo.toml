@@ -98,7 +98,9 @@ linux-keyutils-keyring-store = "1.0.0"
 base64 = "0.22"
 minisign-verify = "0.3"
 tempfile = "3"
-tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "io-util"] }
+# test-util: tokio's paused clock, on which src/connection.rs's tests run its timers with the
+# injected clocks (`start_paused`, `advance`), with no real wait. Tests only; no new crate.
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "io-util", "test-util"] }
 
 [target.'cfg(windows)'.dev-dependencies]
 # The Windows unit tests of src/instance.rs and src/window_state.rs register a window class and make
