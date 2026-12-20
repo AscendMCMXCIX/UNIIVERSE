@@ -248,6 +248,19 @@ impl Gate {
 }
 
 impl PictureGate for Gate {
+    /// The record's live token, as an upstream without a gate reads it; the shell's own, which
+    /// gives none for a record its status blocks (RV-D-A1), is tested in tests/commands.rs.
+    fn live_token<'a>(
+        &'a self,
+        sessions: &'a Sessions,
+    ) -> Pin<Box<dyn Future<Output = uniiverse_desktop::error::Result<Option<Token>>> + Send + 'a>>
+    {
+        Box::pin(async move {
+            let live = sessions.live_token(now()).await?;
+            Ok(live.map(|(token, _)| token))
+        })
+    }
+
     fn memory_only(&self) -> bool {
         self.memory
     }
