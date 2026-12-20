@@ -4273,6 +4273,40 @@ async fn write_freshness() {
     assert_eq!(h.app.0.shell.write_gate(true).await, WriteGate::Memory);
 }
 
+/// RV-G2-A3: a reading serves the writes for `READING_FRESH_FOR` from when it began, not from when
+/// it was recorded (encryption-gate.md §2.4: "a full confirming reading no older than 60 s"). A
+/// renewal that takes the shell's whole time serves them until 60 s after it began, not 65.
+#[tokio::test]
+async fn a_reading_s_freshness_counts_from_its_start() {
+    let h = harness().await;
+    let shell = &h.app.0.shell;
+    assert!(shell.protection.set_mode(Mode::Disk));
+    let steady = Arc::clone(&h.steady);
+    let count = Arc::new(AtomicUsize::new(0));
+    let counted = Arc::clone(&count);
+    assert!(shell.protection.set_renewer(Arc::new(move || {
+        counted.fetch_add(1, Ordering::SeqCst);
+        // The reading takes the shell's whole time (`RENEW_LIMIT`) by the steady clock.
+        steady.fetch_add(5_000, Ordering::SeqCst);
+        reading(true, None, None)
+    })));
+    // No reading yet: the write renews first. The renewal began now and was recorded 5 s later.
+    assert_eq!(shell.write_gate(true).await, WriteGate::Disk);
+    assert_eq!(count.load(Ordering::SeqCst), 1);
+    // 60 s after the renewal began (55 s after it was recorded): served without a reading.
+    h.advance(55_000);
+    assert_eq!(shell.write_gate(true).await, WriteGate::Disk);
+    assert_eq!(count.load(Ordering::SeqCst), 1, "60 s after the renewal began");
+    // 61 s after it began: read again, though it was recorded only 56 s ago.
+    h.advance(1_000);
+    assert_eq!(shell.write_gate(true).await, WriteGate::Disk);
+    assert_eq!(
+        count.load(Ordering::SeqCst),
+        2,
+        "61 s after the renewal began: read again"
+    );
+}
+
 #[tokio::test]
 async fn relay_rules() {
     // The mark, by gate and route.
