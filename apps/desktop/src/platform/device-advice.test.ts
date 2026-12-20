@@ -363,6 +363,23 @@ describe("what the app's run may leave in the drive's free space (RV-X-A2)", () 
   });
 });
 
+/*
+  What the system browser keeps (RV-G2-B4). The shell hands every public https address the page opens
+  to the member's default browser, in every mode (src-tauri/src/links.rs, opener.rs: ShellExecuteW
+  on Windows), and an OP.GG profile's address carries the player's Riot ID (src/domain/opgg.ts). The
+  browser keeps it in its history and cache, on a drive that in Memory the app could not confirm
+  encrypted, outside every folder the app controls. The panel says so, as it says what Windows keeps.
+*/
+describe("what the browser keeps of the pages the app opens in it (RV-G2-B4)", () => {
+  const BROWSER = "Pages the app opens in your browser, such as a player's OP.GG page, may stay in that browser's history and cache on the drive.";
+
+  it("the Memory panel's paragraph says it, after what Windows itself may keep", () => {
+    const paragraph = PROTECTION_ADVICE.panel.paragraph;
+    expect(paragraph).toContain(BROWSER);
+    expect(paragraph.indexOf(BROWSER)).toBeGreaterThan(paragraph.indexOf("Windows itself may still save parts of the app's memory on the drive"));
+  });
+});
+
 describe("the drive the steps name", () => {
   it("is the drive Windows is on when the status names none, with C: in a command", () => {
     for (const reason of PROTECTION_REASONS) {
@@ -407,7 +424,7 @@ describe("the other texts, as encryption-gate.md §5 words them", () => {
     expect(PROTECTION_ADVICE.line).toBe("Kept in memory only: this PC's drive is not confirmed encrypted.");
     expect(PROTECTION_ADVICE.panel.title).toBe("Your team's data is kept in memory only");
     expect(PROTECTION_ADVICE.panel.paragraph).toBe(
-      "The app could not confirm that this PC's drive is encrypted, so it keeps none of your team's data on the drive. It loads the data again each time it starts, which is slower. If the app's web view crashes, its crash report stays on the drive until the app deletes it, within 2 minutes while the app stays open; what is deleted can be read back until it is overwritten. Windows itself may still save parts of the app's memory on the drive, in its paging file, hibernation file or crash dumps. The app cannot prevent that.",
+      "The app could not confirm that this PC's drive is encrypted, so it keeps none of your team's data on the drive. It loads the data again each time it starts, which is slower. If the app's web view crashes, its crash report stays on the drive until the app deletes it, within 2 minutes while the app stays open; what is deleted can be read back until it is overwritten. Windows itself may still save parts of the app's memory on the drive, in its paging file, hibernation file or crash dumps. The app cannot prevent that. Pages the app opens in your browser, such as a player's OP.GG page, may stay in that browser's history and cache on the drive.",
     );
     expect(PROTECTION_ADVICE.panel.stepsHeading).toBe("What an administrator of this PC can do");
     expect(PROTECTION_ADVICE.panel.closing).toBe("Once the drive is encrypted, the app keeps a copy on it from its next start, and starts faster.");
