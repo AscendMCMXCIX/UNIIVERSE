@@ -22,7 +22,8 @@ import { PGlite, type PGliteOptions } from "@electric-sql/pglite";
 import { drizzle } from "drizzle-orm/pglite";
 import type { Db } from "@/server/db/types";
 import { applyChanges, applySnapshotPage, enforceScope } from "@/sync/apply";
-import type { ScopeView, SnapshotPage, TableChanges } from "@/sync/protocol";
+import type { TableChanges } from "@/sync/protocol";
+import type { PrototypeScopeView as ScopeView, SnapshotPage } from "@/sync/prototype-protocol";
 import { prepareLocalDatabase } from "../platform/db-prepare";
 
 import type { PrototypeSettings, PrototypeWay } from "./prototype-hook";

@@ -3,7 +3,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { sql } from "drizzle-orm";
 import { createDb, type DbHandle } from "@/server/db/create";
 import { applyChanges, applySnapshotPage, heldScope, NOTHING_HELD, scopeGrowth } from "./apply";
-import type { ScopeView } from "./protocol";
+import type { PrototypeScopeView as ScopeView } from "./prototype-protocol";
 
 /*
   heldScope: what the copy holds in full once it is narrowed to the next scope. The client saves it
