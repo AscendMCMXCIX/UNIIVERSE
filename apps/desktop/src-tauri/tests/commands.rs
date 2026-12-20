@@ -3658,12 +3658,24 @@ async fn member_1_in_their_folder() -> (Harness, State, Vec<String>) {
 }
 
 /// What the process whose start could not read the state file did wrong (RV-F2-2), member 1's
-/// folder and live record as they were before it (`claimed`, `folders`): no row may act on a file
-/// it cannot read. Its start writes, ends, takes out and sweeps nothing, and leaves the folder
-/// check unknown; the record stays live, nothing pending and no end sent; the web folders, member
-/// 1's web data and their pictures stay; the status answers blocked (dataFolder) and a sign-in
-/// dataFolder, with nothing sent. The state file is the caller's to read: it may hold it.
-async fn unread_start_verdicts(h: &Harness, claimed: &State, folders: &[String]) -> Vec<String> {
+/// folder and live record as they were before it (`claimed`, `folders`), its protection mode
+/// `mode`, set before the first status as the start's `settle_mode` sets it: no row may act on a
+/// file it cannot read. Its start writes, ends, takes out and sweeps nothing, and leaves the folder
+/// check unknown; the record stays live, nothing pending and no end sent; the web folders and
+/// member 1's web data stay; the status answers blocked (dataFolder) and a sign-in dataFolder, with
+/// nothing sent. Member 1's pictures stay through the start; the first status keeps them in Disk
+/// and takes them out in Memory, where no member's picture stays on a disk whose protection is not
+/// confirmed (RV-F2-R1). The state file is the caller's to read: it may hold it.
+async fn unread_start_verdicts(
+    h: &Harness,
+    claimed: &State,
+    folders: &[String],
+    mode: Mode,
+) -> Vec<String> {
+    assert!(
+        h.app.0.shell.protection.set_mode(mode),
+        "the mode was set before the first status"
+    );
     let mut wrong = Vec::new();
     let plan = &h.plan;
     if plan.write || plan.end_record || plan.pictures_out || plan.sweep {
@@ -3698,8 +3710,16 @@ async fn unread_start_verdicts(h: &Harness, claimed: &State, folders: &[String])
     if status != folder_blocked() {
         wrong.push(format!("the status answered {}", kind(&status)));
     }
-    if !h.private_folders().contains(&key(&token(1))) {
-        wrong.push("the first status took member 1's pictures out".to_owned());
+    let kept = h.private_folders().contains(&key(&token(1)));
+    match mode {
+        Mode::Disk if !kept => {
+            wrong.push("the first status took member 1's pictures out".to_owned())
+        }
+        Mode::Memory if kept => wrong.push(
+            "the first status kept member 1's pictures on a disk whose protection is not confirmed"
+                .to_owned(),
+        ),
+        _ => {}
     }
     let sign_ins = h.sign_ins();
     match h.sign_in_as(2, OTHER_USER).await {
@@ -3737,7 +3757,27 @@ async fn a_state_the_start_cannot_read_ends_nothing_and_sweeps_nothing() {
     let h = h.next_process().await;
     h.refusals.state_reads.store(false, Ordering::SeqCst);
     h.app.settle().await;
-    let mut wrong = unread_start_verdicts(&h, &claimed, &folders).await;
+    let mut wrong = unread_start_verdicts(&h, &claimed, &folders, Mode::Disk).await;
+    if web_folder::read(h.app_folder()) != Read::Ok(claimed.clone()) {
+        wrong.push("the state file changed".to_owned());
+    }
+    assert!(wrong.is_empty(), "row {}: {wrong:#?}", h.plan.row);
+    member_1_kept(h, &claimed).await;
+}
+
+#[tokio::test]
+async fn a_state_the_start_cannot_read_in_memory_takes_only_the_pictures_out() {
+    // RV-F2-R1. As above, but the drive's protection is lost since member 1's Disk session, so the
+    // start runs in Memory: row 11 still writes, ends and sweeps nothing, and the record, the web
+    // folders and the state stay; but no member's picture stays on a disk whose protection is not
+    // confirmed (ADR 0021, D4 option B), so the first status takes member 1's out, as every Memory
+    // row from 3 to 10 does. Nothing in Memory reads them: they are a cache, fetched again in Disk.
+    let (h, claimed, folders) = member_1_in_their_folder().await;
+    h.refusals.state_reads.store(true, Ordering::SeqCst);
+    let h = h.next_process_in(Mode::Memory).await;
+    h.refusals.state_reads.store(false, Ordering::SeqCst);
+    h.app.settle().await;
+    let mut wrong = unread_start_verdicts(&h, &claimed, &folders, Mode::Memory).await;
     if web_folder::read(h.app_folder()) != Read::Ok(claimed.clone()) {
         wrong.push("the state file changed".to_owned());
     }
@@ -3760,7 +3800,7 @@ async fn a_state_locked_across_the_start_ends_nothing_and_sweeps_nothing() {
     held.lock().unwrap();
     let h = h.next_process().await;
     h.app.settle().await;
-    let mut wrong = unread_start_verdicts(&h, &claimed, &folders).await;
+    let mut wrong = unread_start_verdicts(&h, &claimed, &folders, Mode::Disk).await;
     held.unlock().unwrap();
     drop(held);
     if web_folder::read(h.app_folder()) != Read::Ok(claimed.clone()) {

@@ -488,8 +488,10 @@ pub enum Step {
 /// process stops after the step of an identity change that `CUT_VARIABLE` names in its environment
 /// ("state", "record" or "pictures"), exiting at once with `CUT_EXIT_CODE`, as a process cut there
 /// would stop. It is compiled only into the native check's own builds, with the `native-check-cuts`
-/// feature that scripts/build-shells.mjs --webdriver turns on; a build people install has no switch,
-/// whatever its environment holds.
+/// feature that the WebDriver builds turn on (scripts/webdriver-build.mjs, and build-shells.mjs
+/// --webdriver through it), D2's check package included, which the runner packs from the WebDriver
+/// release shell (RV-F2-R2); the release build, its installer and anything uploaded have no switch,
+/// whatever their environment holds.
 pub const CUT_VARIABLE: &str = "UNIIVERSE_CUT_AFTER";
 /// The exit code of a process the cut switch stopped.
 pub const CUT_EXIT_CODE: i32 = 86;
@@ -1056,10 +1058,13 @@ async fn session_changed<H: Host>(host: &H, live_key: Option<String>) {
 /// The first status of a process makes the members' pictures match the record, whatever came
 /// before it (P8D-09): a process stopped between a record's change and the pictures' move, a
 /// garbage record, a credential removed outside the app. A live session keeps its own folder
-/// alone, while its member owns the window's web folder, or while the start settled none (rows 2
-/// and 11, and a start that fell back: it took nothing out, the status uses no record, and the
-/// next start decides; RV-F2-2); anything else keeps none, a live record the status does not use
-/// beside a settled folder included (LP1; RV-F1-1), as the next start's row 7 or 9 would.
+/// alone, while its member owns the window's web folder, or, in Disk, while the start settled
+/// none (rows 2 and 11, and a start that fell back: it took nothing out, the status uses no
+/// record, and the next start decides; RV-F2-2). In Memory such a start keeps none: no member's
+/// picture stays on a disk whose protection is not confirmed (ADR 0021; RV-F2-R1), as every Memory
+/// row from 3 to 10 takes them out, while the record, the web folders and the state stay as row 11
+/// left them. Anything else keeps none, a live record the status does not use beside a settled
+/// folder included (LP1; RV-F1-1), as the next start's row 7 or 9 would.
 async fn reconcile<H: Host>(host: &H, sessions: &Sessions) {
     let shell = host.shell();
     let live = sessions.live_token(shell.clock.now()).await;
@@ -1067,7 +1072,13 @@ async fn reconcile<H: Host>(host: &H, sessions: &Sessions) {
     let key = live
         .ok()
         .flatten()
-        .filter(|(_, user_id)| !settled || shell.owns(user_id))
+        .filter(|(_, user_id)| {
+            if settled {
+                shell.owns(user_id)
+            } else {
+                shell.protection.mode() == Mode::Disk
+            }
+        })
         .map(|(token, _)| image_session(&token));
     let images = host.images();
     match key {

@@ -833,8 +833,10 @@ fn release_builds_have_no_developer_tools() {
 fn the_cut_switch_is_in_the_native_check_s_builds_alone() {
     // RV-F2-1: the switch that ends the process at an identity change's step (src/commands.rs,
     // `cut_step`) is compiled only with the native-check-cuts feature, which no default turns on:
-    // scripts/build-shells.mjs --webdriver alone names it (scripts/build-shells.test.ts). Its one
-    // exit is the AppHandle's `reached`, under the feature.
+    // only the WebDriver builds name it, through scripts/webdriver-build.mjs's webdriverArgs, which
+    // build-shells.mjs --webdriver uses for both shells (scripts/webdriver-build.test.ts,
+    // build-shells.test.ts), and D2's check package is packed from that release shell (RV-F2-R2).
+    // Its one exit is the AppHandle's `reached`, under the feature.
     let manifest = text("Cargo.toml");
     let features = &manifest[position(&manifest, "\n[features]\n")..];
     let features = &features[1..];

@@ -19,7 +19,9 @@
   It also has the native check's cut switch (CUT_FEATURE, the shell's native-check-cuts feature;
   src/commands.rs, CUT_VARIABLE; RV-F2-1): with UNIIVERSE_CUT_AFTER in its environment, a process
   stops after that step of an identity change, as a process cut there would (LM15). No other build
-  has it: the feature is no default, and only these builds name it.
+  has it: the feature is no default, and only these builds name it. D2's check package, which the
+  runner packs from this release shell, carries it with them (RV-F2-R2); the release build, its NSIS
+  installer and anything the workflow uploads never do.
 
     node scripts/webdriver-build.mjs
 */
