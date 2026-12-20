@@ -240,9 +240,12 @@ export type SessionStatus =
   /** A newer app's session, or a newer app's web folder, kept as it is. */
   | (StatusOf & ProtectionOf & { state: "newer" })
   /**
-   * A live or ended session this process does not use: the web view's folder is not the one the
-   * shell chose, or that could not be told (8o), or its web view could not be set up to keep the
-   * team's data off the drive (8ab). Nothing of the session is given; `reason` names the block.
+   * A live or ended session this process does not use. `dataFolder`: the web view's folder is not
+   * the one the shell chose, or that could not be told (8o); or a live session's member does not
+   * own the window's folder, as after a start that read the record as absent or unreadable, or
+   * between a member switch's record and its restart (LP1; RV-F1-1). `protection`: its web view
+   * could not be set up to keep the team's data off the drive (8ab). Nothing of the session is
+   * given; `reason` names the block (commands.rs's `SessionState::Blocked` and `Block`).
    */
   | (StatusOf & { state: "blocked"; reason: "dataFolder" | "protection" })
   /** A session that ended: hidden, with no snapshot. */
