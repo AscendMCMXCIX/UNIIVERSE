@@ -5,7 +5,9 @@ export interface Counts {
   accounts: number;
 }
 export declare const AUDIT: Readonly<{ accountGames: 4951; distinctGames: 3670; accounts: 11 }>;
-export declare const LABEL: "local: synthetic data, no network";
+export declare const LABEL: "local: synthetic data, no network, no cold start";
+export type PictureKind = "avatar" | "banner" | "branding" | "ddragon" | "cdragon" | "other";
+export declare function pictureKind(url: string): PictureKind | null;
 export declare function gamePlan(counts: Counts): number[][];
 export declare function pullPlan(options: { minutes: number; every: number; accounts: number }): { minute: number; account: number }[];
 export interface Summary {
