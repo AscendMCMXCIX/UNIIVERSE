@@ -25,11 +25,12 @@ use tauri::http::{Method, Request, StatusCode};
 use tokio::sync::Semaphore;
 use uniiverse_desktop::commands::{
     after_window, end_check, page_request, relay, route_of, send_pending_ends, sign_in_attempt,
-    sign_out_now, start_early_check, start_end_record, start_holder, status, Block, CacheDir,
-    Clock, EndCheck, Host, PageReply, Route, SessionState, SessionStatus, Shell, SignInReply,
-    SignedOut, Step, Task, Trigger, WriteGate, FOLDER_CHECK_LIMIT, PROTECTION_CHECK_LIMIT,
-    READING_FRESH_FOR, RENEW_LIMIT,
+    sign_out_now, start_early_check, start_end_record, start_holder, status, status_for, Block,
+    CacheDir, Clock, EndCheck, Host, PageReply, Route, SessionState, SessionStatus, Shell,
+    SignInReply, SignedOut, Step, Task, Trigger, WriteGate, WritePermit, FOLDER_CHECK_LIMIT,
+    PERMIT_FRESH_FOR, PROTECTION_CHECK_LIMIT, READING_FRESH_FOR, RENEW_LIMIT,
 };
+use uniiverse_desktop::connection::NotRelayed;
 use uniiverse_desktop::error::Error;
 use uniiverse_desktop::images::Images;
 use uniiverse_desktop::protection::{Decision, Reading, Reason, Residual, ResidualKind};
@@ -59,6 +60,12 @@ const T0: i64 = 1_796_083_200_000;
 /// The server's time, an hour off the device's: only differences between its times count (K5).
 const SERVER_T0: i64 = T0 + HOUR;
 const ATTEMPT: &str = "0d6f4a52-8c1b-4e7a-9f3d-2b5c6e7f8a90";
+/// Phase 9's three sync routes (server.md 3.5), as page script names them.
+const SYNC_ROUTES: [&str; 3] = [
+    "/api/desktop/sync/start",
+    "/api/desktop/sync/snapshot",
+    "/api/desktop/sync/pull",
+];
 
 /// The `n`th synthetic token: 49 characters of the token's alphabet.
 fn token(n: usize) -> String {
@@ -132,6 +139,8 @@ struct Script {
     session: Mutex<VecDeque<Answer>>,
     end: Mutex<VecDeque<Answer>>,
     action: Mutex<VecDeque<Answer>>,
+    /// The three sync routes, in the order they are asked (phase 9; server.md 3.5).
+    sync: Mutex<VecDeque<Answer>>,
     issued: AtomicUsize,
 }
 
@@ -153,6 +162,8 @@ impl Script {
             }
             ("POST", "/api/desktop/actions/run") => Self::next(&self.action)
                 .unwrap_or_else(|| json_answer(200, json!({ "ok": true, "value": 1 }))),
+            ("POST", path) if SYNC_ROUTES.contains(&path) => Self::next(&self.sync)
+                .unwrap_or_else(|| json_answer(200, json!({ "ok": true, "protocol": 2 }))),
             // A member's picture, through the server's bearer route (`Harness::picture`).
             ("GET", path) if path.starts_with("/api/desktop/images/") => {
                 Answer::new(200, "image/png", png())
@@ -823,6 +834,12 @@ impl Harness {
     async fn action(&self) -> Result<PageReply, Error> {
         let body = json!({ "action": "a", "args": [] });
         page_request(&self.app, "POST", "/api/desktop/actions/run", Some(body)).await
+    }
+
+    /// A sync route's request, as the page's transport sends it (phase 9).
+    async fn sync(&self, path: &str) -> Result<PageReply, Error> {
+        let body = json!({ "protocol": 2 });
+        page_request(&self.app, "POST", path, Some(body)).await
     }
 
     /// The action call, in the background.
@@ -1701,7 +1718,7 @@ async fn rc7_a_late_refresh_answer_revives_nothing_and_overwrites_nothing() {
 // ---- RC8, RC9: what page script may send, and with which session -----------------------------------
 
 #[tokio::test]
-async fn rc8_page_script_reaches_the_action_call_alone() {
+async fn rc8_page_script_reaches_the_action_call_and_the_sync_routes_alone() {
     let h = harness().await;
     h.sign_in(1).await.unwrap();
     let before = h.server.recorded().len();
@@ -1716,7 +1733,15 @@ async fn rc8_page_script_reaches_the_action_call_alone() {
         ("POST", "/api/desktop/actions/run?", "path"),
         ("POST", "/api/desktop/actions/run/", "path"),
         ("POST", "/api/desktop/actions/other", "path"),
-        ("POST", "/api/desktop/sync/pull", "path"),
+        ("POST", "/api/desktop/sync/pull?x=1", "path"),
+        ("POST", "/api/desktop/sync/pull/", "path"),
+        ("POST", "/api/desktop/sync/other", "path"),
+        ("POST", "/api/desktop/sync", "path"),
+        ("POST", "/api/desktop/sync/%70ull", "path"),
+        ("POST", "/api/desktop/sync/start/../pull", "path"),
+        ("GET", "/api/desktop/sync/pull", "method"),
+        ("GET", "/api/desktop/sync/start", "method"),
+        ("PUT", "/api/desktop/sync/snapshot", "method"),
         ("POST", "/api/desktop/%61ctions/run", "path"),
         ("POST", "/api/desktop/actions/../session", "path"),
         ("POST", "/api/admin/users", "path"),
@@ -1744,6 +1769,13 @@ async fn rc8_page_script_reaches_the_action_call_alone() {
     let reply = h.action().await.unwrap();
     assert_eq!((reply.status, reply.ended), (200, false));
     assert_eq!(h.actions(), vec![bearer(1)]);
+    // Each sync route, with the session, and nothing else (phase 9; server.md 3.5).
+    for path in SYNC_ROUTES {
+        let reply = h.sync(path).await.unwrap();
+        assert_eq!((reply.status, reply.ended), (200, false), "{path}");
+        assert_eq!(h.sent("POST", path), vec![bearer(1)], "{path}");
+    }
+    assert_eq!(h.server.recorded().len(), before + 4);
 }
 
 #[tokio::test]
@@ -4696,9 +4728,13 @@ async fn relay_rules() {
         assert!(!relay(Route::Other, gate).unwrap());
         assert!(!relay(Route::Action, gate).unwrap());
     }
-    // The routes: the action call; nothing is copy-only before phase 9.
+    // The routes: the action call, and phase 9's three sync routes, copy-only (server.md 3.5).
     assert_eq!(route_of("POST", "/api/desktop/actions/run"), Route::Action);
-    assert_eq!(route_of("GET", "/api/desktop/sync/pull"), Route::Other);
+    for path in SYNC_ROUTES {
+        assert_eq!(route_of("POST", path), Route::CopyOnly, "{path}");
+        assert_eq!(route_of("GET", path), Route::Other, "{path}");
+    }
+    assert_eq!(route_of("POST", "/api/desktop/sync/other"), Route::Other);
     // The action call through the shell, in Disk: fresh and confirming; stale, then confirming;
     // stale, then refusing; stale, then failing; and after `changed`.
     let h = harness().await;
@@ -4763,12 +4799,21 @@ async fn relay_rules() {
         body: json!({}),
         ended: false,
         disk: true,
+        stamp: None,
     })
     .unwrap();
     assert_eq!(
         text,
-        json!({ "status": 200, "body": {}, "ended": false, "disk": true })
+        json!({ "status": 200, "body": {}, "ended": false, "disk": true, "stamp": null })
     );
+    let stamped = PageReply {
+        status: 200,
+        body: json!({}),
+        ended: false,
+        disk: false,
+        stamp: Some(7),
+    };
+    assert_eq!(serde_json::to_value(stamped).unwrap()["stamp"], json!(7));
 }
 
 #[tokio::test]
@@ -5294,4 +5339,359 @@ async fn item_6_s_reading_of_this_pc_reaches_the_status() {
             "a PC whose volume is confirmed keeps Disk"
         );
     }
+}
+
+// ---- 9aa: the sync routes through the relay; the status's permit, server time and answer ---------
+
+/// A sync route's refusal: `code`, kebab-case on the wire (server.md 3.5).
+fn sync_refusal(status: u16, code: &str) -> Answer {
+    json_answer(status, refused(code))
+}
+
+/// The stamps (client.md 3.8): each sync route's 200, as the relay passes it to the page, is
+/// stamped, each stamp newer than the last; no other answer is, and the page can report only an
+/// unspent stamp of the session applied.
+#[tokio::test]
+async fn a_sync_route_s_200_is_stamped_as_the_relay_passes_it_on() {
+    let h = harness().await;
+    h.disk(Vec::new());
+    h.sign_in(1).await.unwrap();
+    let connection = &h.app.0.shell.connection;
+    let mut stamps = Vec::new();
+    for path in SYNC_ROUTES {
+        let reply = h.sync(path).await.unwrap();
+        assert_eq!(
+            (reply.status, reply.ended, reply.disk),
+            (200, false, true),
+            "{path}"
+        );
+        stamps.push(reply.stamp.unwrap_or_else(|| panic!("{path}: no stamp")));
+    }
+    assert!(
+        stamps.windows(2).all(|pair| pair[0] < pair[1]),
+        "{stamps:?}"
+    );
+    // Applied 2 s after it arrived: the age runs from the arrival.
+    h.advance(2_000);
+    let applied = connection.applied(stamps[2]).unwrap();
+    assert_eq!(
+        (applied.last_applied_ms, applied.age_ms),
+        (Some(T0), Some(2_000))
+    );
+    // Spent, it is refused; so is an older one, and one never given.
+    assert_eq!(connection.applied(stamps[2]), Err(NotRelayed));
+    assert_eq!(connection.applied(stamps[1]), Err(NotRelayed));
+    assert_eq!(connection.applied(stamps[2] + 1), Err(NotRelayed));
+    // No other answer has a stamp: the action call's 200, and a sync route's other answers.
+    let action = h.action().await.unwrap();
+    assert_eq!((action.status, action.stamp), (200, None));
+    for answer in [
+        sync_refusal(500, "failed"),
+        sync_refusal(500, "answer-too-large"),
+        sync_refusal(503, "unavailable"),
+        sync_refusal(409, "ahead"),
+        sync_refusal(409, "protocol"),
+        sync_refusal(429, "slow-down"),
+        sync_refusal(413, "too-large"),
+        sync_refusal(403, "browser"),
+        sync_refusal(400, "bad-request"),
+        Answer::new(502, "text/html", "<html>bad gateway</html>"),
+    ] {
+        Script::queue(&h.script.sync, answer);
+        let reply = h.sync("/api/desktop/sync/pull").await.unwrap();
+        assert_eq!(reply.stamp, None, "{}", reply.status);
+        assert_ne!(reply.status, 200);
+    }
+    // None was spent on them: the next 200's stamp follows the last one given.
+    let next = h.sync("/api/desktop/sync/pull").await.unwrap();
+    assert_eq!(next.stamp, Some(stamps[2] + 1));
+}
+
+/// An answer the relay refuses (the drive's reading before the write failed, or refused) is never
+/// stamped: the page gets an error, and no stamp is spent.
+#[tokio::test]
+async fn a_sync_answer_the_relay_refuses_has_no_stamp() {
+    let h = harness().await;
+    let renewals = h.disk(vec![failing(), reading(true, None, None)]);
+    h.sign_in(1).await.unwrap();
+    let first = h
+        .sync("/api/desktop/sync/start")
+        .await
+        .unwrap()
+        .stamp
+        .unwrap();
+    h.advance(61_000);
+    let error = h.sync("/api/desktop/sync/pull").await.unwrap_err();
+    assert_eq!(error.kind(), "protectionUnread");
+    assert_eq!(renewals.load(Ordering::SeqCst), 1);
+    assert_eq!(
+        h.sent("POST", "/api/desktop/sync/pull").len(),
+        1,
+        "it was answered"
+    );
+    let connection = &h.app.0.shell.connection;
+    assert_eq!(connection.applied(first + 1), Err(NotRelayed));
+    let next = h.sync("/api/desktop/sync/pull").await.unwrap();
+    assert_eq!((next.disk, next.stamp), (true, Some(first + 1)));
+    // A reading that refuses: protectionChanged, and no stamp either.
+    let h = harness().await;
+    h.disk(vec![refusing()]);
+    h.sign_in(1).await.unwrap();
+    let first = h
+        .sync("/api/desktop/sync/start")
+        .await
+        .unwrap()
+        .stamp
+        .unwrap();
+    h.advance(61_000);
+    let error = h.sync("/api/desktop/sync/pull").await.unwrap_err();
+    assert_eq!(error.kind(), "protectionChanged");
+    assert_eq!(h.app.0.shell.connection.applied(first + 1), Err(NotRelayed));
+}
+
+/// The clocks are read as the answer arrives, before the drive's reading that the relay may wait
+/// for (up to `RENEW_LIMIT`): that wait does not make the answer look newer than it is.
+#[tokio::test]
+async fn a_sync_answer_s_age_runs_from_its_arrival_not_from_the_drive_s_reading() {
+    let h = harness().await;
+    let shell = &h.app.0.shell;
+    assert!(shell.protection.set_mode(Mode::Disk));
+    let (wall, steady) = (Arc::clone(&h.wall), Arc::clone(&h.steady));
+    let renewals = Arc::new(AtomicUsize::new(0));
+    let counted = Arc::clone(&renewals);
+    assert!(shell.protection.set_renewer(Arc::new(move || {
+        counted.fetch_add(1, Ordering::SeqCst);
+        // The reading takes 4 s, by both clocks.
+        wall.fetch_add(4_000, Ordering::SeqCst);
+        steady.fetch_add(4_000, Ordering::SeqCst);
+        reading(true, None, None)
+    })));
+    h.sign_in(1).await.unwrap();
+    h.advance(61_000);
+    let before = renewals.load(Ordering::SeqCst);
+    let arrived = h.now();
+    let reply = h.sync("/api/desktop/sync/pull").await.unwrap();
+    assert_eq!(renewals.load(Ordering::SeqCst), before + 1, "read first");
+    assert_eq!(h.now(), arrived + 4_000);
+    let applied = shell.connection.applied(reply.stamp.unwrap()).unwrap();
+    assert_eq!(
+        (applied.last_applied_ms, applied.age_ms),
+        (Some(arrived), Some(4_000))
+    );
+}
+
+/// The generation is read as the request is sent: an answer to a request sent before the session
+/// changed is stamped with the generation before, and the page cannot report it applied.
+#[tokio::test]
+async fn a_sync_answer_keeps_the_generation_its_request_was_sent_in() {
+    let h = harness().await;
+    h.sign_in(1).await.unwrap();
+    let connection = Arc::clone(&h.app.0.shell.connection);
+    let held = gate();
+    let pulled = json_answer(200, json!({ "ok": true, "protocol": 2 }));
+    Script::queue(&h.script.sync, pulled.gated(held.clone()));
+    let app = h.app.clone();
+    let late = tokio::spawn(async move {
+        page_request(&app, "POST", "/api/desktop/sync/pull", Some(json!({}))).await
+    });
+    wait_until(|| h.sent("POST", "/api/desktop/sync/pull").len() == 1).await;
+    // The session changes while the answer is on its way (9ab gives each change to the state).
+    connection.reset(connection.generation() + 1);
+    held.add_permits(1);
+    let reply = late.await.unwrap().unwrap();
+    assert_eq!(connection.applied(reply.stamp.unwrap()), Err(NotRelayed));
+    // A request sent in the new generation: its answer is taken.
+    let now = h.sync("/api/desktop/sync/pull").await.unwrap();
+    assert!(connection.applied(now.stamp.unwrap()).is_ok());
+}
+
+/// Kickoff answers §5.1: a 401 `account-ended` on any sync route removes the ended account's
+/// record (K3) exactly as on the action call; the shell matches that exact string, so a
+/// camel-case name, another spelling or `signed-out` only ends the session, keeping its token.
+#[tokio::test]
+async fn account_ended_on_each_sync_route_removes_the_record() {
+    for path in SYNC_ROUTES {
+        let h = harness().await;
+        h.sign_in(1).await.unwrap();
+        Script::queue(&h.script.sync, sync_refusal(401, "account-ended"));
+        let reply = h.sync(path).await.unwrap();
+        assert_eq!(
+            (reply.status, reply.ended, reply.stamp),
+            (401, true, None),
+            "{path}"
+        );
+        assert!(h.record().is_none(), "{path}");
+        assert_eq!(h.status().await, SessionState::Restarting, "{path}");
+        assert_eq!(h.app.restarts(), 1, "{path}");
+        for code in [
+            "signed-out",
+            "accountEnded",
+            "account_ended",
+            "Account-Ended",
+        ] {
+            let h = harness().await;
+            h.sign_in(1).await.unwrap();
+            Script::queue(&h.script.sync, sync_refusal(401, code));
+            let reply = h.sync(path).await.unwrap();
+            assert_eq!((reply.status, reply.ended), (401, true), "{path} {code}");
+            assert_eq!(h.ended_token().await, Some(token(1)), "{path} {code}");
+            assert_eq!(h.app.restarts(), 0, "{path} {code}");
+        }
+    }
+}
+
+/// X8 (client.md 3.3): `session_status({write: true})` gives a sync write's permit, under a full
+/// confirming reading no older than `PERMIT_FRESH_FOR` (renewed first, as the relay's writes are),
+/// with that reading's age; refused in Memory, after `changed`, without a reading, and while the
+/// app restarts. A plain status takes no reading and carries none.
+#[tokio::test]
+async fn a_sync_write_permit_needs_a_confirming_reading_no_older_than_45_s() {
+    assert_eq!(PERMIT_FRESH_FOR, Duration::from_secs(45));
+    let h = harness().await;
+    let renewals = h.disk(vec![reading(true, None, None), failing(), refusing()]);
+    h.sign_in(1).await.unwrap();
+    let permit = |status: SessionStatus| status.write.expect("asked for");
+    let ok = |age_ms| WritePermit {
+        ok: true,
+        age_ms: Some(age_ms),
+    };
+    h.advance(30_000);
+    assert_eq!(
+        permit(status_for(&h.app, false, true).await.unwrap()),
+        ok(30_000)
+    );
+    h.advance(15_000);
+    assert_eq!(
+        permit(status_for(&h.app, false, true).await.unwrap()),
+        ok(45_000)
+    );
+    assert_eq!(renewals.load(Ordering::SeqCst), 0);
+    // Older than 45 s, though fresh enough for the relay's writes (60 s): read first.
+    h.advance(1);
+    assert_eq!(h.app.0.shell.write_gate(true).await, WriteGate::Disk);
+    assert_eq!(renewals.load(Ordering::SeqCst), 0, "the relay's 60 s");
+    assert_eq!(
+        permit(status_for(&h.app, false, true).await.unwrap()),
+        ok(0)
+    );
+    assert_eq!(renewals.load(Ordering::SeqCst), 1);
+    // A reading that fails: refused, nothing changed.
+    h.advance(46_000);
+    let failed = status_for(&h.app, false, true).await.unwrap();
+    assert_eq!(failed.write, Some(WritePermit::REFUSED));
+    assert!(!failed.changed);
+    // A reading that refuses: refused, and the same status shows the change.
+    let refused_now = status_for(&h.app, false, true).await.unwrap();
+    assert_eq!(refused_now.write, Some(WritePermit::REFUSED));
+    assert!(refused_now.changed);
+    assert_eq!(renewals.load(Ordering::SeqCst), 3);
+    // Refused from then on, with no reading; a plain status carries no permit.
+    let after = status_for(&h.app, false, true).await.unwrap();
+    assert_eq!(after.write, Some(WritePermit::REFUSED));
+    let plain = status(&h.app, false).await.unwrap();
+    assert_eq!(plain.write, None);
+    assert!(shown(&plain).get("write").is_none());
+    assert_eq!(renewals.load(Ordering::SeqCst), 3);
+    // In Memory: refused, nothing read.
+    let h = harness().await;
+    assert!(h.app.0.shell.protection.set_mode(Mode::Memory));
+    h.sign_in(1).await.unwrap();
+    let memory = status_for(&h.app, false, true).await.unwrap();
+    assert_eq!(memory.write, Some(WritePermit::REFUSED));
+    // While the app restarts: refused, nothing read.
+    let h = harness().await;
+    let renewals = h.disk(Vec::new());
+    h.sign_in(1).await.unwrap();
+    assert!(sign_out_now(&h.app).await.unwrap().restarting);
+    h.advance(61_000);
+    let restarting = status_for(&h.app, true, true).await.unwrap();
+    assert_eq!(restarting.session, SessionState::Restarting);
+    assert_eq!(restarting.write, Some(WritePermit::REFUSED));
+    assert_eq!(renewals.load(Ordering::SeqCst), 0);
+    assert_eq!(
+        shown(&restarting)["write"],
+        json!({ "ok": false, "ageMs": null })
+    );
+}
+
+/// X10: a refresh the server answered with an update gives the status its `serverTime`, the
+/// start's adoption reads it (client.md 3.9); no other status has one.
+#[tokio::test]
+async fn a_refreshed_status_carries_the_server_s_time() {
+    let h = harness().await;
+    h.sign_in(1).await.unwrap();
+    let refreshed = shown(&status(&h.app, true).await.unwrap());
+    assert_eq!(
+        (&refreshed["refreshed"], &refreshed["serverTime"]),
+        (&json!(true), &json!(SERVER_T0))
+    );
+    assert!(shown(&status(&h.app, false).await.unwrap())
+        .get("serverTime")
+        .is_none());
+    for (label, answer) in [
+        ("500", sync_refusal(500, "failed")),
+        ("426", sync_refusal(426, "outdated")),
+        (
+            "no answer",
+            Answer::untyped(200, Vec::new()).delayed(Duration::from_secs(3)),
+        ),
+    ] {
+        Script::queue(&h.script.session, answer);
+        let shown = shown(&status(&h.app, true).await.unwrap());
+        assert_eq!(shown["refreshed"], json!(false), "{label}");
+        assert!(shown.get("serverTime").is_none(), "{label}");
+    }
+    // The start's early check (K6): the first refreshing status joins its answer, and has its time.
+    let before = h.checks().len();
+    let h = h.next_process().await;
+    let joined = shown(&status(&h.app, true).await.unwrap());
+    assert_eq!(joined["serverTime"], json!(SERVER_T0));
+    assert_eq!(h.checks().len(), before + 1, "the early check's answer");
+}
+
+/// X13: the status says whether the server answered its refresh, with a JSON answer of its own
+/// whatever the status, as against a network failure, no answer in time, or a page that is not
+/// the server's (`native.ts` calls `noteServerAnswered()` on it, client.md 3.7). With no refresh
+/// sent, it says nothing.
+#[tokio::test]
+async fn the_status_says_whether_the_server_answered_its_refresh() {
+    for (label, answer, answered) in [
+        ("200", json_answer(200, session_answer(USER, "Demo")), true),
+        ("500 failed", sync_refusal(500, "failed"), true),
+        ("503 unavailable", sync_refusal(503, "unavailable"), true),
+        ("426", sync_refusal(426, "outdated"), true),
+        ("429", sync_refusal(429, "throttled"), true),
+        ("401", sync_refusal(401, "signed-out"), true),
+        (
+            "another account's 200",
+            json_answer(200, session_answer(OTHER_USER, "Other")),
+            true,
+        ),
+        (
+            "a proxy's page",
+            Answer::new(502, "text/html", "<html>bad gateway</html>"),
+            false,
+        ),
+        ("an empty 503", Answer::untyped(503, Vec::new()), false),
+        (
+            "no answer in time",
+            Answer::untyped(200, Vec::new()).delayed(Duration::from_secs(3)),
+            false,
+        ),
+    ] {
+        let h = harness().await;
+        h.sign_in(1).await.unwrap();
+        Script::queue(&h.script.session, answer);
+        let status = status(&h.app, true).await.unwrap();
+        assert_eq!(status.answered, Some(answered), "{label}");
+        assert_eq!(h.checks(), vec![bearer(1)], "{label}");
+    }
+    // No refresh asked, or none sent (no live session): nothing said.
+    let h = harness().await;
+    assert_eq!(status(&h.app, true).await.unwrap().answered, None);
+    h.sign_in(1).await.unwrap();
+    let plain = status(&h.app, false).await.unwrap();
+    assert_eq!(plain.answered, None);
+    assert!(shown(&plain).get("answered").is_none());
+    assert!(h.checks().is_empty());
 }

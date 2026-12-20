@@ -7,7 +7,9 @@
 //! only sends. No reply, status or error carries a token.
 //!   - `session_status` shows the record, a live one only while its member owns the window's web
 //!     folder (LP1); its first call in a process makes the members' pictures match it, and with
-//!     `refresh` it asks the server for the session (K6).
+//!     `refresh` it asks the server for the session (K6), saying whether the server answered
+//!     (X13) and, when the answer updated the record, the server's time (X10). With `write` it
+//!     gives a sync write's permit (X8; client.md 3.3).
 //!   - `sign_in` takes an attempt id: one sign-in runs at a time, and an attempt sent twice gets
 //!     the first one's outcome, with no second request (K11). The pending end goes first. Its
 //!     commit keeps the web folder's one owner (8p; local-protection §3.4): the same member keeps
@@ -16,9 +18,11 @@
 //!   - `sign_out` is native first and never waits on the network (K2): a new folder with no owner,
 //!     the record's token (a live one or one an ended record kept) to the pending end, the
 //!     members' pictures out, then the restart; the next process sends the server's end.
-//!   - `server_request` sends the action call alone (K6), with the live session's token. A 401
-//!     ends only the session it was sent with: `account-ended` removes the record and restarts
-//!     the app (K3), any other 401 ends a live one, keeping its token for the end check.
+//!   - `server_request` sends the action call and phase 9's three sync routes alone (K6;
+//!     `PAGE_REQUESTS`), with the live session's token. A 401 ends only the session it was sent
+//!     with: `account-ended` removes the record and restarts the app (K3), any other 401 ends a
+//!     live one, keeping its token for the end check. A sync route's 200 is stamped as it arrives
+//!     (`Connection`, src/connection.rs), so that the page reports it applied by its stamp.
 //!   - Identity changes (a sign-in's commit, a sign-out, a removal) take the `identity` lock and
 //!     write `web-folder.json` before the record, so that a process cut after any step leaves what
 //!     the next start finishes (local-protection §3.5). Once one has asked for the restart, the
@@ -45,11 +49,15 @@ use serde_json::{json, Map, Value};
 use tauri::{AppHandle, Manager, Runtime, Window, WindowEvent};
 use tauri_plugin_updater::Update;
 
+use crate::connection::Connection;
 use crate::error::{Error, Result};
 use crate::images::Images;
 use crate::instance::InstanceLock;
 use crate::protection::{Reading, Reason, Residual};
-use crate::server::{image_session, PictureGate, ServerClient, Upstream, PAGE_REQUESTS};
+use crate::server::{
+    image_session, PictureGate, ServerClient, Upstream, PAGE_REQUESTS, SYNC_PULL, SYNC_SNAPSHOT,
+    SYNC_START,
+};
 use crate::session::{
     self, device_expiry, reduce_facts, retention_days, Facts, Found, Keep, Live, Moved, Sessions,
     Token, DEFAULT_RETENTION_DAYS, END_CHECK_FOCUS_GAP_MS, END_CHECK_REFUSAL_GAP_MS,
@@ -83,10 +91,19 @@ pub const PROTECTION_CHECK_LIMIT: Duration = Duration::from_secs(5);
 pub const READING_FRESH_FOR: Duration = Duration::from_secs(60);
 /// How long a write waits for a staler reading to be renewed (encryption-gate.md §2.4).
 pub const RENEW_LIMIT: Duration = Duration::from_secs(5);
-/// Phase 9's copy-only routes (pulls, snapshot pages, refill pages; encryption-gate.md §2.5):
-/// none yet. Their answers are refused, rather than relayed unmarked, when the disk may not take
-/// them.
-pub const COPY_ONLY_ROUTES: &[(&str, &str)] = &[];
+/// How fresh a full confirming reading must be for a sync write's permit (X8; client.md 3.3),
+/// counted from when it began. The page commits only while the reading is younger than
+/// `READING_FRESH_FOR`, so a permit leaves its transaction at least 15 s, within ADR 0032's 60 s.
+pub const PERMIT_FRESH_FOR: Duration = Duration::from_secs(45);
+/// Phase 9's copy-only routes (encryption-gate.md §2.5; server.md 3.5): the sync start, its
+/// snapshot pages (a full sync's, a refill's, a growth read's) and its pulls, each also a
+/// `PAGE_REQUESTS` entry. Their answers are refused, rather than relayed unmarked, when the disk
+/// may not take them; their 200s are stamped (`Connection`).
+pub const COPY_ONLY_ROUTES: &[(&str, &str)] = &[
+    ("POST", SYNC_START),
+    ("POST", SYNC_SNAPSHOT),
+    ("POST", SYNC_PULL),
+];
 
 /// The shell's clocks: the device's time in milliseconds since the epoch, which the session
 /// record's rules read (src/session.rs), and a steady clock for the end check's gaps, which a
@@ -462,17 +479,27 @@ impl ProtectionState {
     /// What a write may do at `now` without a new reading; none when a Disk process's last full
     /// confirming reading is older than `READING_FRESH_FOR` (or there is none): then it reads first.
     pub fn settled(&self, now: Duration) -> Option<WriteGate> {
+        self.settled_for(now, READING_FRESH_FOR)
+            .map(|(gate, _)| gate)
+    }
+
+    /// `settled`, under a reading no older than `fresh_for`, with that reading's age at `now` in
+    /// `Disk`: the write gate's 60 s, or the sync write permit's 45 s (X8).
+    fn settled_for(
+        &self,
+        now: Duration,
+        fresh_for: Duration,
+    ) -> Option<(WriteGate, Option<Duration>)> {
         if self.memory_only() {
-            return Some(WriteGate::Memory);
+            return Some((WriteGate::Memory, None));
         }
         let readings = lock(&self.readings);
         if readings.refused {
-            return Some(WriteGate::Changed);
+            return Some((WriteGate::Changed, None));
         }
-        match readings.confirmed {
-            Some((at, _)) if now.saturating_sub(at) <= READING_FRESH_FOR => Some(WriteGate::Disk),
-            _ => None,
-        }
+        let (at, _) = readings.confirmed?;
+        let age = now.saturating_sub(at);
+        (age <= fresh_for).then_some((WriteGate::Disk, Some(age)))
     }
 
     /// `keep_snapshot` (§2.2) at `now`: a Disk process, not blocked, before `changed`, under a full
@@ -592,7 +619,7 @@ pub struct Shell {
     /// The state file is a later build's (the start's row 2): the status answers `newer`.
     newer_state: AtomicBool,
     /// The early check's answer, until the first `session_status` with `refresh` takes it (K6).
-    early: Mutex<Option<tokio::sync::oneshot::Receiver<Refreshed>>>,
+    early: Mutex<Option<tokio::sync::oneshot::Receiver<Refresh>>>,
     /// One identity change at a time (8p; local-protection §3.4, F3): a sign-in's commit, a
     /// sign-out, an ended account's removal. Held only around local writes, never across the network.
     identity: tokio::sync::Mutex<()>,
@@ -613,6 +640,9 @@ pub struct Shell {
     /// page's requests and members' pictures, `page_token`, RV-D-A1): a start that read the record
     /// as absent or unreadable can leave one beside a folder its member does not own (RV-F1-1).
     folder_owner: Mutex<Option<OwnerTag>>,
+    /// The connection state (src/connection.rs; client.md 3.8): each 200 of a sync route is
+    /// stamped there as it arrives (`page_request`).
+    pub connection: Arc<Connection>,
 }
 
 impl Shell {
@@ -627,6 +657,9 @@ impl Shell {
             let (rule, steady) = (Arc::clone(&protection), clock.clone());
             sessions.keep_snapshot_when(Arc::new(move || rule.keep_snapshot(steady.steady())));
         }
+        // The PC's boot time is 9ab's wiring (client.md 3.8's `bootMs`, read with the
+        // `connection_state` command it adds); nothing reads it before then.
+        let connection = Arc::new(Connection::new(clock.clone(), 0));
         Shell {
             server,
             sessions,
@@ -648,6 +681,7 @@ impl Shell {
             web_folder: OnceLock::new(),
             notice: Mutex::new(None),
             folder_owner: Mutex::new(None),
+            connection,
         }
     }
 
@@ -794,16 +828,36 @@ impl Shell {
     /// takes longer, holds this write alone (`Unread`). There is no timer: nothing reads while
     /// nothing is written.
     pub async fn write_gate(&self, held: bool) -> WriteGate {
+        self.gate_for(held, READING_FRESH_FOR).await.0
+    }
+
+    /// A sync write's permit (X8; client.md 3.3, `DiskGuard.begin`): `write_gate`, under a full
+    /// confirming reading no older than `PERMIT_FRESH_FOR`, renewed first when staler, the same
+    /// way. `ok` only in `Disk`, with the reading's age, from when it began, for the page to add
+    /// its own time to before it commits; never in Memory, after `changed`, or when the renewal
+    /// failed or took longer than `RENEW_LIMIT`.
+    pub async fn write_permit(&self, held: bool) -> WritePermit {
+        match self.gate_for(held, PERMIT_FRESH_FOR).await {
+            (WriteGate::Disk, Some(age)) => WritePermit {
+                ok: true,
+                age_ms: Some(u64::try_from(age.as_millis()).unwrap_or(u64::MAX)),
+            },
+            _ => WritePermit::REFUSED,
+        }
+    }
+
+    /// `write_gate` under a reading no older than `fresh_for`, and the reading's age in `Disk`.
+    async fn gate_for(&self, held: bool, fresh_for: Duration) -> (WriteGate, Option<Duration>) {
         let protection = &self.protection;
-        if let Some(gate) = protection.settled(self.clock.steady()) {
-            return gate;
+        if let Some(settled) = protection.settled_for(self.clock.steady(), fresh_for) {
+            return settled;
         }
         let _one = protection.renewing.lock().await;
-        if let Some(gate) = protection.settled(self.clock.steady()) {
-            return gate;
+        if let Some(settled) = protection.settled_for(self.clock.steady(), fresh_for) {
+            return settled;
         }
         let Some(renew) = protection.renewer.get().cloned() else {
-            return WriteGate::Unread;
+            return (WriteGate::Unread, None);
         };
         let began = self.clock.steady();
         let renewed =
@@ -812,8 +866,8 @@ impl Shell {
             self.record_reading(reading, began, held);
         }
         protection
-            .settled(self.clock.steady())
-            .unwrap_or(WriteGate::Unread)
+            .settled_for(self.clock.steady(), fresh_for)
+            .unwrap_or((WriteGate::Unread, None))
     }
 
     fn server(&self) -> Result<&ServerClient> {
@@ -1009,6 +1063,11 @@ pub enum SessionState {
         /// With `refresh`: the server refused this version (426); the record is kept.
         #[serde(skip_serializing_if = "Option::is_none")]
         outdated: Option<bool>,
+        /// With `refresh`, when its answer updated the record: the answer's `serverTime`, the
+        /// server's clock in milliseconds (X10), by which the start adopts the newer of the check's
+        /// snapshot and the first pull's (client.md 7.2, change 3).
+        #[serde(skip_serializing_if = "Option::is_none")]
+        server_time: Option<i64>,
     },
 }
 
@@ -1059,6 +1118,33 @@ pub struct SessionStatus {
     pub removed: bool,
     /// The residual places that are not confirmed (encryption-gate.md §2.3).
     pub residual: Vec<ResidualPlace>,
+    /// With `refresh`, when the status asked the server or joined the early check: whether the
+    /// server answered (X13), an answer of its own (a JSON body, whatever its status), as against
+    /// none (nothing sent, a network failure) or one that is not its JSON (a proxy's page). The
+    /// page counts it as an answer from the server (sync-status.ts, `noteServerAnswered`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub answered: Option<bool>,
+    /// With `write`: a sync write's permit (X8; `Shell::write_permit`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub write: Option<WritePermit>,
+}
+
+/// A sync write's permit (X8; client.md 3.3): whether a write may begin on the disk now, and the
+/// age of the full confirming reading it rests on, in milliseconds from when that reading began
+/// (null when it may not).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WritePermit {
+    pub ok: bool,
+    pub age_ms: Option<u64>,
+}
+
+impl WritePermit {
+    /// No write on the disk now.
+    pub const REFUSED: WritePermit = WritePermit {
+        ok: false,
+        age_ms: None,
+    };
 }
 
 /// A sign-in's answer for the page: `{ok: true}` after a 200, otherwise the server's refusal,
@@ -1091,6 +1177,9 @@ pub struct PageReply {
     /// Disk process, before `changed`, under a full confirming reading no older than
     /// `READING_FRESH_FOR` when the answer arrived (`relay`).
     pub disk: bool,
+    /// A sync route's 200: its stamp (`Connection::stamp_arrived`), which the page reports when it
+    /// has applied the answer (client.md 3.8, X9). Null for any other answer.
+    pub stamp: Option<u64>,
 }
 
 /// Whether an answer's body is the server's `account-ended` refusal (K3).
@@ -1108,6 +1197,8 @@ struct Granted {
     facts: Facts,
     retention: Option<u32>,
     expires_at: i64,
+    /// The answer's `serverTime` (X10).
+    server_time: i64,
 }
 
 fn granted(body: &Value, now: i64) -> Result<Granted> {
@@ -1130,7 +1221,8 @@ fn granted(body: &Value, now: i64) -> Result<Granted> {
             .and_then(Value::as_i64)
             .ok_or(Error::BadResponse)
     };
-    let expires_at = device_expiry(now, time("serverTime")?, time("expiresAt")?)?;
+    let server_time = time("serverTime")?;
+    let expires_at = device_expiry(now, server_time, time("expiresAt")?)?;
     let facts = fields.get("facts");
     Ok(Granted {
         user_id: user_id.to_owned(),
@@ -1138,6 +1230,7 @@ fn granted(body: &Value, now: i64) -> Result<Granted> {
         facts: reduce_facts(facts),
         retention: retention_days(facts),
         expires_at,
+        server_time,
     })
 }
 
@@ -1323,7 +1416,10 @@ async fn on_unauthorized<H: Host>(
 /// What a refresh did.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Refreshed {
-    Updated,
+    /// The answer updated the record; its `serverTime` (X10).
+    Updated {
+        server_time: i64,
+    },
     NotUpdated,
     /// 426: this version is refused; the record is kept.
     Outdated,
@@ -1331,33 +1427,52 @@ enum Refreshed {
     Ended,
 }
 
+/// A refresh's outcome: what it did, and whether the server answered it (X13): an answer of the
+/// server's own, a JSON body whatever its status, as against nothing sent, a network failure, or
+/// an answer that is not the server's JSON (a proxy's page, a body cut off or too large).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Refresh {
+    done: Refreshed,
+    answered: bool,
+}
+
+impl Refresh {
+    /// A refresh the server did not answer: none was sent, or none came back as its own.
+    const UNANSWERED: Refresh = Refresh {
+        done: Refreshed::NotUpdated,
+        answered: false,
+    };
+}
+
 /// The refresh (K6): the session check with the live token of the window's folder's owner
 /// (`owns`; nothing is sent for another member's record), applied to the record only while it
 /// still holds that token, for the same member. One at a time.
-async fn refresh<H: Host>(host: &H, server: &ServerClient, sessions: &Sessions) -> Refreshed {
+async fn refresh<H: Host>(host: &H, server: &ServerClient, sessions: &Sessions) -> Refresh {
     let shell = host.shell();
     let _one = shell.refresh_lock.lock().await;
     let Ok(Some((token, user_id))) = sessions.live_token(shell.clock.now()).await else {
-        return Refreshed::NotUpdated;
+        return Refresh::UNANSWERED;
     };
     // Only a record of the folder's owner (LP1; RV-D-A1): read once this refresh holds the lock,
     // it can be a switch's, written after the status that asked for this refresh checked its own
     // (`Shell::block`). The status's checks are not waited for here: a status asked them first,
     // and the start's early check goes out before the window (K6).
     if !shell.owns(&user_id) {
-        return Refreshed::NotUpdated;
+        return Refresh::UNANSWERED;
     }
     let Ok(answer) = server.session(&token).await else {
-        return Refreshed::NotUpdated;
+        return Refresh::UNANSWERED;
     };
+    let answered = answer.body.is_object();
     let now = shell.clock.now();
-    match answer.status {
+    let done = match answer.status {
         200 => match granted(&answer.body, now) {
             Ok(fresh) if fresh.user_id == user_id => {
                 // The record's snapshot is a write of member data: in a Disk process, under a
                 // fresh full reading (renewed first), or not on the disk (`keep_snapshot`).
                 shell.write_gate(host.instance_held()).await;
                 let now = shell.clock.now();
+                let server_time = fresh.server_time;
                 let updated = sessions
                     .update_if(&token, now, move |live: &mut Live| {
                         live.snapshot = Some(fresh.session);
@@ -1369,7 +1484,7 @@ async fn refresh<H: Host>(host: &H, server: &ServerClient, sessions: &Sessions) 
                     })
                     .await;
                 if matches!(updated, Ok(true)) {
-                    Refreshed::Updated
+                    Refreshed::Updated { server_time }
                 } else {
                     Refreshed::NotUpdated
                 }
@@ -1392,7 +1507,8 @@ async fn refresh<H: Host>(host: &H, server: &ServerClient, sessions: &Sessions) 
         }
         426 => Refreshed::Outdated,
         _ => Refreshed::NotUpdated,
-    }
+    };
+    Refresh { done, answered }
 }
 
 /// `session_status`: the record as the page may see it, after the clock's rules. The first call in
@@ -1410,13 +1526,29 @@ async fn refresh<H: Host>(host: &H, server: &ServerClient, sessions: &Sessions) 
 /// the answer stays `none`, with the folder's notice if it holds one (K3). Once an identity change
 /// has asked for the restart the answer is `restarting`, with nothing read or sent (K2).
 pub async fn status<H: Host>(host: &H, refresh_first: bool) -> Result<SessionStatus> {
+    status_for(host, refresh_first, false).await
+}
+
+/// `status`, with a sync write's permit when `write` asks for one (X8; client.md 3.3): taken
+/// before the record is read, so that a renewal that refuses shows as `changed` in this status.
+/// Restarting, it is refused, with nothing read.
+pub async fn status_for<H: Host>(
+    host: &H,
+    refresh_first: bool,
+    write: bool,
+) -> Result<SessionStatus> {
     let shell = host.shell();
     let server = shell.server()?;
     let sessions = shell.sessions(host.instance_held())?;
     // An identity change is restarting the app: nothing is read or sent (K2).
     if shell.restarting() {
-        return Ok(restarting_status(host, server));
+        return Ok(restarting_status(host, server, write));
     }
+    let permit = if write {
+        Some(shell.write_permit(host.instance_held()).await)
+    } else {
+        None
+    };
     // The early check goes to the first status that asks for the check, whatever it finds (K6).
     let early = if refresh_first {
         lock(&shell.early).take()
@@ -1443,13 +1575,13 @@ pub async fn status<H: Host>(host: &H, refresh_first: bool) -> Result<SessionSta
     if refresh_first && !newer && blocked.is_none() && matches!(loaded.found, Found::Live(_)) {
         let done = match early {
             // The sender is gone only if its task was: no answer came.
-            Some(answer) => answer.await.unwrap_or(Refreshed::NotUpdated),
+            Some(answer) => answer.await.unwrap_or(Refresh::UNANSWERED),
             None => refresh(host, server, sessions).await,
         };
         refreshed = Some(done);
         // The refresh's answer removed an ended account's record, which restarts the app (K3).
         if shell.restarting() {
-            return Ok(restarting_status(host, server));
+            return Ok(restarting_status(host, server, write));
         }
         loaded = sessions.load(shell.clock.now()).await?;
         if loaded.left_live {
@@ -1474,10 +1606,14 @@ pub async fn status<H: Host>(host: &H, refresh_first: bool) -> Result<SessionSta
             expires_at: live.expires_at,
             snapshot: live.snapshot,
             facts: live.facts,
-            refreshed: refreshed.map(|done| done == Refreshed::Updated),
+            refreshed: refreshed.map(|refresh| matches!(refresh.done, Refreshed::Updated { .. })),
             outdated: refreshed
-                .filter(|done| *done == Refreshed::Outdated)
+                .filter(|refresh| refresh.done == Refreshed::Outdated)
                 .map(|_| true),
+            server_time: match refreshed.map(|refresh| refresh.done) {
+                Some(Refreshed::Updated { server_time }) => Some(server_time),
+                _ => None,
+            },
         },
     };
     let (reason, drive) = shell.protection.reason_and_drive();
@@ -1497,11 +1633,14 @@ pub async fn status<H: Host>(host: &H, refresh_first: bool) -> Result<SessionSta
         changed: shell.protection.changed(),
         removed: shell.protection.removed(),
         residual: shell.protection.residual(),
+        answered: refreshed.map(|refresh| refresh.answered),
+        write: permit,
     })
 }
 
-/// The status while an identity change restarts the app (K2): the state alone, nothing of a record.
-fn restarting_status<H: Host>(host: &H, server: &ServerClient) -> SessionStatus {
+/// The status while an identity change restarts the app (K2): the state alone, nothing of a record,
+/// and with `write` a refused permit, nothing read.
+fn restarting_status<H: Host>(host: &H, server: &ServerClient, write: bool) -> SessionStatus {
     let shell = host.shell();
     let (reason, drive) = shell.protection.reason_and_drive();
     SessionStatus {
@@ -1515,6 +1654,8 @@ fn restarting_status<H: Host>(host: &H, server: &ServerClient) -> SessionStatus 
         changed: shell.protection.changed(),
         removed: shell.protection.removed(),
         residual: shell.protection.residual(),
+        answered: None,
+        write: write.then_some(WritePermit::REFUSED),
     }
 }
 
@@ -1529,7 +1670,7 @@ pub fn start_early_check<H: Host>(host: &H) {
         let shell = app.shell();
         let done = match (shell.server(), shell.sessions(app.instance_held())) {
             (Ok(server), Ok(sessions)) => refresh(&app, server, sessions).await,
-            _ => Refreshed::NotUpdated,
+            _ => Refresh::UNANSWERED,
         };
         // Nobody waits once a status took it, or a change of the session dropped it.
         let _ = sender.send(done);
@@ -1876,15 +2017,23 @@ pub async fn page_request<H: Host>(
     if shell.restarting() {
         return Err(Error::Restarting);
     }
+    // The session generation the request is sent in, for its answer's stamp (client.md 3.8).
+    let sent_in = shell.connection.generation();
     let answer = server.request(&call, body, &token).await?;
+    // A sync route's 200: the clocks as it arrives, before the drive's reading below.
+    let arrival =
+        (route == Route::CopyOnly && answer.status == 200).then(|| shell.connection.arrival());
     let ended = answer.status == 401 && on_unauthorized(host, sessions, &token, &answer.body).await;
     // The relay's mark, as the answer arrives (encryption-gate.md §2.5).
     let disk = relay(route, shell.write_gate(host.instance_held()).await)?;
+    // Stamped only once it is relayed: an answer refused above has no stamp.
+    let stamp = arrival.map(|arrival| shell.connection.stamp_arrived(sent_in, arrival));
     Ok(PageReply {
         status: answer.status,
         body: answer.body,
         ended,
         disk,
+        stamp,
     })
 }
 
@@ -1908,7 +2057,7 @@ pub async fn send_pending_ends<H: Host>(host: &H) -> usize {
                     ended += 1;
                 }
             }
-            Err(Error::Unreachable) => break,
+            Err(Error::Unreachable(_)) => break,
             _ => {}
         }
     }
@@ -1982,8 +2131,12 @@ pub fn on_window_event<R: Runtime>(window: &Window<R>, event: &WindowEvent) {
 }
 
 #[tauri::command]
-pub async fn session_status(app: AppHandle, refresh: Option<bool>) -> Result<SessionStatus> {
-    status(&app, refresh.unwrap_or(false)).await
+pub async fn session_status(
+    app: AppHandle,
+    refresh: Option<bool>,
+    write: Option<bool>,
+) -> Result<SessionStatus> {
+    status_for(&app, refresh.unwrap_or(false), write.unwrap_or(false)).await
 }
 
 #[tauri::command]
@@ -2155,6 +2308,7 @@ mod tests {
                 facts: Facts::default(),
                 refreshed: None,
                 outdated: Some(true),
+                server_time: None,
             },
             server: "https://uniiverse.example".into(),
             updates: false,
@@ -2165,6 +2319,8 @@ mod tests {
             changed: false,
             removed: false,
             residual: Vec::new(),
+            answered: None,
+            write: None,
         };
         assert_eq!(
             serde_json::to_value(&status).unwrap(),
@@ -2203,6 +2359,8 @@ mod tests {
                 kind: "pagingFile",
                 drive: Some("D".into()),
             }],
+            answered: None,
+            write: None,
         };
         assert_eq!(
             serde_json::to_value(&ended).unwrap(),
@@ -2223,6 +2381,8 @@ mod tests {
             changed: false,
             removed: false,
             residual: Vec::new(),
+            answered: None,
+            write: None,
         };
         assert_eq!(
             serde_json::to_value(&none).unwrap(),
@@ -2272,6 +2432,8 @@ mod tests {
             changed: false,
             removed: false,
             residual: Vec::new(),
+            answered: None,
+            write: None,
         };
         let text = serde_json::to_string(&blocked).unwrap();
         assert_eq!(text.matches("\"reason\"").count(), 1, "{text}");
@@ -2282,5 +2444,57 @@ mod tests {
                 "copy": "memory", "drive": "C", "changed": false, "removed": false, "residual": []
             })
         );
+    }
+
+    #[test]
+    fn the_status_carries_the_server_s_time_its_answer_and_a_write_permit_when_asked() {
+        let status = SessionStatus {
+            session: SessionState::Live {
+                user_id: "u".into(),
+                signed_in_at: 1,
+                expires_at: 2,
+                snapshot: None,
+                facts: Facts::default(),
+                refreshed: Some(true),
+                outdated: None,
+                server_time: Some(1_700_000_000_000),
+            },
+            server: "s".into(),
+            updates: false,
+            copy: Mode::Disk,
+            reason: Some(None),
+            drive: None,
+            notice: None,
+            changed: false,
+            removed: false,
+            residual: Vec::new(),
+            answered: Some(true),
+            write: Some(WritePermit {
+                ok: true,
+                age_ms: Some(30_000),
+            }),
+        };
+        assert_eq!(
+            serde_json::to_value(&status).unwrap(),
+            json!({
+                "state": "live", "userId": "u", "signedInAt": 1, "expiresAt": 2,
+                "snapshot": null, "facts": {}, "refreshed": true,
+                "serverTime": 1_700_000_000_000_i64, "server": "s", "updates": false,
+                "copy": "disk", "reason": null, "drive": null, "changed": false,
+                "removed": false, "residual": [], "answered": true,
+                "write": { "ok": true, "ageMs": 30_000 }
+            })
+        );
+        // A refused permit has no age; a refresh the server did not answer says so.
+        let refused = SessionStatus {
+            session: SessionState::None,
+            answered: Some(false),
+            write: Some(WritePermit::REFUSED),
+            ..status
+        };
+        let shown = serde_json::to_value(&refused).unwrap();
+        assert_eq!(shown["answered"], json!(false));
+        assert_eq!(shown["write"], json!({ "ok": false, "ageMs": null }));
+        assert!(shown.get("serverTime").is_none(), "{shown}");
     }
 }

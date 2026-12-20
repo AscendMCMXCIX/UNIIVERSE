@@ -6,10 +6,13 @@
 //!
 //! - **Stamps.** Each 200 of the sync routes that the relay passes to the page is stamped as it
 //!   arrives (`stamp`): both clocks are read then and kept, with the session generation its
-//!   request was sent in, in a ring of the last `STAMPS_KEPT`. The page reports the answer it
-//!   applied by its stamp (`applied`). Only a stamp in the ring, of the current generation and
-//!   newer than the last one applied, is taken; any other is `NotRelayed` and changes nothing. So
-//!   the age runs from a server's answer, and a fault in the page cannot reset it without one.
+//!   request was sent in, in a ring of the last `STAMPS_KEPT`. The relay reads the clocks as the
+//!   answer arrives (`arrival`) and stamps it once it passes it on (`stamp_arrived`): an answer it
+//!   refuses leaves no stamp, and the drive's reading before the write does not date one later.
+//!   The page reports the answer it applied by its stamp (`applied`). Only a stamp in the ring, of
+//!   the current generation and newer than the last one applied, is taken; any other is
+//!   `NotRelayed` and changes nothing. So the age runs from a server's answer, and a fault in the
+//!   page cannot reset it without one.
 //! - **The age** is the larger of the wall-clock and monotonic differences since that answer
 //!   arrived, so neither a sleep that stops the monotonic clock nor a wall clock moved back can
 //!   lengthen it. The window is locked while no pull has been applied in the session (`never`),
@@ -127,6 +130,10 @@ pub struct Snapshot {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 #[error("the answer reported as applied is not one the shell relayed in this session")]
 pub struct NotRelayed;
+
+/// When a sync answer arrived, on both clocks (`Connection::arrival`), until the relay stamps it.
+#[derive(Clone, Copy, Debug)]
+pub struct Arrival(At);
 
 /// A moment, on both clocks.
 #[derive(Clone, Copy, Debug)]
@@ -332,8 +339,20 @@ impl Connection {
     /// (`generation`, read before sending). Nothing changes for the page until it reports the
     /// answer applied.
     pub fn stamp(&self, sent_in: u64) -> u64 {
+        self.stamp_arrived(sent_in, self.arrival())
+    }
+
+    /// The clocks as a sync answer arrives, for its stamp once the relay passes it on.
+    pub fn arrival(&self) -> Arrival {
+        Arrival(self.now())
+    }
+
+    /// `stamp`, for an answer that arrived at `arrival`: the relay reads the clocks as the answer
+    /// arrives and stamps it once it has passed its checks, so that the age runs from the arrival
+    /// and an answer it refuses is never stamped.
+    pub fn stamp_arrived(&self, sent_in: u64, arrival: Arrival) -> u64 {
         let mut state = self.state();
-        let arrived = self.now();
+        let Arrival(arrived) = arrival;
         let stamp = state.next_stamp;
         state.next_stamp += 1;
         state.relayed.push_back(Relayed {
@@ -513,6 +532,7 @@ mod tests {
     const MINUTE_MS: i64 = 60_000;
     const MINUTE: Duration = Duration::from_secs(60);
     const MS: Duration = Duration::from_millis(1);
+    const SECOND: Duration = Duration::from_secs(1);
     /// Longer than the grace: a waiting call that only its own limit would answer.
     const HOUR: Duration = Duration::from_secs(3_600);
 
@@ -638,6 +658,28 @@ mod tests {
         assert_eq!(CLOCK_TOLERANCE_MS, 5 * MINUTE_MS);
         assert_eq!(STAMPS_KEPT, 16);
         assert_eq!(LONG_POLL_LIMIT, Duration::from_secs(30));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_stamp_dates_its_answer_from_its_arrival_not_from_when_the_relay_passed_it() {
+        // The relay reads the drive before a write, for up to 5 s (src/commands.rs, `RENEW_LIMIT`),
+        // between an answer's arrival and its stamp: the age still runs from the arrival.
+        let (connection, _) = process();
+        let arrival = connection.arrival();
+        advance(4 * SECOND).await;
+        let stamp = connection.stamp_arrived(connection.generation(), arrival);
+        let applied = connection.applied(stamp).unwrap();
+        assert_eq!(
+            (applied.last_applied_ms, applied.age_ms),
+            (Some(T0), Some(4_000))
+        );
+        // `stamp` reads the clocks itself, as it is called.
+        let stamp = connection.stamp(connection.generation());
+        let applied = connection.applied(stamp).unwrap();
+        assert_eq!(
+            (applied.last_applied_ms, applied.age_ms),
+            (Some(T0 + 4_000), Some(0))
+        );
     }
 
     #[tokio::test(start_paused = true)]

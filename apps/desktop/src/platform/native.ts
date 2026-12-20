@@ -16,6 +16,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { CopyMode } from "./copy-store";
 import { RESIDUAL_KINDS, type ResidualKind } from "./device-advice";
+import { noteServerAnswered } from "./sync-status";
 
 export type NativeErrorKind =
   /** This build has no usable server address, or the credential store could not be opened. */
@@ -85,10 +86,18 @@ const KINDS: ReadonlySet<string> = new Set<NativeErrorKind>([
   "protectionUnread",
 ]);
 
+/**
+ * What the shell could tell of a failure's cause (src-tauri/src/error.rs, `Detail`): an unreachable
+ * server's certificate refused for its dates, so this PC's clock may be wrong (client.md 3.7).
+ */
+export type NativeErrorDetail = "certificateDate";
+
 export class NativeError extends Error {
   constructor(
     readonly kind: NativeErrorKind,
     message: string,
+    /** Only on `unreachable`, and only when the shell gives it. */
+    readonly detail?: NativeErrorDetail,
   ) {
     super(message);
     this.name = "NativeError";
@@ -98,8 +107,11 @@ export class NativeError extends Error {
 function asNativeError(error: unknown): NativeError {
   if (error instanceof NativeError) return error;
   if (typeof error === "object" && error !== null) {
-    const { kind, message } = error as { kind?: unknown; message?: unknown };
-    if (typeof kind === "string" && KINDS.has(kind) && typeof message === "string") return new NativeError(kind as NativeErrorKind, message);
+    const { kind, message, detail } = error as { kind?: unknown; message?: unknown; detail?: unknown };
+    if (typeof kind === "string" && KINDS.has(kind) && typeof message === "string") {
+      const known = kind === "unreachable" && detail === "certificateDate" ? detail : undefined;
+      return new NativeError(kind as NativeErrorKind, message, known);
+    }
   }
   return new NativeError("refused", typeof error === "string" ? error : "the shell refused the command");
 }
@@ -193,10 +205,16 @@ export interface ServerReply {
   /**
    * Whether the page may keep this answer in a copy on the drive (8ab; encryption-gate.md §2.5): true
    * only in a Disk process whose drive's protection has not changed, under a full confirming reading
-   * no older than 60 s when the answer arrived. A missing or other value reads as false. Phase 9 adds
-   * its `stamp` beside it (X9); a field the shell adds is passed on as it is.
+   * no older than 60 s when the answer arrived. A missing or other value reads as false. Any other
+   * field the shell adds is passed on as it is.
    */
   disk: boolean;
+  /**
+   * The relay's stamp of a sync route's 200 (client.md 3.8; X9): the page reports it once it has
+   * applied the answer, and the shell's age then runs from the answer's arrival. Null for every
+   * other answer; anything but a positive whole number reads as null.
+   */
+  stamp: number | null;
 }
 
 /** A residual place Windows may write the app's memory to, on a drive that is not confirmed (encryption-gate.md §2.3). */
@@ -224,6 +242,26 @@ interface StatusOf {
   removed: boolean;
   /** The residual places that are not confirmed (§2.3): only known kinds, each with a drive letter or null. */
   residual: ResidualPlace[];
+  /**
+   * With `refresh`, when the shell sent one: whether the server answered it with an answer of its
+   * own, whatever it said (X13). Every such answer is noted for the sync's status
+   * (`noteServerAnswered`, client.md 3.7); a network failure, no answer in time or a page that is
+   * not the server's is not an answer.
+   */
+  answered?: boolean;
+  /** With `write`: the sync write's permit (X8). */
+  write?: WritePermit;
+}
+
+/**
+ * session_status({write: true}): whether a sync write may go to the copy on the drive (X8; client.md
+ * 3.3). The shell reads the drive first if its last full confirming reading is older than 45 s.
+ */
+export interface WritePermit {
+  /** True only in a Disk process whose drive's protection has not changed, under a full confirming reading no older than 45 s. */
+  ok: boolean;
+  /** That reading's age when the status was given, in milliseconds; null when refused. The page refuses the write once this and the time since pass 60 s. */
+  ageMs: number | null;
 }
 
 /** The latest reading of the drive's protection: why it did not confirm it, or null when it did. */
@@ -263,6 +301,8 @@ export type SessionStatus =
       refreshed?: boolean;
       /** With `refresh`: the server refused this version (426); the session is kept. */
       outdated?: boolean;
+      /** With `refresh`, when the server's answer updated the session: the server's time, in milliseconds (K5; X10), which the start's adoption compares (client.md 3.9). */
+      serverTime?: number;
     });
 
 /** sign_in's answer: `{ok: true}` after a 200, otherwise the server's refusal, reduced to `{ok: false, error, message?, retryAfter?}`. Never the token. */
@@ -301,18 +341,46 @@ function residualPlaces(given: unknown): ResidualPlace[] {
   });
 }
 
+const REFUSED: WritePermit = Object.freeze({ ok: false, ageMs: null });
+
+/** The permit the shell gave: granted only with a whole, non-negative age; anything else refused. */
+function writePermit(given: unknown): WritePermit {
+  if (typeof given !== "object" || given === null) return { ...REFUSED };
+  const { ok, ageMs } = given as { ok?: unknown; ageMs?: unknown };
+  if (ok !== true || typeof ageMs !== "number" || !Number.isSafeInteger(ageMs) || ageMs < 0) return { ...REFUSED };
+  return { ok: true, ageMs };
+}
+
+/** A positive whole number, as the shell's stamps are; anything else, none. */
+function stampOf(given: unknown): number | null {
+  return typeof given === "number" && Number.isSafeInteger(given) && given > 0 ? given : null;
+}
+
 /**
  * The session as the shell holds it; with `refresh`, a live session is first asked of the server
- * (or the shell's early check is joined). Every status, the start's check's answer among them, is
- * received here (X13). The copy's mode is "disk" only when the shell says so; `changed` and
- * `removed` are true only when it says so, and `residual` holds only the places it names in full.
+ * (or the shell's early check is joined); with `write`, the sync write's permit (X8). Every status,
+ * the start's check's answer among them, is received here, and a refresh the server answered is
+ * noted for the sync's status (X13). The copy's mode is "disk" only when the shell says so;
+ * `changed` and `removed` are true only when it says so, and `residual` holds only the places it
+ * names in full. `answered` is kept only as a boolean, `serverTime` only as a whole number on a live
+ * session, and `write` only when asked for, refused unless the shell granted it in full.
  */
-export async function sessionStatus(options: { refresh?: boolean } = {}): Promise<SessionStatus> {
-  const status = await command<SessionStatus>("session_status", { refresh: options.refresh === true });
+export async function sessionStatus(options: { refresh?: boolean; write?: boolean } = {}): Promise<SessionStatus> {
+  const refresh = options.refresh === true;
+  const status = await command<SessionStatus>("session_status", options.write === true ? { refresh, write: true } : { refresh });
   if (typeof status !== "object" || status === null) return status;
-  const given = status as { copy?: unknown; changed?: unknown; removed?: unknown; residual?: unknown };
+  const given = status as { state?: unknown; copy?: unknown; changed?: unknown; removed?: unknown; residual?: unknown; answered?: unknown; write?: unknown; serverTime?: unknown };
+  if (given.answered === true) noteServerAnswered();
   const copy: CopyMode = given.copy === "disk" ? "disk" : "memory";
-  return { ...status, copy, changed: given.changed === true, removed: given.removed === true, residual: residualPlaces(given.residual) };
+  const read: SessionStatus = { ...status, copy, changed: given.changed === true, removed: given.removed === true, residual: residualPlaces(given.residual) };
+  const added = read as { answered?: boolean; write?: WritePermit; serverTime?: number };
+  delete added.answered;
+  delete added.write;
+  delete added.serverTime;
+  if (typeof given.answered === "boolean") added.answered = given.answered;
+  if (options.write === true) added.write = writePermit(given.write);
+  if (given.state === "live" && typeof given.serverTime === "number" && Number.isSafeInteger(given.serverTime)) added.serverTime = given.serverTime;
+  return read;
 }
 
 /**
@@ -350,8 +418,10 @@ export async function serverRequest(method: "GET" | "POST", path: string, body?:
   // Only an answer that ended the stored session: never a bare 401 (K3).
   if (reply.ended === true) reportSignedOut();
   // Kept on the drive only when the shell marks it so (8ab): anything else, a missing mark included, is false.
+  // Stamped only as the shell stamps (client.md 3.8): anything else is no stamp.
   if (typeof reply !== "object" || reply === null) return reply;
-  return { ...reply, disk: (reply as { disk?: unknown }).disk === true };
+  const { disk, stamp } = reply as { disk?: unknown; stamp?: unknown };
+  return { ...reply, disk: disk === true, stamp: stampOf(stamp) };
 }
 
 export function updateCheck(): Promise<UpdateInfo | null> {

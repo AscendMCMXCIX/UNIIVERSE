@@ -14,9 +14,10 @@ pub enum Error {
     SignedOut,
     #[error("the credential store refused: {0}")]
     CredentialStore(String),
-    /// No connection could be made, so nothing of the request was sent.
-    #[error("the server could not be reached")]
-    Unreachable,
+    /// No connection could be made, so nothing of the request was sent; with what more the shell
+    /// knows of why, when it knows (`Detail`).
+    #[error("the server could not be reached{}", Detail::note(.0))]
+    Unreachable(Option<Detail>),
     /// The request may have reached the server, but no complete answer came back (a timeout, a
     /// connection lost on the way): what the server did is not known.
     #[error("the server did not answer")]
@@ -76,7 +77,7 @@ impl Error {
             Error::Method(_) => "method",
             Error::SignedOut => "signedOut",
             Error::CredentialStore(_) => "credentialStore",
-            Error::Unreachable => "unreachable",
+            Error::Unreachable(_) => "unreachable",
             Error::NoAnswer => "noAnswer",
             Error::BadResponse => "badResponse",
             Error::TooLarge(_) => "tooLarge",
@@ -92,14 +93,56 @@ impl Error {
             Error::ProtectionUnread => "protectionUnread",
         }
     }
+
+    /// What more the shell knows of the error, for the page to name a likely cause
+    /// (`Unreachable`'s detail): none for any other.
+    pub fn detail(&self) -> Option<Detail> {
+        match self {
+            Error::Unreachable(detail) => *detail,
+            _ => None,
+        }
+    }
 }
 
-/// The web view receives `{ "kind": ..., "message": ... }` (apps/desktop/src/platform/native.ts).
+/// Why a connection could not be made, when the shell can tell (client.md 3.7).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Detail {
+    /// The server's certificate was refused for its dates: expired, or not yet valid. A PC whose
+    /// clock is wrong sees this for a certificate that is fine, so the page asks for this PC's date
+    /// and time to be checked (ADR 0022's "No connection" case).
+    CertificateDate,
+}
+
+impl Detail {
+    /// The name the web view branches on.
+    pub fn name(self) -> &'static str {
+        match self {
+            Detail::CertificateDate => "certificateDate",
+        }
+    }
+
+    /// The end of `Unreachable`'s message: none without a detail.
+    fn note(detail: &Option<Detail>) -> &'static str {
+        match detail {
+            Some(Detail::CertificateDate) => {
+                ": its certificate is not valid at this PC's date and time"
+            }
+            None => "",
+        }
+    }
+}
+
+/// The web view receives `{ "kind": ..., "message": ... }` (apps/desktop/src/platform/native.ts),
+/// and `detail` beside them when the shell knows one (`Error::detail`).
 impl Serialize for Error {
     fn serialize<S: Serializer>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error> {
-        let mut error = serializer.serialize_struct("Error", 2)?;
+        let detail = self.detail();
+        let mut error = serializer.serialize_struct("Error", 2 + usize::from(detail.is_some()))?;
         error.serialize_field("kind", self.kind())?;
         error.serialize_field("message", &self.to_string())?;
+        if let Some(detail) = detail {
+            error.serialize_field("detail", detail.name())?;
+        }
         error.end()
     }
 }
@@ -118,7 +161,7 @@ mod tests {
             (Error::Method("DELETE".into()), "method"),
             (Error::SignedOut, "signedOut"),
             (Error::CredentialStore("locked".into()), "credentialStore"),
-            (Error::Unreachable, "unreachable"),
+            (Error::Unreachable(None), "unreachable"),
             (Error::NoAnswer, "noAnswer"),
             (Error::BadResponse, "badResponse"),
             (Error::TooLarge(16), "tooLarge"),
@@ -140,6 +183,22 @@ mod tests {
                 serde_json::json!({ "kind": kind, "message": error.to_string() })
             );
         }
+        // A connection refused for the certificate's dates: the kind, a message that says so, and
+        // the detail the page names the cause with (client.md 3.7).
+        let dated = Error::Unreachable(Some(Detail::CertificateDate));
+        assert_eq!(
+            serde_json::to_value(&dated).unwrap(),
+            serde_json::json!({
+                "kind": "unreachable",
+                "message": "the server could not be reached: its certificate is not valid at this PC's date and time",
+                "detail": "certificateDate"
+            })
+        );
+        assert_eq!(
+            Error::Unreachable(None).to_string(),
+            "the server could not be reached"
+        );
+        assert_eq!(Error::NoAnswer.detail(), None);
         // An argument's message names the argument and the limit, never its value.
         assert_eq!(
             Error::TooLong("password", 1_024).to_string(),

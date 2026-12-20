@@ -8,7 +8,8 @@
 //!     development), fixed at build time and never settable from the web view;
 //!   - sends the session's own requests (sign-in, its end, the session check) to their fixed
 //!     paths, and page script's requests only where `PAGE_REQUESTS` allows (K6: the action call,
-//!     POST with no query), checked on the joined URL before anything is sent;
+//!     and phase 9's three sync routes, each POST with no query), checked on the joined URL before
+//!     anything is sent;
 //!   - for the image scheme (src/images), sends a member's picture with the live session's token
 //!     (`Upstream`), and two kinds of GET without any credential: the team's branding
 //!     (`/api/branding/...`) and public lineup pictures (`/api/public/...`). No header of the web
@@ -23,17 +24,20 @@
 //!   - gives each request its own time limit (`Timeouts`), follows no redirects and accepts
 //!     answers up to a size limit;
 //!   - tells "nothing was sent" (no connection) apart from "sent, but no answer came back" (the
-//!     server may have acted), so the web view never takes an unanswered change for an unsent one.
+//!     server may have acted), so the web view never takes an unanswered change for an unsent one;
+//!     and of a connection refused for its certificate's dates it says so (`Detail`), as a PC
+//!     whose clock is wrong sees it (client.md 3.7).
 
 use std::future::Future;
 use std::pin::Pin;
 use std::time::Duration;
 
 use reqwest::{redirect::Policy, Method};
+use rustls::CertificateError;
 use serde_json::{json, Value};
 use url::{Host, Url};
 
-use crate::error::{Error, Result};
+use crate::error::{Detail, Error, Result};
 use crate::images::fetch::Sent;
 use crate::images::store::{digest_hex, SESSION_CHARS};
 use crate::images::Target;
@@ -53,13 +57,31 @@ pub const MAX_RESPONSE_BYTES: usize = 16 * 1024 * 1024;
 const PREFIX: &str = "/api/desktop/";
 /// The action call (docs/2.0/decisions/0012-desktop-action-call.md).
 const ACTIONS: &str = "/api/desktop/actions/";
+/// The action call's one path.
+pub const ACTION_RUN: &str = "/api/desktop/actions/run";
+/// Phase 9's sync routes (server.md 3.5; client.md 3.6): the start, a snapshot page and a pull, each
+/// POST, each copy-only (src/commands.rs, `COPY_ONLY_ROUTES`), each under the client's own limit
+/// (`REQUEST_TIMEOUT`).
+pub const SYNC_START: &str = "/api/desktop/sync/start";
+pub const SYNC_SNAPSHOT: &str = "/api/desktop/sync/snapshot";
+pub const SYNC_PULL: &str = "/api/desktop/sync/pull";
 /// The requests page script may send through `server_request` (PLAN-phase8.md K6, P8D-05): the
 /// method and the joined URL's path must equal an entry, with no query. The session's own paths
-/// are never on it: the shell sends those itself. Phase 9 adds its sync paths here, in its record.
-pub const PAGE_REQUESTS: &[(&str, &str)] = &[("POST", "/api/desktop/actions/run")];
+/// are never on it: the shell sends those itself. The action call, and phase 9's three sync routes
+/// (PLAN-phase9.md 9aa).
+pub const PAGE_REQUESTS: &[(&str, &str)] = &[
+    ("POST", ACTION_RUN),
+    ("POST", SYNC_START),
+    ("POST", SYNC_SNAPSHOT),
+    ("POST", SYNC_PULL),
+];
 /// How long any other desktop request may take, from connecting to the end of the answer: the
-/// client's limit for a request that names none of its own.
+/// client's limit for a request that names none of its own. The sync routes take it: above their
+/// `maxDuration` of 30 s (server.md 3.5; client.md 3.6), so that the server, not the shell, ends a
+/// slow one.
 pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
+/// The sync routes' `maxDuration` (server.md 3.5): the shell's limit for them stays above it.
+pub const SYNC_MAX_DURATION: Duration = Duration::from_secs(30);
 /// An action call may run as long as the server lets an action run (the route's maxDuration,
 /// 300 s, as long as the web's own pages allow), and a little more for the answer to arrive. A
 /// test in the web's suite (src/server/desktop/action-timeout.test.ts) keeps the two in step.
@@ -159,12 +181,46 @@ fn public_image(origin: &Url, target: &Target, timeouts: &Timeouts) -> Result<(U
 }
 
 /// A failed send: before a connection was made nothing was sent; after, the server may have acted.
+/// A connection refused for its certificate's dates says so (`Detail::CertificateDate`): the cause
+/// may be this PC's clock (client.md 3.7).
 fn send_error(error: reqwest::Error) -> Error {
     if error.is_connect() {
-        Error::Unreachable
+        Error::Unreachable(certificate_date(&error).then_some(Detail::CertificateDate))
     } else {
         Error::NoAnswer
     }
+}
+
+/// Whether `error`'s chain holds rustls's refusal of a certificate for its dates: expired, or not
+/// yet valid, by the platform's verifier or by webpki. At each `std::io::Error` the walk goes into
+/// the error it wraps (`get_ref`): its `source()` is that inner error's own source, which skips
+/// the inner error itself, and the TLS error sits inside two of them (hyper-rustls's, around
+/// tokio-rustls's). The walk stops after a few links: the chain is short.
+fn certificate_date(error: &(dyn std::error::Error + 'static)) -> bool {
+    let mut next = Some(error);
+    for _ in 0..16 {
+        let Some(current) = next else {
+            return false;
+        };
+        if let Some(rustls::Error::InvalidCertificate(refused)) =
+            current.downcast_ref::<rustls::Error>()
+        {
+            return matches!(
+                refused,
+                CertificateError::Expired
+                    | CertificateError::ExpiredContext { .. }
+                    | CertificateError::NotValidYet
+                    | CertificateError::NotValidYetContext { .. }
+            );
+        }
+        next = match current.downcast_ref::<std::io::Error>() {
+            Some(io) => io
+                .get_ref()
+                .map(|inner| inner as &(dyn std::error::Error + 'static)),
+            None => current.source(),
+        };
+    }
+    false
 }
 
 /// Whether `url`'s host is this PC's own loopback: `localhost`, 127.0.0.0/8 or ::1.
@@ -260,6 +316,17 @@ impl ServerClient {
     /// or Windows' settings name: a proxy cannot reach this PC's loopback, and hyper-util exempts
     /// no loopback address of its own.
     pub fn new(origin: Url, version: &str, timeouts: Timeouts) -> Result<Self> {
+        Self::built(origin, version, timeouts, |builder| builder)
+    }
+
+    /// `new`, with `adjust` given the client's builder last: the tests' local TLS server adds the
+    /// root it trusts and the address it listens on there. The app adjusts nothing.
+    fn built(
+        origin: Url,
+        version: &str,
+        timeouts: Timeouts,
+        adjust: impl FnOnce(reqwest::ClientBuilder) -> reqwest::ClientBuilder,
+    ) -> Result<Self> {
         install_crypto_provider();
         let mut builder = reqwest::Client::builder()
             .redirect(Policy::none())
@@ -270,7 +337,9 @@ impl ServerClient {
         if is_loopback(&origin) {
             builder = builder.no_proxy();
         }
-        let http = builder.build().map_err(|_| Error::Unreachable)?;
+        let http = adjust(builder)
+            .build()
+            .map_err(|_| Error::Unreachable(None))?;
         Ok(Self {
             origin,
             http,
@@ -733,8 +802,18 @@ mod tests {
     }
 
     #[test]
-    fn page_script_may_send_the_action_call_alone() {
-        // K6 and P8D-05: one entry, checked on the joined URL, with no query (N9's cases).
+    fn page_script_may_send_the_action_call_and_the_three_sync_routes_alone() {
+        // K6 and P8D-05: four entries, each checked on the joined URL, with no query (N9's cases);
+        // PLAN-phase9.md 9aa adds the sync routes, each tested on its own below.
+        assert_eq!(
+            PAGE_REQUESTS,
+            [
+                ("POST", "/api/desktop/actions/run"),
+                ("POST", "/api/desktop/sync/start"),
+                ("POST", "/api/desktop/sync/snapshot"),
+                ("POST", "/api/desktop/sync/pull"),
+            ]
+        );
         let origin = parse_origin("https://uniiverse.example").unwrap();
         let client = ServerClient::new(origin, "1.0.0", Timeouts::default()).unwrap();
         let call = client
@@ -756,7 +835,12 @@ mod tests {
             "/api/desktop/actions/run/",
             "/api/desktop/actions/run?",
             "/api/desktop/actions/other",
-            "/api/desktop/sync/pull",
+            "/api/desktop/sync",
+            "/api/desktop/sync/",
+            "/api/desktop/sync/other",
+            "/api/desktop/sync/pulls",
+            "/api/desktop/sync/Pull",
+            "/api/desktop/sync/start/snapshot",
             "/api/desktop/images/avatars/3f2a6c1e-9b4d-4e8f-a1b2-c3d4e5f60718?v=1",
             "/api/desktop/update/windows/x86_64/1.0.0",
             "/api/admin/users",
@@ -780,5 +864,421 @@ mod tests {
                 Err(Error::Method(_))
             ));
         }
+    }
+
+    /// One sync route's entry (server.md 3.5; PLAN-phase9.md 9aa): POST to its own path alone,
+    /// under the client's own limit, which is above the routes' `maxDuration`; GET there is the
+    /// wrong method; a query, a trailing slash, a longer path or a dot segment reaches nothing.
+    fn sync_entry(path: &str) {
+        let origin = parse_origin("https://uniiverse.example").unwrap();
+        let client = ServerClient::new(origin, "1.0.0", Timeouts::default()).unwrap();
+        assert!(PAGE_REQUESTS.contains(&("POST", path)), "{path}");
+        let call = client.page_call("POST", path).unwrap();
+        assert_eq!(
+            call.url.as_str(),
+            format!("https://uniiverse.example{path}")
+        );
+        assert_eq!(call.method, Method::POST);
+        assert_eq!(call.timeout, REQUEST_TIMEOUT, "{path}");
+        assert!(call.timeout > SYNC_MAX_DURATION, "{path}");
+        for method in ["GET", "DELETE", "PUT", "post"] {
+            assert!(
+                matches!(client.page_call(method, path), Err(Error::Method(_))),
+                "{method} {path}"
+            );
+        }
+        for other in [
+            format!("{path}?x=1"),
+            format!("{path}?"),
+            format!("{path}/"),
+            format!("{path}/x"),
+            format!("{path}/../pull"),
+            path.to_uppercase(),
+        ] {
+            for method in ["GET", "POST"] {
+                let refused = client.page_call(method, &other).unwrap_err();
+                assert!(
+                    matches!(refused, Error::Path(_)),
+                    "{method} {other}: {refused:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn page_script_may_send_a_sync_start() {
+        sync_entry(SYNC_START);
+        assert_eq!(SYNC_START, "/api/desktop/sync/start");
+    }
+
+    #[test]
+    fn page_script_may_send_a_sync_snapshot_page() {
+        sync_entry(SYNC_SNAPSHOT);
+        assert_eq!(SYNC_SNAPSHOT, "/api/desktop/sync/snapshot");
+    }
+
+    #[test]
+    fn page_script_may_send_a_sync_pull() {
+        sync_entry(SYNC_PULL);
+        assert_eq!(SYNC_PULL, "/api/desktop/sync/pull");
+    }
+
+    #[test]
+    fn the_sync_routes_get_the_client_s_limit_above_their_max_duration() {
+        // client.md 3.6: the shell's 60 s stays above the routes' 30 s, so a slow pull is ended by
+        // the server's limit, not cut by the shell's. The routes' own maxDuration is the web side's
+        // (9m's route files keep it at SYNC_MAX_DURATION).
+        let timeouts = Timeouts::default();
+        for path in [SYNC_START, SYNC_SNAPSHOT, SYNC_PULL] {
+            assert_eq!(timeouts.page(path), REQUEST_TIMEOUT, "{path}");
+        }
+        assert_eq!(SYNC_MAX_DURATION, Duration::from_secs(30));
+        assert!(REQUEST_TIMEOUT > SYNC_MAX_DURATION);
+    }
+
+    /// A local TLS server for the certificate-date detail (client.md 3.7): its certificates are
+    /// made at run time (ECDSA P-256 with ring, which the app already carries), under a test
+    /// authority the client trusts beside the system's roots, through the same platform verifier
+    /// the app's client uses (reqwest's `tls_certs_merge`; production adds no root). No key or
+    /// certificate is stored anywhere.
+    mod tls {
+        use std::io::{Read, Write};
+        use std::net::{SocketAddr, TcpListener};
+        use std::sync::Arc;
+        use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+        use ring::rand::{SecureRandom, SystemRandom};
+        use ring::signature::{EcdsaKeyPair, KeyPair, ECDSA_P256_SHA256_ASN1_SIGNING};
+        use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
+
+        pub const DAY: i64 = 86_400;
+
+        const ECDSA_SHA256: &[u8] = &[0x2a, 0x86, 0x48, 0xce, 0x3d, 0x04, 0x03, 0x02];
+        const EC_PUBLIC_KEY: &[u8] = &[0x2a, 0x86, 0x48, 0xce, 0x3d, 0x02, 0x01];
+        const P256: &[u8] = &[0x2a, 0x86, 0x48, 0xce, 0x3d, 0x03, 0x01, 0x07];
+        const COMMON_NAME: &[u8] = &[0x55, 0x04, 0x03];
+        const SUBJECT_KEY_ID: &[u8] = &[0x55, 0x1d, 0x0e];
+        const KEY_USAGE: &[u8] = &[0x55, 0x1d, 0x0f];
+        const SUBJECT_ALT_NAME: &[u8] = &[0x55, 0x1d, 0x11];
+        const BASIC_CONSTRAINTS: &[u8] = &[0x55, 0x1d, 0x13];
+        const AUTHORITY_KEY_ID: &[u8] = &[0x55, 0x1d, 0x23];
+        const EXT_KEY_USAGE: &[u8] = &[0x55, 0x1d, 0x25];
+        const SERVER_AUTH: &[u8] = &[0x2b, 0x06, 0x01, 0x05, 0x05, 0x07, 0x03, 0x01];
+
+        fn tlv(tag: u8, content: &[u8]) -> Vec<u8> {
+            let mut out = vec![tag];
+            let len = content.len();
+            if len < 0x80 {
+                out.push(len as u8);
+            } else if len < 0x100 {
+                out.extend([0x81, len as u8]);
+            } else {
+                out.extend([0x82, (len >> 8) as u8, len as u8]);
+            }
+            out.extend_from_slice(content);
+            out
+        }
+
+        fn seq(parts: &[&[u8]]) -> Vec<u8> {
+            tlv(0x30, &parts.concat())
+        }
+
+        fn oid(id: &[u8]) -> Vec<u8> {
+            tlv(0x06, id)
+        }
+
+        /// A BIT STRING of whole bytes.
+        fn bits(bytes: &[u8]) -> Vec<u8> {
+            tlv(0x03, &[&[0u8][..], bytes].concat())
+        }
+
+        fn extension(id: &[u8], critical: bool, value: &[u8]) -> Vec<u8> {
+            let flag = if critical {
+                tlv(0x01, &[0xff])
+            } else {
+                Vec::new()
+            };
+            seq(&[&oid(id), &flag, &tlv(0x04, value)])
+        }
+
+        fn name(common: &str) -> Vec<u8> {
+            let attribute = seq(&[&oid(COMMON_NAME), &tlv(0x0c, common.as_bytes())]);
+            seq(&[&tlv(0x31, &attribute)])
+        }
+
+        /// UTCTime of `secs` since the epoch (years 1950 to 2049).
+        fn utc_time(secs: i64) -> Vec<u8> {
+            let (days, rest) = (secs.div_euclid(DAY), secs.rem_euclid(DAY));
+            // Howard Hinnant's civil_from_days.
+            let z = days + 719_468;
+            let era = z.div_euclid(146_097);
+            let doe = z.rem_euclid(146_097);
+            let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+            let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+            let mp = (5 * doy + 2) / 153;
+            let day = doy - (153 * mp + 2) / 5 + 1;
+            let month = if mp < 10 { mp + 3 } else { mp - 9 };
+            let year = yoe + era * 400 + i64::from(month <= 2);
+            let text = format!(
+                "{:02}{month:02}{day:02}{:02}{:02}{:02}Z",
+                year % 100,
+                rest / 3_600,
+                rest % 3_600 / 60,
+                rest % 60
+            );
+            tlv(0x17, text.as_bytes())
+        }
+
+        pub fn now() -> i64 {
+            let since = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
+            i64::try_from(since.as_secs()).unwrap()
+        }
+
+        /// A test authority: its key, made now, and its self-signed certificate, valid from two
+        /// days ago to two days ahead.
+        pub struct Authority {
+            key: EcdsaKeyPair,
+            name: Vec<u8>,
+            key_id: Vec<u8>,
+            pub der: Vec<u8>,
+        }
+
+        fn key_pair() -> (EcdsaKeyPair, Vec<u8>) {
+            let rng = SystemRandom::new();
+            let pkcs8 =
+                EcdsaKeyPair::generate_pkcs8(&ECDSA_P256_SHA256_ASN1_SIGNING, &rng).unwrap();
+            let key =
+                EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_ASN1_SIGNING, pkcs8.as_ref(), &rng)
+                    .unwrap();
+            (key, pkcs8.as_ref().to_vec())
+        }
+
+        fn key_id(key: &EcdsaKeyPair) -> Vec<u8> {
+            let digest = ring::digest::digest(&ring::digest::SHA256, key.public_key().as_ref());
+            digest.as_ref()[..20].to_vec()
+        }
+
+        /// The DER of a certificate for `subject`'s key, signed by `issuer`'s.
+        #[allow(clippy::too_many_arguments)]
+        fn certificate(
+            issuer: &EcdsaKeyPair,
+            issuer_name: &[u8],
+            subject: &EcdsaKeyPair,
+            subject_name: &[u8],
+            not_before: i64,
+            not_after: i64,
+            extensions: &[Vec<u8>],
+        ) -> Vec<u8> {
+            let rng = SystemRandom::new();
+            let mut serial = [0u8; 16];
+            rng.fill(&mut serial).unwrap();
+            serial[0] = (serial[0] & 0x7f) | 0x01;
+            let algorithm = seq(&[&oid(ECDSA_SHA256)]);
+            let key_info = seq(&[
+                &seq(&[&oid(EC_PUBLIC_KEY), &oid(P256)]),
+                &bits(subject.public_key().as_ref()),
+            ]);
+            let extensions: Vec<&[u8]> = extensions.iter().map(Vec::as_slice).collect();
+            let tbs = seq(&[
+                &tlv(0xa0, &tlv(0x02, &[2])),
+                &tlv(0x02, &serial),
+                &algorithm,
+                issuer_name,
+                &seq(&[&utc_time(not_before), &utc_time(not_after)]),
+                subject_name,
+                &key_info,
+                &tlv(0xa3, &seq(&extensions)),
+            ]);
+            let signature = issuer.sign(&rng, &tbs).unwrap();
+            seq(&[&tbs, &algorithm, &bits(signature.as_ref())])
+        }
+
+        impl Authority {
+            pub fn new(common: &str) -> Authority {
+                let (key, _) = key_pair();
+                let name = name(common);
+                let key_id = key_id(&key);
+                let now = now();
+                let der = certificate(
+                    &key,
+                    &name,
+                    &key,
+                    &name,
+                    now - 2 * DAY,
+                    now + 2 * DAY,
+                    &[
+                        extension(BASIC_CONSTRAINTS, true, &seq(&[&tlv(0x01, &[0xff])])),
+                        // keyCertSign and cRLSign.
+                        extension(KEY_USAGE, true, &tlv(0x03, &[0x01, 0x06])),
+                        extension(SUBJECT_KEY_ID, false, &tlv(0x04, &key_id)),
+                    ],
+                );
+                Authority {
+                    key,
+                    name,
+                    key_id,
+                    der,
+                }
+            }
+
+            /// A server certificate for `localhost`, valid from `not_before` to `not_after`
+            /// (seconds since the epoch), and its PKCS#8 key.
+            pub fn leaf(&self, not_before: i64, not_after: i64) -> (Vec<u8>, Vec<u8>) {
+                let (key, pkcs8) = key_pair();
+                let der = certificate(
+                    &self.key,
+                    &self.name,
+                    &key,
+                    &name("localhost"),
+                    not_before,
+                    not_after,
+                    &[
+                        extension(BASIC_CONSTRAINTS, false, &seq(&[])),
+                        // digitalSignature.
+                        extension(KEY_USAGE, true, &tlv(0x03, &[0x07, 0x80])),
+                        extension(EXT_KEY_USAGE, false, &seq(&[&oid(SERVER_AUTH)])),
+                        extension(SUBJECT_ALT_NAME, false, &seq(&[&tlv(0x82, b"localhost")])),
+                        extension(AUTHORITY_KEY_ID, false, &seq(&[&tlv(0x80, &self.key_id)])),
+                    ],
+                );
+                (der, pkcs8)
+            }
+        }
+
+        /// Serves TLS with `certificate` and `key` on a loopback port, on a thread of its own: a
+        /// request whose handshake completes is answered 200 with `{"ok":true}`. The address.
+        pub fn serve(certificate: Vec<u8>, key: Vec<u8>) -> SocketAddr {
+            super::install_crypto_provider();
+            let config = rustls::ServerConfig::builder()
+                .with_no_client_auth()
+                .with_single_cert(
+                    vec![CertificateDer::from(certificate)],
+                    PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(key)),
+                )
+                .unwrap();
+            let config = Arc::new(config);
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let address = listener.local_addr().unwrap();
+            std::thread::spawn(move || {
+                for stream in listener.incoming().take(4).flatten() {
+                    let _ = stream.set_read_timeout(Some(Duration::from_secs(10)));
+                    let Ok(connection) = rustls::ServerConnection::new(Arc::clone(&config)) else {
+                        continue;
+                    };
+                    let mut tls = rustls::StreamOwned::new(connection, stream);
+                    let mut received = Vec::new();
+                    let mut chunk = [0u8; 4096];
+                    let whole = loop {
+                        match tls.read(&mut chunk) {
+                            Ok(0) | Err(_) => break false,
+                            Ok(n) => received.extend_from_slice(&chunk[..n]),
+                        }
+                        let text = String::from_utf8_lossy(&received);
+                        if let Some((head, body)) = text.split_once("\r\n\r\n") {
+                            let length = head
+                                .lines()
+                                .find_map(|line| {
+                                    let (name, value) = line.split_once(':')?;
+                                    name.eq_ignore_ascii_case("content-length")
+                                        .then(|| value.trim().parse::<usize>().ok())?
+                                })
+                                .unwrap_or(0);
+                            if body.len() >= length {
+                                break true;
+                            }
+                        }
+                    };
+                    if whole {
+                        let body = br#"{"ok":true}"#;
+                        let head = format!(
+                            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                            body.len()
+                        );
+                        let _ = tls.write_all(head.as_bytes());
+                        let _ = tls.write_all(body);
+                        tls.conn.send_close_notify();
+                        let _ = tls.flush();
+                    }
+                }
+            });
+            address
+        }
+    }
+
+    /// The client the app makes, for `https://localhost:<port>` reached at `address`, trusting
+    /// `authority` beside the system's roots.
+    fn trusting(authority: &tls::Authority, address: std::net::SocketAddr) -> ServerClient {
+        let origin = parse_origin(&format!("https://localhost:{}", address.port())).unwrap();
+        let root = reqwest::Certificate::from_der(&authority.der).unwrap();
+        ServerClient::built(origin, "1.0.0", Timeouts::default(), |builder| {
+            builder
+                .tls_certs_merge([root])
+                .resolve("localhost", address)
+        })
+        .unwrap()
+    }
+
+    /// A sync pull to the local TLS server serving `certificate`: the server's status, or the
+    /// error.
+    async fn pull_from(
+        authority: &tls::Authority,
+        (certificate, key): (Vec<u8>, Vec<u8>),
+    ) -> Result<u16> {
+        let address = tls::serve(certificate, key);
+        let client = trusting(authority, address);
+        let call = client.page_call("POST", SYNC_PULL)?;
+        let token = Token::parse("test-token-never-in-the-web-view-0000000000").unwrap();
+        let answer = client.request(&call, Some(json!({})), &token).await?;
+        Ok(answer.status)
+    }
+
+    #[tokio::test]
+    async fn a_certificate_refused_for_its_dates_is_unreachable_with_the_date_detail() {
+        // client.md 3.7: an expired certificate, and one not yet valid, under a root the client
+        // trusts. Nothing was sent (`Unreachable`), and the page is told the cause may be this
+        // PC's clock (`certificateDate`). A walk over `source()` alone never reaches the TLS error,
+        // which two `std::io::Error`s wrap (mutant 22).
+        let authority = tls::Authority::new("UNIIVERSE test authority");
+        let now = tls::now();
+        let (day, dated) = (tls::DAY, Some(Detail::CertificateDate));
+        // The control: the same authority and client, with a certificate valid now.
+        let valid = authority.leaf(now - day, now + day);
+        assert_eq!(pull_from(&authority, valid).await.unwrap(), 200);
+        let expired = authority.leaf(now - 2 * day, now - day);
+        let error = pull_from(&authority, expired).await.unwrap_err();
+        assert!(
+            matches!(error, Error::Unreachable(detail) if detail == dated),
+            "expired: {error:?}"
+        );
+        let early = authority.leaf(now + day, now + 2 * day);
+        let error = pull_from(&authority, early).await.unwrap_err();
+        assert!(
+            matches!(error, Error::Unreachable(detail) if detail == dated),
+            "not yet valid: {error:?}"
+        );
+        assert_eq!(
+            serde_json::to_value(&error).unwrap()["detail"],
+            "certificateDate"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_certificate_refused_for_another_reason_has_no_detail() {
+        // A certificate valid now, from an authority the client does not trust: unreachable, with
+        // no detail, as for a captive portal's (ADR 0022: the page's default hint).
+        let trusted = tls::Authority::new("UNIIVERSE test authority");
+        let other = tls::Authority::new("UNIIVERSE other authority");
+        let now = tls::now();
+        let (certificate, key) = other.leaf(now - tls::DAY, now + tls::DAY);
+        let address = tls::serve(certificate, key);
+        let client = trusting(&trusted, address);
+        let call = client.page_call("POST", SYNC_PULL).unwrap();
+        let token = Token::parse("test-token-never-in-the-web-view-0000000000").unwrap();
+        let error = client
+            .request(&call, Some(json!({})), &token)
+            .await
+            .unwrap_err();
+        assert!(matches!(error, Error::Unreachable(None)), "{error:?}");
+        assert_eq!(serde_json::to_value(&error).unwrap().get("detail"), None);
     }
 }

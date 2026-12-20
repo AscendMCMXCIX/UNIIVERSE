@@ -213,8 +213,8 @@ async fn a_static_proxy_in_windows_settings_routes_https_and_never_loopback() {
     drop(saved);
 
     // The https origin's requests went to the proxy, and were refused there: not sent.
-    assert!(matches!(sign_in, Error::Unreachable), "{sign_in:?}");
-    assert!(matches!(check, Error::Unreachable), "{check:?}");
+    assert!(matches!(sign_in, Error::Unreachable(None)), "{sign_in:?}");
+    assert!(matches!(check, Error::Unreachable(None)), "{check:?}");
     assert_eq!(
         reached.load(Ordering::SeqCst),
         0,

@@ -153,10 +153,13 @@ async fn a_refused_sign_in_comes_back_as_it_came() {
 async fn sends_nothing_for_a_request_page_script_may_not_make() {
     let server = mock(vec![]).await;
     let client = client(&server.origin);
+    // Phase 9's three sync routes are allowed (server.md 3.5), each as POST to its exact path.
     for (method, path) in [
         ("GET", "/api/admin/users"),
         ("POST", "https://evil.example/api/desktop/actions/run"),
-        ("POST", "/api/desktop/sync/pull"),
+        ("POST", "/api/desktop/sync/pull?x=1"),
+        ("POST", "/api/desktop/sync/other"),
+        ("POST", "https://evil.example/api/desktop/sync/pull"),
         ("POST", "/api/desktop/actions/run?x=1"),
     ] {
         assert!(
@@ -164,11 +167,16 @@ async fn sends_nothing_for_a_request_page_script_may_not_make() {
             "{method} {path}"
         );
     }
-    for method in ["DELETE", "GET"] {
-        assert!(matches!(
-            client.page_call(method, "/api/desktop/actions/run"),
-            Err(Error::Method(_))
-        ));
+    for (method, path) in [
+        ("DELETE", "/api/desktop/actions/run"),
+        ("GET", "/api/desktop/actions/run"),
+        ("GET", "/api/desktop/sync/pull"),
+        ("DELETE", "/api/desktop/sync/start"),
+    ] {
+        assert!(
+            matches!(client.page_call(method, path), Err(Error::Method(_))),
+            "{method} {path}"
+        );
     }
     assert_eq!(server.connections(), 0);
 }
@@ -257,10 +265,10 @@ async fn nothing_is_sent_when_no_connection_can_be_made() {
     drop(listener);
     let client = client(&origin);
     let error = action(&client, json!({})).await.unwrap_err();
-    assert!(matches!(error, Error::Unreachable), "{error:?}");
+    assert!(matches!(error, Error::Unreachable(None)), "{error:?}");
     assert_eq!(serde_json::to_value(&error).unwrap()["kind"], "unreachable");
     let error = client.sign_out(&token()).await.unwrap_err();
-    assert!(matches!(error, Error::Unreachable), "{error:?}");
+    assert!(matches!(error, Error::Unreachable(None)), "{error:?}");
 }
 
 #[tokio::test]

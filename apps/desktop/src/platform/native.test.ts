@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { IMAGE_BASE_OUTSIDE_SHELL, inShell, NativeError, onSignedOut, serverRequest, sessionStatus, signIn, signOut, updateCheck } from "./native";
+import { serverAnswers } from "./sync-status";
 
 /*
   The native wrapper (src/platform/native.ts) against a stand-in for the shell's internals, which
@@ -44,8 +45,8 @@ describe("the native wrapper", () => {
     };
     const calls = shell(async (command) => answers[command] ?? null);
     expect(inShell()).toBe(true);
-    // A reply without `disk` may not be stored on the disk (8ab).
-    expect(await serverRequest("POST", "/api/desktop/actions/run", { action: "a", args: [] })).toEqual({ status: 200, body: { ok: true }, ended: false, disk: false });
+    // A reply without `disk` may not be stored on the disk (8ab), and without `stamp` has none (9aa).
+    expect(await serverRequest("POST", "/api/desktop/actions/run", { action: "a", args: [] })).toEqual({ status: 200, body: { ok: true }, ended: false, disk: false, stamp: null });
     await serverRequest("GET", "/api/desktop/sync/pull?cursor=1.0");
     // A status without the copy's mode reads as Memory (K17), and without the protection's fields
     // as nothing changed, nothing removed and no residual place (8ab).
@@ -181,11 +182,49 @@ describe("the native wrapper", () => {
     ] as const) {
       const answer = disk === undefined ? { status: 200, body: { ok: true }, ended: false } : { status: 200, body: { ok: true }, ended: false, disk };
       shell(async () => answer);
-      expect(await serverRequest("GET", "/api/desktop/sync/pull"), String(disk)).toEqual({ status: 200, body: { ok: true }, ended: false, disk: read });
+      expect(await serverRequest("GET", "/api/desktop/sync/pull"), String(disk)).toEqual({ status: 200, body: { ok: true }, ended: false, disk: read, stamp: null });
     }
-    // A field beside it, as phase 9's `stamp` will be (X9), is passed on as it is.
-    shell(async () => ({ status: 200, body: null, ended: false, disk: true, stamp: "s" }));
-    expect(await serverRequest("GET", "/api/desktop/sync/pull")).toEqual({ status: 200, body: null, ended: false, disk: true, stamp: "s" });
+    // A field the shell adds beside them is passed on as it is.
+    shell(async () => ({ status: 200, body: null, ended: false, disk: true, stamp: 2, later: "x" }));
+    expect(await serverRequest("GET", "/api/desktop/sync/pull")).toEqual({ status: 200, body: null, ended: false, disk: true, stamp: 2, later: "x" });
+  });
+
+  it("reads a reply's stamp as the shell gives it, a positive whole number, and anything else as none (client.md 3.8; X9)", async () => {
+    for (const [stamp, read] of [
+      [1, 1],
+      [7, 7],
+      [Number.MAX_SAFE_INTEGER, Number.MAX_SAFE_INTEGER],
+      [undefined, null],
+      [null, null],
+      [0, null],
+      [-1, null],
+      [1.5, null],
+      [2 ** 53, null],
+      ["s", null],
+      ["3", null],
+      [true, null],
+    ] as const) {
+      const answer = stamp === undefined ? { status: 200, body: {}, ended: false, disk: true } : { status: 200, body: {}, ended: false, disk: true, stamp };
+      shell(async () => answer);
+      expect((await serverRequest("POST", "/api/desktop/sync/pull", {})).stamp, String(stamp)).toBe(read);
+    }
+  });
+
+  it("passes the certificate-date detail of an unreachable server on, and no other detail (client.md 3.7)", async () => {
+    shell(async () => Promise.reject({ kind: "unreachable", message: "the server could not be reached", detail: "certificateDate" }));
+    const dated = await serverRequest("POST", "/api/desktop/sync/pull", {}).catch((e: unknown) => e);
+    expect(dated).toMatchObject({ name: "NativeError", kind: "unreachable", detail: "certificateDate" });
+    for (const given of [
+      { kind: "unreachable", message: "m" },
+      { kind: "unreachable", message: "m", detail: "somethingElse" },
+      { kind: "unreachable", message: "m", detail: 1 },
+      { kind: "noAnswer", message: "m", detail: "certificateDate" },
+    ]) {
+      shell(async () => Promise.reject(given));
+      const error = await serverRequest("POST", "/api/desktop/sync/pull", {}).catch((e: unknown) => e);
+      expect(error, JSON.stringify(given)).toMatchObject({ name: "NativeError", kind: given.kind });
+      expect((error as NativeError).detail, JSON.stringify(given)).toBeUndefined();
+    }
   });
 
   it("refuses a copy-only route with the kinds the protection gives, and reports no sign-out (8ab)", async () => {
@@ -222,6 +261,62 @@ describe("the native wrapper", () => {
     shell(async () => Promise.reject({ kind: "dataFolder", message: "the app's web data folder is not the one it chose" }));
     await expect(signIn("0d6f4a52-8c1b-4e7a-9f3d-2b5c6e7f8a90", "pat", "pw")).rejects.toMatchObject({ name: "NativeError", kind: "dataFolder" });
     expect(ended).not.toHaveBeenCalled();
+  });
+
+  it("asks for a sync write's permit only when asked, and reads it strictly (X8; client.md 3.3)", async () => {
+    const base = { state: "live", userId: "u", signedInAt: 1, expiresAt: 2, snapshot: null, facts: null, server: "https://uniiverse.example", updates: false, copy: "disk", reason: null, drive: null, changed: false, removed: false, residual: [] };
+    const calls = shell(async () => ({ ...base, write: { ok: true, ageMs: 30_000 } }));
+    expect((await sessionStatus({ write: true })).write).toEqual({ ok: true, ageMs: 30_000 });
+    // Not asked: the shell is asked for none, and none is passed on.
+    expect((await sessionStatus()).write).toBeUndefined();
+    await sessionStatus({ refresh: true, write: true });
+    expect(calls.map((call) => call.args)).toEqual([{ refresh: false, write: true }, { refresh: false }, { refresh: true, write: true }]);
+    for (const write of [undefined, null, { ok: false, ageMs: null }, { ok: true }, { ok: true, ageMs: -1 }, { ok: true, ageMs: 1.5 }, { ok: true, ageMs: "30000" }, { ok: "true", ageMs: 1 }, { ok: false, ageMs: 5 }]) {
+      shell(async () => (write === undefined ? base : { ...base, write }));
+      expect((await sessionStatus({ write: true })).write, JSON.stringify(write)).toEqual({ ok: false, ageMs: null });
+    }
+    shell(async () => ({ ...base, write: { ok: true, ageMs: 0 } }));
+    expect((await sessionStatus({ write: true })).write).toEqual({ ok: true, ageMs: 0 });
+  });
+
+  it("passes the server's time of a refreshed live status on, and nothing else as one (X10)", async () => {
+    const base = { state: "live", userId: "u", signedInAt: 1, expiresAt: 2, snapshot: null, facts: null, server: "https://uniiverse.example", updates: false, copy: "disk", reason: null, drive: null, changed: false, removed: false, residual: [] };
+    shell(async () => ({ ...base, refreshed: true, serverTime: 1_796_086_800_000 }));
+    const status = await sessionStatus({ refresh: true });
+    expect(status.state === "live" && status.serverTime).toBe(1_796_086_800_000);
+    for (const serverTime of ["1796086800000", 1.5, null, Number.NaN]) {
+      shell(async () => ({ ...base, refreshed: true, serverTime }));
+      const odd = await sessionStatus({ refresh: true });
+      expect(odd.state === "live" && odd.serverTime, String(serverTime)).toBeUndefined();
+    }
+  });
+
+  it("notes the server answered on any answer of the refresh, and not on a network failure or none (X13; client.md 3.7)", async () => {
+    const base = { server: "https://uniiverse.example", updates: false, copy: "disk", reason: null, drive: null, changed: false, removed: false, residual: [] };
+    const live = { ...base, state: "live", userId: "u", signedInAt: 1, expiresAt: 2, snapshot: null, facts: null };
+    const noted = async (status: unknown, refresh = true) => {
+      shell(async () => status);
+      const before = serverAnswers();
+      await sessionStatus({ refresh });
+      return serverAnswers() - before;
+    };
+    // Any answer: an update, none, a 5xx of the server's, a 401 that ended the session, another account's.
+    expect(await noted({ ...live, refreshed: true, answered: true })).toBe(1);
+    expect(await noted({ ...live, refreshed: false, answered: true })).toBe(1);
+    expect(await noted({ ...live, refreshed: false, outdated: true, answered: true })).toBe(1);
+    expect(await noted({ ...base, state: "ended", userId: "u", endedAt: 3, answered: true })).toBe(1);
+    expect(await noted({ ...base, state: "none", answered: true })).toBe(1);
+    // A network failure, no answer in time, or a page not the server's: no answer.
+    expect(await noted({ ...live, refreshed: false, answered: false })).toBe(0);
+    // No refresh sent: nothing said.
+    expect(await noted({ ...live })).toBe(0);
+    expect(await noted({ ...live }, false)).toBe(0);
+    expect(await noted({ ...live, answered: "true" })).toBe(0);
+    // The command itself failed: nothing came from the server.
+    shell(async () => Promise.reject({ kind: "storage", message: "m" }));
+    const before = serverAnswers();
+    await expect(sessionStatus({ refresh: true })).rejects.toBeInstanceOf(NativeError);
+    expect(serverAnswers() - before).toBe(0);
   });
 
   it("tells every listener, even when one fails", async () => {

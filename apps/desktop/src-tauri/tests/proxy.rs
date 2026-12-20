@@ -114,11 +114,11 @@ async fn an_https_origin_goes_through_https_proxy_which_sees_a_connect_and_no_cr
 
     // The sign-in (a password), the session check and the end (a bearer): none reached a server.
     let sign_in = client.sign_in("demo", PASSWORD).await.unwrap_err();
-    assert!(matches!(sign_in, Error::Unreachable), "{sign_in:?}");
+    assert!(matches!(sign_in, Error::Unreachable(None)), "{sign_in:?}");
     let check = client.session(&token()).await.unwrap_err();
-    assert!(matches!(check, Error::Unreachable), "{check:?}");
+    assert!(matches!(check, Error::Unreachable(None)), "{check:?}");
     let end = client.sign_out(&token()).await.unwrap_err();
-    assert!(matches!(end, Error::Unreachable), "{end:?}");
+    assert!(matches!(end, Error::Unreachable(None)), "{end:?}");
 
     let seen = proxy.recorded();
     assert_eq!(seen.len(), 3);
@@ -193,7 +193,10 @@ async fn a_loopback_origin_is_never_proxied_even_with_all_http_and_https_set() {
         None => {
             for origin in ["http://[::1]:9", "https://[::1]:9"] {
                 let unsent = client(origin).sign_in("demo", PASSWORD).await.unwrap_err();
-                assert!(matches!(unsent, Error::Unreachable), "{origin}: {unsent:?}");
+                assert!(
+                    matches!(unsent, Error::Unreachable(None)),
+                    "{origin}: {unsent:?}"
+                );
             }
         }
     }
