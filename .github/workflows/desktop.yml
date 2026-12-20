@@ -649,14 +649,19 @@ jobs:
       # Local modes A and B (8c): the release shell's WebDriver build, its sessions attached (K8),
       # against the website's production build on this runner (local-server.mjs: next start on a
       # database of the run's own on the image's PostgreSQL 17, behind the recording proxy on
-      # 127.0.0.1:3000, the build's own server), with the four synthetic members, on the disk pass's
-      # volume; a reset between checks ends the app, empties its folder, deletes the credentials naming
-      # its identifier and clears auth_failures. A: LM0 (the app starts, /login renders, the reset and
-      # the recording work) and the status on disk; B: the status in memory once the volume's access
-      # path is removed, and on disk once it is back. No driver log or screenshot: msedgedriver's log
-      # would hold the synthetic members' sign-in arguments.
+      # 127.0.0.1:3000, the build's own server), with synthetic members of six kinds (normal,
+      # temporary, unfinished, inactive, administrator, certification), on the disk pass's volume; a
+      # reset between checks ends the app, empties its folder, deletes the credentials naming its
+      # identifier and clears auth_failures. A: LM0 (the app starts, /login renders, the reset and the
+      # recording work), the status on disk, then LM1-LM12, LM18 and LM19 as Disk starts; B: the status
+      # in memory once the volume's access path is removed, the identity rows (LM13-LM17, LM21-LM21c,
+      # LM22), the protection rows (LM28, LM23, LM27, LM25, LM26, LM24) and the throttle's LM20 last.
+      # Each step runs its rows in docs/2.0/TESTING.md §4's order under one 13-minute start limit
+      # (native-check.mjs's run()); in run 50562713133 A took 371 s and B 460 s of their 15 minutes.
+      # No driver log or screenshot: msedgedriver's log would hold the synthetic members' sign-in
+      # arguments.
       - id: local-a
-        name: "Local mode A: LM0 and the copy on disk (by hand only)"
+        name: "Local mode A: LM0-LM12, LM18 and LM19 as Disk starts (by hand only)"
         if: ${{ !cancelled() && env.LOCAL_SERVER == 'true' && steps.postgres.outcome == 'success' && steps.web-build.outcome == 'success' && steps.disk-pass.outcome == 'success' && steps.webdriver-build.outcome == 'success' && steps.tauri-driver.outcome == 'success' && steps.edge-driver.outcome == 'success' }}
         timeout-minutes: 15
         working-directory: apps/desktop
@@ -665,7 +670,7 @@ jobs:
           CHECK_DATABASE_URL: postgres://postgres:root@127.0.0.1:5432/postgres
         run: node --no-warnings scripts/native-check.mjs --server local --step A --disk-pass "$env:RUNNER_TEMP\disk-pass.json" --native-driver "$env:EDGE_DRIVER"
       - id: local-b
-        name: "Local mode B: the copy in memory without the volume, on disk with it back (by hand only)"
+        name: "Local mode B: the copy in memory, the identity and protection rows, LM20 last (by hand only)"
         if: ${{ !cancelled() && env.LOCAL_SERVER == 'true' && steps.postgres.outcome == 'success' && steps.web-build.outcome == 'success' && steps.disk-pass.outcome == 'success' && steps.webdriver-build.outcome == 'success' && steps.tauri-driver.outcome == 'success' && steps.edge-driver.outcome == 'success' }}
         timeout-minutes: 15
         working-directory: apps/desktop

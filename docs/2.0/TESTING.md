@@ -234,13 +234,20 @@ Phase 7's checks that phase 8 changed: signOut and imageSignOut follow the sign-
 |---|---|---|---|
 | LM0 | A | The app against the local server, through the recording proxy; `/login` renders; the reset clears the app's processes, data folder, credentials and the throttle's rows | Passed in runs 50523062484 (`334e5e1`) and 50546160029 (`a34be94`) |
 | diskOn | A | The disk pass's first row, above | 50546160029 |
-| LM19 (F1) | A | A launch with `WEBVIEW2_USER_DATA_FOLDER` answers `dataFolder` and sends no sign-in; an attached launch, on the folder `web-folder.json` names, sends its sign-in once | 50491256595 (`92a96e5`), 50546160029 |
+| LM1 | A | Signed out, the start and `/` show `/login`, its frame naming the installation; no session, no credential, and in a Disk start no copy | 50562713133 (`0aa6e7b`, lane H's branch) |
+| LM2 | A | A wrong password through the form: one sign-in request as the desktop's (its User-Agent, no Authorization or Cookie), answered 401; the server's sentence shown; nothing stored | The same |
+| LM3 | A | A sign-in through the form: one request as the desktop's; no token in the page's 200 or in the status; in a Disk start the encryption notice first and no copy before its Continue, then the copy sealed for the account; the folder claimed in place; one row, client `desktop` | The same |
+| LM4 | A | No desktop token's shape, in four encodings, in the app's folder, `%APPDATA%\<identifier>`, `%TEMP%`'s files newer than the run, web storage, IndexedDB's names, the cookies, the address, the DOM or the server's output; files scanned after the app closes | The same |
+| LM5 | A | A session's recording (its sign-in, a picture, an action call): Authorization only under `/api/desktop/`, on each of its routes but the sign-in; no Origin, `Sec-Fetch-*`, Cookie or Set-Cookie; no token's shape in a target; the desktop's User-Agent on every request | The same |
 | LM6 | A | A display name changed by SQL shows after a focus refresh; the page's `server_request` refuses the session's own routes and sends nothing | 50523062484, before 8p; 50546160029, with it |
 | LM7 | A | A password changed through a second desktop session: this session's next call gets 401, the session ends and `/login` shows, the copy kept, hidden | The same |
 | LM8 | A | A session 24 hours old: the next refresh gets 401, and the same | The same |
-| LM10 | A | A temporary password: `/welcome` alone, with no copy; the permanent one opens the app, which makes the copy, and ends the member's other session | The same |
+| LM9 | A | The same member after a relaunch, then after a session that ended without a sign-out (its row deleted, the next call 401): signed in again in the same folder, with no notice again; in a Disk start the same `copyId` | 50562713133 |
+| LM10 | A | A temporary password: `/welcome` alone, with no copy; the permanent one opens the app, which makes the copy, and ends the member's other session | 50523062484, before 8p; 50546160029, with it |
 | LM11 | A | Unfinished setup: the `setupOnWebsite` screen, the app not opened and no copy | The same |
+| LM12 | A | An inactive member's sign-in gets the server's sentence and stores nothing; a member deactivated by SQL (no note): the relaunch's refresh ends the session, and its one end check is answered signed-out, so nothing is deleted: the same folder and owner, the credential and the hidden copy kept | 50562713133 |
 | LM18 | A | With the server stopped, a live session's start shows `connectionNeeded`, the copy untouched; with it back, Try again opens the page; stopped again, a sign-out restarts the app (K2), which comes up signed out with the sign-in form's connection message | 50523062484 (before 8p); since 8p's restart, 50549440525 (`5455525`, 8u) and 50559765381 (`2a9bbed`) |
+| LM19 (F1) | A | A launch with `WEBVIEW2_USER_DATA_FOLDER` answers `dataFolder` and sends no sign-in; an attached launch, on the folder `web-folder.json` names, sends its sign-in once | 50491256595 (`92a96e5`), 50546160029 |
 | diskOff | B | The disk pass's second row, above | 50521518810 (`86354f3`), 50546160029, 50546667108 (`a61fcd8`) |
 | LM13 (F3) | B | A sign-out from the page (since 8u, the account menu's Sign out) restarts the app on `/login`: no owner, a new folder, the old one gone within 60 s, the credential gone, and once the server is told, its row gone; the picture folders and trash empty | 50521518810, 50546160029; through the menu, 50549440525 and 50559765381 |
 | LM14 | B | A sign-out with the server stopped: the pending end kept, then sent once the server is back | The same |
@@ -257,8 +264,9 @@ Phase 7's checks that phase 8 changed: signOut and imageSignOut follow the sign-
 | LM25 | B | Disk to Memory at a start (BitLocker suspended): the old folder gone, and the copy's marker on none of the volume's files | The same |
 | LM26 | B | A change mid-session (BitLocker suspended): `changed` within 10 s, and no new picture file | The same |
 | LM24 | B | Crash reports: on the volume a renderer crash's report stays inside the web folder; in Memory it is gone within 2 minutes, and none is left after exit | The same |
+| LM20 | B | Last, from a reset that cleared the throttle's rows: 8 wrong sign-ins each get 401 and the server's sentence; the 9th gets 429 with `Retry-After` and the throttle's sentence with its wait in minutes; nothing stored | 50562713133 |
 
-**Still to come (8w): LM1–LM5, LM9, LM12 and LM20 are being written in 8w (lane H); their rows follow here.**
+Each step runs its rows in the table's order, each from a reset, under one start limit of 13 minutes, and prints each row's time. In run 50562713133 local mode A took 371 s and local mode B 460 s, each within its step's 15 minutes; the longest rows were LM18 (99 s), LM26 (90 s) and LM24 (56 s). The rows from LM1 to LM20 that lane H wrote ran on its own branch before 8u joined it, so LM18 failed there as expected; the merged tree's dispatch runs them all together.
 
 In run 50546160029 step A took 201 s and step B 185 s, of 900 each; lane G's rows took about 3.5 minutes (run 50546667108). Step B's rows have so far run on Windows in their lanes' parts; run 50554065658 is the first to run them all together. What these checks do not yet hold is tracked in `PLAN.md` §8: LM17's scan, LM23's menu, LM25's claim, N13's reconciliation in a Disk process, and local mode's pictures.
 
