@@ -240,9 +240,9 @@ Phase 7's checks that phase 8 changed: signOut and imageSignOut follow the sign-
 | LM8 | A | A session 24 hours old: the next refresh gets 401, and the same | The same |
 | LM10 | A | A temporary password: `/welcome` alone, with no copy; the permanent one opens the app, which makes the copy, and ends the member's other session | The same |
 | LM11 | A | Unfinished setup: the `setupOnWebsite` screen, the app not opened and no copy | The same |
-| LM18 | A | With the server stopped, a live session's start shows `connectionNeeded`, the copy untouched; with it back, Try again opens the page; stopped again, a sign-out completes on this PC | Passed before 8p (50523062484). Since 8p a sign-out restarts the app, and that last part failed in runs 50537823650 (`87d9156`) and 50546160029: 8u adapts it |
+| LM18 | A | With the server stopped, a live session's start shows `connectionNeeded`, the copy untouched; with it back, Try again opens the page; stopped again, a sign-out restarts the app (K2), which comes up signed out with the sign-in form's connection message | 50523062484 (before 8p); since 8p's restart, 50549440525 (`5455525`, 8u) and 50559765381 (`2a9bbed`) |
 | diskOff | B | The disk pass's second row, above | 50521518810 (`86354f3`), 50546160029, 50546667108 (`a61fcd8`) |
-| LM13 (F3) | B | A sign-out from the page restarts the app on `/login`: no owner, a new folder, the old one gone within 60 s, the credential gone, and once the server is told, its row gone; the picture folders and trash empty | 50521518810, 50546160029 |
+| LM13 (F3) | B | A sign-out from the page (since 8u, the account menu's Sign out) restarts the app on `/login`: no owner, a new folder, the old one gone within 60 s, the credential gone, and once the server is told, its row gone; the picture folders and trash empty | 50521518810, 50546160029; through the menu, 50549440525 and 50559765381 |
 | LM14 | B | A sign-out with the server stopped: the pending end kept, then sent once the server is back | The same |
 | LM15 (F4) | B | Ten sign-outs cut after 0–400 ms: after each relaunch signed in or signed out, never a mix | The same |
 | LM16 (F5) | B | A member switch: the first member's markers found nowhere once the second is in, in a new folder | The same |
