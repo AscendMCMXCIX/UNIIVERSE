@@ -484,6 +484,26 @@ pub enum Step {
     Pictures,
 }
 
+/// The native check's cut switch (RV-F2-1; scripts/native-check-local.mjs, LM15): with it, the
+/// process stops after the step of an identity change that `CUT_VARIABLE` names in its environment
+/// ("state", "record" or "pictures"), exiting at once with `CUT_EXIT_CODE`, as a process cut there
+/// would stop. It is compiled only into the native check's own builds, with the `native-check-cuts`
+/// feature that scripts/build-shells.mjs --webdriver turns on; a build people install has no switch,
+/// whatever its environment holds.
+pub const CUT_VARIABLE: &str = "UNIIVERSE_CUT_AFTER";
+/// The exit code of a process the cut switch stopped.
+pub const CUT_EXIT_CODE: i32 = 86;
+
+/// The step the cut switch's `value` names (`CUT_VARIABLE`), if any.
+pub fn cut_step(value: Option<&str>) -> Option<Step> {
+    match value? {
+        "state" => Some(Step::State),
+        "record" => Some(Step::Record),
+        "pictures" => Some(Step::Pictures),
+        _ => None,
+    }
+}
+
 /// The native side's state: the server client and the session record (each an error when this
 /// build's server address, or the credential store, is unusable), the update found and its
 /// generation, and the sign-in's, the refresh's, the pending end's and the end check's state.
@@ -811,6 +831,17 @@ impl<R: Runtime> Host for AppHandle<R> {
         // Without its thread, at once: the reply may then not reach the page, the restart does.
         if later.is_err() {
             self.request_restart();
+        }
+    }
+
+    /// The cut switch (`cut_step`), in the native check's own builds alone: read once from the
+    /// process's environment; at its step the process exits at once, nothing after it done.
+    #[cfg(feature = "native-check-cuts")]
+    fn reached(&self, step: Step) {
+        static CUT: OnceLock<Option<Step>> = OnceLock::new();
+        let cut = *CUT.get_or_init(|| cut_step(std::env::var(CUT_VARIABLE).ok().as_deref()));
+        if cut == Some(step) {
+            std::process::exit(CUT_EXIT_CODE);
         }
     }
 }
@@ -1890,6 +1921,19 @@ pub async fn update_install(app: AppHandle) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_cut_switch_names_each_step_and_nothing_else() {
+        // RV-F2-1: the native check's switch, as LM15 sets it (scripts/native-check-local.mjs,
+        // CUT_STEPS); any other value, or none, cuts nothing.
+        assert_eq!(cut_step(Some("state")), Some(Step::State));
+        assert_eq!(cut_step(Some("record")), Some(Step::Record));
+        assert_eq!(cut_step(Some("pictures")), Some(Step::Pictures));
+        for value in [None, Some(""), Some("State"), Some("all"), Some("state ")] {
+            assert_eq!(cut_step(value), None, "{value:?}");
+        }
+        assert_eq!((CUT_VARIABLE, CUT_EXIT_CODE), ("UNIIVERSE_CUT_AFTER", 86));
+    }
 
     #[test]
     fn s14_an_update_is_kept_only_with_the_session_it_was_checked_with() {

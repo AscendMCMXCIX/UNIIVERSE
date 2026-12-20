@@ -16,6 +16,11 @@ crate-type = ["rlib"]
 name = "uniiverse"
 path = "src/main.rs"
 
+[features]
+# The native check's cut switch (src/commands.rs, CUT_VARIABLE; RV-F2-1): only scripts/build-shells.mjs
+# --webdriver turns it on, for the native check's own builds. Never a default, never in an installer.
+native-check-cuts = []
+
 [build-dependencies]
 tauri-build = { version = "2.8.0", features = [] }
 
