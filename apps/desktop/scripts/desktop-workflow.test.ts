@@ -24,8 +24,8 @@ import { SYNC_SUITES, VITEST_BIN, vitestLaunch } from "./run-sync-suites.mjs";
     checks' screenshots and logs only, never a package, an installer or a certificate;
   - the Windows job's limit is 100 minutes on a pull request's run and on every run by hand but two:
     180 with memory_prototype ticked, whose hour of use does not fit in 100, and 140 with local_server
-    ticked, whose run took 97 of its 100 (PLAN-phase9 9a, K7): that line and the gates are the only
-    readers of the inputs;
+    ticked, whose runs took 97 of their 100 before the sync suites and 98 with them (PLAN-phase9 9a,
+    K7): that line and the gates are the only readers of the inputs;
   - the sync suites (PLAN-phase9 9a, K7 and K8): "Sync tests on PGlite" on every Windows run, right
     after the desktop unit tests, with TEST_DATABASE_URL unset, and "Sync tests on PostgreSQL 17" only
     on a run by hand with local_server ticked, right after the image's PostgreSQL starts, within 15
@@ -219,11 +219,11 @@ const GATES = [
 ];
 /**
  * The Windows job's limit: 100 minutes on a pull request's run and on every run by hand but two. One
- * with memory_prototype ticked has 180 (the job takes about 75 minutes, the prototype's step about 75,
+ * with memory_prototype ticked has 180 (the job takes about 74 minutes, the prototype's step about 75,
  * limited to 90); one with local_server ticked has 140 (phase 8's last took 97 of its 100 minutes, run
- * 50624844559, and PLAN-phase9 9a adds the sync suites on PGlite and on PostgreSQL 17: K7, and the
- * kickoff answers' §6.2, raise a dispatched run's limit within 15 minutes of it). With the Windows 11
- * Arm job's condition, one of the two readers of an input outside the gates.
+ * 50624844559, and 9a's baseline 98 with the sync suites on PGlite and on PostgreSQL 17, run
+ * 50646132035: K7, and the kickoff answers' §6.2, raise a dispatched run's limit within 15 minutes of
+ * it). With the Windows 11 Arm job's condition, one of the two readers of an input outside the gates.
  */
 const JOB_LIMIT =
   "    timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && inputs.memory_prototype && 180 || github.event_name == 'workflow_dispatch' && inputs.local_server && 140 || 100 }}";
@@ -350,8 +350,9 @@ describe("the Desktop workflow", () => {
     expect(limitOf("workflow_dispatch")).toBe(100);
     for (const input of ["package_checks", "bitlocker_probe", "windows_11_arm"]) expect(limitOf("workflow_dispatch", [input]), input).toBe(100);
     // Phase 8's last run with local_server took 97 of its 100 minutes (run 50624844559), before the
-    // sync suites' steps: K7 and the kickoff answers' §6.2 raise a dispatched run's limit once it is
-    // within 15 minutes of it, and a pull request's run keeps 100.
+    // sync suites' steps, and 9a's baseline 98 with them (run 50646132035): K7 and the kickoff
+    // answers' §6.2 raise a dispatched run's limit once it is within 15 minutes of it, and a pull
+    // request's run (about 74 minutes in that run) keeps 100.
     expect(limitOf("workflow_dispatch", ["local_server"])).toBe(140);
     expect(limitOf("workflow_dispatch", ["local_server", "package_checks"])).toBe(140);
     expect(limitOf("workflow_dispatch", ["memory_prototype"])).toBe(180);

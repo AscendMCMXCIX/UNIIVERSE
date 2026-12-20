@@ -204,7 +204,7 @@ on:
         type: boolean
         default: false
       local_server:
-        description: "Also run the sync suites on the Windows runner's PostgreSQL 17, build the website, run the server check against next start there, and the native check's local modes on a BitLocker volume (about 25 more minutes; the job's limit is then 140)"
+        description: "Also run the sync suites on the Windows runner's PostgreSQL 17, build the website, run the server check against next start there, and the native check's local modes on a BitLocker volume (about 24 more minutes; the job's limit is then 140)"
         type: boolean
         default: false
       memory_prototype:
@@ -335,17 +335,19 @@ jobs:
     # limit comes to about 98, so the probe and the local server are best run apart.
     # The local server's checks grew through phase 8 (8d to 8x: the server check's rows, local modes A
     # and B's): phase 8's last run with local_server ticked (50624844559, at 8d56774) took 97 of its
-    # 100 minutes, the specs 48.6 and the local server's steps 23.3 (PostgreSQL's start 3 s, the build
-    # 54 s, the server check 30 s, the disk pass 98 s, local mode A 591 s, B 618 s, the clean-up 5 s),
-    # so about 73 for a pull request's run, which has none of them. PLAN-phase9 9a adds the sync
-    # suites, on PGlite on every run and on PostgreSQL 17 with local_server (each limited to 15). A run
-    # by hand with local_server ticked, within 15 minutes of 100 before them, has 140 (K7; the
-    # kickoff answers' §6.2: a dispatched run's limit, never a pull request's); a pull request's run
-    # keeps 100, which the sync suites on PGlite must leave 15 minutes of (K7's 85-minute rule).
+    # 100 minutes. PLAN-phase9 9a adds the sync suites, on PGlite on every run and on PostgreSQL 17
+    # with local_server, each limited to 15. Its baseline run (50646132035, at 5b9a485, local_server
+    # ticked) took 98.2 minutes: the specs 49.2, the sync suites on PGlite 57 s, and the local server's
+    # steps 23.8 (PostgreSQL's start 3 s, the sync suites on PostgreSQL 17 62 s, the build 50 s, the
+    # server check 29 s, the disk pass 97 s, local mode A 577 s, B 604 s, the clean-up 5 s). So a pull
+    # request's run, which has none of the local server's steps, takes about 74 of its 100 minutes,
+    # 11 inside K7's 85 (past 85, the sync suites on PGlite would run by hand only), and a run by hand
+    # with local_server ticked about 98, which has 140 (K7; the kickoff answers' §6.2: a dispatched
+    # run's limit, never a pull request's).
     # The memory-only prototype's step (8ac, memory_prototype) adds about 75 minutes, its hour of use
     # among them, with a limit of 90 of its own: a run by hand with it ticked has 180, local_server
     # ticked or not (100, the package checks, the probe, the local server's checks and the prototype's
-    # 90 come to 230 at most, but the steps take about 75, 3, 6, 25 and 75, about 185 with all of
+    # 90 come to 230 at most, but the steps take about 74, 3, 6, 24 and 75, about 182 with all of
     # them), so the prototype and the local server's checks are best run apart. This line, the gates
     # below and the Windows 11 Arm job's condition are the only readers of inputs.
     timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && inputs.memory_prototype && 180 || github.event_name == 'workflow_dispatch' && inputs.local_server && 140 || 100 }}
