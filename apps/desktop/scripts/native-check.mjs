@@ -262,6 +262,7 @@ import {
   describeFolder,
   folderInUse,
   ownerTag,
+  parsePortFile,
   PORT_FILE,
   readText,
   retryUntil,
@@ -383,6 +384,7 @@ import * as nodeFs from "node:fs";
 import { cdpCrashPage } from "./native-check-attach.mjs";
 import * as protection from "./native-check-local.mjs";
 import * as markerScan from "./native-check-scan.mjs";
+import { buildPurgeTool, describeMeasured, firstPageExpression, gateStart, LABEL_LOCAL, measureStarts, PAGE_TIMINGS, runPurge } from "./native-check-measure.mjs";
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const option = (name, fallback) => {
@@ -3604,6 +3606,178 @@ async function runLocalMode() {
     diskPass: () => diskPass,
     base: () => (CALIBRATION_BUILD ? { [protection.CALIBRATION_VARIABLE]: "on" } : {}),
   });
+  // ---- 8w's measurements 1-3 (ADR 0022; native-check-measure.mjs, MeasureContext), at step A's end, on Windows in the disk pass ----
+  /**
+   * The Memory start's kept web view folder (WEBVIEW2_USER_DATA_FOLDER), beside the app's folder, so
+   * on the drive the Memory start's own folders are on once the access path is removed: removed at
+   * each of the measurements' resets and at their end. Never printed.
+   */
+  const keptWebView = windows ? join(dirname(memberDataFolder), "uniiverse-measure-kept-web-view") : join(scratch, "measure-kept-web-view");
+  const removeKept = () => {
+    try {
+      rmSync(keptWebView, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+    } catch (error) {
+      info(`the measurements' kept web view folder was not removed (${fileError(error)})`);
+    }
+  };
+  /** The purge tool (native-check-measure.mjs, PURGE_SOURCE), built once into the run's folder. */
+  let purgeTool = null;
+  /** How long a measured launch's window, its DevTools port and its first page are awaited. */
+  const MEASURE_WITHIN = 60_000;
+  /** What the page's watch is sent again for: no page of the app's origin yet, or a document that went before its answer. */
+  const WATCH_AGAIN = /no page of the app's origin|context was destroyed|Cannot find context|navigated or closed|socket closed before the answer/;
+  /** The browser a DevToolsActivePort under `where`'s folder names now (the last launch's: its file stays until the next browser writes its own), or null. */
+  const lastBrowser = (where) => {
+    try {
+      const found = where();
+      if (found.folder === null) return null;
+      const text = readText(join(found.folder, PORT_FILE));
+      return text === null ? null : (parsePortFile(text)?.browser ?? null);
+    } catch {
+      return null;
+    }
+  };
+  /**
+   * One measured launch (8w): the build under test launched by the Win32 tool's watch, which looks
+   * for its window every 25 ms, with an attach start's environment (no WEBVIEW2_* variable, the
+   * refusing proxy, TEMP and TMP on the volume in the disk pass) and `folder`, when given, as the web
+   * view's own (WEBVIEW2_USER_DATA_FOLDER); its DevTools port awaited under the web view's folder; the
+   * page's watch for its first page sent as soon as a page of the app's origin is there; its timings
+   * read once the first page came; then the app closed as a member closes it (endAttached), and
+   * anything of it left ended. Nothing of the page's content is read.
+   * @param {{ named: boolean, folder: string | null }} options
+   */
+  const measuredLaunch = async ({ named, folder }) => {
+    await endAppsOnWindows(await appProcessesOnWindows().catch(() => []), "the build under test, before a measured launch");
+    let env = attachEnvironment(process.env, refusingProxy);
+    if (launchTemp) env = withVariable(withVariable(env, "TEMP", launchTemp), "TMP", launchTemp);
+    if (folder) {
+      mkdirSync(folder, { recursive: true });
+      env = withVariable(env, "WEBVIEW2_USER_DATA_FOLDER", folder);
+    }
+    const where = () => (folder ? { folder: join(folder, BROWSER_FOLDER), from: /** @type {const} */ ("top-level") } : folderInUse(memberDataFolder));
+    const previous = lastBrowser(where);
+    let exited = false;
+    let why = null;
+    const watching = win(["watch", app, IDENTIFIER, MEASURE_WITHIN, 25], { env, timeout: MEASURE_WITHIN + 30_000 }).then(
+      (answer) => {
+        if (answer?.exitCode !== null && answer?.exitCode !== undefined) exited = true;
+        return answer;
+      },
+      (error) => {
+        exited = true;
+        why ??= `the Win32 tool's watch: ${attachError(error)}`;
+        return null;
+      },
+    );
+    let page = null;
+    let timings = null;
+    const found = await waitForPort({ where, previous, gone: () => exited, within: MEASURE_WITHIN, every: 50 });
+    if (!found.ok) why ??= `no DevTools port: ${attachError(found.why)}`;
+    else {
+      const until = Date.now() + MEASURE_WITHIN;
+      for (;;) {
+        try {
+          page = await cdpEvaluate(found.port, firstPageExpression({ named, within: MEASURE_WITHIN }), { origin: APP_ORIGIN_WINDOWS, within: MEASURE_WITHIN + 10_000 });
+          break;
+        } catch (error) {
+          const message = attachError(error);
+          if (!WATCH_AGAIN.test(message) || exited || Date.now() > until) {
+            why ??= `the page's watch: ${message}`;
+            break;
+          }
+          await sleep(50);
+        }
+      }
+      if (page)
+        timings = await cdpEvaluate(found.port, PAGE_TIMINGS, { origin: APP_ORIGIN_WINDOWS, within: 15_000 }).catch((error) => {
+          why ??= `the page's timings: ${attachError(error)}`;
+          return null;
+        });
+    }
+    const watch = await watching;
+    const root = watch ? await identifiedOnWindows(watch.pid) : null;
+    const ended = root ? await endAttached(root) : { clean: false, said: "its process was not found to close" };
+    const rest = await endAppsOnWindows(await appProcessesOnWindows().catch(() => []), "the build under test, still running once a measured launch ended");
+    if (!ended.clean) why ??= `it did not close as a member closes it: ${ended.said}`;
+    return { watch, page, timings, closed: ended.clean && rest, why };
+  };
+  /** The measurements' harness (native-check-measure.mjs, MeasureContext). */
+  const measureContext = {
+    windows,
+    inDiskPass: () => diskPass !== null,
+    // As runProtectionRows counts the step's time: since the check's process began.
+    elapsedMs: () => process.uptime() * 1000,
+    limitMs: LOCAL_STEP_LIMIT - LOCAL_STEP_END,
+    reset: async () => {
+      try {
+        const done = await context.reset();
+        return { ok: done.ok, why: done.ok ? null : done.refused ? `the reset refused: ${done.refused}` : `the reset left something: ${describeReset(done)}` };
+      } finally {
+        removeKept();
+      }
+    },
+    diskPass: async (action) => diskPassAction(action),
+    // A new normal member signed in and the app's page opened (through the encryption notice in a Disk start, whose web folder the reset left fresh), then the app closed with its web folder kept.
+    signIn: async () => {
+      try {
+        await context.start();
+        const member = await makeMember(local.sql, { kind: "normal" });
+        const answer = await sessionContext.signIn(member);
+        if (answer.status !== 200) return { copy: null, why: `the sign-in answered ${answer.status ?? answer.error ?? "nothing"}` };
+        const { copy } = await sessionContext.status(member);
+        const shown = await sessionContext.open(protection.APP_PAGE);
+        const through = await protection.throughNotice(sessionContext, shown, { disk: copy === "disk", fresh: true, opened: (outcome) => protection.appOpened(outcome) });
+        if (through.problem) return { copy, why: through.problem };
+        if (!protection.appOpened(through.outcome)) return { copy, why: `the app's page did not open: ${protection.describeOutcome(through.outcome)}` };
+        return { copy, why: null };
+      } finally {
+        await endSession({ keepProfile: true });
+      }
+    },
+    launch: measuredLaunch,
+    purge: async () => {
+      if (!purgeTool) {
+        const built = buildPurgeTool(scratch);
+        if (!built.tool) return { ok: false, why: built.problem };
+        purgeTool = built.tool;
+      }
+      return runPurge(purgeTool);
+    },
+    // gate_probe --start, with TEMP and TMP as the launches have them (readGate's way).
+    gate: async () => {
+      if (!existsSync(gateProbe) || !diskPass) return null;
+      const result = spawnSync(gateProbe, ["--start", localDataFolder, basename(app)], { encoding: "utf8", timeout: 60_000, windowsHide: true, env: withVariable(withVariable({ ...process.env }, "TEMP", diskPass.temp), "TMP", diskPass.temp) });
+      const line = (result.stdout ?? "").trim().split(/\r?\n/).pop() ?? "";
+      return result.status === 0 ? gateStart(line) : null;
+    },
+    keptFolder: () => keptWebView,
+    note: info,
+  };
+  /** 8w's measurements 1-3: on Windows in the disk pass only; their figures in the step's output, never a check's verdict, so that the step's result stays its checks'. */
+  const runMeasurements = async () => {
+    if (!windows || !diskPass) {
+      info(
+        `8w's measurements (ADR 0022) 1-3: not made here: ${windows ? "no --disk-pass state (disk-pass.ps1 makes the volume, in the Desktop workflow's dispatch-only steps)" : "they are Windows' (the Win32 tool's watch, WebView2's DevTools port, the disk pass's volume)"}`,
+      );
+      return;
+    }
+    const began = Date.now();
+    // The lines say Defender's real-time protection was off (the local modes run before the package checks turn it on): read, not assumed.
+    const defender = spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", "(Get-MpComputerStatus).RealTimeProtectionEnabled"], { encoding: "utf8", timeout: 60_000, windowsHide: true, env: powerShellEnvironment() });
+    const state = (defender.stdout ?? "").trim();
+    info(`8w's measurements: Defender's real-time protection ${state === "True" ? "on" : state === "False" ? "off" : "not read"} as they began${state === "False" ? "" : " (their lines say off: read them as not so)"}`);
+    try {
+      const measured = await measureStarts(measureContext);
+      for (const line of describeMeasured(measured)) info(line);
+      info(`8w's figures, each launch in ms from its process's creation (JSON; ${LABEL_LOCAL}): ${JSON.stringify({ disk: measured.disk, memory: measured.memory, purges: measured.purges, gateUnread: measured.gateUnread })}`);
+    } catch (error) {
+      info(`8w's measurements stopped: ${attachError(error)}`);
+    } finally {
+      removeKept();
+    }
+    info(`8w's measurements took ${Math.round((Date.now() - began) / 1000)} s`);
+  };
   try {
     const problem = dataFolderProblem(localDataFolder, { windows, localAppData: process.env.LOCALAPPDATA ?? "", identifier: IDENTIFIER, scratch });
     if (problem) throw new Error(problem);
@@ -3728,6 +3902,8 @@ async function runLocalMode() {
     if (step === "B" && !CALIBRATION_BUILD) await runProtectionRows(harness, decide, diskPass !== null);
     // LM20 (8w), last of step B, after every other row's sign-ins: the throttle, from a reset that cleared auth_failures.
     if (step === "B" && !CALIBRATION_BUILD) await run("lm20", async () => decide(LOCAL_CHECKS.lm20.name, await lm20(sessionContext)));
+    // 8w's measurements (ADR 0022) 1-3, at step A's end: figures only, never a check's verdict.
+    if (step === "A" && !CALIBRATION_BUILD) await runMeasurements();
     if (CALIBRATION_BUILD) for (const name of localChecksOf(step)) if (!results.some((r) => r.name === name)) skip(name, "a calibration run (lane G's throwaway build): only the calibration's checks run");
     for (const name of localChecksOf(step)) if (!results.some((r) => r.name === name)) record(name, false, "no outcome: no branch of the check decided it");
     exitCode = results.length > 0 && results.every((r) => r.status !== "fail") ? 0 : 1;

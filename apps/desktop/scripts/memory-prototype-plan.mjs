@@ -8,7 +8,10 @@
       account for each of the team's about 11 members (ADR 0022). Never production's data: the demo's
       synthetic rows, copied.
     - The hour's pulls: one account's refresh every 3 minutes, as the account sync writes one.
-    - The figures: a summary of each measurement, each labelled "local: synthetic data, no network".
+    - The figures: a summary of each measurement, each labelled "local: synthetic data, no network,
+      no cold start" (8w: ADR 0022's label, as the native check's own measurements have it).
+    - The pictures the page asks the app's image scheme for, by kind: members' avatars and banners
+      are P's (encryption-gate.md §6.3), fetched again at each Memory start.
     - The whole app's memory, read from the system's processes: on Linux the browser's processes'
       private pages (smaps_rollup), on Windows the shell's and WebView2's private working sets.
 */
@@ -17,8 +20,29 @@ import { processTree } from "./native-check-win32.mjs";
 /** The audit's counts, and the members' accounts its games are spread over. */
 export const AUDIT = Object.freeze({ accountGames: 4951, distinctGames: 3670, accounts: 11 });
 
-/** What every figure of the prototype says it is. */
-export const LABEL = "local: synthetic data, no network";
+/** What every figure of the prototype says it is: no network, and no server's cold start (ADR 0022). */
+export const LABEL = "local: synthetic data, no network, no cold start";
+
+/**
+ * The kind of a picture the page asks the app's image scheme for (src/platform/image-src.ts: the
+ * shell's address for it, http(s)://imagecache.localhost/ or imagecache://localhost/, then the path):
+ * a member's avatar or banner (the server's routes, public or not: P's, encryption-gate.md §6.3), the
+ * team's branding, Data Dragon's or CommunityDragon's art, or another; null for an address that is
+ * not the scheme's.
+ * @param {string} url
+ * @returns {"avatar" | "banner" | "branding" | "ddragon" | "cdragon" | "other" | null}
+ */
+export function pictureKind(url) {
+  const match = /^(?:https?:\/\/imagecache\.localhost(?::\d{1,5})?|imagecache:\/\/localhost)\/(.*)$/.exec(url);
+  if (!match) return null;
+  const path = match[1];
+  if (path.startsWith("ddragon/")) return "ddragon";
+  if (path.startsWith("cdragon/")) return "cdragon";
+  if (/^server\/api\/(?:public\/)?avatars\//.test(path)) return "avatar";
+  if (/^server\/api\/(?:public\/)?card-banners\//.test(path)) return "banner";
+  if (path.startsWith("server/api/branding/")) return "branding";
+  return "other";
+}
 
 /**
  * Which accounts played each game: `distinctGames` games, `accountGames` account games in all, over

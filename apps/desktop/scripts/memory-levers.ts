@@ -11,7 +11,8 @@
  * made with it (empty-schema-wal1.tar.gz), as the prototype's ?settings=lean does (LEAN).
  * The heap cannot start below 128 MiB: PGlite's WebAssembly module declares 2048 pages as its least
  * memory, and refuses a smaller initialMemory (LinkError), so no variant tries one.
- * It prints counts, sizes and settings only, each figure labelled "local: synthetic data, no network".
+ * It prints counts, sizes and settings only, each figure labelled "local: synthetic data, no network, no
+ * cold start".
  *
  *   pnpm --dir apps/desktop memory-data
  *   pnpm --dir apps/desktop exec tsx scripts/memory-levers.ts
