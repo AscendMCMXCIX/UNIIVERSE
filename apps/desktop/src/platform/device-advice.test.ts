@@ -12,6 +12,8 @@ import { DEVICE_ADVICE, PROTECTION_ADVICE, PROTECTION_REASONS, RESIDUAL_KINDS, t
 */
 
 const INSTALL = readFileSync(new URL("../../../../docs/2.0/INSTALL.md", import.meta.url), "utf8");
+const TESTING = readFileSync(new URL("../../../../docs/2.0/TESTING.md", import.meta.url), "utf8");
+const PLAN = readFileSync(new URL("../../../../docs/2.0/PLAN.md", import.meta.url), "utf8");
 const TAURI_CONFIG = JSON.parse(readFileSync(new URL("../../src-tauri/tauri.conf.json", import.meta.url), "utf8")) as { productName: string };
 
 /**
@@ -167,10 +169,10 @@ describe("every reason", () => {
       expect(PROTECTION_ADVICE.removedOpensPanel(reason), reason).toBe(off);
       expect(PROTECTION_ADVICE.removed(reason, null), reason).toBe(
         off
-          ? "The app removed its data from this drive, because the drive is no longer confirmed encrypted. Once encryption is back on, an administrator can choose to encrypt the entire drive, or wipe its free space (`manage-bde -w C:`, in a command prompt run as administrator), so that nothing deleted can be read back."
+          ? "The app removed its data from this drive, because the drive is no longer confirmed encrypted. When encryption is turned back on, an administrator can choose to encrypt the entire drive, in **Manage BitLocker** (Windows Pro), so that nothing deleted can be read back. Otherwise, to wipe the drive's free space once encryption is on, an administrator can try `manage-bde -w C:` in a command prompt run as administrator; if Windows says it is not available, what was deleted can be read back until it is overwritten."
           : "The app removed its copy from this drive because it could not confirm the drive's encryption when it started. Nothing else is needed: once the drive is confirmed encrypted, the app keeps a copy again from its next start.",
       );
-      if (off) expect(PROTECTION_ADVICE.removed(reason, "D")).toContain("(`manage-bde -w D:`,");
+      if (off) expect(PROTECTION_ADVICE.removed(reason, "D")).toContain(" can try `manage-bde -w D:` in a command prompt");
     }
   });
 
@@ -315,6 +317,53 @@ describe("what no text suggests (§5.6)", () => {
     const commands = texts.flatMap((text) => text.match(/`[^`]+`/g) ?? []);
     expect(commands.length).toBeGreaterThan(0);
     for (const command of commands) expect(command).toMatch(/^`manage-bde -(resume|protectors -enable|w) [A-Z]:`$/);
+  });
+});
+
+/**
+ * The commands the texts give an administrator. Microsoft documents BitLocker, and these commands,
+ * for Windows Pro, Enterprise and Education; no one has yet run them on Windows Home (RV-X-A5).
+ * Phase 18 runs each on Windows 11 Home, on real hardware, and records its exit code and
+ * `manage-bde -status` before and after it in TESTING.md. Until a command's run is recorded, its
+ * text is an attempt with a fallback, and PLAN.md §8 tracks it.
+ */
+const COMMANDS = ["manage-bde -protectors -enable", "manage-bde -resume", "manage-bde -w"];
+
+/**
+ * The commands PLAN.md §8 does not name yet: its row is 8x's, as lane X edits the hot documents
+ * (PLAN-phase8 §0). Once the row names them, this list can be emptied.
+ */
+const AWAITING_PLAN_ROW = ["manage-bde -protectors -enable", "manage-bde -resume", "manage-bde -w"];
+
+/** Whether TESTING.md records a run of the command on Windows Home: a line naming both. */
+const ranOnHome = (command: string) => TESTING.split("\n").some((line) => line.includes(`\`${command} `) && /\bWindows (11 )?Home\b/.test(line));
+
+/** Whether PLAN.md's §8 ("Found and tracked") names the command. */
+function trackedInPlan(command: string): boolean {
+  const from = PLAN.indexOf("\n## 8. ");
+  const to = PLAN.indexOf("\n## 9. ", from);
+  expect(from, "PLAN.md §8").toBeGreaterThan(0);
+  expect(to, "PLAN.md §9, after §8").toBeGreaterThan(from);
+  return PLAN.slice(from, to).includes(command);
+}
+
+describe("the commands for Windows Home, which no one has run there yet (RV-X-A5)", () => {
+  const texts = [adviceSection(INSTALL), ...appTexts()];
+
+  it("are the only commands the texts give", () => {
+    const named = texts.flatMap((text) => text.match(/`[^`]+`/g) ?? []).map((command) => command.slice(1, -1).replace(/ [A-Z]:$/, ""));
+    expect([...new Set(named)].sort()).toEqual([...COMMANDS].sort());
+  });
+
+  it("are each given as an attempt with a fallback, and tracked, until TESTING.md records a run on Windows Home", () => {
+    for (const command of COMMANDS) {
+      if (ranOnHome(command)) continue;
+      expect(trackedInPlan(command) || AWAITING_PLAN_ROW.includes(command), `${command}: PLAN.md §8`).toBe(true);
+      const sentences = texts.flatMap((text) => text.split(/(?<=\.)\s+/)).filter((sentence) => sentence.includes(`\`${command} `));
+      expect(sentences.length, command).toBeGreaterThan(0);
+      const attempt = new RegExp(`\\bcan try \`${command} [A-Z]:\` in a command prompt run as administrator; if Windows says it is not available, \\S`);
+      for (const sentence of sentences) expect(sentence, command).toMatch(attempt);
+    }
   });
 });
 

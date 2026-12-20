@@ -48,11 +48,11 @@ const STEPS: Record<ProtectionReason, (words: DriveWords) => string> = {
   clearKey: ({ Drive }) =>
     `${Drive} is encrypted, but its key is still stored in the clear, waiting for activation. Windows removes the clear key once it has backed up the recovery key: when an administrator of this PC signs in to Windows with a Microsoft account, or, on a PC joined to Microsoft Entra ID or Active Directory, once its policy backs the recovery key up there. A standard user's Microsoft account is not enough. On Windows Pro, **Manage BitLocker** can turn protection on too.`,
   converting: ({ drive, command }) =>
-    `Windows is still encrypting ${drive}. Let it finish. If it is paused, an administrator resumes it in **Manage BitLocker**. On Windows Home, an administrator runs \`manage-bde -resume ${command}\` in a command prompt run as administrator.`,
+    `Windows is still encrypting ${drive}. Let it finish. If it is paused, an administrator resumes it in **Manage BitLocker**. On Windows Home, an administrator can try \`manage-bde -resume ${command}\` in a command prompt run as administrator; if Windows says it is not available, leave the PC on and plugged in until encryption finishes.`,
   // §5.2 says "turning the drive's encryption off": the drive's name does not take a possessive.
   decrypting: ({ drive }) => `Windows is turning off the encryption of ${drive}. An administrator can turn it on again, in **Device encryption** or **Manage BitLocker**.`,
   suspended: ({ drive, command }) =>
-    `BitLocker protection is paused on ${drive}, usually until Windows restarts after an update. Restart the PC. If it is still paused afterwards, an administrator chooses **Resume protection** in **Manage BitLocker** (Windows Pro), or runs \`manage-bde -protectors -enable ${command}\` in a command prompt run as administrator.`,
+    `BitLocker protection is paused on ${drive}, usually until Windows restarts after an update. Restart the PC. If it is still paused afterwards, an administrator chooses **Resume protection** in **Manage BitLocker** (Windows Pro). On Windows Home, an administrator can try \`manage-bde -protectors -enable ${command}\` in a command prompt run as administrator; if Windows says it is not available, the app keeps working, with the data in memory.`,
   locked: ({ Drive }) => `${Drive} is locked. Unlock it in File Explorer.`,
   unknown: ({ drive }) =>
     `The app could not read whether ${drive} is encrypted. This happens with encryption by another product, with a network location, and with a Windows version the app does not know yet. The app keeps working, with the data in memory.`,
@@ -97,7 +97,7 @@ export const PROTECTION_ADVICE = {
   /** After a Memory start that removed a copy from the drive (`removed`), the panel's paragraph for the reason (§5.3). */
   removed: (reason: ProtectionReason, drive: string | null): string =>
     TURNED_OFF.has(reason)
-      ? `The app removed its data from this drive, because the drive is no longer confirmed encrypted. Once encryption is back on, an administrator can choose to encrypt the entire drive, or wipe its free space (\`manage-bde -w ${driveWords(drive).command}\`, in a command prompt run as administrator), so that nothing deleted can be read back.`
+      ? `The app removed its data from this drive, because the drive is no longer confirmed encrypted. When encryption is turned back on, an administrator can choose to encrypt the entire drive, in **Manage BitLocker** (Windows Pro), so that nothing deleted can be read back. Otherwise, to wipe the drive's free space once encryption is on, an administrator can try \`manage-bde -w ${driveWords(drive).command}\` in a command prompt run as administrator; if Windows says it is not available, what was deleted can be read back until it is overwritten.`
       : "The app removed its copy from this drive because it could not confirm the drive's encryption when it started. Nothing else is needed: once the drive is confirmed encrypted, the app keeps a copy again from its next start.",
   /** Whether the panel opens by itself, once, at a start that removed a copy for this reason (§5.3). */
   removedOpensPanel: (reason: ProtectionReason): boolean => TURNED_OFF.has(reason),
