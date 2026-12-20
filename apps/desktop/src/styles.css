@@ -5,6 +5,8 @@
 /* Class names come from the web app's components and from the desktop's own. */
 @source "../../../src";
 @source "./";
+/* The first frame's outlines (index.html). */
+@source "../index.html";
 
 :root {
   /* next/font sets this on the web (src/app/layout.tsx); the desktop ships the variable font itself. */
@@ -13,4 +15,14 @@
 
 #app {
   display: contents;
+}
+
+/*
+  No image or link of the page is draggable (RV-G2-C2): the web view would hand what is dragged to
+  the window it is dropped on, and a folder writes it as a file. start.ts also cancels any dragstart
+  (src/platform/drag-out.ts).
+*/
+img,
+a {
+  -webkit-user-drag: none;
 }

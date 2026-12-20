@@ -101,7 +101,7 @@ describe("what the server sent, as the device reads it", () => {
     expect(offsets.filter((timeZone) => readServerFacts({ ...BASE, timeZone })?.timeZone !== timeZone)).toEqual([]);
   });
 
-  it("reads what the server's own producer sends, unchanged (src/server/desktop/server-facts.ts)", async () => {
+  it("reads what the server's own producer sends, unchanged, all but the change log's retention, which is the shell's alone (src/server/desktop/server-facts.ts; docs/2.0/PLAN.md, phase 8, K4)", async () => {
     const { desktopServerFacts } = await import("@/server/desktop/server-facts");
     const cases: Record<string, string | undefined>[] = [
       { RIOT_API_KEY: "RGAPI-00000000-0000-0000-0000-000000000000", UNIIVERSE_PUBLIC_RIOT_DATA: "true", NEXT_PUBLIC_UNIIVERSE_TIME_ZONE: "America/Port-au-Prince", RIOT_DEFAULT_PLATFORM: "EUW1" },
@@ -114,7 +114,10 @@ describe("what the server sent, as the device reads it", () => {
       for (const values of cases) {
         for (const [name, value] of Object.entries(values)) vi.stubEnv(name, value);
         const sent = desktopServerFacts();
-        expect(readServerFacts(JSON.parse(JSON.stringify(sent))), JSON.stringify(sent)).toStrictEqual(sent);
+        // The shell reads the retention from the sign-in's answer and the refresh into its own record; the page never needs it.
+        const { changeLogRetentionDays, ...forThePage } = sent;
+        expect(changeLogRetentionDays, JSON.stringify(sent)).toBe(30);
+        expect(readServerFacts(JSON.parse(JSON.stringify(sent))), JSON.stringify(sent)).toStrictEqual(forThePage);
       }
     } finally {
       vi.unstubAllEnvs();

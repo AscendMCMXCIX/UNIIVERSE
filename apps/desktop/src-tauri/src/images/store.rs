@@ -190,6 +190,9 @@ pub enum Written {
     PassThrough,
     /// The disk refused.
     Failed,
+    /// A member's picture the disk may not take (encryption-gate.md §3.6): kept in the memory
+    /// partition instead.
+    InMemory,
 }
 
 /// A file found by eviction.

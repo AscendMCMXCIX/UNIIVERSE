@@ -11,6 +11,7 @@ import { INPUT_KIND_SCRIPT } from "../../../src/components/ui/input-kind.ts";
 import { BUILD_REPORT, type BuildReportApi } from "./build-report.ts";
 import { GROUP_MAX_SIZE } from "./chunks.ts";
 import { serverEnvDefines } from "./env.ts";
+import { DEFAULT_INSTALLATION_NAME } from "./installation-name.ts";
 import { idPath, isInside, pathKey, realDir, realPath, WINDOWS } from "./paths.ts";
 import type { SwapApi } from "./platform-swap.ts";
 import { PREVIEW_POLICY, type PreviewPolicyApi } from "./preview-policy.ts";
@@ -340,9 +341,11 @@ describe("the two flavors", () => {
     // value of the desktop's own may join the define, but never under process.env.
     const env = Object.entries(define ?? {}).filter(([key]) => key === "process.env" || key.startsWith("process.env."));
     expect(Object.fromEntries(env)).toEqual(serverEnvDefines({ srcRoot: webSrc, envExample: join(repo, ".env.example") }));
-    // The desktop's one value of its own: the website's origin, the server the shell talks to.
-    expect(Object.keys(define ?? {}).filter((key) => !env.some(([name]) => name === key))).toEqual(["__UNIIVERSE_SERVER_ORIGIN__"]);
+    // The desktop's values of its own: the website's origin, the server the shell talks to; and the
+    // installation's name, which the app shows where Branding cannot be read (Q2, Q4).
+    expect(Object.keys(define ?? {}).filter((key) => !env.some(([name]) => name === key)).sort()).toEqual(["__UNIIVERSE_INSTALLATION_NAME__", "__UNIIVERSE_SERVER_ORIGIN__"]);
     expect(define?.__UNIIVERSE_SERVER_ORIGIN__).toBe(JSON.stringify(serverOrigin()));
+    expect(define?.__UNIIVERSE_INSTALLATION_NAME__).toBe(JSON.stringify(DEFAULT_INSTALLATION_NAME));
   });
 
   it("take the website's origin from UNIIVERSE_SERVER_ORIGIN, as the shell does, and do not load with one the shell would refuse", async () => {
@@ -377,6 +380,14 @@ describe("the two flavors", () => {
       const swaps = swapsOf(plugins(config(command).plugins))[0]!.swaps;
       expect(swaps[`${idPath(webSrc)}/lib/time-zone-setting`], command).toBe(`${platformDir}/time-zone-setting.ts`);
       expect(swaps[`${idPath(webSrc)}/lib/website-address`], command).toBe(`${platformDir}/website-address.ts`);
+    }
+  });
+
+  // Without it the account menu shows nothing of how this PC keeps the team's data: the web's module draws no line (8u).
+  it("swap the account menu's line for the protection line, in both", () => {
+    for (const command of ["vite build", "vite build --mode desktop-test"]) {
+      const swaps = swapsOf(plugins(config(command).plugins))[0]!.swaps;
+      expect(swaps[`${idPath(webSrc)}/components/account-menu-line`], command).toBe(`${platformDir}/protection-line.tsx`);
     }
   });
 

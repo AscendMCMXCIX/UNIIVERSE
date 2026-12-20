@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { formatDateTime } from "@/lib/format";
 import { AUDIT_ACTIONS } from "./audit";
 import { auditDetailsSentence, auditSentence } from "./audit-sentence";
 
@@ -24,6 +25,9 @@ const SAMPLES: Record<string, string | number | boolean | null>[] = [
   { added: 1, updated: 2, people: 1, traces: 0 },
   { link: "YouTube" },
   { someNewFlag: true, anotherValue: "x", snake_case_key: 3 },
+  { reason: "owner" },
+  { reason: "expired" },
+  { endsAt: "2026-12-26T13:45:00.000Z" },
 ];
 
 describe("audit sentences", () => {
@@ -42,6 +46,17 @@ describe("audit sentences", () => {
     expect(auditDetailsSentence({})).toBe("");
     expect(auditSentence({ actorName: "Founder", action: "account.admin-grant", targetName: "Captain", details: {} })).toBe("Founder made Captain an administrator.");
     expect(auditSentence({ actorName: null, action: "owner.setup", targetName: null, details: {} })).toBe("The local owner created the Owner account.");
+  });
+
+  it("read the certification account's records as words, with its window's end and the close's reason (auth/certification-account.ts)", () => {
+    expect(auditSentence({ actorName: "Founder", action: "certification.opened", targetName: "certification", details: {} })).toBe("Founder switched the certification account on.");
+    expect(auditSentence({ actorName: "Founder", action: "certification.extended", targetName: "certification", details: {} })).toBe("Founder extended the certification account's window.");
+    expect(auditSentence({ actorName: "Housekeeping", action: "certification.closed", targetName: "certification", details: {} })).toBe("Housekeeping switched the certification account off.");
+    expect(auditDetailsSentence({ endsAt: "2026-12-26T13:45:00.000Z" })).toBe(`Until ${formatDateTime("2026-12-26T13:45:00.000Z")}.`);
+    expect(auditDetailsSentence({ reason: "owner" })).toBe("By the Owner.");
+    expect(auditDetailsSentence({ reason: "expired" })).toBe("Its window had ended.");
+    // Every other reason is words already.
+    expect(auditDetailsSentence({ reason: "derived again" })).toBe("Because derived again.");
   });
 
   it("give every recorded action a sentence without `key: value` or an unfilled placeholder", () => {

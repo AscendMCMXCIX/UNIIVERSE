@@ -31,6 +31,12 @@ export interface Session {
    * else here: revoking it takes effect on the next request. The Owner is one whatever this says.
    */
   admin?: boolean;
+  /**
+   * The certification account (ADR 0021's D2; auth/certification-account.ts): its fixed session
+   * (session-record.ts), read first by isOwner, isAdmin, capabilitiesOf and hasPermission, so it holds
+   * the four views of CERTIFICATION_RIGHTS and nothing else, whatever else the session says.
+   */
+  certification?: true;
 }
 
 /*
@@ -82,6 +88,14 @@ const ADMIN_ONLY: ReadonlySet<string> = new Set<AdminPermission>(["manage-users"
 export type Permission = Capability | AdminPermission;
 
 export const CAPABILITY_KEYS: readonly Capability[] = CAPABILITIES.map((c) => c.key);
+
+/**
+ * The certification account's rights (ADR 0021's D2): the four views, fixed here rather than stored, so
+ * no access level, group or administrator flag reaches it, and 1.0, which never reads them, grants
+ * nothing after a rollback (its row's custom set is the empty one: migration 0077's
+ * users_certification_plain).
+ */
+export const CERTIFICATION_RIGHTS: readonly Capability[] = ["view-team", "view-players", "view-teammate-stats", "view-matches"];
 
 /** The built-in default (Standard Player): ordinary team and player features plus their own information. */
 export const STANDARD_PLAYER: readonly Capability[] = ["view-team", "view-players", "view-teammate-stats", "view-matches", "edit-own-profile", "manage-own-riot-accounts"];
@@ -146,24 +160,29 @@ export function isTeamMember(session: Pick<Session, "role" | "teamMember"> | nul
   return session.role === "owner" || session.teamMember !== false;
 }
 
-export function isOwner(session: Pick<Session, "role"> | null): boolean {
+/** The Owner; never the certification account, whatever its role says. */
+export function isOwner(session: Pick<Session, "role" | "certification"> | null): boolean {
+  if (session?.certification) return false;
   return session?.role === "owner";
 }
 
-/** An administrator: the Owner, or an account granted administrator access (users.is_admin). */
-export function isAdmin(session: Pick<Session, "role" | "admin"> | null): boolean {
+/** An administrator: the Owner, or an account granted administrator access (users.is_admin). Never the certification account. */
+export function isAdmin(session: Pick<Session, "role" | "admin" | "certification"> | null): boolean {
+  if (session?.certification) return false;
   return session?.role === "owner" || session?.admin === true;
 }
 
-/** The capabilities a session holds (administrators, the Owner included, hold every capability). */
+/** The capabilities a session holds (administrators, the Owner included, hold every capability; the certification account, its four views). */
 export function capabilitiesOf(session: Session | null): ReadonlySet<Capability> {
   if (!session) return new Set();
+  if (session.certification) return new Set(CERTIFICATION_RIGHTS);
   if (isAdmin(session)) return new Set(CAPABILITY_KEYS);
   return new Set(session.capabilities ?? STANDARD_PLAYER);
 }
 
 export function hasPermission(session: Session | null, permission: Permission): boolean {
   if (!session) return false;
+  if (session.certification) return CERTIFICATION_RIGHTS.includes(permission as Capability);
   if (isAdmin(session)) return true;
   if (ADMIN_ONLY.has(permission)) return false;
   if (!isTeamMember(session) && TEAM_CAPABILITIES.has(permission as Capability)) return false;

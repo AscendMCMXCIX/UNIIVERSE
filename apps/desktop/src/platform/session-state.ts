@@ -24,6 +24,8 @@
 import type { Db } from "@/server/db/types";
 import type { UserRecord } from "@/server/repositories/users";
 import type { Session } from "@/server/auth/permissions";
+import type { SessionClient } from "@/server/auth/token-shape";
+import type { SignedInUser } from "@/server/auth/sign-in";
 import type * as Web from "../../../../src/server/auth/session-state";
 import type * as Self from "./session-state";
 
@@ -63,6 +65,10 @@ export async function signIn(_db: Db, _user: Pick<UserRecord, "id">): Promise<st
   throw new Error("The desktop signs in through the UNIIVERSE server, not locally");
 }
 
+export async function signInChecked(_db: Db, _user: Pick<SignedInUser, "id" | "passwordHash">): Promise<string | null> {
+  throw new Error("The desktop signs in through the UNIIVERSE server, not locally");
+}
+
 export async function signOut(_db: Db): Promise<void> {
   setDesktopSession(null);
 }
@@ -75,7 +81,7 @@ export interface AuthState {
 }
 
 /** Tokens are the server's to check; the desktop never holds one in its pages (the shell keeps it). */
-export async function sessionForToken(_db: Db, _token: string | null | undefined): Promise<Session | null> {
+export async function sessionForToken(_db: Db, _token: string | null | undefined, _client: SessionClient): Promise<Session | null> {
   return null;
 }
 

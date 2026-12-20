@@ -1,6 +1,7 @@
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { defineConfig } from "vitest/config";
+import { DEFAULT_INSTALLATION_NAME } from "./build/installation-name.ts";
 import { DEFAULT_SERVER_ORIGIN } from "./build/server-origin.ts";
 
 /*
@@ -17,8 +18,8 @@ const here = dirname(fileURLToPath(import.meta.url));
 export default defineConfig({
   root: here,
   resolve: { alias: [{ find: /^@\//, replacement: `${resolve(here, "../../src")}/` }] },
-  // The build's own value (src/build-constants.d.ts): the default, whatever the shell running the tests sets.
-  define: { __UNIIVERSE_SERVER_ORIGIN__: JSON.stringify(DEFAULT_SERVER_ORIGIN) },
+  // The build's own values (src/build-constants.d.ts): the defaults, whatever the shell running the tests sets.
+  define: { __UNIIVERSE_SERVER_ORIGIN__: JSON.stringify(DEFAULT_SERVER_ORIGIN), __UNIIVERSE_INSTALLATION_NAME__: JSON.stringify(DEFAULT_INSTALLATION_NAME) },
   test: {
     environment: "node",
     include: ["build/**/*.test.ts", "src/**/*.test.ts", "scripts/**/*.test.ts"],

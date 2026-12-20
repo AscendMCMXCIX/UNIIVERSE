@@ -81,6 +81,9 @@ const SCREENS: Record<StopReason, StopScreen> = {
   // replacements, so it blames neither damage nor the disk, and gives no count (M1-LC-2).
   limit: { title: "Your local copy needs to be replaced again", body: "It has been replaced more than once in the last 24 hours, so UNIIVERSE won't replace it on its own yet. Try again later, or choose Repair to replace it now.", actions: ["retry", "repair"] },
   unknown: { title: "UNIIVERSE couldn't open your local copy", body: "Try again, or choose Repair to replace it.", actions: ["retry", "repair"] },
+  // The start shows its session screen instead (session-screens.ts, foreignCopy), with Sign out on
+  // this PC; this one stands for it where a stop screen is asked for by reason.
+  foreign: { title: "The data on this PC is from another sign-in", body: "Sign out on this PC, then sign in again.", actions: [] },
 };
 
 /**
@@ -112,6 +115,7 @@ export function screenFor(reason: StopReason, copy: StopCopy): StopScreen {
 const UNMET: Partial<Record<StopReason, string>> = {
   unsupported: "this web view has no private file system for it",
   limit: "it has already been replaced more than once in the last 24 hours",
+  foreign: "it is sealed for another sign-in",
 };
 
 /** The reason shown on the device, in ADR 0013's words. */

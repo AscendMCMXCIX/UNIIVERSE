@@ -9,6 +9,7 @@ import { clientBoundaries } from "./build/client-boundaries.ts";
 import { demoImage } from "./build/demo-image.ts";
 import { serverEnvDefines } from "./build/env.ts";
 import { migrationComments } from "./build/migration-comments.ts";
+import { DEFAULT_INSTALLATION_NAME } from "./build/installation-name.ts";
 import { idPath, realDir } from "./build/paths.ts";
 import { noSwappedModules, platformSwap } from "./build/platform-swap.ts";
 import { previewPolicy } from "./build/preview-policy.ts";
@@ -102,6 +103,7 @@ const SWAPS: Record<string, string> = {
   [`${webSrc}/server/riot/api/client`]: `${platform}/riot-client.ts`,
   [`${webSrc}/server/jobs/index`]: `${platform}/jobs.ts`,
   [`${webSrc}/lib/image-src`]: `${platform}/image-src.ts`,
+  [`${webSrc}/components/account-menu-line`]: `${platform}/protection-line.tsx`,
 };
 
 /**
@@ -179,7 +181,7 @@ export default defineConfig(async ({ command, mode, isPreview }): Promise<UserCo
       react(),
       tailwindcss(),
       clientBoundaries({ roots: [webSrc, shims], marker: `${platform}/client-marker.ts` }),
-      serverActions({ lists: { callable: web.DESKTOP_ACTIONS, notOnDesktop: web.NOT_ON_DESKTOP }, client: `${platform}/server-actions.ts`, actionsDir }),
+      serverActions({ lists: { callable: web.DESKTOP_ACTIONS, notOnDesktop: web.NOT_ON_DESKTOP, onDevice: web.NATIVE_ON_DESKTOP }, client: `${platform}/server-actions.ts`, actionsDir }),
       earlyScripts(web),
       report.page,
       previewPolicy({ tauriConfig: at("src-tauri/tauri.conf.json") }),
@@ -205,9 +207,14 @@ export default defineConfig(async ({ command, mode, isPreview }): Promise<UserCo
       dedupe: ["react", "react-dom", "drizzle-orm", "zod", "lucide-react", "clsx", "@electric-sql/pglite"],
     },
     // Server code reads its configuration from process.env; the desktop has none (build/env.ts). The
-    // one value of the desktop's own: the website's public origin, the server the shell talks to,
-    // checked by the shell's rule (build/server-origin.ts; a value the shell would refuse stops here).
-    define: { ...serverEnvDefines({ srcRoot: webSrc, envExample: `${repo}/.env.example` }), __UNIIVERSE_SERVER_ORIGIN__: JSON.stringify(serverOrigin()) },
+    // values of the desktop's own: the website's public origin, the server the shell talks to,
+    // checked by the shell's rule (build/server-origin.ts; a value the shell would refuse stops here);
+    // and the installation's name, shown where Branding cannot be read (build/installation-name.ts).
+    define: {
+      ...serverEnvDefines({ srcRoot: webSrc, envExample: `${repo}/.env.example` }),
+      __UNIIVERSE_SERVER_ORIGIN__: JSON.stringify(serverOrigin()),
+      __UNIIVERSE_INSTALLATION_NAME__: JSON.stringify(DEFAULT_INSTALLATION_NAME),
+    },
     server: { fs: { allow: [repo] } },
     optimizeDeps: { exclude: ["@electric-sql/pglite"] },
     // The database worker (src/platform/db.worker.ts in the release build, src/testing/db.worker.ts

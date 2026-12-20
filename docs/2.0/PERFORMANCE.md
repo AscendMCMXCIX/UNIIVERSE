@@ -2,12 +2,13 @@
 
 The directive makes performance a foundational requirement (§14): baselines for the current website before development, desktop targets set from actual measurements, and a desktop that gives "a meaningful performance and usability improvement" (§20). This file holds the baselines, the targets and how each is measured. The website's own history of measurements and its targets stay in `docs/PERFORMANCE.md`.
 
-**Status (9 Dec 2026).**
+**Status (20 Dec 2026).**
 
 - **The website's baseline:** taken from production (verified against production) and measured in the lab (tested locally).
 - **The desktop prototype's baseline:** measured in the lab (tested locally).
 - **The desktop's grouped script files (phase 7, 10 Dec 2026):** measured in the lab against the build before them (tested locally, Linux Chromium; §3).
-- **Not yet measured:** anything on Windows, on WebView2 or at production's data volume. The targets below are for the Windows reference machine, and are checked in phase 13.
+- **Phase 8's starts (19 and 20 Dec 2026):** measured on the Windows runner, in WebView2, against the local server (measured on Windows; §4 and §6, ADR 0032): the memory-only prototype (8ac) and ADR 0022's four measurements (8w). The frame and the Memory start meet their targets, the later start misses its target, and the memory after an hour is not settled. Every figure is labelled as §4's closing paragraph says: local, with no network and no cold start, and on synthetic data where its row says so.
+- **Not yet measured:** navigation on Windows, a sync at production's data volume, and anything on the reference machine. The targets below are for the Windows reference machine, and are checked in phase 13.
 
 ## 1. How it is measured
 
@@ -156,19 +157,19 @@ On the Windows reference machine, with one season of production-scale data, unle
 
 | Area | Measure | Target | Today |
 |---|---|---|---|
-| Start | Later start (relaunch) to the first page shown, the last page visited, with the server's check and an applied first pull (ADR 0022) | ≤ 1.5 s median, ≤ 2.5 s p95, cold functions counted in the p95 | 1.75 s median, 1.59–2.28 s locally, without the server's check or a pull (§3, grouped files) |
-| | Frame: launch to the window showing the frame, with no member data (ADR 0022) | ≤ 1 s median | 0.48–0.98 s on WebKitGTK (ADR 0016); not measured on Windows |
-| | Start after a reboot (operating system's file cache cold), with the check and the first pull | ≤ 3 s | not measured |
+| Start | Later start (relaunch) to the first page shown, the last page visited, with the server's check and an applied first pull (ADR 0022) | ≤ 1.5 s median, ≤ 2.5 s p95, cold functions counted in the p95 | **Missed** on the Windows runner: 5.29 s median, 5.90 s p95, with the server's check and no pull (the copy is empty until phase 9), in the release shell's WebDriver build (run 50560316934; local: no network, no cold start; ADR 0032). The check answered at 0.59 s; where the 4.7 s after it go is not yet known (`PLAN.md` §8). In the lab: 1.75 s median, 1.59–2.28 s, without the check or a pull (§3, grouped files) |
+| | Frame: launch to the window showing the frame, with no member data (ADR 0022) | ≤ 1 s median | **Met** on the Windows runner under ADR 0016's rule: 0.53 s median, 0.57 s p95 for a Disk start, 0.58 s median for a Memory start (run 50560316934; local: no network, no cold start; ADR 0032); 0.48–0.98 s on WebKitGTK (ADR 0016) |
+| | Start after a reboot (operating system's file cache cold), with the check and the first pull | ≤ 3 s | **Missed** on the Windows runner, with Windows' standby list purged in place of a reboot: 7.17 s median, 7.53 s p95, with the check and no pull; the frame at 2.25 s median (run 50560316934; local: no network, no cold start; ADR 0032). Not measured after a reboot |
 | | First run: signed in, first sync, first page | ≤ 30 s on a 10 Mbit/s connection | not measured; the first sync is an estimate (`SYNC.md` §12) |
 | | A damaged copy replaced: the control check, the removal and a new copy, from the start screen's replacing line to its notice (ADR 0024) | ≤ 30 s | 37.5 to 45.8 s on the Windows runner and about 7 s on its Linux runner, in Playwright's Chromium on the test flavor, which makes the new copy from its seed (runs 48846063970 and 48882168283), with Defender's real-time protection off on the runner; the control check is about two-thirds of it on both (run 48882168283: 24.3 of 37.5 s on Windows, 4.6 of 6.7 s on Linux); not measured on the release flavor, in WebView2 or on the reference machine |
 | | Return to the window after more than 10 minutes hidden, to the page shown, one applied pull included, cold functions counted (ADR 0022) | ≤ 1 s median, ≤ 2 s p95 | not measured |
-| | Start on a PC whose encryption is not confirmed (the copy in memory, ADR 0021): signed in, full sync, first page | set after phase 9's prototype of PGlite in memory (ADR 0022) | not measured; with Chromium's origin-private file system in memory, creating the database took 13.7 s and opening it 1.2 s (P2, above) |
+| | Start on a PC whose encryption is not confirmed (the copy in memory, ADR 0021): signed in, full sync, first page | ≤ 10 s median, ≤ 15 s p95 at 10 Mbit/s, kept after 8ac's prototype of PGlite in memory (run 50466646710; ADR 0032) | **Met** as a composite on the Windows runner: 4.49 s median, 4.67 s p95; 7.94 s median with the standby list purged. The start's own part (an empty copy, the gate, a fresh folder, the check) took 3.27 s, measured; the transfer of 8ac's 616,244 gzipped bytes at 10 Mbit/s is estimated at 0.49 s; the prototype's apply took 0.68 s and its first page 0.04 s (run 50560316934; local: synthetic data, no network, no cold start; ADR 0032). Phase 9 measures it whole, with its sync |
 | | Time to interactive: the first click answered after the first page shows | ≤ 100 ms | not measured |
 | Navigation | Member pages, settled | ≤ 250 ms median, ≤ 500 ms p95 | 0.34–0.37 s median, p95 up to 0.88 s (§3, grouped files) |
 | | Same page, new filter (rendered in place) | ≤ 150 ms median | 0.18–0.20 s |
 | | Any interaction (INP) | ≤ 100 ms p75 | not measured |
 | Local queries | The worker's query time for one navigation, summed | ≤ 120 ms | Team 43 queries, 0.6 s |
-| Resources | Whole app's memory (the shell and WebView2's processes) after an hour of use, with the copy on disk or in memory (ADR 0021) | ≤ 400 MB | main-thread heap 18–36 MB; whole app not measured |
+| Resources | Whole app's memory (the shell and WebView2's processes) after an hour of use, with the copy on disk or in memory (ADR 0021) | ≤ 400 MB | **Not settled**, over the target as counted: in Memory mode, in 8ac's prototype page rather than the built mode, after an hour on the Windows runner, 238.4 MB of private working sets and 668.9 MB of committed private bytes over the app's 7 processes (run 50560316934; local: synthetic data, no network, no cold start; ADR 0032). The target does not name a Windows measure; until phase 13 names one, the larger counts (`PLAN.md` §8). With the copy on disk: not measured. In the lab: main-thread heap 18–36 MB |
 | | CPU with a window visible and nothing happening | < 1% averaged over a minute | not measured |
 | | CPU and network while minimised | no pulls, < 0.5% CPU | not measured |
 | Size | Installer | ≤ 25 MB | 24.1 MiB, development build with the 12.6 MB demo image and about 7 MB of source maps |
@@ -192,7 +193,7 @@ In the order the measurements suggest:
 2. **A cache across navigations,** invalidated when sync applies changes or the device writes, so a repeat visit needs no query at all. Sync knows exactly which tables changed.
 3. **A frame at start,** shown while the database opens and the server answers: the outline of the page the start opens, with no member data. A snapshot of a rendered page holds member data, so it is never shown before the server's answer (ADR 0022), nor written to a disk whose encryption is not confirmed (ADR 0021). The frame does not shorten the time to the first page.
 4. **Fewer, larger script chunks:** done in phase 7 (§3): 16 script files and a policy of 1,240 bytes on 10 Dec (`0362c25`), 15 and 1,191 bytes at phase 7's exit check (`eb0693c`). Still open: loading the page files ahead at idle, before the first navigation needs them.
-5. **PGlite's settings** (shared buffers, the page cache) measured on Windows.
+5. **PGlite's settings** (shared buffers, the page cache) measured on Windows. 8ac's lever 1, PGlite's buffers and WAL made smaller, took about 80 MB off the whole app in Chromium, with the start no slower, and does not reach 400 MB alone (tested locally; `f8bcc22`).
 
 ## 6. Measurement log
 
@@ -202,7 +203,9 @@ In the order the measurements suggest:
 | 9 Dec 2026 | Both clients, like for like, two runs each (`nav-measure.mjs`) | Lab | §2 and §3 |
 | 9 Dec 2026 | Throwaway and persistent browser profiles compared | Lab | Throwaway: 13.7 s to create, 1.2 s to open; persistent: 3.2 s and 0.6 s |
 | 10 Dec 2026 | Grouped script files (release build step 6): the build before against the grouped build, eight interleaved runs of each on the test flavor (`nav-measure.mjs`) and four on the release flavor (five starts to Sign in each); screenshots of nine pages compared | Lab | §3, grouped script files: 16 script files where there were 299, a 1,240-byte policy; later start 1.89 to 1.75 s, release later starts 1.54 to 1.30 s, first visits 0.40 to 0.37 s (median) and 1.21 to 0.98 s (max), repeat visits unchanged; the first start within its spread; screenshots unchanged |
+| 19 Dec 2026 | 8ac: the memory-only prototype on synthetic data at production's volume: seven starts from the empty-schema image, seven by initdb, then an hour of use with a pull every 3 minutes | Windows runner (run 50466646710, `486f1ae`) and the lab | From the data's arrival to the first page, 1.86 s median from the image and 3.23 s by initdb; the whole app's private working sets 620.6 MB after the load (400 MB missed) and 239.8 MB after the hour, trimmed by Windows; the Memory start's target kept (ADR 0032) |
+| 20 Dec 2026 | 8w: ADR 0022's four measurements, in the release shell's WebDriver build against the local server, with Defender's real-time protection off: 30 counted launches and 6 purges of the standby list | Windows runner (run 50560316934, lane G's `87d11b1`) | §4: the frame met (0.53 s median); the later start missed (5.29 s median, 7.17 s after a purge); the Memory start met as a composite (4.49 s median); the memory after an hour not settled (238.4 MB of working sets, 668.9 MB committed); ADR 0032 |
 | 7 Dec 2026 | The website on production (`perf-probe`, field data) | Production | §2 |
 | Planned | The website against a local PostgreSQL 16 with the demo, for the server's engine | Lab | Phase 13 |
-| Planned | The desktop in Tauri on WebView2 | Windows runner (D5) | Phase 13 |
+| Planned | The desktop's navigation and the remaining targets in Tauri on WebView2 | Windows runner (D5) | Phase 13; phase 8 measured the starts, the frame and the memory (above) |
 | Planned | Every target in §4 | Reference machine | Phase 13 |

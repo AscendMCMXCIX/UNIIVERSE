@@ -1,18 +1,21 @@
 "use server";
 
 import { revalidatePath } from "@/server/revalidate";
+import { headers } from "next/headers";
 import { after } from "next/server";
 import { getAppDb } from "@/server/bootstrap";
 import { currentSessionToken, requireOwner, requirePermission, requireSession } from "@/server/auth/session";
 import { isVerificationAccount } from "@/server/auth/verification-account";
+import { CERTIFICATION_VIEW_ONLY, isCertificationAccount } from "@/server/auth/certification-account";
 import { validatePasswordStrength, verifyPassword } from "@/server/auth/password";
-import { getUser, setPassword, UserError, type UserRecord } from "@/server/repositories/users";
+import { claimAttempt, clearFailures, throttleKey } from "@/server/auth/throttle";
+import { clientIp, tooManyAttempts } from "@/server/auth/sign-in";
+import { getUser, PASSWORD_CHANGED_ELSEWHERE, setOwnPassword, UserError, type UserRecord } from "@/server/repositories/users";
 import { groupsOf, levelOf } from "@/server/auth/member-admin";
 import { sanitiseAccessGroups } from "@/server/auth/permissions";
 import { completeLegacyProfile, type RiotIdInput } from "@/server/auth/signup";
 import { defaultPlatform } from "@/server/riot/configured";
 import { createVerifiedPlayerAccount, deleteAccount, deleteProfile, guardProfileAccount, reactivateWithTemporaryPassword, resetPasswordToTemporary, setAccountActive, setAccountRole, setAdministrator, withdrawTemporaryPassword } from "@/server/auth/account-admin";
-import { revokeOtherSessions } from "@/server/auth/sessions";
 import { createVerificationClient, verifyRiotIdentity, type IdentityCheck } from "@/server/riot/verify-identity";
 import { players as playersTable, users as usersTable } from "@/server/db/schema";
 import { eq } from "drizzle-orm";
@@ -260,22 +263,50 @@ export async function setAccountRoleAction(userId: string, role: "owner" | "play
  * new one is typed twice, and every other device is signed out (this one stays signed in). An
  * account that has no password yet (from the short-lived passwordless sign-in) sets its first
  * one here while its session lasts.
+ *
+ * Checking the current password is a guess like a sign-in's, so it draws on the sign-in's attempt
+ * budget (auth/sign-in.ts): the same two keys, the account with the address and the address alone,
+ * claimed before the check, on the website and the desktop alike. A refused attempt checks nothing;
+ * a wrong one stays counted and waits 400 ms; a right one is withdrawn and clears the account's
+ * failures, as a right sign-in does.
+ *
+ * The new password is written only if nothing changed the account since it was read here
+ * (repositories/users.ts, setOwnPassword; RV-S3-C1): a Reset password, a deactivation or "Sign out
+ * everywhere" committed while the passwords were checked stays in force, and the member is told to
+ * sign in again.
  */
 export async function changeOwnPasswordAction(input: { current: string; next: string; confirm: string }): Promise<Result> {
   try {
     const session = await requireSession();
     if (!session.userId) return { ok: false, error: "No account session." };
     if (isVerificationAccount(session)) return { ok: false, error: "This account's password is kept by the verify-account job; it cannot be changed here." };
+    // The certification account has no password of its own: its window's (auth/certification-account.ts).
+    if (isCertificationAccount(session)) return { ok: false, error: CERTIFICATION_VIEW_ONLY };
     if (input.next !== input.confirm) return { ok: false, error: "The two new passwords do not match." };
     const weak = validatePasswordStrength(input.next);
     if (weak) return { ok: false, error: weak };
     const db = await getAppDb();
     const [user] = await db.select().from(usersTable).where(eq(usersTable.id, session.userId));
     if (!user) return { ok: false, error: "Account not found." };
-    if (user.passwordHash && !(await verifyPassword(input.current, user.passwordHash))) return { ok: false, error: "Current password is incorrect." };
+    if (user.passwordHash) {
+      const ip = clientIp(await headers());
+      const keys = [throttleKey(user.username, ip), throttleKey("*", ip)];
+      const attempt = await claimAttempt(db, keys);
+      if (attempt.wait > 0) return { ok: false, error: tooManyAttempts(attempt.wait) };
+      const right = await verifyPassword(input.current, user.passwordHash).catch(async (err: unknown) => {
+        await attempt.withdraw(); // an error is not a wrong guess
+        throw err;
+      });
+      if (!right) {
+        // The attempt's rows stay: they are this failure.
+        await new Promise((r) => setTimeout(r, 400));
+        return { ok: false, error: "Current password is incorrect." };
+      }
+      await attempt.withdraw();
+      await clearFailures(db, keys[0]!);
+    }
     if (user.passwordHash && (await verifyPassword(input.next, user.passwordHash))) return { ok: false, error: "Choose a password different from the current one." };
-    await setPassword(db, user.id, input.next, { keepSessions: true });
-    await revokeOtherSessions(db, user.id, await currentSessionToken());
+    if (!(await setOwnPassword(db, user.id, input.next, { was: user.passwordHash, token: await currentSessionToken() }))) return { ok: false, error: PASSWORD_CHANGED_ELSEWHERE };
     await recordAudit(db, session, { action: "password.change", target: { type: "user", id: user.id, name: user.username } });
     revalidatePath("/settings");
     return { ok: true, data: null };

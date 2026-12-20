@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
-import { CONTROL_NAME, COPY_NAME, CopyBusyError, CopyStorageError, SEAL_NAME, type CopyRoot } from "./copy-files";
-import { classify, CopyStop, failureOf, openCopy, type CopyDeps, type CopyFailure } from "./copy-lifecycle";
+import { CONTROL_NAME, COPY_NAME, COPY_PG_MAJOR, CopyBusyError, CopyStorageError, SEAL_NAME, type CopyRoot } from "./copy-files";
+import { classify, CopyStop, failureOf, openCopy, type CopyDeps, type CopyFailure, type RebuildKind } from "./copy-lifecycle";
 import { CopyOpenError, CopyStuckError, dbFailure, dbReady, WorkerLoadError } from "./db-messages";
+import type { RecoveryLog } from "./recovery-log";
 
 /*
   The classifier (copy-lifecycle.ts): every row of the table, with its precedence, and the window's
@@ -14,6 +15,9 @@ import { CopyOpenError, CopyStuckError, dbFailure, dbReady, WorkerLoadError } fr
 const sealed = { creating: false, estimateLow: false };
 const creating = { creating: true, estimateLow: false };
 const f = (stage: CopyFailure["stage"], fields: Partial<CopyFailure> = {}): CopyFailure => ({ stage, message: "a failure", ...fields });
+
+/** The record's account: the one a start opens the copy for (CopyDeps.account). */
+const ACCOUNT = "9c3e1f2a-4b5d-4e6f-8a7b-0c1d2e3f4a5b";
 
 describe("classify, row by row", () => {
   it("1. unsupported: the features stage, a WebAssembly CompileError or LinkError", () => {
@@ -166,6 +170,7 @@ describe("the store openCopy is given", () => {
       image: async () => (calls.push("image"), new Blob(["the image"])),
       newCopyId: () => "a-copy",
       app: "2.0.0-test",
+      account: ACCOUNT,
       onStage: (stage) => void calls.push(`stage ${JSON.stringify(stage)}`),
       persist: async () => (calls.push("persist"), true),
       found: seen("found"),
@@ -212,7 +217,7 @@ describe("the store openCopy is given", () => {
 
 describe("a rebuild's times (rebuildMs): the control check, the old copy's removal and the new copy's making", () => {
   const client = { close: async () => {} };
-  const SEALED = { format: 1, copyId: "old-copy", createdAt: "2026-12-01T09:00:00.000Z", createdBy: "image", pgMajor: 19, app: "2.0.0-test" } as const;
+  const SEALED = { format: 1, copyId: "old-copy", createdAt: "2026-12-01T09:00:00.000Z", createdBy: "image", pgMajor: 19, app: "2.0.0-test", account: ACCOUNT } as const;
   const notFound = (name: string) => new DOMException(`${name} is not there`, "NotFoundError");
   type Disk = Map<string, string | null>;
   interface OnDisk {
@@ -284,6 +289,7 @@ describe("a rebuild's times (rebuildMs): the control check, the old copy's remov
       image: async () => (step("image"), new Blob(["the image"])),
       newCopyId: () => "new-copy",
       app: "2.0.0-test",
+      account: ACCOUNT,
       onStage: (stage) => step(`stage ${JSON.stringify(stage)}`),
       persist: async () => (step("persist"), true),
       ...fields?.({ step, disk }),
@@ -373,5 +379,95 @@ describe("a rebuild's times (rebuildMs): the control check, the old copy's remov
     expect(disk.get(SEAL_NAME)).toBe(JSON.stringify(SEALED));
     expect(calls).not.toContain("recordRebuild");
     expect(calls).not.toContain("open create");
+  });
+  it("refuses a copy sealed for another account, or for none (a seal made before 8s), before anything else: nothing opened, repaired or deleted", async () => {
+    const { account: _account, ...beforeAccounts } = SEALED;
+    for (const seal of [{ ...SEALED, account: "another-account" }, beforeAccounts]) {
+      // A Repair asked for, and damage marked, for that copy: neither runs for another account's copy.
+      for (const log of [{ rebuilds: [] }, { rebuilds: [], repair: { copyId: SEALED.copyId } }, { rebuilds: [], damaged: { copyId: SEALED.copyId } }]) {
+        const { deps, calls, disk } = onDisk({
+          entries: [
+            [COPY_NAME, null],
+            [SEAL_NAME, JSON.stringify(seal)],
+          ],
+          fields: ({ step }) => ({ log: { read: () => log, recordRebuild: () => step("recordRebuild"), markDamaged: () => step("markDamaged"), requestRepair: () => step("requestRepair"), clearRepair: () => step("clearRepair"), keepMarksFor: () => step("keepMarksFor") } }),
+        });
+        const stop = await openCopy(deps).catch((caught: unknown) => caught);
+        expect(stop, JSON.stringify([seal, log])).toBeInstanceOf(CopyStop);
+        // No copy id: Repair is never offered for it.
+        expect(stop).toMatchObject({ reason: "foreign", failure: null, copyId: null, copy: "kept" });
+        expect(calls.filter((call) => !call.startsWith("getDirectoryHandle") && !call.startsWith("getFileHandle"))).toEqual([]);
+        expect([...disk.keys()].sort()).toEqual([COPY_NAME, SEAL_NAME]);
+        expect(disk.get(SEAL_NAME)).toBe(JSON.stringify(seal));
+      }
+    }
+  });
+
+  it("refuses such a copy also when this build cannot open it, another PostgreSQL major's or, in a release build, an image's: nothing opened, repaired or deleted (RV-P-1)", async () => {
+    const { account: _account, ...beforeAccounts } = SEALED;
+    const older = COPY_PG_MAJOR - 1;
+    // SEALED was made from an image: a release build reads it as incompatible ("image"), a test build as sealed.
+    const cases = [
+      { seal: { ...SEALED, pgMajor: older, account: "another-account" }, release: false },
+      { seal: { ...beforeAccounts, pgMajor: older }, release: false },
+      { seal: { ...SEALED, account: "another-account" }, release: true },
+      { seal: beforeAccounts, release: true },
+    ];
+    for (const { seal, release } of cases) {
+      // A Repair asked for that copy, or damage marked on it: neither runs for another account's copy.
+      for (const log of [{ rebuilds: [] }, { rebuilds: [], repair: { copyId: SEALED.copyId } }, { rebuilds: [], damaged: { copyId: SEALED.copyId } }]) {
+        const { deps, calls, disk } = onDisk({
+          entries: [
+            [COPY_NAME, null],
+            [SEAL_NAME, JSON.stringify(seal)],
+          ],
+          fields: ({ step }) => ({ release, log: { read: () => log, recordRebuild: () => step("recordRebuild"), markDamaged: () => step("markDamaged"), requestRepair: () => step("requestRepair"), clearRepair: () => step("clearRepair"), keepMarksFor: () => step("keepMarksFor") } }),
+        });
+        const stop = await openCopy(deps).catch((caught: unknown) => caught);
+        const label = JSON.stringify([seal, release, log]);
+        expect(stop, label).toBeInstanceOf(CopyStop);
+        expect(stop, label).toMatchObject({ reason: "foreign", failure: null, copyId: null, copy: "kept" });
+        // Only the two reads: no control check, no count, no removal, no worker, no stage.
+        expect(calls.filter((call) => !call.startsWith("getDirectoryHandle") && !call.startsWith("getFileHandle")), label).toEqual([]);
+        expect([...disk.keys()].sort(), label).toEqual([COPY_NAME, SEAL_NAME]);
+        expect(disk.get(SEAL_NAME), label).toBe(JSON.stringify(seal));
+      }
+    }
+  });
+
+  it("still rebuilds the account's own copy that this build cannot open, and a Repair of it, sealing the new one for the account (RV-P-1)", async () => {
+    const cases = [
+      { seal: { ...SEALED, pgMajor: COPY_PG_MAJOR - 1 }, release: false },
+      { seal: SEALED, release: true },
+    ];
+    const logs: Array<{ log: RecoveryLog; kind: RebuildKind }> = [
+      { log: { rebuilds: [] }, kind: "incompatible" },
+      { log: { rebuilds: [], repair: { copyId: SEALED.copyId } }, kind: "member" },
+    ];
+    for (const { seal, release } of cases) {
+      for (const { log, kind } of logs) {
+        const { deps, calls, disk } = onDisk({
+          entries: [
+            [COPY_NAME, null],
+            [SEAL_NAME, JSON.stringify(seal)],
+          ],
+          fields: ({ step }) => ({ release, log: { read: () => log, recordRebuild: () => step("recordRebuild"), markDamaged: () => step("markDamaged"), requestRepair: () => step("requestRepair"), clearRepair: () => step("clearRepair"), keepMarksFor: () => step("keepMarksFor") } }),
+        });
+        const label = JSON.stringify([seal, release, log]);
+        expect(await openCopy(deps), label).toMatchObject({ store: "opfs", repaired: kind, seal: { copyId: "new-copy", account: ACCOUNT } });
+        expect(calls, label).toEqual(expect.arrayContaining(["control", "recordRebuild", `removeEntry ${SEAL_NAME}`, `removeEntry ${COPY_NAME}`, "open create"]));
+        expect(JSON.parse(disk.get(SEAL_NAME)!), label).toMatchObject({ copyId: "new-copy", account: ACCOUNT });
+      }
+    }
+  });
+
+  it("seals a copy it makes with the account, and opens the account's own copy", async () => {
+    const first = onDisk();
+    const made = await openCopy(first.deps);
+    expect(made.seal.account).toBe(ACCOUNT);
+    expect(JSON.parse(first.disk.get(SEAL_NAME)!)).toMatchObject({ copyId: "new-copy", account: ACCOUNT });
+    const own = onDisk({ entries: sealedCopy() });
+    expect(await openCopy(own.deps)).toMatchObject({ store: "opfs", seal: SEALED });
+    expect(own.calls).toContain("open open");
   });
 });

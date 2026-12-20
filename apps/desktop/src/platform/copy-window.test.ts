@@ -15,10 +15,10 @@ const opened = { client: { close: vi.fn(async () => {}) }, report: { type: "unii
 vi.mock(import("./local-db"), async (importOriginal) => ({ ...(await importOriginal()), openLocalDatabase: vi.fn(async () => opened as never) }));
 
 const { openLocalDatabase } = await import("./local-db");
-const { copyText, reloadWindow, stopDetails, windowCopyDeps, windowLog } = await import("./copy-window");
+const { copyText, readCopyFinding, reloadWindow, stopDetails, windowCopyDeps, windowLog } = await import("./copy-window");
 
 const startWorker = () => ({}) as Worker;
-const handlers = { onStage: vi.fn(), onRuntime: vi.fn() };
+const handlers = { onStage: vi.fn(), onRuntime: vi.fn(), account: "6a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d" };
 const items = new Map<string, string>();
 const storage = { getDirectory: vi.fn(async () => ({ kind: "the root" })), estimate: vi.fn(async () => ({ quota: 100, usage: 10 })), persist: vi.fn(async () => true), persisted: vi.fn(async () => false) };
 const reload = vi.fn();
@@ -88,10 +88,20 @@ describe("openCopy's dependencies in the window", () => {
     expect(vi.mocked(openLocalDatabase)).not.toHaveBeenCalled();
   });
 
-  it("refuse memory in a flavor that cannot keep the copy there: the release build", async () => {
+  it("make a copy in memory in the copy's worker, in its memory mode, where the flavor has no opener of its own: the release build (8s)", async () => {
+    storage.getDirectory.mockClear();
     const deps = windowCopyDeps({ release: true, startWorker }, "memory", windowLog(), handlers);
-    await expect(deps.open(meta({ mode: "create", store: "memory" }), () => {})).rejects.toThrow("this build keeps the local copy on disk only");
-    expect(vi.mocked(openLocalDatabase)).not.toHaveBeenCalled();
+    const onWorkerStage = vi.fn();
+    expect(await deps.open(meta({ mode: "create", store: "memory" }), onWorkerStage)).toBe(opened);
+    expect(vi.mocked(openLocalDatabase)).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(openLocalDatabase).mock.calls[0]![0]).toBe(startWorker);
+    expect(vi.mocked(openLocalDatabase).mock.calls[0]![1]).toEqual({ mode: "memory", name: "uniiverse-copy" });
+    // The private file system is not asked for anything.
+    expect(storage.getDirectory).not.toHaveBeenCalled();
+  });
+
+  it("carry the account the start opens the copy for", () => {
+    expect(windowCopyDeps({ release: true, startWorker }, "opfs", windowLog(), handlers).account).toBe(handlers.account);
   });
 
   it("run the control check in the flavor's worker, in its own directory (never the copy's), with the same migrations, and close its database once ready", async () => {
@@ -128,11 +138,69 @@ describe("openCopy's dependencies in the window", () => {
   });
 });
 
+/** A root holding the copy's directory and the seal `text`, or nothing at all. */
+const rootWith = (text: string | null) => ({
+  getDirectoryHandle: async () => {
+    if (text === null) throw new DOMException("none", "NotFoundError");
+    return {};
+  },
+  getFileHandle: async () => {
+    if (text === null) throw new DOMException("none", "NotFoundError");
+    return { getFile: async () => ({ text: async () => text }) };
+  },
+  removeEntry: async () => {},
+});
+
+describe("what a Disk start finds of the copy (readCopyFinding, 8s)", () => {
+  it("finds no copy where the web view has no private file system at all, so the copy's opening stops as unsupported, as before 8s (WebKitGTK)", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      vi.stubGlobal("navigator", { storage: {} });
+      expect(await readCopyFinding(true)).toEqual({ state: "none" });
+      vi.stubGlobal("navigator", {});
+      expect(await readCopyFinding(false)).toEqual({ state: "none" });
+      expect(error).not.toHaveBeenCalled();
+    } finally {
+      error.mockRestore();
+    }
+  });
+
+  it("reads the account a sealed copy holds, none where there is no copy, and a root that cannot be given as unreadable, naming only the error's kind", async () => {
+    const seal = { format: 1, copyId: "copy-1", createdAt: "2026-12-19T00:00:00.000Z", createdBy: "empty", pgMajor: 19, app: version, account: handlers.account };
+    vi.stubGlobal("navigator", { storage: { getDirectory: async () => rootWith(JSON.stringify(seal)) } });
+    expect(await readCopyFinding(true)).toEqual({ state: "sealed", account: handlers.account });
+    vi.stubGlobal("navigator", { storage: { getDirectory: async () => rootWith(null) } });
+    expect(await readCopyFinding(true)).toEqual({ state: "none" });
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      vi.stubGlobal("navigator", { storage: { getDirectory: async () => Promise.reject(new DOMException("a private path", "SecurityError")) } });
+      expect(await readCopyFinding(true)).toEqual({ state: "unreadable" });
+      expect(error.mock.calls).toEqual([["[desktop] the local copy's seal could not be read:", "SecurityError"]]);
+    } finally {
+      error.mockRestore();
+    }
+  });
+
+  it("passes on the account a seal of this format names when this build cannot open its copy, so that row 9 stops another account's before the check; another format's seal names none (RV-P-1)", async () => {
+    const seal = { format: 1, copyId: "copy-1", createdAt: "2026-12-19T00:00:00.000Z", createdBy: "empty", pgMajor: 19, app: version, account: "another-account" };
+    const { account: _account, ...beforeAccounts } = seal;
+    const finds = async (text: unknown, release: boolean) => {
+      vi.stubGlobal("navigator", { storage: { getDirectory: async () => rootWith(JSON.stringify(text)) } });
+      return readCopyFinding(release);
+    };
+    expect(await finds({ ...seal, pgMajor: 18 }, false)).toEqual({ state: "incompatible", account: "another-account" });
+    expect(await finds({ ...beforeAccounts, pgMajor: 18 }, false)).toEqual({ state: "incompatible", account: null });
+    expect(await finds({ ...seal, createdBy: "image" }, true)).toEqual({ state: "incompatible", account: "another-account" });
+    expect(await finds({ ...seal, createdBy: "image", account: handlers.account }, true)).toEqual({ state: "incompatible", account: handlers.account });
+    expect(await finds({ format: 2, copyId: "copy-2", account: "another-account" }, true)).toEqual({ state: "incompatible" });
+  });
+});
+
 describe("the start screen's web actions", () => {
   it("Copy details: the allowlist, with what the window knows, and the copy's age from its seal", async () => {
     const log = windowLog();
     const stop = new CopyStop("app-broken", { stage: "migrate", name: "DatabaseError", code: "42P01", tag: "e2e-broken", message: 'relation "a private name" does not exist' }, "copy-1", "kept");
-    const seal = { format: 1, copyId: "copy-1", createdAt: new Date(Date.now() - 3 * 24 * 60 * 60 * 1000 - 1000).toISOString(), createdBy: "image" as const, pgMajor: 19, app: "2.0.0-test" };
+    const seal = { format: 1, copyId: "copy-1", createdAt: new Date(Date.now() - 3 * 24 * 60 * 60 * 1000 - 1000).toISOString(), createdBy: "image" as const, pgMajor: 19, app: "2.0.0-test", account: null };
     const text = await stopDetails(stop, { log, found: { state: "sealed", seal } });
     expect(text.split("\n")).toEqual([
       "UNIIVERSE start details",

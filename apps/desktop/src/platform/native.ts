@@ -2,8 +2,8 @@
   The native shell's commands, typed, in the only module that calls them (docs/2.0/decisions/0002-desktop-shell.md).
 
   Each command is granted by name in src-tauri/capabilities/main.json and checks its own arguments
-  again (src-tauri/src/server.rs: the server, the paths, the methods, the token), so nothing here is
-  a security boundary. It is the one place where the page's code meets the shell, and the one place
+  again (src-tauri/src/commands.rs and server.rs: the attempt, the paths, the methods, the session),
+  so nothing here is a security boundary. It is the one place where the page's code meets the shell, and the one place
   their contract is written down: a command's arguments and answer here match its Rust signature in
   src-tauri/src/commands.rs.
 
@@ -14,15 +14,19 @@
   stand-in) every command fails with the kind "unavailable", and nothing is sent anywhere.
 */
 import { invoke } from "@tauri-apps/api/core";
+import type { CopyMode } from "./copy-store";
+import { RESIDUAL_KINDS, type ResidualKind } from "./device-advice";
 
 export type NativeErrorKind =
   /** This build has no usable server address, or the credential store could not be opened. */
   | "origin"
   /** Not one of the server's desktop endpoints. */
   | "path"
-  /** A method other than GET or POST. */
+  /** A method other than GET or POST, or one the path does not take. */
   | "method"
-  /** No session is stored on this device. */
+  /** A command's argument is not in the shape it takes (a sign-in's attempt id that is not a UUID): nothing was sent. */
+  | "invalid"
+  /** No live session is stored on this device. */
   | "signedOut"
   | "credentialStore"
   /** No connection could be made: nothing was sent. */
@@ -32,12 +36,54 @@ export type NativeErrorKind =
   | "badResponse"
   | "tooLarge"
   | "update"
+  /** The web view does not use the data folder the shell chose, or that could not be told (8o), or the live session's member does not own the window's folder: a sign-in or a server request sent nothing. */
+  | "dataFolder"
   /** The shell refused the command itself (not granted). */
   | "refused"
   /** Not running in the shell. */
-  | "unavailable";
+  | "unavailable"
+  /*
+    The kinds of the identity changes (local-protection §3.3-3.4; the shell's commit, sign-out and
+    restart, 8p). The page's sign-in has a message for each (platform/sign-in.ts, 8t).
+  */
+  /** A sign-out or another sign-in on this PC came while the sign-in was on its way, so its session was not kept (8p). */
+  | "sessionChanged"
+  /** The app's state on this PC could not be written, so the sign-in's session was not kept (8p). */
+  | "storage"
+  /** The app is restarting for an identity change, and sends nothing until it has (8p). */
+  | "restarting"
+  /*
+    The protection's kinds (8ab; encryption-gate.md §2.5, §3.2, §3.11).
+  */
+  /** This start's web view could not be set up to keep the team's data off the drive (WebView2's policies, its crash reports' folder, or InPrivate): a sign-in or a server request sent nothing. */
+  | "protection"
+  /** A copy-only route (phase 9) in a Disk process whose drive reading refused since it started: nothing was sent. */
+  | "protectionChanged"
+  /** A copy-only route (phase 9) whose reading before the write failed: its answer is not given, and reads as a failed pull. */
+  | "protectionUnread";
 
-const KINDS: ReadonlySet<string> = new Set<NativeErrorKind>(["origin", "path", "method", "signedOut", "credentialStore", "unreachable", "noAnswer", "badResponse", "tooLarge", "update", "refused", "unavailable"]);
+const KINDS: ReadonlySet<string> = new Set<NativeErrorKind>([
+  "origin",
+  "path",
+  "method",
+  "invalid",
+  "signedOut",
+  "credentialStore",
+  "unreachable",
+  "noAnswer",
+  "badResponse",
+  "tooLarge",
+  "update",
+  "refused",
+  "unavailable",
+  "dataFolder",
+  "sessionChanged",
+  "storage",
+  "restarting",
+  "protection",
+  "protectionChanged",
+  "protectionUnread",
+]);
 
 export class NativeError extends Error {
   constructor(
@@ -114,9 +160,11 @@ async function command<T>(name: string, args?: Record<string, unknown>): Promise
 }
 
 /*
-  The session's end. The shell forgets the token when the server answers 401, and has none once
-  signed out; either way the page learns of it here, whichever request found out first, so the app
-  can ask for a sign-in (phase 8) rather than fail call by call.
+  The session's end. The shell ends the stored session when the server answers an action call 401
+  for its token (the reply's `ended`), and has none once signed out; either way the page learns of
+  it here, whichever request found out first, so the app can ask for a sign-in rather than fail call
+  by call. A 401 for an older session's token, which a sign-in replaced while the call was out, ends
+  nothing (PLAN-phase8.md K3, RC1): the reply's `ended` is false, and the newer session stays.
 */
 const signedOutListeners = new Set<() => void>();
 
@@ -136,19 +184,99 @@ function reportSignedOut(): void {
   }
 }
 
-/** A server answer as the shell passes it on: the status and the JSON body (null for an empty or unreadable error answer). */
+/** A server answer as the shell passes it on: the status, the JSON body (null for an empty or unreadable error answer), and whether this answer ended the stored session. */
 export interface ServerReply {
   status: number;
   body: unknown;
+  /** True when this answer ended the session the request was sent with, which is still the stored one (a 401). */
+  ended: boolean;
+  /**
+   * Whether the page may keep this answer in a copy on the drive (8ab; encryption-gate.md §2.5): true
+   * only in a Disk process whose drive's protection has not changed, under a full confirming reading
+   * no older than 60 s when the answer arrived. A missing or other value reads as false. Phase 9 adds
+   * its `stamp` beside it (X9); a field the shell adds is passed on as it is.
+   */
+  disk: boolean;
 }
 
-/** session_status. */
-export interface SessionStatus {
-  signedIn: boolean;
+/** A residual place Windows may write the app's memory to, on a drive that is not confirmed (encryption-gate.md §2.3). */
+export interface ResidualPlace {
+  kind: ResidualKind;
+  /** Its drive's letter, such as "D"; null when none could be told. */
+  drive: string | null;
+}
+
+/** Why the drive's protection is not confirmed (encryption-gate.md §3.11). */
+export type ProtectionReason = "off" | "clearKey" | "converting" | "decrypting" | "suspended" | "locked" | "unknown";
+
+interface StatusOf {
   /** The server this build talks to, as an origin. */
   server: string;
   /** Whether this build checks for updates. */
   updates: boolean;
+  /** Where the copy may be kept (K17), as the shell's start decided it; it never changes within a process. A missing or unknown value reads as "memory". */
+  copy: CopyMode;
+  /** The drive letter the protection's reason concerns, such as "D"; null when none. */
+  drive: string | null;
+  /** A Disk process in which a reading of the drive refused since it started (encryption-gate.md §2.5). A missing or other value reads as false. */
+  changed: boolean;
+  /** This start removed a copy kept on the drive in Disk mode (§3.1, §5.3). A missing or other value reads as false. */
+  removed: boolean;
+  /** The residual places that are not confirmed (§2.3): only known kinds, each with a drive letter or null. */
+  residual: ResidualPlace[];
+}
+
+/** The latest reading of the drive's protection: why it did not confirm it, or null when it did. */
+interface ProtectionOf {
+  reason: ProtectionReason | null;
+}
+
+/** session_status: the session the shell holds, never its token (src-tauri/src/commands.rs, SessionState). */
+export type SessionStatus =
+  /** No session. `notice` says why, when the shell knows: the account ended (K3), until a sign-in claims the folder. */
+  | (StatusOf & ProtectionOf & { state: "none"; notice?: "accountEnded" })
+  /** A sign-out, a member switch or an ended account's removal is restarting the app (K2): nothing else is read or sent until it has. */
+  | (StatusOf & ProtectionOf & { state: "restarting" })
+  /** A newer app's session, or a newer app's web folder, kept as it is. */
+  | (StatusOf & ProtectionOf & { state: "newer" })
+  /**
+   * A live or ended session this process does not use. `dataFolder`: the web view's folder is not
+   * the one the shell chose, or that could not be told (8o); or a live session's member does not
+   * own the window's folder, as after a start that read the record as absent or unreadable, or
+   * between a member switch's record and its restart (LP1; RV-F1-1). `protection`: its web view
+   * could not be set up to keep the team's data off the drive (8ab). Nothing of the session is
+   * given; `reason` names the block (commands.rs's `SessionState::Blocked` and `Block`).
+   */
+  | (StatusOf & { state: "blocked"; reason: "dataFolder" | "protection" })
+  /** A session that ended: hidden, with no snapshot. */
+  | (StatusOf & ProtectionOf & { state: "ended"; userId: string; endedAt: number })
+  | (StatusOf & ProtectionOf & {
+      state: "live";
+      userId: string;
+      /** The device's times, in milliseconds since the epoch. */
+      signedInAt: number;
+      expiresAt: number;
+      /** The server's session snapshot, or null when none is stored: a refresh then gives it. */
+      snapshot: unknown;
+      facts: unknown;
+      /** With `refresh`: whether the server's answer updated the session. */
+      refreshed?: boolean;
+      /** With `refresh`: the server refused this version (426); the session is kept. */
+      outdated?: boolean;
+    });
+
+/** sign_in's answer: `{ok: true}` after a 200, otherwise the server's refusal, reduced to `{ok: false, error, message?, retryAfter?}`. Never the token. */
+export interface SignInReply {
+  status: number;
+  body: unknown;
+  /** Whether the app restarts now: true after another member's sign-in, which leaves the previous member's folder for a new one (8p). */
+  restarting: boolean;
+}
+
+/** sign_out's answer. */
+export interface SignedOut {
+  /** Whether the app restarts now: true once the sign-out is made on this PC (K2). */
+  restarting: boolean;
 }
 
 /** update_check: an update found and verified as offered, not yet installed. */
@@ -159,22 +287,58 @@ export interface UpdateInfo {
   date: string | null;
 }
 
-export function sessionStatus(): Promise<SessionStatus> {
-  return command<SessionStatus>("session_status");
+const KNOWN_RESIDUAL: ReadonlySet<string> = new Set<string>(RESIDUAL_KINDS);
+
+/** The residual places the shell gave: only entries of a known kind with a drive letter or null; anything else, none. */
+function residualPlaces(given: unknown): ResidualPlace[] {
+  if (!Array.isArray(given)) return [];
+  return given.flatMap((entry: unknown): ResidualPlace[] => {
+    if (typeof entry !== "object" || entry === null) return [];
+    const { kind, drive } = entry as { kind?: unknown; drive?: unknown };
+    if (typeof kind !== "string" || !KNOWN_RESIDUAL.has(kind)) return [];
+    if (drive !== null && typeof drive !== "string") return [];
+    return [{ kind: kind as ResidualKind, drive }];
+  });
 }
 
-/** Signs in on the server; the answer comes back without the token, which the shell keeps. */
-export function signIn(username: string, password: string): Promise<ServerReply> {
-  return command<ServerReply>("sign_in", { username, password });
+/**
+ * The session as the shell holds it; with `refresh`, a live session is first asked of the server
+ * (or the shell's early check is joined). Every status, the start's check's answer among them, is
+ * received here (X13). The copy's mode is "disk" only when the shell says so; `changed` and
+ * `removed` are true only when it says so, and `residual` holds only the places it names in full.
+ */
+export async function sessionStatus(options: { refresh?: boolean } = {}): Promise<SessionStatus> {
+  const status = await command<SessionStatus>("session_status", { refresh: options.refresh === true });
+  if (typeof status !== "object" || status === null) return status;
+  const given = status as { copy?: unknown; changed?: unknown; removed?: unknown; residual?: unknown };
+  const copy: CopyMode = given.copy === "disk" ? "disk" : "memory";
+  return { ...status, copy, changed: given.changed === true, removed: given.removed === true, residual: residualPlaces(given.residual) };
 }
 
-/** Ends the session on the server when it can be reached, and forgets it on this device either way. */
-export async function signOut(): Promise<void> {
-  await command<null>("sign_out");
+/**
+ * Signs in on the server. `attempt` is a UUID the page makes once for each typed attempt
+ * (crypto.randomUUID()): the shell sends one request for it, and the same attempt sent again gets
+ * the first one's answer (K11). The answer never carries the token, which the shell keeps.
+ */
+export function signIn(attempt: string, username: string, password: string): Promise<SignInReply> {
+  return command<SignInReply>("sign_in", { attempt, username, password });
+}
+
+/**
+ * Forgets the session on this device before anything touches the network (K2): the shell leaves the
+ * member's folder for a new one with no owner, keeps the token only to end it, moves the members'
+ * pictures out and restarts the app; the next process ends the session on the server.
+ */
+export async function signOut(): Promise<SignedOut> {
+  const reply = await command<SignedOut>("sign_out");
   reportSignedOut();
+  return reply;
 }
 
-/** A request to one of the server's desktop endpoints, with the stored session. */
+/**
+ * A request to one of the server's desktop endpoints, with the stored session: refused with nothing
+ * sent where the session status blocks it (`dataFolder`, `protection`).
+ */
 export async function serverRequest(method: "GET" | "POST", path: string, body?: unknown): Promise<ServerReply> {
   let reply: ServerReply;
   try {
@@ -183,8 +347,11 @@ export async function serverRequest(method: "GET" | "POST", path: string, body?:
     if (error instanceof NativeError && error.kind === "signedOut") reportSignedOut();
     throw error;
   }
-  if (reply.status === 401) reportSignedOut();
-  return reply;
+  // Only an answer that ended the stored session: never a bare 401 (K3).
+  if (reply.ended === true) reportSignedOut();
+  // Kept on the drive only when the shell marks it so (8ab): anything else, a missing mark included, is false.
+  if (typeof reply !== "object" || reply === null) return reply;
+  return { ...reply, disk: (reply as { disk?: unknown }).disk === true };
 }
 
 export function updateCheck(): Promise<UpdateInfo | null> {

@@ -1,11 +1,11 @@
 import { createHmac } from "node:crypto";
-import { and, desc, eq, lte } from "drizzle-orm";
+import { and, desc, eq } from "drizzle-orm";
 import type { Db } from "@/server/db/types";
-import { auditEvents, sessions, users } from "@/server/db/schema";
+import { auditEvents, users } from "@/server/db/schema";
 import { defineJob } from "./registry";
 import { createUser, findUserByUsername, setPassword } from "@/server/repositories/users";
 import { verifyPassword } from "@/server/auth/password";
-import { revokeAllSessions } from "@/server/auth/sessions";
+import { revokeAllSessions, revokeSessionsBegunBefore } from "@/server/auth/sessions";
 import { recordAudit } from "@/server/audit/log";
 import { VERIFY_DISPLAY_NAME, VERIFY_USERNAME } from "@/server/auth/verification-account";
 
@@ -129,10 +129,12 @@ async function keepAccount(db: Db, password: string, before: string | null): Pro
     await recordAudit(db, JOB, { action: "account.password-withdrawn", target: { type: "user", id: existing.id, name: VERIFY_USERNAME }, details: { purpose: "production verification", reason: "access, profile or name changed" } });
     return { ok: false, error: `The account "${VERIFY_USERNAME}" no longer has only the default member access, or its profile or name changed; its password was withdrawn, so its key no longer opens it.`, summary: { username: VERIFY_USERNAME, state: "withdrawn" } };
   }
-  // A sign-in that checked the derived password just before the withdrawal can create its session
-  // just after it. So while the job's own withdrawn account (its audit record says so) is still
-  // changed and has no password, every run ends its sessions again: such a session lasts until the
-  // next run at most. Never for any other account of that name.
+  // A sign-in opens its session only if the password it checked is still the account's, under the
+  // account's row lock (auth/sign-in.ts, createSessionForSignIn): one that checked the derived
+  // password just before the withdrawal is refused, or the withdrawal's revocation ends the session
+  // it opened first. As a second guard, while the job's own withdrawn account (its audit record says
+  // so) is still changed and has no password, every run ends its sessions again: a session that
+  // slipped through lasts until the next run at most. Never for any other account of that name.
   if (!plain && !existing.passwordHash && (await withdrawnByThisJob(db, existing.id))) await revokeAllSessions(db, existing.id);
   // Deactivated is the owner's off switch, whatever else it is: nothing signs in to it. The plain
   // account's password still follows a change of the key (and its sessions end), so reactivating it
@@ -172,10 +174,14 @@ async function withdrawCronPassword(db: Db, cron: string): Promise<void> {
 const SETTLE_MS = 60_000;
 
 /**
- * A sign-in that checked the old password just before this job changed it can create its session
- * just after the change, which ended every session then open. So each later run ends the account's
- * sessions begun before SETTLE_MS after the job's last change of the password: such a session
- * lasts until the next run at most. The Production check signs in afresh on every run.
+ * A sign-in that checked the old password just before this job changed it keeps no session: it opens
+ * one only with the password the account still has, under the account's row lock (auth/sign-in.ts,
+ * createSessionForSignIn), so it is refused, or the change's revocation ends the session it opened
+ * first. As a second guard, each later run ends the account's sessions begun before SETTLE_MS after
+ * the job's last change of the password: a session that slipped through lasts until the next run at
+ * most. The Production check signs in afresh on every run. Both kinds end, through the session store,
+ * which notes each desktop row as every revocation does (auth/sessions.ts; PLAN-phase8 K3): nothing
+ * keeps this account off the desktop, so a PC may hold one of its sessions.
  */
 async function endRacedSessions(db: Db, userId: string): Promise<void> {
   const [last] = await db
@@ -185,7 +191,7 @@ async function endRacedSessions(db: Db, userId: string): Promise<void> {
     .orderBy(desc(auditEvents.at))
     .limit(1);
   if (!last) return;
-  await db.delete(sessions).where(and(eq(sessions.userId, userId), lte(sessions.createdAt, new Date(last.at.getTime() + SETTLE_MS))));
+  await revokeSessionsBegunBefore(db, userId, new Date(last.at.getTime() + SETTLE_MS));
 }
 
 /** This job withdrew this account's password before (Admin → Audit Logs). */

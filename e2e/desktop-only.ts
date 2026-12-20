@@ -26,6 +26,7 @@ export const DESKTOP_ONLY_SPECS: readonly string[] = [
   "card-layout.spec.ts",
   "card-names.spec.ts",
   "card-studio.spec.ts",
+  "certification-account.spec.ts",
   "champion-intel-workspace.spec.ts",
   "demo-viewer.spec.ts",
   "design-parity.spec.ts",

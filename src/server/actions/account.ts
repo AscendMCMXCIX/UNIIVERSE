@@ -10,6 +10,7 @@ import { invalidatePublicTeam } from "@/server/public/team";
 import { normaliseSocialLinks, SOCIAL_LABELS, type SocialKind, type SocialLinks } from "@/domain/social-links";
 import { decodeDataUrl } from "@/server/images";
 import { isVerificationAccount } from "@/server/auth/verification-account";
+import { CERTIFICATION_VIEW_ONLY, isCertificationAccount } from "@/server/auth/certification-account";
 import { currentSessionToken } from "@/server/auth/session";
 import { revokeOtherSessions } from "@/server/auth/sessions";
 
@@ -37,6 +38,7 @@ export async function changeUsernameAction(username: string): Promise<Result<{ u
     const session = await requireSession();
     if (!session.userId) return { ok: false, error: "No account session." };
     if (isVerificationAccount(session)) return { ok: false, error: KEPT_BY_JOB };
+    if (isCertificationAccount(session)) return { ok: false, error: CERTIFICATION_VIEW_ONLY };
     const db = await getAppDb();
     const r = await changeUsername(db, session.userId, username);
     // Members' own changes are in the activity log since OD9 (23 Nov 2026), without the names themselves.
@@ -54,6 +56,7 @@ export async function changeDisplayNameAction(displayName: string): Promise<Resu
     const session = await requireSession();
     if (!session.userId) return { ok: false, error: "No account session." };
     if (isVerificationAccount(session)) return { ok: false, error: KEPT_BY_JOB };
+    if (isCertificationAccount(session)) return { ok: false, error: CERTIFICATION_VIEW_ONLY };
     if (typeof displayName !== "string") return { ok: false, error: "Enter a display name." };
     const db = await getAppDb();
     const before = await getUser(db, session.userId);

@@ -16,6 +16,13 @@
   any program on the computer can use: it is for the check only. Build again with tauri build before
   running that binary as the app; installers are never made from it.
 
+  It also has the native check's cut switch (CUT_FEATURE, the shell's native-check-cuts feature;
+  src/commands.rs, CUT_VARIABLE; RV-F2-1): with UNIIVERSE_CUT_AFTER in its environment, a process
+  stops after that step of an identity change, as a process cut there would (LM15). No other build
+  has it: the feature is no default, and only these builds name it. D2's check package, which the
+  runner packs from this release shell, carries it with them (RV-F2-R2); the release build, its NSIS
+  installer and anything the workflow uploads never do.
+
     node scripts/webdriver-build.mjs
 */
 import { spawnSync } from "node:child_process";
@@ -35,6 +42,15 @@ export const WRY_DEFAULT_ARGS = "--disable-features=msWebOOUI,msPdfOOUI,msSmartS
 export const WRY_VERSION = "0.58.2";
 /** A DevTools port of the system's choosing, written to the DevToolsActivePort file msedgedriver reads. */
 export const DEVTOOLS_PORT_ARG = "--remote-debugging-port=0";
+/** The shell's Cargo feature that compiles the native check's cut switch in (src-tauri/Cargo.toml; RV-F2-1): the WebDriver builds' alone. */
+export const CUT_FEATURE = "native-check-cuts";
+
+/**
+ * What the WebDriver build adds to tauri build's arguments: its configuration file (webdriverConfig's, at `file`), merged
+ * last, and the cut switch's feature. The feature comes last: tauri build's --features takes every value after it.
+ * @param {string} file
+ */
+export const webdriverArgs = (file) => ["--config", file, "--features", CUT_FEATURE];
 
 /**
  * The configuration tauri build merges for the WebDriver build: every window as tauri.conf.json has it,
@@ -60,10 +76,11 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   const file = join(root, "src-tauri", "target", "webdriver.conf.json");
   mkdirSync(dirname(file), { recursive: true });
   writeFileSync(file, `${JSON.stringify(webdriverConfig(conf), null, 2)}\n`);
-  console.log(`The WebDriver build (the release build with a DevTools port): tauri build --no-bundle --config ${file}`);
+  const args = ["build", "--no-bundle", ...webdriverArgs(file)];
+  console.log(`The WebDriver build (the release build with a DevTools port and the cut switch): tauri ${args.join(" ")}`);
   // The Tauri CLI's own entry point through this Node, so no shell parses the arguments.
   const cli = createRequire(import.meta.url).resolve("@tauri-apps/cli/tauri.js");
-  const build = spawnSync(process.execPath, [cli, "build", "--no-bundle", "--config", file], { cwd: root, stdio: "inherit" });
+  const build = spawnSync(process.execPath, [cli, ...args], { cwd: root, stdio: "inherit" });
   if (build.error) console.error(build.error.message);
   process.exit(build.status ?? 1);
 }

@@ -35,10 +35,16 @@ import {
   type RuntimeNotices,
   type StopAction,
 } from "./start-screen-model";
+import { residualLines, useProtection } from "./protection-state";
+import { ACTION_LABELS, CHANGED_LINES, MEMORY_LINE, sessionScreen, type ConnectionReason, type SessionAction, type SessionScreenKind } from "./session-screens";
+import type { ProtectionChange } from "./start-status";
 
 /** What the start screen shows. */
 export type StartView =
-  | { kind: "stage"; stage: StartStage; slow: boolean }
+  /** `memory`: a Memory start, whose line is encryption-gate.md §5.1's (session-screens.ts, MEMORY_LINE). */
+  | { kind: "stage"; stage: StartStage; slow: boolean; memory?: true }
+  /** A session screen (session-screens.ts): the start's own stops and steps before any copy (8s). */
+  | { kind: "session"; screen: SessionScreenKind; reason?: ConnectionReason }
   | { kind: "stop"; reason: StopReason; copy: StopCopy; shown: string; actions: readonly StopAction[]; details(): Promise<string> }
   | { kind: "failed"; message: string };
 
@@ -52,6 +58,9 @@ export interface StartActions {
 }
 
 const stageKey = (stage: StartStage) => (typeof stage === "object" ? `replacing-${stage.replacing}` : stage);
+
+const nothing = () => {};
+const NO_SESSION_ACTIONS: SessionActions = { tryAgain: nothing, signOut: nothing, continue: nothing, openWebsite: nothing };
 
 function StopPanel({ view, actions }: { view: Extract<StartView, { kind: "stop" }>; actions: Pick<StartActions, "tryAgain" | "copy"> & { repair?: () => void } }) {
   const screen = screenFor(view.reason, view.copy);
@@ -111,7 +120,56 @@ function StopPanel({ view, actions }: { view: Extract<StartView, { kind: "stop" 
 }
 
 /** The start screen: the stage line, a stop screen, or the start's failure. */
-export function StartScreen({ view, actions }: { view: StartView; actions: Pick<StartActions, "tryAgain" | "copy"> & { repair?: () => void } }) {
+/** What the session screens' actions do (start.ts gives them). */
+export type SessionActions = Record<SessionAction, () => void>;
+
+/** A session screen: its title, its paragraphs and its actions, the first focused (or the title, with none). */
+export function SessionPanel({ view, actions }: { view: Extract<StartView, { kind: "session" }>; actions: SessionActions }) {
+  const screen = sessionScreen(view.screen, view.reason);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const none = screen.actions.length === 0;
+  useEffect(() => {
+    if (none) heading.current?.focus();
+  }, [none, view.screen]);
+  return (
+    <main className="fixed inset-0 grid place-items-center overflow-y-auto p-6">
+      <Panel className="w-full max-w-lg p-6" data-testid="start-session" data-kind={view.screen} {...(view.reason ? { "data-reason": view.reason } : {})}>
+        <h1 ref={heading} tabIndex={none ? -1 : undefined} className="text-lg font-bold text-fg outline-none">
+          {screen.title}
+        </h1>
+        {screen.body.map((paragraph) => (
+          <p key={paragraph} className="mt-2 text-sm text-fg-muted">
+            {paragraph}
+          </p>
+        ))}
+        {view.screen === "encryptionNotice" ? <NoticeResidual /> : null}
+        {screen.actions.length ? (
+          <div className="mt-5 flex flex-wrap gap-2">
+            {screen.actions.map((action, index) => (
+              <Button key={action} autoFocus={index === 0} variant={index === 0 ? "primary" : "outline"} onClick={actions[action]} data-testid={`start-${action}`}>
+                {ACTION_LABELS[action]}
+              </Button>
+            ))}
+          </div>
+        ) : null}
+      </Panel>
+    </main>
+  );
+}
+
+/** The encryption notice's residual lines (encryption-gate.md §5.5, 8u): one for each place Windows may write to on a drive that is not confirmed, when it names the drive. */
+function NoticeResidual() {
+  const view = useProtection();
+  if (!view) return null;
+  return residualLines(view).map(({ kind, text }) => (
+    <p key={kind} className="mt-2 text-sm text-fg-muted" data-testid="protection-residual" data-kind={kind}>
+      {text}
+    </p>
+  ));
+}
+
+export function StartScreen({ view, actions }: { view: StartView; actions: Pick<StartActions, "tryAgain" | "copy"> & { repair?: () => void } & { session?: SessionActions } }) {
+  if (view.kind === "session") return <SessionPanel view={view} actions={actions.session ?? NO_SESSION_ACTIONS} />;
   if (view.kind === "failed") {
     return (
       <p role="alert" className="fixed inset-0 grid place-items-center p-6 text-center text-sm text-fg" data-testid="start-failed">
@@ -126,7 +184,7 @@ export function StartScreen({ view, actions }: { view: StartView; actions: Pick<
       </main>
     );
   }
-  const { line, sentence } = stageLine(view.stage);
+  const { line, sentence } = view.memory ? { line: MEMORY_LINE, sentence: undefined } : stageLine(view.stage);
   return (
     <div role="status" aria-live="polite" className="fixed inset-0 grid place-items-center p-6" data-testid="start-stage" data-stage={stageKey(view.stage)}>
       <div className="max-w-md text-center text-sm text-fg-muted">
@@ -148,6 +206,8 @@ export interface ScreenRoot {
 }
 
 export interface StartScreenControl {
+  /** A session screen, at once: the timers end, as for a stop. */
+  session(screen: SessionScreenKind, actions: SessionActions, reason?: ConnectionReason): void;
   /** Where the copy stood: a start with no finished copy sets one up. */
   found(state: CopyState): void;
   /** A stage the start reached: drawn from 1.5 s on. */
@@ -163,8 +223,16 @@ export interface StartScreenControl {
   done(): void;
 }
 
-/** The start screen's timing: the line at 1.5 s, the notice at 15 s (start-screen-model.ts). */
-export function startScreen(root: ScreenRoot, actions: StartActions, { delayMs = START_SCREEN_DELAY_MS, slowMs = SLOW_NOTICE_MS }: { delayMs?: number; slowMs?: number } = {}): StartScreenControl {
+/**
+ * The start screen's timing: the line at 1.5 s, the notice at 15 s (start-screen-model.ts), both from
+ * the start's beginning. A screen made later (8s: the session's status and its check come first)
+ * is told how long the start has run (elapsedMs), and draws at once what is already due.
+ */
+export function startScreen(
+  root: ScreenRoot,
+  actions: StartActions,
+  { delayMs = START_SCREEN_DELAY_MS, slowMs = SLOW_NOTICE_MS, memory = false, elapsedMs = 0 }: { delayMs?: number; slowMs?: number; memory?: boolean; elapsedMs?: number } = {},
+): StartScreenControl {
   let stage: StartStage = "opening";
   let reached = false;
   let visible = false;
@@ -175,17 +243,20 @@ export function startScreen(root: ScreenRoot, actions: StartActions, { delayMs =
     drawn = true;
     root.render(<StartScreen view={view} actions={{ tryAgain: actions.tryAgain, copy: actions.copy, ...(repair ? { repair } : {}) }} />);
   };
-  const drawStage = () => draw({ kind: "stage", stage, slow });
-  const timers = [
-    setTimeout(() => {
-      visible = true;
-      drawStage();
-    }, delayMs),
-    setTimeout(() => {
-      slow = true;
-      if (visible) drawStage();
-    }, slowMs),
-  ];
+  const drawStage = () => draw({ kind: "stage", stage, slow, ...(memory ? { memory: true as const } : {}) });
+  const showLine = () => {
+    visible = true;
+    drawStage();
+  };
+  const markSlow = () => {
+    slow = true;
+    if (visible) drawStage();
+  };
+  const timers: Array<ReturnType<typeof setTimeout>> = [];
+  if (elapsedMs >= slowMs) slow = true;
+  else timers.push(setTimeout(markSlow, slowMs - elapsedMs));
+  if (elapsedMs >= delayMs) showLine();
+  else timers.push(setTimeout(showLine, delayMs - elapsedMs));
   const end = () => {
     ended = true;
     for (const timer of timers) clearTimeout(timer);
@@ -206,6 +277,11 @@ export function startScreen(root: ScreenRoot, actions: StartActions, { delayMs =
         { kind: "stop", reason: stop.reason, copy: stop.copy, shown: reasonFor(stop), actions: screenFor(stop.reason, stop.copy).actions, details },
         copyId === null ? undefined : () => actions.repair(copyId),
       );
+    },
+    session(screen, sessionActions, reason) {
+      end();
+      drawn = true;
+      root.render(<StartScreen view={{ kind: "session", screen, ...(reason ? { reason } : {}) }} actions={{ tryAgain: actions.tryAgain, copy: actions.copy, session: sessionActions }} />);
     },
     failed(error) {
       end();
@@ -251,5 +327,19 @@ export function CopyNotices({ replaced, notices, restart }: { replaced?: Rebuild
         </>
       }
     />
+  );
+}
+
+/**
+ * The line under the page header after a change mid-session (encryption-gate.md §5.4): a Disk
+ * process in which a reading of the drive refused. It stays: nothing of the app can undo it but a
+ * restart. protection-line.tsx draws it beside the app from what the page last read (8u), as it
+ * draws the account menu's line and panel.
+ */
+export function ChangedLine({ change }: { change: ProtectionChange }) {
+  return (
+    <p role="status" className="fixed inset-x-0 top-14 z-40 mx-auto w-fit max-w-3xl rounded-md border border-warn bg-surface px-4 py-2 text-sm text-fg" data-testid="protection-changed" data-change={change}>
+      {CHANGED_LINES[change]}
+    </p>
   );
 }

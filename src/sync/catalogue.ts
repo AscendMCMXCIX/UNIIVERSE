@@ -43,7 +43,11 @@ export interface ReplicatedTable {
   /** The primary key, or the unique key used as one (the three tables without a primary key). */
   key: readonly string[];
   audience: Audience;
-  /** Columns never sent to anyone: secrets and the server's own working state. The copy holds NULL. */
+  /**
+   * Columns never sent to anyone: secrets, the server's own working state, what the website shows
+   * no other member, and retired columns. The copy's column keeps its schema default on new rows;
+   * apply.ts never writes it.
+   */
   omit?: readonly string[];
   /** Columns sent only with the owner's statistics (canViewPlayerStats): the rank. NULL for other viewers. */
   statsOnly?: readonly string[];
@@ -86,19 +90,22 @@ export const REPLICATED: readonly ReplicatedTable[] = [
     table: "players",
     key: ["id"],
     audience: { kind: "player", owner: { kind: "player", column: "id" }, need: "profile" },
-    // public_profile and public_name are retired (nothing shows them; schema/team.ts).
-    omit: ["public_profile", "public_name"],
+    // public_profile and public_name are retired (nothing shows them; schema/team.ts). notes: the
+    // website shows a profile's notes to no other member (src/app/(app)/players/page.tsx), so no
+    // device receives them, the member's own and administrators' included (ADR 0019's D4 #3).
+    omit: ["public_profile", "public_name", "notes"],
     ownerOnly: [{ column: "social_links", others: PUBLIC_SOCIAL_LINKS }],
   },
   {
     table: "users",
     key: ["id"],
     // Only accounts linked to a player the viewer may open, and only what pages show of them:
-    // never the password, the login history, the onboarding answers or the access settings.
+    // never the password, the login history, the onboarding answers, the access settings or the
+    // certification account's mark (migration 0077; that account has no player, so no copy holds it).
     audience: { kind: "player", owner: { kind: "player", column: "player_id" }, need: "profile" },
     rows: "t.player_id IS NOT NULL",
-    omit: ["password_hash", "must_change_password", "temporary_password_expires_at", "last_login_at", "setup_progress", "permission_preset_id", "custom_capabilities", "access_groups", "draft_lead"],
-    unique: [{ columns: ["player_id"] }, { columns: ["lower($.username)"] }],
+    omit: ["password_hash", "must_change_password", "temporary_password_expires_at", "last_login_at", "setup_progress", "permission_preset_id", "custom_capabilities", "access_groups", "draft_lead", "certification"],
+    unique: [{ columns: ["player_id"] }, { columns: ["lower($.username)"] }, { columns: ["certification"], where: "$.certification" }],
   },
   {
     table: "player_champion_pools",
@@ -166,6 +173,8 @@ export type NotReplicatedReason =
 /** Tables the desktop never holds a copy of, with the reason. */
 export const NOT_REPLICATED: Readonly<Record<string, NotReplicatedReason>> = {
   sessions: "secret",
+  ended_desktop_sessions: "secret",
+  certification_windows: "secret",
   auth_failures: "secret",
   activation_codes: "secret",
   invites: "secret",

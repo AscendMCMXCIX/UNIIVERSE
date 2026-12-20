@@ -6,9 +6,9 @@ import { redirect } from "next/navigation";
 import { after } from "next/server";
 import { kickoffAccountSync } from "@/server/accounts/kickoff";
 import { getAppDb } from "@/server/bootstrap";
-import { claimAttempt, clearFailures, throttleKey } from "@/server/auth/throttle";
-import { currentSessionToken, isProductionDeployment, requireSessionForSetup, signIn, signOut } from "@/server/auth/session";
-import { revokeOtherSessions } from "@/server/auth/sessions";
+import { claimAttempt, throttleKey } from "@/server/auth/throttle";
+import { attemptSignIn, clientIp, tooManyAttempts } from "@/server/auth/sign-in";
+import { currentSessionToken, isProductionDeployment, requireSessionForSetup, signIn, signInChecked, signOut } from "@/server/auth/session";
 import { verifyPassword } from "@/server/auth/password";
 import { users as usersTable } from "@/server/db/schema";
 import { eq } from "drizzle-orm";
@@ -16,7 +16,7 @@ import { completeSetup, saveSetupProgress } from "@/server/auth/onboarding";
 import { validatePasswordStrength } from "@/server/auth/password";
 import { registerAccount, type RiotIdInput } from "@/server/auth/signup";
 import { defaultPlatform } from "@/server/riot/configured";
-import { authenticate, countUsers, setPassword, UserError } from "@/server/repositories/users";
+import { countUsers, PASSWORD_CHANGED_ELSEWHERE, setOwnPassword, UserError } from "@/server/repositories/users";
 import { ROLES, type Role } from "@/domain/roles";
 import { explainLoginFailure, verifySetupKey } from "@/server/auth/recovery";
 import { recordAudit } from "@/server/audit/log";
@@ -29,12 +29,6 @@ export type LoginState = FormState;
 /** Echo non-secret fields back so the form can restore them after an error. */
 function keep(formData: FormData, ...names: string[]): Record<string, string> {
   return Object.fromEntries(names.map((n) => [n, String(formData.get(n) ?? "")]));
-}
-
-
-async function clientIp(): Promise<string | null> {
-  const h = await headers();
-  return h.get("x-forwarded-for")?.split(",")[0]?.trim() || h.get("x-real-ip") || null;
 }
 
 const SIGNUP_FIELDS = ["username", "riotId", "platform", "primaryRole", "secondaryRole", "extraRiotIds", "extraPlatforms"];
@@ -58,38 +52,28 @@ function readSignup(formData: FormData) {
 
 /**
  * Username + password for everyone. A username alone never signs anyone in. Failures are
- * throttled per username and per address and answer with one generic message. A temporary
- * password (new account or admin reset) opens /welcome, where a permanent one must be chosen.
+ * throttled per username and per address and answer with one generic message: the sign-in core
+ * (auth/sign-in.ts), which the desktop's sign-in shares. The session opens only if the password
+ * just checked is still the account's and the account may still sign in (signInChecked), so a
+ * password change, a withdrawn temporary password, a deactivation or a deletion that comes between
+ * answers as a wrong password does, after the same 400 ms. A temporary password (new account or
+ * admin reset) opens /welcome, where a permanent one must be chosen.
  */
 export async function loginAction(_prev: LoginState, formData: FormData): Promise<LoginState> {
   const username = String(formData.get("username") ?? "");
   const password = String(formData.get("password") ?? formData.get("secret") ?? "");
   // No page asked for, or one off the site: "/" sends each account to its own start page (app/page.tsx).
   const next = safeReturnPath(String(formData.get("next") ?? ""));
-  const ip = await clientIp();
-  const keys = [throttleKey(username, ip), throttleKey("*", ip)];
   const db = await getAppDb();
-  // Counted before the password is checked, so parallel attempts cannot all slip through.
-  const attempt = await claimAttempt(db, keys);
-  if (attempt.wait > 0) return { error: `Too many failed attempts. Try again in ${Math.ceil(attempt.wait / 60)} minute${attempt.wait > 60 ? "s" : ""}.`, values: keep(formData, "username") };
-  if (!username.trim() || !password) {
-    await attempt.withdraw(); // nothing was tried
-    return { error: "Enter your username and your password.", values: keep(formData, "username") };
-  }
-  const user = await authenticate(db, username, password).catch(async (err: unknown) => {
-    await attempt.withdraw(); // an error is not a wrong guess
-    throw err;
-  });
-  if (!user) {
-    // The attempt's rows stay: they are this failure.
-    await new Promise((r) => setTimeout(r, 400));
-    return { error: explainLoginFailure(username), values: keep(formData, "username") };
-  }
-  await attempt.withdraw();
-  await clearFailures(db, keys[0]!);
+  const checked = await attemptSignIn(db, { username, password, ip: clientIp(await headers()) });
+  if (!checked.ok) return { error: checked.message, values: keep(formData, "username") };
+  const user = checked.user;
   const target = user.mustChangePassword || (!user.setupCompletedAt && user.playerId) ? "/welcome" : next;
   // One account per browser: signing in ends any session this browser held before.
-  await signIn(db, user);
+  if (!(await signInChecked(db, user))) {
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    return { error: explainLoginFailure(username), values: keep(formData, "username") };
+  }
   redirect(target);
 }
 
@@ -107,9 +91,9 @@ export async function setupOwnerAction(_prev: FormState, formData: FormData): Pr
   const bootstrap = process.env.UNIIVERSE_ACCESS_PASSWORD;
   if (isProductionDeployment()) {
     if (!bootstrap) return { error: "Set UNIIVERSE_ACCESS_PASSWORD in the hosting environment and redeploy before creating the owner account.", values };
-    const key = throttleKey("setup", await clientIp());
+    const key = throttleKey("setup", clientIp(await headers()));
     const attempt = await claimAttempt(db, [key]);
-    if (attempt.wait > 0) return { error: `Too many failed attempts. Try again in ${Math.ceil(attempt.wait / 60)} minute${attempt.wait > 60 ? "s" : ""}.`, values };
+    if (attempt.wait > 0) return { error: tooManyAttempts(attempt.wait), values };
     if (!verifySetupKey(String(formData.get("setupKey") ?? ""))) {
       await new Promise((r) => setTimeout(r, 400));
       return { error: "The setup key does not match UNIIVERSE_ACCESS_PASSWORD.", values };
@@ -154,6 +138,9 @@ export async function saveSetupProgressAction(input: SetupInput): Promise<{ ok: 
 /**
  * First sign-in with a temporary password: choose the permanent one (typed twice). The
  * temporary password stops working at once, other devices are signed out, this one stays.
+ * Written only if the account still holds the temporary password read here (repositories/users.ts,
+ * setOwnPassword; RV-S3-C1): a withdrawal or a new Reset password committed while the chosen one was
+ * checked stays in force, and the member is told to sign in again.
  */
 export async function setPermanentPasswordAction(input: { next: string; confirm: string }): Promise<{ ok: false; error: string } | undefined> {
   const db = await getAppDb();
@@ -168,8 +155,7 @@ export async function setPermanentPasswordAction(input: { next: string; confirm:
     const [user] = await db.select().from(usersTable).where(eq(usersTable.id, session.userId));
     if (!user) return { ok: false, error: "Account not found." };
     if (user.passwordHash && (await verifyPassword(input.next, user.passwordHash))) return { ok: false, error: "Choose your own password, not the temporary one." };
-    await setPassword(db, user.id, input.next, { keepSessions: true });
-    await revokeOtherSessions(db, user.id, await currentSessionToken());
+    if (!(await setOwnPassword(db, user.id, input.next, { was: user.passwordHash, token: await currentSessionToken() }))) return { ok: false, error: PASSWORD_CHANGED_ELSEWHERE };
     goTo = !user.setupCompletedAt && user.playerId ? "/welcome" : "/";
   } catch (err) {
     return { ok: false, error: err instanceof UserError || (err as Error).name === "NotAuthorizedError" ? (err as Error).message : "Could not save your password. Please try again." };

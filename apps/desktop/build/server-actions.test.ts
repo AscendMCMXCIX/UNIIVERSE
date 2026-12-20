@@ -3,19 +3,22 @@ import { tmpdir } from "node:os";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { build, parseAst, transformWithOxc, type Plugin } from "vite";
 import { afterAll, describe, expect, it } from "vitest";
-import { DESKTOP_ACTIONS, NOT_ON_DESKTOP } from "../../../src/lib/desktop-actions.ts";
+import { DESKTOP_ACTIONS, NATIVE_ON_DESKTOP, NOT_ON_DESKTOP } from "../../../src/lib/desktop-actions.ts";
 import { realDir } from "./paths.ts";
 import { exportedNames, inlineUseServer, isUseServerProgram, mayHoldUseServer, noServerActions, serverActions, stubModule, type ActionLists } from "./server-actions.ts";
 
 /*
   The build's server-action step (build/server-actions.ts): every "use server" module of the web app
-  becomes a stub that calls the server, no export escapes the two lists, and no action's code reaches
-  the desktop's bundle, its source maps or its workers.
+  becomes a stub that calls the server, refuses, or runs the desktop's own function on the device (the
+  sign-in, 8t); no export escapes the three lists, none is in two, and no action's code reaches the
+  desktop's bundle, its source maps or its workers.
 */
 
 const SRC = resolve(__dirname, "../../../src");
 const CLIENT = "/app/src/platform/server-actions.ts";
-const LISTS: ActionLists = { callable: DESKTOP_ACTIONS, notOnDesktop: NOT_ON_DESKTOP };
+const LISTS: ActionLists = { callable: DESKTOP_ACTIONS, notOnDesktop: NOT_ON_DESKTOP, onDevice: NATIVE_ON_DESKTOP };
+/** Lists with only the given entries. */
+const lists = (given: Partial<ActionLists>): ActionLists => ({ callable: {}, notOnDesktop: {}, onDevice: {}, ...given });
 
 type Program = Parameters<typeof isUseServerProgram>[0];
 type Transformed = { code: string; map?: unknown } | null;
@@ -69,9 +72,10 @@ async function transformed(source: string, file = "/repo/src/server/actions/exam
 
 const transform = async (source: string, file?: string) => (await transformed(source, file))?.code ?? null;
 
-/** Evaluates a stub with a stand-in client call: what each export does when called. */
+/** Evaluates a stub with stand-ins for the client's calls: what each export does when called. */
 function evaluate(stub: string) {
   const calls: { name: string; args: unknown[] }[] = [];
+  const onDevice: { name: string; args: unknown[] }[] = [];
   const exports: Record<string, (...args: unknown[]) => Promise<unknown>> = {};
   const body = stub.replace(/^import [^\n]*\n/, "").replace(/export async function (\w+)/g, "exports.$1 = async function $1");
   const call = async (name: string, args: unknown[]) => {
@@ -81,8 +85,12 @@ function evaluate(stub: string) {
   const refuse = (name: string) => {
     throw new Error(`refused: ${name}`);
   };
-  new Function("exports", "__call", "__notOnDesktop", body)(exports, call, refuse);
-  return { exports, calls };
+  const device = async (name: string, args: unknown[]) => {
+    onDevice.push({ name, args });
+    return { doneOnDevice: name };
+  };
+  new Function("exports", "__call", "__notOnDesktop", "__onDevice", body)(exports, call, refuse, device);
+  return { exports, calls, onDevice };
 }
 
 describe("the directive", () => {
@@ -160,7 +168,7 @@ describe("the names a module exports", () => {
 
 describe("the stub", () => {
   it("calls the server's action of the same name with every argument, bound ones included", async () => {
-    const { exports, calls } = evaluate(stubModule(["saveLineupAction", "setTeamBookmarkAction"], "m.ts", { callable: { saveLineupAction: {}, setTeamBookmarkAction: {} }, notOnDesktop: {} }, CLIENT));
+    const { exports, calls } = evaluate(stubModule(["saveLineupAction", "setTeamBookmarkAction"], "m.ts", lists({ callable: { saveLineupAction: {}, setTeamBookmarkAction: {} } }), CLIENT));
     await expect(exports.setTeamBookmarkAction!("NA1_1", true, { share: false })).resolves.toEqual({ answeredFor: "setTeamBookmarkAction" });
     await exports.saveLineupAction!.bind(null, "bound")("given");
     expect(calls).toEqual([
@@ -170,48 +178,75 @@ describe("the stub", () => {
   });
 
   it("refuses an action the desktop does not use, without calling the server", async () => {
-    const { exports, calls } = evaluate(stubModule(["loginAction"], "m.ts", { callable: {}, notOnDesktop: { loginAction: "the shell signs in" } }, CLIENT));
-    await expect(exports.loginAction!({}, {})).rejects.toThrow("refused: loginAction");
+    const { exports, calls, onDevice } = evaluate(stubModule(["setupOwnerAction"], "m.ts", lists({ notOnDesktop: { setupOwnerAction: "web only" } }), CLIENT));
+    await expect(exports.setupOwnerAction!({}, {})).rejects.toThrow("refused: setupOwnerAction");
+    expect(calls).toEqual([]);
+    expect(onDevice).toEqual([]);
+  });
+
+  it("runs an action the desktop does on the device there, with every argument, without calling the server", async () => {
+    const { exports, calls, onDevice } = evaluate(stubModule(["loginAction"], "m.ts", lists({ onDevice: { loginAction: "the shell signs in" } }), CLIENT));
+    const form = { a: "form" };
+    await expect(exports.loginAction!(undefined, form)).resolves.toEqual({ doneOnDevice: "loginAction" });
+    await exports.loginAction!.bind(null, "bound")(form);
+    expect(onDevice).toEqual([
+      { name: "loginAction", args: [undefined, form] },
+      { name: "loginAction", args: ["bound", form] },
+    ]);
     expect(calls).toEqual([]);
   });
 
-  it("imports the client call alone and holds nothing of the action", () => {
-    const stub = stubModule(["saveLineupAction"], "m.ts", { callable: { saveLineupAction: {} }, notOnDesktop: {} }, CLIENT);
-    expect(stub.match(/^import .*$/gm)).toEqual([`import { callServerAction as __call, notOnDesktop as __notOnDesktop } from ${JSON.stringify(CLIENT)};`]);
+  it("imports the client's calls alone and holds nothing of the action", () => {
+    const stub = stubModule(["saveLineupAction", "setupOwnerAction", "loginAction"], "m.ts", lists({ callable: { saveLineupAction: {} }, notOnDesktop: { setupOwnerAction: "web only" }, onDevice: { loginAction: "the shell signs in" } }), CLIENT);
+    expect(stub.match(/^import .*$/gm)).toEqual([`import { callServerAction as __call, notOnDesktop as __notOnDesktop, onDevice as __onDevice } from ${JSON.stringify(CLIENT)};`]);
     expect(stub).not.toMatch(/require|await import|use server/);
   });
 
-  it("fails the build for an export in neither list, and for a name no function can have", () => {
-    expect(() => stubModule(["newAction"], "/repo/src/server/actions/x.ts", LISTS, CLIENT)).toThrow(/newAction is in neither DESKTOP_ACTIONS nor NOT_ON_DESKTOP/);
+  it("fails the build for an export in none of the lists, in two of them, and for a name no function can have", () => {
+    expect(() => stubModule(["newAction"], "/repo/src/server/actions/x.ts", LISTS, CLIENT)).toThrow(/newAction is in none of DESKTOP_ACTIONS, NOT_ON_DESKTOP and NATIVE_ON_DESKTOP/);
+    const twice: [Partial<ActionLists>, RegExp][] = [
+      [{ callable: { x: {} }, notOnDesktop: { x: "r" } }, /x is in DESKTOP_ACTIONS and NOT_ON_DESKTOP/],
+      [{ callable: { x: {} }, onDevice: { x: "r" } }, /x is in DESKTOP_ACTIONS and NATIVE_ON_DESKTOP/],
+      [{ notOnDesktop: { x: "r" }, onDevice: { x: "r" } }, /x is in NOT_ON_DESKTOP and NATIVE_ON_DESKTOP/],
+      [{ callable: { x: {} }, notOnDesktop: { x: "r" }, onDevice: { x: "r" } }, /x is in DESKTOP_ACTIONS, NOT_ON_DESKTOP and NATIVE_ON_DESKTOP/],
+    ];
+    for (const [given, message] of twice) expect(() => stubModule(["x"], "/repo/src/server/actions/x.ts", lists(given), CLIENT)).toThrow(message);
     for (const name of ["default", "delete", "await", "a-b", "1a", ""]) {
-      expect(() => stubModule([name], "x.ts", { callable: { [name]: {} }, notOnDesktop: {} }, CLIENT), name).toThrow(/not an action name/);
+      expect(() => stubModule([name], "x.ts", lists({ callable: { [name]: {} } }), CLIENT), name).toThrow(/not an action name/);
     }
   });
 });
 
 describe("the step over the web app's own modules", () => {
-  it("turns every \"use server\" module into a stub, each catalogued export a call and each other a refusal", async () => {
+  it("turns every \"use server\" module into a stub: each catalogued export a call, the sign-in done on the device, and each other a refusal", async () => {
     const modules = (await parsedWebModules()).filter((m) => isUseServerProgram(m.program)).map((m) => m.file);
     expect(modules.length).toBeGreaterThanOrEqual(16);
     const called = new Set<string>();
     const refused = new Set<string>();
+    const doneOnDevice = new Set<string>();
     for (const file of modules) {
       const stub = await transform(readFileSync(file, "utf8"), file);
       expect(stub, file).not.toBeNull();
-      const { exports, calls } = evaluate(stub!);
+      const { exports, calls, onDevice } = evaluate(stub!);
       for (const [name, fn] of Object.entries(exports)) {
         const outcome = await fn("an argument").then(
-          () => "called",
+          (value) => {
+            const answer = value as { answeredFor?: string; doneOnDevice?: string };
+            return answer.answeredFor === name ? "called" : answer.doneOnDevice === name ? "onDevice" : `answered ${JSON.stringify(value)}`;
+          },
           (error: Error) => (error.message === `refused: ${name}` ? "refused" : error.message),
         );
         if (outcome === "called") called.add(name);
         else if (outcome === "refused") refused.add(name);
+        else if (outcome === "onDevice") doneOnDevice.add(name);
         else throw new Error(`${file}: ${name}: ${outcome}`);
       }
-      expect(calls.every((c) => c.args.length === 1 && c.args[0] === "an argument")).toBe(true);
+      expect([...calls, ...onDevice].every((c) => c.args.length === 1 && c.args[0] === "an argument")).toBe(true);
     }
     expect([...called].sort()).toEqual(Object.keys(DESKTOP_ACTIONS).sort());
     expect([...refused].sort()).toEqual(Object.keys(NOT_ON_DESKTOP).sort());
+    expect([...doneOnDevice].sort()).toEqual(Object.keys(NATIVE_ON_DESKTOP).sort());
+    expect(doneOnDevice).toEqual(new Set(["loginAction"]));
   }, 60_000);
 
   it("gives a stub no source map of its own, so the action's source is not in the bundle's maps", async () => {
@@ -390,7 +425,7 @@ describe("a build", () => {
   };
   const ACTION_BODY = "the-action-body-must-not-ship";
   write("src/server/actions/lineup.ts", `"use server";\nconst BODY = ${JSON.stringify(ACTION_BODY)};\nexport async function saveLineupAction(name: string): Promise<string> {\n  return BODY + name;\n}\n`);
-  write("src/client.ts", `export async function callServerAction(name: string, args: unknown[]) {\n  return [name, args];\n}\nexport function notOnDesktop(name: string): never {\n  throw new Error(name);\n}\n`);
+  write("src/client.ts", `export async function callServerAction(name: string, args: unknown[]) {\n  return [name, args];\n}\nexport function notOnDesktop(name: string): never {\n  throw new Error(name);\n}\nexport async function onDevice(name: string, args: unknown[]) {\n  return [name, args];\n}\n`);
   write("src/main.ts", `import { saveLineupAction } from "./server/actions/lineup";\nvoid saveLineupAction("x").then((r) => console.log(r));\n`);
 
   /** Builds an entry with the desktop's step and its worker check, as vite.config.ts sets them. */
@@ -400,7 +435,7 @@ describe("a build", () => {
     client = join(root, "src/client.ts"),
     options: { preserveSymlinks?: boolean; sourcemap?: boolean; assetsInlineLimit?: number | ((file: string, content: Buffer) => boolean | undefined) } = {},
   ) {
-    const step = serverActions({ lists: { callable: { saveLineupAction: {} }, notOnDesktop: {} }, client, actionsDir });
+    const step = serverActions({ lists: lists({ callable: { saveLineupAction: {} } }), client, actionsDir });
     const result = await build({
       root,
       configFile: false,

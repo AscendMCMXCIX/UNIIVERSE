@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { CONTROL_NAME, COPY_NAME, CopyBusyError, CopyStorageError, currentCopy, deleteCopy, removeControl, SEAL_NAME, writeSeal, type CopyRoot, type Seal } from "./copy-files";
+import { CONTROL_NAME, COPY_FORMAT, COPY_NAME, COPY_PG_MAJOR, CopyBusyError, CopyStorageError, currentCopy, deleteCopy, parseSeal, removeControl, SEAL_NAME, writeSeal, type CopyRoot, type Seal } from "./copy-files";
 
 /*
   The local copy's files (copy-files.ts), on an in-memory stand-in for the app's private file system:
@@ -81,7 +81,7 @@ class MemoryRoot implements CopyRoot {
   }
 }
 
-const SEAL: Seal = { format: 1, copyId: "0b6f3c1e-9a52-4d8e-b0a4-3f1c2d5e6a70", createdAt: "2026-12-10T09:00:00.000Z", createdBy: "empty", pgMajor: 19, app: "2.0.0-alpha.0" };
+const SEAL: Seal = { format: 1, copyId: "0b6f3c1e-9a52-4d8e-b0a4-3f1c2d5e6a70", createdAt: "2026-12-10T09:00:00.000Z", createdBy: "empty", pgMajor: 19, app: "2.0.0-alpha.0", account: "5d0c7a4e-8b1f-4c2a-9e3d-6f7a8b9c0d1e" };
 
 /** A root holding the copy's directory, its seal (as text, or none), and two entries of other code's. */
 function rootWith({ seal = JSON.stringify(SEAL), directory = true }: { seal?: string | null; directory?: boolean } = {}) {
@@ -98,6 +98,40 @@ describe("the copy's names", () => {
   it("a directory, uniiverse-copy, and its seal beside it", () => {
     expect(COPY_NAME).toBe("uniiverse-copy");
     expect(SEAL_NAME).toBe("uniiverse-copy.json");
+  });
+});
+
+describe("the seal's account (8s)", () => {
+  it("names the account the copy holds data for, read back as it was written", async () => {
+    const root = rootWith({ seal: null });
+    await writeSeal(root, SEAL);
+    expect(await currentCopy(root, { release: true })).toEqual({ state: "sealed", seal: SEAL });
+    expect(parseSeal(JSON.stringify(SEAL))).toEqual(SEAL);
+  });
+
+  it("reads a seal that names none, a seal made before 8s included, as sealed for none: never as unsealed or incomplete", async () => {
+    const { account: _account, ...before } = SEAL;
+    for (const seal of [before, { ...SEAL, account: null }, { ...SEAL, account: "" }, { ...SEAL, account: 7 }, { ...SEAL, account: { id: "x" } }]) {
+      expect(parseSeal(JSON.stringify(seal)), JSON.stringify(seal)).toEqual({ ...SEAL, account: null });
+      expect(await currentCopy(rootWith({ seal: JSON.stringify(seal) }), { release: true })).toEqual({ state: "sealed", seal: { ...SEAL, account: null } });
+    }
+  });
+
+  it("reads nothing of another format's seal but its copy's id, its account included", () => {
+    expect(parseSeal(JSON.stringify({ format: 2, copyId: "c-2", account: SEAL.account }))).toEqual({ format: 2, copyId: "c-2" });
+    expect(parseSeal("not json")).toBeNull();
+  });
+
+  it("keeps the account a seal of this format names when this build cannot open its copy (another major; an image's, in a release build), null for none; another format's names none (RV-P-1)", async () => {
+    const { account: _account, ...before } = SEAL;
+    for (const [seal, account] of [
+      [SEAL, SEAL.account],
+      [before, null],
+    ] as const) {
+      expect(await currentCopy(rootWith({ seal: JSON.stringify({ ...seal, pgMajor: COPY_PG_MAJOR - 1 }) }), { release: true })).toEqual({ state: "incompatible", reason: "major", copyId: SEAL.copyId, account });
+      expect(await currentCopy(rootWith({ seal: JSON.stringify({ ...seal, createdBy: "image" }) }), { release: true })).toEqual({ state: "incompatible", reason: "image", copyId: SEAL.copyId, account });
+    }
+    expect(await currentCopy(rootWith({ seal: JSON.stringify({ format: COPY_FORMAT + 1, copyId: "c-2", account: SEAL.account }) }), { release: true })).toEqual({ state: "incompatible", reason: "format", copyId: "c-2" });
   });
 });
 
@@ -125,8 +159,8 @@ describe("the seal's read rules", () => {
   it("incompatible: another format (whatever else it holds), another major, or an image in a release build", async () => {
     expect(await currentCopy(rootWith({ seal: JSON.stringify({ format: 2, copyId: "c-2", layout: "next" }) }), { release: true })).toEqual({ state: "incompatible", reason: "format", copyId: "c-2" });
     expect(await currentCopy(rootWith({ seal: JSON.stringify({ format: 0 }) }), { release: true })).toEqual({ state: "incompatible", reason: "format" });
-    expect(await currentCopy(rootWith({ seal: JSON.stringify({ ...SEAL, pgMajor: 18 }) }), { release: true })).toEqual({ state: "incompatible", reason: "major", copyId: SEAL.copyId });
-    expect(await currentCopy(rootWith({ seal: JSON.stringify({ ...SEAL, createdBy: "image" }) }), { release: true })).toEqual({ state: "incompatible", reason: "image", copyId: SEAL.copyId });
+    expect(await currentCopy(rootWith({ seal: JSON.stringify({ ...SEAL, pgMajor: 18 }) }), { release: true })).toEqual({ state: "incompatible", reason: "major", copyId: SEAL.copyId, account: SEAL.account });
+    expect(await currentCopy(rootWith({ seal: JSON.stringify({ ...SEAL, createdBy: "image" }) }), { release: true })).toEqual({ state: "incompatible", reason: "image", copyId: SEAL.copyId, account: SEAL.account });
   });
 
   it("any refusal but NotFoundError, of the directory or the seal, is a CopyStorageError, never incomplete", async () => {

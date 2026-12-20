@@ -42,9 +42,13 @@ export interface SyncScope {
 
 const rowsOf = <T,>(result: unknown): T[] => ((result as { rows?: T[] }).rows ?? (result as T[])) as T[];
 
-/** Null for a session that may not sync at all: none, or one still in first-time setup (as requirePageAccess). */
+/**
+ * Null for a session that may not sync at all: none, one still in first-time setup (as
+ * requirePageAccess), or the certification account's (auth/certification-account.ts; PLAN-phase8 8z),
+ * before any query: phase 9 gives that account a scope of its own.
+ */
 export async function syncScope(db: Db, session: Session | null): Promise<SyncScope | null> {
-  if (!session?.userId || needsSetup(session)) return null;
+  if (!session?.userId || session.certification === true || needsSetup(session)) return null;
   const players = rowsOf<{ id: string; team_member: boolean }>(await db.execute(sql`SELECT id, team_member FROM players ORDER BY id`));
   const admin = isAdmin(session);
   const teamViewer = admin || TEAM_VIEW_RIGHTS.some((p) => hasPermission(session, p));

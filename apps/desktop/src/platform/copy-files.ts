@@ -44,6 +44,12 @@ export interface Seal {
   pgMajor: number;
   /** The version of the app that made it. */
   app: string;
+  /**
+   * The account the copy holds data for (8s; PLAN-phase8 K1, kept as defence in depth inside a web
+   * folder): openCopy refuses a copy sealed for another account, or for none, and never deletes it.
+   * Null for none: a seal made before 8s names none, and reads as sealed for none, never as unsealed.
+   */
+  account: string | null;
 }
 
 /** The seal's file, as the root gives it: read whole, or replaced through a writable. */
@@ -79,11 +85,24 @@ const isNotFound = (error: unknown) => nameOf(error) === "NotFoundError";
 export type CopyState =
   | { state: "none" }
   | { state: "incomplete" }
-  | { state: "incompatible"; reason: "format" | "major" | "image"; copyId?: string }
+  /** Another format's seal, of which only the copy's id is read: its account is not known. */
+  | { state: "incompatible"; reason: "format"; copyId?: string }
+  /**
+   * A seal of this format whose copy this build cannot open: another PostgreSQL major, or in a
+   * release build an image's. It keeps the account the seal names (null for none), so that a start
+   * refuses another account's copy, or none's, as it refuses a sealed one, and never rebuilds it
+   * (RV-P-1; PLAN-phase8 K1).
+   */
+  | { state: "incompatible"; reason: "major" | "image"; copyId: string; account: string | null }
   | { state: "sealed"; seal: Seal };
 
 /** The seal's text, read: null when it is not JSON of a seal's shape (the copy is then incomplete). */
-function parseSeal(text: string): Seal | { format: unknown; copyId?: string } | null {
+/**
+ * The seal's text, read: a seal of this format, with the account it names (null for none, also when
+ * the field is missing or not a usable id); another format's, of which only the copy's id is read;
+ * or null for one that does not parse.
+ */
+export function parseSeal(text: string): Seal | { format: unknown; copyId?: string } | null {
   let value: unknown;
   try {
     value = JSON.parse(text);
@@ -97,7 +116,8 @@ function parseSeal(text: string): Seal | { format: unknown; copyId?: string } | 
   if (typeof seal.format === "number" && seal.format !== COPY_FORMAT) return { format: seal.format, ...(copyId ? { copyId } : {}) };
   const { format, createdAt, createdBy, pgMajor, app } = seal;
   if (format !== COPY_FORMAT || copyId === undefined || typeof createdAt !== "string" || (createdBy !== "image" && createdBy !== "empty") || typeof pgMajor !== "number" || typeof app !== "string") return null;
-  return { format, copyId, createdAt, createdBy, pgMajor, app } satisfies Seal;
+  const account = typeof seal.account === "string" && seal.account !== "" ? seal.account : null;
+  return { format, copyId, createdAt, createdBy, pgMajor, app, account } satisfies Seal;
 }
 
 const isSeal = (value: ReturnType<typeof parseSeal>): value is Seal => value !== null && value.format === COPY_FORMAT;
@@ -120,7 +140,8 @@ async function readSealText(root: CopyRoot): Promise<string | null> {
  *   - incomplete: a directory with no seal, or with a seal that is not JSON of a seal's shape;
  *   - incompatible: a seal of another format, or of another PostgreSQL major (no PGlite opens
  *     another major's files); in a release build also a seal made from an image, which only a test
- *     build sharing the web view's profile can have written;
+ *     build sharing the web view's profile can have written. A seal of this format keeps its
+ *     account here too;
  *   - sealed, with its seal.
  * NotFoundError means an entry is not there. Any other refusal, of the directory or of the seal, is a
  * CopyStorageError (storage-unavailable), never "incomplete": a seal held by a scanner must not get a
@@ -148,8 +169,8 @@ export async function currentCopy(root: CopyRoot, { release }: { release: boolea
   const seal = text === null ? null : parseSeal(text);
   if (seal === null) return { state: "incomplete" };
   if (!isSeal(seal)) return { state: "incompatible", reason: "format", ...(seal.copyId ? { copyId: seal.copyId } : {}) };
-  if (seal.pgMajor !== COPY_PG_MAJOR) return { state: "incompatible", reason: "major", copyId: seal.copyId };
-  if (release && seal.createdBy === "image") return { state: "incompatible", reason: "image", copyId: seal.copyId };
+  if (seal.pgMajor !== COPY_PG_MAJOR) return { state: "incompatible", reason: "major", copyId: seal.copyId, account: seal.account };
+  if (release && seal.createdBy === "image") return { state: "incompatible", reason: "image", copyId: seal.copyId, account: seal.account };
   return { state: "sealed", seal };
 }
 
