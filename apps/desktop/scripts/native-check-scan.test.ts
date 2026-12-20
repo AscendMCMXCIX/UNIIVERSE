@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, rmSync, symlinkSync, utimesSync, writeFileSync 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { DESKTOP_TOKEN, describeScan, describeTokenScan, ENCODINGS, encodedForms, MARKER_LENGTH, newMarker, scanForMarkers, scanForTokens, tokenFormsInBytes, tokenFormsInText } from "./native-check-scan.mjs";
+import { AFTER_EXIT_READ_WITHIN, DESKTOP_TOKEN, describeScan, describeTokenScan, ENCODINGS, encodedForms, MARKER_LENGTH, newMarker, scanAfterExit, scanForMarkers, scanForTokens, tokenFormsInBytes, tokenFormsInText } from "./native-check-scan.mjs";
 
 /*
   The local mode's scans (PLAN-phase8 8c; local-protection.md §3.13; desktop-session.md §3.19):
@@ -236,6 +236,84 @@ describe("the scan", () => {
     expect(describeScan(scanForMarkers([{ path: app, place: "the app's folder" }], [{ name: "other", text: newMarker("other") }]))).toContain(
       "none of 1 marker(s) found in 1 file(s) read",
     );
+  });
+});
+
+/*
+  RV-X-A7: once every process of the app has exited, a file the scan cannot read may hold a marker,
+  so a check that claims "found nowhere" fails on it (as LM23's and LM24's rule does). A file the
+  app's last process held as it exited, or one another program holds for a moment (an indexer, a
+  scanner), is read once it is free: the scan after the exit reads again, once a second, for
+  AFTER_EXIT_READ_WITHIN at most.
+*/
+describe("the scan after the app's exit", () => {
+  const markers = () => [{ name: "username", text: newMarker("user") }];
+  /** A clock that each sleep moves on by its own length. */
+  const clock = () => {
+    let at = 0;
+    return { now: () => at, sleep: async (ms: number) => void (at += ms) };
+  };
+  /** A file system that refuses `name` with `code` for its first `times` opens. */
+  const refusing = (name: string, code: string, times: number) => {
+    let refused = 0;
+    return {
+      ...nodeFs,
+      openSync: (path: nodeFs.PathLike, flags: nodeFs.OpenMode) => {
+        if (String(path).endsWith(name) && refused < times) {
+          refused += 1;
+          throw Object.assign(new Error("refused"), { code });
+        }
+        return nodeFs.openSync(path, flags);
+      },
+    };
+  };
+
+  it("reads a file another program held as soon as it is free, and says what it read then", async () => {
+    const app = scratch();
+    const [username] = markers();
+    writeFileSync(join(app, "held"), "nothing of the member's");
+    const fs = refusing("held", "EPERM", 2);
+    const { now, sleep } = clock();
+    const after = await scanAfterExit(() => scanForMarkers([{ path: app, place: "the app's folder" }], [username!], { fs }), { now, sleep });
+    expect(after.scans).toBe(3);
+    expect(after.scan).toMatchObject({ files: 1, unreadable: 0, holding: 0 });
+  });
+
+  it("finds a marker in a file that was held at first", async () => {
+    const app = scratch();
+    const [username] = markers();
+    writeFileSync(join(app, "held"), username!.text);
+    const fs = refusing("held", "EBUSY", 1);
+    const { now, sleep } = clock();
+    const after = await scanAfterExit(() => scanForMarkers([{ path: app, place: "the app's folder" }], [username!], { fs }), { now, sleep });
+    expect(after.scans).toBe(2);
+    expect(after.scan.byMarker.username).toBe(1);
+  });
+
+  it("gives up after AFTER_EXIT_READ_WITHIN, the file still unread, so the check that reads it fails", async () => {
+    const app = scratch();
+    const [username] = markers();
+    writeFileSync(join(app, "held"), "nothing");
+    const fs = refusing("held", "EPERM", Number.POSITIVE_INFINITY);
+    const { now, sleep } = clock();
+    const after = await scanAfterExit(() => scanForMarkers([{ path: app, place: "the app's folder" }], [username!], { fs }), { now, sleep });
+    expect(AFTER_EXIT_READ_WITHIN).toBe(10_000);
+    expect(after.scans).toBe(11);
+    expect(now()).toBe(AFTER_EXIT_READ_WITHIN);
+    expect(after.scan).toMatchObject({ unreadable: 1, codes: { EPERM: 1 } });
+    expect(describeScan(after.scan)).toContain("1 could not be read (EPERM 1)");
+  });
+
+  it("reads again while the walk did not finish, and not at all once it read everything or found a marker", async () => {
+    const results = [{ unfinished: true }, { unfinished: false }].map((part) => ({ files: 1, older: 0, unreadable: 0, codes: {}, holding: 0, found: [], byMarker: { username: 0 }, markers: 1, ...part }));
+    const { now, sleep } = clock();
+    let next = 0;
+    const unfinished = await scanAfterExit(() => results[Math.min(next++, results.length - 1)]!, { now, sleep });
+    expect(unfinished).toMatchObject({ scans: 2, scan: { unfinished: false } });
+    const clean = { files: 3, older: 0, unreadable: 0, codes: {}, holding: 0, found: [], byMarker: { username: 0 }, markers: 1, unfinished: false };
+    expect((await scanAfterExit(() => clean, clock())).scans).toBe(1);
+    const markerWithUnread = { ...clean, unreadable: 2, codes: { EBUSY: 2 }, holding: 1, byMarker: { username: 1 } };
+    expect((await scanAfterExit(() => markerWithUnread, clock())).scans).toBe(1);
   });
 });
 

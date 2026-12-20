@@ -297,6 +297,37 @@ export function scanForMarkers(places, markers, { fs = FILE_SYSTEM, holders = fa
 }
 
 /**
+ * How long the scan after the app's exit reads again while something could not be read (RV-X-A7):
+ * a file the app's last process held as it exited, or one another program holds for a moment (an
+ * indexer, a scanner), is read once it is free. imageSignOut's last scan waits as long (TESTING.md
+ * §4, M1-VER-2).
+ */
+export const AFTER_EXIT_READ_WITHIN = 10_000;
+
+/**
+ * The scan made once every process of the app has exited, where a file that cannot be read may hold
+ * a marker (RV-X-A7; LM23's and LM24's rule). `scan` is made again, once a second, while it found no
+ * marker and something could not be read or the walk did not finish, until `within` ms have passed.
+ * The last scan is the answer: a check that claims a marker is found nowhere fails on its unread
+ * files or its unfinished walk. A marker found is the answer at once.
+ * @param {() => MarkerScan} scan
+ * @param {{ within?: number, now?: () => number, sleep?: (ms: number) => Promise<void> }} [options]
+ * @returns {Promise<{ scan: MarkerScan, scans: number }>}
+ */
+export async function scanAfterExit(scan, { within = AFTER_EXIT_READ_WITHIN, now = Date.now, sleep = (ms) => new Promise((done) => setTimeout(done, ms)) } = {}) {
+  const by = now() + within;
+  let last = scan();
+  let scans = 1;
+  const again = () => !Object.values(last.byMarker).some((files) => files > 0) && (last.unreadable > 0 || last.unfinished);
+  while (again() && now() < by) {
+    await sleep(1000);
+    last = scan();
+    scans += 1;
+  }
+  return { scan: last, scans };
+}
+
+/**
  * A scan in words: counts and booleans only, never a marker or a path. Each marker found is named
  * with how many files held it, and each place and encoding it was found in.
  * @param {MarkerScan} scan

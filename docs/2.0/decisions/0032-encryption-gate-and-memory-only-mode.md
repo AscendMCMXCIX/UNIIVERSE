@@ -1,6 +1,6 @@
 # ADR 0032: the encryption gate and memory-only mode (D4 under ADR 0021, as built)
 
-- **Status:** Draft, 19 Dec 2026 (phase 8): the structure, written as built at `55b5b82`. It is not accepted. It becomes final once 8w has measured the figures marked "to be measured (8w)", RV-G2 has reviewed the gate and Memory mode together, and RV-E has checked this text against the code. No figure here is estimated.
+- **Status:** Draft, 19 Dec 2026 (phase 8): the structure, written as built at `55b5b82`; 8w's measurements added on 20 Dec 2026 (run 50560316934). It is not accepted. It becomes final once RV-G2 has reviewed the gate and Memory mode together, and RV-E has checked this text against the code. No figure here is estimated, except the transfer that the composite under Measurements names as one.
 - **Implements** [ADR 0021](0021-owner-decisions-11-december.md)'s D4 requirement: no member data on a disk whose protection is not confirmed. **Records** the answers to [ADR 0022](0022-connectivity-required.md)'s two questions (decision 6) as built, while the owner decides P8-M (`docs/2.0/DECISION_REGISTER.md`).
 - **Amends, once accepted** (each gets its "Amended by" line then):
   - [ADR 0016](0016-window-and-shell.md): the window's WebView2 environment is the shell's own, with custom crash reporting, the web view's Save As and Print off, and InPrivate in Memory mode;
@@ -41,7 +41,7 @@ When a gate volume lies off the system volume, the system volume must read on or
 - The copy in PGlite's memory file system; members' pictures in the shell's memory; no snapshot in the credential record; the route pattern in memory.
 - WebView2's crash reports kept on the PC, and deleted every 60 s and within 2 minutes of a crash.
 - The start says in one line that the team's data loads into memory because the drive is not confirmed encrypted. The reason and what an administrator of the PC can do are in the account menu's panel (8u). No text offers a way around the gate.
-- A fresh folder at each Memory start stays only while the Memory start and the frame meet their targets (Measurements). Otherwise one kept Memory folder takes its place, its crash-report folder emptied at each start, by the path LM24 verified.
+- A fresh folder at each Memory start stays only while the Memory start and the frame meet their targets (Measurements). Otherwise one kept Memory folder takes its place, its crash-report folder emptied at each start, by the path LM24 verified. As measured, both meet their targets, so the fresh folder stays and no kept folder is built.
 
 On every PC, the web view's Save As and Print are off.
 
@@ -52,16 +52,25 @@ On every PC, the web view's Save As and Print are off.
 
 ## Measurements
 
-ADR 0022's four measurements, in the isolated runs on the Windows runner. Each figure is labelled "local: no network, no cold start", and the last two "local: synthetic data, no network, no cold start", as `docs/2.0/PERFORMANCE.md` labels local figures.
+ADR 0022's four measurements, made by 8w in Desktop run 50560316934 at lane G's `87d11b1` (inputs `local_server` and `memory_prototype`).
+
+**How they were measured.**
+
+- **Where:** on the Windows runner, with Defender's real-time protection off. The run read that with `Get-MpComputerStatus`; it did not assume it.
+- **The build:** the release shell's WebDriver build, with its DevTools port open, not the release build that members get. The Win32 tool's watch launched it with the attach environment: no `WEBVIEW2_*` variable, the refusing proxy, and TEMP on the disk pass's volume.
+- **The server:** the local one, the website's production build on PostgreSQL 17 behind the recording proxy. No production request was made.
+- **When:** in the disk pass, at local mode A's end. A Memory start is the volume's access path removed.
+- **Counting:** 30 counted launches and 6 purges of Windows' standby list, in 190 s. Times run from the process's creation. "Cold" means after a purge.
+- **Labels:** every figure is "local: no network, no cold start", and the last two rows' "local: synthetic data, no network, no cold start", as `docs/2.0/PERFORMANCE.md` labels local figures.
 
 | What | Target | Figure |
 |---|---|---|
-| The window's show time under ADR 0016's rule | The frame's 1 s median (ADR 0022). If the rule misses it, the window shows at the frame's first paint, which amends ADR 0016 | to be measured (8w) |
-| Launch to the first page with the check, warm and cold | 1.5 s median and 2.5 s p95 (ADR 0022) | to be measured (8w) |
-| A Memory start, launch to the first page with the check, warm and cold, with 8ac's synthetic data. Within it: the gate's time inside the frame, the fresh folder's cost, and P, the bytes of members' pictures fetched | 10 s median and 15 s p95 at 10 Mbit/s, as 8ac kept it | to be measured (8w). 8ac's prototype, from the data's arrival to the first page: 1.86 s median, 1.87 s p95 (run 50466646710) |
-| The whole app's memory in Memory mode after an hour of use | 400 MB | to be measured (8w). 8ac's prototype after its first sync: 620.6 MB, missed (run 50466646710) |
+| The window's show time under ADR 0016's rule (NavigationCompleted) | The frame's 1 s median (ADR 0022). If the rule missed it, the window would show at the frame's first paint, amending ADR 0016 | **Met; the rule stays.** Disk, warm: 531 ms median, 572 ms p95 (507–572 ms, 7 launches). Within those launches the document arrived at 427 ms, its load ended at 503 ms, and the first paint came at 531 ms; showing at the document's arrival would have saved about 76 ms. Memory, warm: 579 ms median, 781 ms p95. Cold: Disk 2,249 ms median (p95 2,469, 3 launches), Memory 3,997 ms (p95 4,099) |
+| A Disk start, launch to the first page with the check, warm and cold | 1.5 s median and 2.5 s p95; 3 s after a reboot (ADR 0022) | **Missed.** Warm: 5,285 ms median, 5,902 ms p95 (7 of 7). Cold: 7,169 ms median, 7,527 ms p95 (3 of 3). The check answered at 589 ms warm and 2,316 ms cold; about 4.7 s and 4.9 s came after it, and these figures do not show where. The page's own check took 2–4 ms, because the shell's early check (K6) had answered. The first page counted is the app's shell at `/team` with the account's name; with the copy empty, it shows the "not synced" error (`PLAN.md` §8). Phase 9 adds the pull and finds where the time goes (`PLAN.md` §8) |
+| A Memory start, launch to the first page with the check, warm and cold, with 8ac's synthetic data. Within it: the gate's time inside the frame, the fresh folder's cost, and P, the bytes of members' pictures fetched | 10 s median and 15 s p95 at 10 Mbit/s, as 8ac kept it | **Met**, as a composite: 4,487 ms median and 4,671 ms p95; cold 7,940 and 7,996 ms. It is the sum of four parts. The start's own part (empty copy, gate, fresh folder, check) took 3,271 ms median warm (p95 3,435, 7 of 7) and 6,724 ms cold (p95 6,760). The transfer is an estimate: 493 ms at 10 Mbit/s for 8ac's 616,244 gzipped bytes. The prototype's apply took 679 ms (p95 697) and its first page after the data 44 ms (p95 46). Phase 8 has no sync, hence the composite. **The gate** (`gate_probe --start`, the start's own request and K17's limits): in Disk the mode was set after 21 ms median (max 22), fveapi answered at 6 ms (max 7) and the web folder's second reading took 3 ms; 24 ms in all before the web view (max 25). In Memory it took 22 ms median (max 24), and fveapi answered at 7 ms. K17's limits are met. **The fresh folder:** signed out, launch to `/login`, 1,009 ms median with a fresh folder at each start (p95 1,237; 4 of 5 counted, 1 late) against 919 ms with one kept folder (p95 986; 5 of 5): 90 ms at the median. **P:** 0 members' pictures were asked for, and P cannot be measured in phase 8. 8ac's data has no avatars or banners, the picture tables are not synced, and the prototype's image fetches are refused. N keeps its 2 MB until phase 9 measures P |
+| The whole app's memory in Memory mode after an hour of use | 400 MB | **Not settled.** The hour ran in 8ac's prototype page in the test shell, with PGlite's defaults: 683 navigations, none stalled; 20 pulls (median 26 ms, max 35); no page error. It did not run in the built Memory mode, which has no sync in phase 8. Over the app's 7 processes, the private working set was 576.7 MB after the load and **238.4 MB after 60 minutes** (22 readings, median 233.2). The committed private bytes were 649.1 MB after the load and **668.9 MB after 60 minutes** (max 676.2, median 647.0): PGlite 256.8 MB (its heap 191.1), the memory file system 64.0 MB, and the JavaScript heap 113.5 MB. The working set is under the target and the committed bytes over it. The target does not say which Windows measure it means, and until phase 13 settles that, the larger counts (`PLAN.md` §8). 8ac had measured 620.6 MB after its first sync |
 
-P replaces the 2 MB that the gate's design assumed in N, the number of PCs that may run memory-only: N = floor((96 − pulls − p90) ÷ (12 + 3 × P)), ADR 0022's count (decision 6) with members' pictures added.
+P replaces the 2 MB that the gate's design assumed in N, the number of PCs that may run memory-only: N = floor((96 − pulls − p90) ÷ (12 + 3 × P)), ADR 0022's count (decision 6) with members' pictures added. Until P is measured, N is computed with 2 MB.
 
 ## Residual
 
@@ -102,5 +111,6 @@ Each run at its lane's commit, merged by `55b5b82`; the levels are `PLAN.md` §1
   - the reader in BitLocker's states, by the by-hand probe: 13 of 13 states read alike by all three readers, with no mismatch (run 50483176697);
   - the gate and Memory mode in the shell (8ab): `cargo test` 461 passed, and N15, a Memory start with InPrivate on, in both shells (run 50515280778);
   - LM23 to LM28 in local mode B, 7 of 7 (run 50546667108): a Memory session leaves no marker on the disk, during the session or after it (LM23); a change of protection at a start (LM25) and mid-session (LM26); Memory to Disk (LM27); crash reports (LM24); the gate's paths (LM28).
-- **To be measured (8w):** the four rows above.
-- **Not yet:** a client Windows, real hardware, Defender on and a standard user (phase 18); the protection's texts on the page (8u).
+- **Measured on Windows:** the four rows above, in run 50560316934 at lane G's `87d11b1`.
+- **Tested locally only:** 8u's protection line, in the release specs, which run in Playwright's Chromium, not WebView2 (RV-P-2).
+- **Not yet:** a client Windows, real hardware, Defender on and a standard user (phase 18); the hour in the built Memory mode, and P, once phase 9 syncs.

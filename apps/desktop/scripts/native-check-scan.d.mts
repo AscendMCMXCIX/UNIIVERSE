@@ -44,6 +44,10 @@ export interface MarkerScan {
 export type ScanFileSystem = Pick<typeof import("node:fs"), "lstatSync" | "readdirSync" | "openSync" | "readSync" | "closeSync">;
 export declare function scanForMarkers(places: readonly Place[], markers: readonly Marker[], options?: { fs?: ScanFileSystem; holders?: boolean; caseless?: boolean; deadline?: number }): MarkerScan;
 export declare function describeScan(scan: MarkerScan): string;
+/** How long the scan after the app's exit reads again while something could not be read, in ms (RV-X-A7). */
+export declare const AFTER_EXIT_READ_WITHIN: number;
+/** The scan after the app's exit: made again, once a second, while it found no marker and something could not be read or its walk did not finish, for `within` ms at most (RV-X-A7). */
+export declare function scanAfterExit(scan: () => MarkerScan, options?: { within?: number; now?: () => number; sleep?: (ms: number) => Promise<void> }): Promise<{ scan: MarkerScan; scans: number }>;
 
 // ---- A desktop token's shape (LM4) ----
 /** A desktop token's shape: d1. and 43 base64url characters. */

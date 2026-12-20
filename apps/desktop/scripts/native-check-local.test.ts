@@ -908,6 +908,10 @@ interface Faults {
   row7KeepsRecord?: boolean;
   /** The build has no cut switch: a sign-out in a launch with it runs to its end, and the app restarts. */
   noCut?: boolean;
+  /** A file the last scan, after every process of the app exited, could not read (RV-X-A7): it may hold a marker. */
+  unreadableAfterExit?: boolean;
+  /** The last scan, after every process of the app exited, stopped at its deadline (RV-X-A7). */
+  unfinishedAfterExit?: boolean;
 }
 
 function identityWorld(faults: Faults = {}) {
@@ -1121,7 +1125,9 @@ function identityWorld(faults: Faults = {}) {
       const held = at !== undefined && w.folders.has(at) && (folder === null || folder === at);
       let found = held ? 4 : folder === null && faults.leaveMarker ? 1 : 0;
       if (folder === null && username && ([...w.copies].some((copy) => w.folders.has(copy)) || faults.leaveUsername)) found += 1;
-      return { found, said: `${found} found` };
+      const unreadable = folder === null && faults.unreadableAfterExit ? 1 : 0;
+      const unfinished = folder === null && faults.unfinishedAfterExit === true;
+      return { found, unreadable, unfinished, said: `${found} found${unreadable ? `; ${unreadable} could not be read (EPERM ${unreadable})` : ""}${unfinished ? "; the scan stopped at its deadline, unfinished" : ""}` };
     },
     webData: async (_who, folder) => {
       const read = folder === null ? [...w.folders] : w.folders.has(folder) ? [folder] : [];
@@ -1340,6 +1346,17 @@ describe("8p's identity checks (LM13-LM17, LM21-LM21c), against a model of the s
     expect(verdict.detail).toMatch(/^after the sign-out and the exit of every app process, the markers found in 1 place\(s\)/);
   });
 
+  it("LM16, LM17, LM21 and LM21b fail when their last scan, once every process of the app exited, could not read a file or did not finish: such a file may hold a marker (RV-X-A7)", async () => {
+    for (const [name, check] of [["LM16", lm16], ["LM17", lm17], ["LM21", lm21], ["LM21b", lm21b]] as const) {
+      const unread = await check(identityWorld({ unreadableAfterExit: true }).context);
+      expect(unread.status, `${name}: ${unread.detail}`).toBe("fail");
+      expect(unread.detail, name).toMatch(/(?:exited|the exit of every app process), (?:A's |the )?markers? found in 0 place\(s\) \(0 found; 1 could not be read \(EPERM 1\)\)/);
+      const unfinished = await check(identityWorld({ unfinishedAfterExit: true }).context);
+      expect(unfinished.status, `${name}: ${unfinished.detail}`).toBe("fail");
+      expect(unfinished.detail, name).toMatch(/the scan stopped at its deadline, unfinished/);
+    }
+  });
+
   it("LM21 and LM21b fail when the ended account keeps its credential; LM21c fails when a signed-out end check deletes", async () => {
     expect((await lm21(identityWorld({ keepCredential: true }).context)).status).toBe("fail");
     expect((await lm21b(identityWorld({ keepCredential: true }).context)).status).toBe("fail");
@@ -1419,6 +1436,21 @@ describe("8p's identity checks (LM13-LM17, LM21-LM21c), against a model of the s
     const harness = nativeCheck.slice(nativeCheck.indexOf("markersIn: async ("), nativeCheck.indexOf("webData: async ("));
     expect(harness).toMatch(/^markersIn: async \(key, folder, \{ username = false \} = \{\}\) => \{/);
     expect(harness).toContain('...(folder === null && username ? [{ name: "username", text: members[key].username }] : [])');
+  });
+
+  it("reads again after the exit, says what it could not read and where, and leaves the check's own folder out of %TEMP%, as LM23's places do (RV-X-A7)", () => {
+    const nativeCheck = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "native-check.mjs"), "utf8");
+    const harness = nativeCheck.slice(nativeCheck.indexOf("markersIn: async ("), nativeCheck.indexOf("webData: async ("));
+    // The scan after the exit (folder null) reads again while something could not be read (scanAfterExit); the control keeps its own wait.
+    expect(harness).toContain("markerScan.scanAfterExit(");
+    expect(harness).toContain("unreadable: scan.unreadable, unfinished: scan.unfinished");
+    // The places with something unread are named, by their words, never their paths.
+    expect(harness).toContain("unreadableIn(scan, places, markers)");
+    const everywhere = nativeCheck.slice(nativeCheck.indexOf("const everywhere = () => ["), nativeCheck.indexOf("/** The status's fields the checks compare. */"));
+    expect(everywhere).toContain('{ place: "%TEMP%", path: tmpdir(), newerThan: runStarted, except: [scratch] }');
+    // LM25's scan of the VHDX reads again too.
+    const volume = nativeCheck.slice(nativeCheck.indexOf("scanVolume: async () => {"), nativeCheck.indexOf("gateCase: async ("));
+    expect(volume).toContain("markerScan.scanAfterExit(");
   });
 });
 

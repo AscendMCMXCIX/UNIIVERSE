@@ -436,16 +436,6 @@ impl Images {
         left
     }
 
-    /// Empties the trash now, on a blocking thread, waiting at most `limit` (D4 #5: a sign-out
-    /// answers with the members' pictures gone from the disk, not only moved). True once the trash
-    /// was emptied; false when the store is not open, or it took longer (it then goes on).
-    pub async fn empty_trash_now(&self, limit: Duration) -> bool {
-        let cell = self.store.clone();
-        let emptied =
-            tokio::task::spawn_blocking(move || cell.get().map(Store::empty_trash).is_some());
-        matches!(tokio::time::timeout(limit, emptied).await, Ok(Ok(true)))
-    }
-
     /// Answers one request of the image scheme, from the window labelled `label`, with what it
     /// may ask of the server (None when this build's server is unusable: `server::Upstream`) and
     /// the app's cache folder (asked for at the store's first use). Refused with nothing fetched: another window

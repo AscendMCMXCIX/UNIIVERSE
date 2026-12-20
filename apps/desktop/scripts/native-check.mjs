@@ -467,6 +467,19 @@ const info = (text) => {
   console.log(`info  ${text}`);
 };
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+/**
+ * The places of a scan that something could not be read in, by their words (never their paths), for
+ * a check's detail: each place is read again on its own, as the protection rows' markersOf does
+ * (RV-X-A7). Nothing when everything was read.
+ * @param {import("./native-check-scan.mjs").MarkerScan} scan
+ * @param {readonly import("./native-check-scan.mjs").Place[]} places
+ * @param {readonly import("./native-check-scan.mjs").Marker[]} markers
+ */
+function unreadableIn(scan, places, markers) {
+  if (scan.unreadable === 0 || places.length < 2) return "";
+  const where = places.map((place) => [place.place, scanForMarkers([place], markers).unreadable]).filter(([, count]) => Number(count) > 0);
+  return where.length > 0 ? `; unreadable in ${where.map(([place, count]) => `${place} ${count}`).join(", ")}` : "";
+}
 
 // ---- The harness: one temporary root per run, each launch's data folder, the stand-in opener, the window from outside ----
 const scratch = mkdtempSync(join(tmpdir(), "uniiverse-native-check-"));
@@ -2477,7 +2490,8 @@ function protectionHarness({ reset, inPage, invoke, outcomeNow, settledOutcome, 
       if (pass === null || copies.length === 0) return { found: 0, files: 0, unreadable: 0, said: pass === null ? "no disk pass" : "no copy marker was written" };
       const volume = `${pass.letter}:\\`;
       const scanned = [{ path: volume, place: "the VHDX", except: [join(volume, "System Volume Information")] }];
-      const scan = markerScan.scanForMarkers(scanned, copies, { caseless: true });
+      // Once the app has closed, a file the scan cannot read may hold the marker: it reads again while one stays unread, 10 s at most (RV-X-A7).
+      const { scan } = await markerScan.scanAfterExit(() => markerScan.scanForMarkers(scanned, copies, { caseless: true }), { sleep });
       const read = markersOf(scan, scanned, copies);
       return { found: read.found, files: scan.files, unreadable: scan.unreadable, said: read.said };
     },
@@ -2924,11 +2938,16 @@ async function runLocalMode() {
   };
   /** A restart as the checks compare it (awaitRestart's, without the process). */
   const restartSeen = (restart) => (restart ? { process: restart.process !== null, exited: restart.exited, ms: restart.ms } : null);
-  /** Where a marker may be after a session (LM17's places): the app's folder, %APPDATA%\<identifier>, and %TEMP%'s files written since the run began (the launches' TEMP is inside the app's folder in the disk pass). */
+  /**
+   * Where a marker may be after a session (LM17's places): the app's folder, %APPDATA%\<identifier>,
+   * and %TEMP%'s files written since the run began, outside the check's own folder, as LM23's places
+   * leave it (its stubs, its logs and the copies webData reads and deletes are the check's, not the
+   * app's; RV-X-A7). The launches' TEMP is inside the app's folder in the disk pass.
+   */
   const everywhere = () => [
     { place: "the app's folder", path: localDataFolder },
     { place: "%APPDATA%\\<identifier>", path: join(process.env.APPDATA ?? join(homedir(), "AppData", "Roaming"), IDENTIFIER) },
-    { place: "%TEMP%", path: tmpdir(), newerThan: runStarted },
+    { place: "%TEMP%", path: tmpdir(), newerThan: runStarted, except: [scratch] },
     ...(launchTemp && !launchTemp.toLowerCase().startsWith(localDataFolder.toLowerCase()) ? [{ place: "the launches' TEMP", path: launchTemp, newerThan: runStarted }] : []),
   ];
   /** The status's fields the checks compare. */
@@ -3256,12 +3275,19 @@ async function runLocalMode() {
       if (written.length === 0) return { found: 0, said: "no marker was written" };
       const markers = [...written, ...(folder === null && username ? [{ name: "username", text: members[key].username }] : [])];
       const places = folder === null ? everywhere() : [{ place: "the member's folder", path: join(localDataFolder, WEB_ROOT, folder) }];
+      /** @param {import("./native-check-scan.mjs").MarkerScan} scan */
+      const answer = (scan) => ({
+        found: Object.values(scan.byMarker).filter((count) => count > 0).length,
+        unreadable: scan.unreadable, unfinished: scan.unfinished,
+        said: `${describeScan(scan)}${unreadableIn(scan, places, markers)}`,
+      });
+      // After the exit (folder null) a file that cannot be read may hold a marker: the scan reads again while one stays unread, 10 s at most (RV-X-A7).
+      if (folder === null) return answer((await markerScan.scanAfterExit(() => scanForMarkers(places, markers), { sleep })).scan);
       // The control reads again for what the web view writes late (local storage's commit), 15 s at most.
-      const by = Date.now() + (folder === null ? 0 : 15_000);
+      const by = Date.now() + 15_000;
       for (;;) {
         const scan = scanForMarkers(places, markers);
-        const found = Object.values(scan.byMarker).filter((count) => count > 0).length;
-        if (folder === null || found >= markers.length || Date.now() >= by) return { found, said: describeScan(scan) };
+        if (answer(scan).found >= markers.length || Date.now() >= by) return answer(scan);
         await sleep(1000);
       }
     },

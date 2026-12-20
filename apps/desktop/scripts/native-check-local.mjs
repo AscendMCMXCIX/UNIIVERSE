@@ -1069,7 +1069,8 @@ export function lm25Verdict(seen) {
         else notes.push("the credential record holds no snapshot");
       }
       if (seen.volume === null) problems.push("the VHDX's files: not read");
-      else (seen.volume.found === 0 ? notes : problems).push(`the VHDX's files: ${seen.volume.said}`);
+      // Once the app has closed, a file that could not be read may hold the copy's marker (RV-X-A7).
+      else (seen.volume.found === 0 && seen.volume.unreadable === 0 ? notes : problems).push(`the VHDX's files: ${seen.volume.said}`);
     }
   }
   if (seen.suspended !== null) (seen.resumed?.ok ? notes : problems).push(acted(seen.resumed, "Resume-BitLocker"));
@@ -2108,10 +2109,19 @@ export function lm15(context, { random = Math.random } = {}) {
 }
 
 /**
+ * Whether a scan made once every process of the app exited shows its markers found nowhere: none
+ * found, every file read and the walk finished. A file that could not be read may hold a marker
+ * (RV-X-A7), as LM23's and LM24's rule has it after an exit (observedProblems).
+ * @param {import("./native-check-local.d.mts").MarkersIn} scan
+ */
+const foundNowhere = (scan) => scan.found === 0 && scan.unreadable === 0 && !scan.unfinished;
+
+/**
  * LM16 (F5, N11): a member switch. A's markers are found in A's folder (the control); A's row is
  * deleted by SQL, and the app's next call ends the session; B signs in through the form, and the app
  * restarts; B is live in a new folder claimed for B; A's folder is gone; the notice shows again for
- * B; once every process of the app has exited, A's markers are found nowhere.
+ * B; once every process of the app has exited, A's markers are found nowhere, every file read
+ * (foundNowhere).
  * @param {import("./native-check-local.d.mts").IdentityContext} context
  */
 export function lm16(context) {
@@ -2143,7 +2153,7 @@ export function lm16(context) {
     t.check(gone.gone, gone.gone ? `A's folder gone after ${gone.ms} ms` : `A's folder STILL THERE after ${FOLDER_GONE_WITHIN / 1000} s`);
     await context.end();
     const nowhere = await context.markersIn("normal", null);
-    t.check(nowhere.found === 0, `once every process of the app exited, A's markers found in ${nowhere.found} place(s) (${nowhere.said})`);
+    t.check(foundNowhere(nowhere), `once every process of the app exited, A's markers found in ${nowhere.found} place(s) (${nowhere.said})`);
   });
 }
 
@@ -2154,8 +2164,8 @@ export function lm16(context) {
  * read with node:sqlite after the exit, hold no autofill row with the username and no `logins` row (the
  * calibration run, autofill on, must fail this part). After a relaunch, a sign-out and the exit of
  * every app process: no marker in the app's folder, %APPDATA%\<identifier> or %TEMP%'s files newer
- * than the run; image-cache\v1\private and its trash empty; no autofill or `logins` row in any
- * `Web Data` or `Login Data` left there.
+ * than the run, every file read (foundNowhere); image-cache\v1\private and its trash empty; no
+ * autofill or `logins` row in any `Web Data` or `Login Data` left there.
  * @param {import("./native-check-local.d.mts").IdentityContext} context
  */
 export function lm17(context) {
@@ -2183,7 +2193,7 @@ export function lm17(context) {
     t.check(pictures.private === 0 && pictures.trash === 0, `the private picture folders hold ${pictures.private} entr(ies), the trash ${pictures.trash}`);
     await context.end();
     const nowhere = await context.markersIn("normal", null, { username: true });
-    t.check(nowhere.found === 0, `after the sign-out and the exit of every app process, the markers found in ${nowhere.found} place(s) (${nowhere.said})`);
+    t.check(foundNowhere(nowhere), `after the sign-out and the exit of every app process, the markers found in ${nowhere.found} place(s) (${nowhere.said})`);
     const after = await context.webData("normal", null);
     t.check(after.autofill === 0 && after.logins === 0, `the Web Data and Login Data left: ${after.read} database(s) read; autofill rows with the username: ${after.autofill}; logins rows: ${after.logins}`);
   });
@@ -2193,7 +2203,7 @@ export function lm17(context) {
  * The end of LM21, LM21b and LM21c's ended account (K3): the restarted process shows accountEnded,
  * then /login after Continue; web-folder.json has no owner, the notice accountEnded and a new folder;
  * the old folder is gone within 60 s; the main credential and the pending entry are absent; once every
- * process of the app has exited, the marker is found nowhere.
+ * process of the app has exited, the marker is found nowhere, every file read (foundNowhere).
  * @param {import("./native-check-local.d.mts").IdentityContext} context
  * @param {string} who
  * @param {string} folder
@@ -2212,7 +2222,7 @@ async function accountEndedAfter(context, who, folder, restart, t) {
   t.check(!credentials.pending, `the pending entry ${credentials.pending ? "PRESENT" : "absent"}`);
   await context.end();
   const nowhere = await context.markersIn(who, null);
-  t.check(nowhere.found === 0, `once every process of the app exited, the marker found in ${nowhere.found} place(s) (${nowhere.said})`);
+  t.check(foundNowhere(nowhere), `once every process of the app exited, the marker found in ${nowhere.found} place(s) (${nowhere.said})`);
 }
 
 /**
@@ -3733,7 +3743,7 @@ export function lm12(context) {
     // The markers live on disk only in a Disk start (a Memory start's web view keeps nothing on disk).
     const written = disk ? await context.writeMarkers(who) : { written: 0, of: 0 };
     await context.close();
-    const control = disk ? await context.markersIn(who, folder) : { found: 0, said: "not read: a Memory start" };
+    const control = disk ? await context.markersIn(who, folder) : { found: 0, unreadable: 0, unfinished: false, said: "not read: a Memory start" };
     const deactivated = await context.deactivate(who);
     const mark = context.mark();
     const relaunched = await context.launch({ keep: true });
@@ -3745,7 +3755,7 @@ export function lm12(context) {
     const status = await context.status();
     const after = { state: status.state, web: context.web(), credential: (await context.credentials()).main, copy: disk ? await context.copy(who) : null };
     await context.close();
-    const kept = disk ? await context.markersIn(who, folder) : { found: 0, said: "not read: a Memory start" };
+    const kept = disk ? await context.markersIn(who, folder) : { found: 0, unreadable: 0, unfinished: false, said: "not read: a Memory start" };
     const verdict = lm12Verdict({ who, tag: context.tag(who), inDiskPass: context.inDiskPass(), mode, inactive, folder, opened, made, written, control, deactivated, ended, refresh, hidden, refused, after, kept });
     t.check(verdict.status === "pass", verdict.detail);
   });

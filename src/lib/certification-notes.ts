@@ -26,7 +26,7 @@ Sign-in: use the username and password at the end of these notes. They belong to
 
 If the app cannot confirm that the PC's drive is encrypted, it first shows advice about device encryption: choose Continue. It then keeps its data in memory only, so each start takes a little longer.
 
-What you will see: the team's real League of Legends data from Riot Games' API: games, ranks, champion statistics, leaderboards and the team's lineup. To protect the members' privacy, their names and Riot IDs are replaced by labels such as "Player K7Q2", pictures are not shown, dates have no times, and some figures (League Points, win and loss counts, mastery points) show "Not shown to this account". The other players in the members' games are not shown.
+What you will see: the team's real League of Legends data from Riot Games' API: games, ranks, champion statistics, leaderboards and the team's lineup. To protect the members' privacy, their names and Riot IDs are replaced by labels such as "Player K7Q2", pictures are not shown, dates have no times, and some figures (League Points, win and loss counts, mastery points) show "Not shown to this account". Of other players, only the lane opponent's champion is shown.
 
 What this account cannot do: it can only view. Saving a change shows "This account can only view. Nothing was changed." Opening a game's details, a player's quick view, a champion preview, possible groups, players met or a card preview, and the refresh and sync buttons, show "This isn't available to this account." No administrator functions are available. The account has no player profile, so My Profile is empty.
 
