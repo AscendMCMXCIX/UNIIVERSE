@@ -346,6 +346,37 @@ export function connectionStateProblems({ value, since, sinceTookMs, forged, now
 }
 
 /**
+ * How far the connectionAdvance row steps the shell's clocks (scripts/native-check-clock.mjs): the
+ * memory breaker's whole window (src-tauri/src/connection.rs, RECENT_LOADS_WINDOW), so that every page
+ * load ages out of `recentLoads`.
+ */
+export const CLOCK_STEP_MS = 600_000;
+
+/**
+ * CHECK.connectionAdvance (9ab's clock offset; kickoff answer 5.3): one step of the native check's
+ * clock, CLOCK_STEP_MS, written to the build's step file. `step` is the shell clock's advance (the
+ * step acknowledged, or why not); `before` and `after`, connection_state's answers around it, in a
+ * process signed out. After it no page load is recent; the page loads, the version, the generation
+ * and the lock are as they were, since time alone is no change. What failed, each in words; none when
+ * it passes. Only counts are named: never a time.
+ * @param {{ before: any, after: any, step: { ok: true, step: number, total: number, ackMs: number } | { ok: false, why: string } }} seen
+ * @returns {string[]}
+ */
+export function connectionAdvanceProblems({ before, after, step }) {
+  if (!step.ok) return [`the shell did not take the step: ${step.why}`];
+  if (typeof before !== "object" || before === null) return ["connection_state did not answer before the step"];
+  if (typeof after !== "object" || after === null) return ["connection_state did not answer after the step"];
+  const problems = [];
+  if (after.recentLoads !== 0) problems.push(`${after.recentLoads} page load(s) still recent after a step of ${CLOCK_STEP_MS / 60_000} minutes, not 0: the shell's clocks did not move`);
+  if (after.pageLoads !== before.pageLoads) problems.push(`the page loads went from ${before.pageLoads} to ${after.pageLoads} with the step`);
+  if (after.version !== before.version) problems.push("the version moved with the step: time alone is no change");
+  if (after.generation !== before.generation) problems.push("the session's generation changed with the step");
+  if (after.locked !== true || after.why !== "never") problems.push(`${after.locked === true ? "locked" : "not locked"} as ${after.why} after the step, not as never: a step applies no pull`);
+  if (after.lastAppliedMs !== null || after.ageMs !== null) problems.push("an applied pull after the step, with none made");
+  return problems;
+}
+
+/**
  * Phase 8's N6 (CHECK.sessionRefreshed, 8v): the refresh while the app shows a session, in the release
  * build, through WebDriver. The window's focus, more than 10 minutes after the last refresh (the
  * page's clock moved on), refreshes the session: a changed label (`changed`) shows after the window
@@ -535,6 +566,11 @@ export const CHECKS = Object.freeze({
   updateCheck: { name: "the update check fails cleanly in a build without an update key", mode: "both", hooks: false },
   connectionState: {
     name: "the connection state answers (connection_state, 9ab): locked as never with no pull applied, the shown window in sight, its page load counted and the PC's boot time before now; the long-poll answers at once for an older version, and a stamp the relay never gave is refused as notRelayed",
+    mode: "both",
+    hooks: false,
+  },
+  connectionAdvance: {
+    name: "the native check's clock offset moves the shell's clocks while the app runs (9ab, kickoff answer 5.3): a step of 10 minutes written to the WebDriver build's step file is acknowledged, and connection_state then finds no page load recent, with the page loads, the version and the lock as they were",
     mode: "both",
     hooks: false,
   },

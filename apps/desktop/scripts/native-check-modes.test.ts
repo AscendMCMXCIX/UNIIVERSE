@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import { defaultPaths } from "../build/release-scan.mjs";
 import { COPY_NAME, SEAL_NAME } from "../src/platform/copy-files";
 import { readSession } from "../src/platform/session-snapshot";
-import { buildMode, CHECK, CHECKS, checksOf, connectionNeededStart, connectionStateProblems, copyFound, copyNames, diskStoreWithoutOpfs, dragOutProblems, ENDED_SHOWN_WITHIN, formSignInProblems, memoryStartProblems, MODES, mergePatch, NO_OPFS, ownCopy, refusalLayer, requestKind, runsIn, sessionEndsProblems, sessionRefreshProblems, shellOf, showsSignIn, signedOutStart, SIGNED_IN_REPLY, undecided, userAgentOf, userAgentProblems } from "./native-check-modes.mjs";
+import { buildMode, CHECK, CHECKS, checksOf, CLOCK_STEP_MS, connectionAdvanceProblems, connectionNeededStart, connectionStateProblems, copyFound, copyNames, diskStoreWithoutOpfs, dragOutProblems, ENDED_SHOWN_WITHIN, formSignInProblems, memoryStartProblems, MODES, mergePatch, NO_OPFS, ownCopy, refusalLayer, requestKind, runsIn, sessionEndsProblems, sessionRefreshProblems, shellOf, showsSignIn, signedOutStart, SIGNED_IN_REPLY, undecided, userAgentOf, userAgentProblems } from "./native-check-modes.mjs";
 
 /*
   The native check's two modes (native-check-modes.mjs): which shell each checks, which checks each
@@ -173,6 +173,7 @@ describe("the checks each mode runs", () => {
       "refusedCommands",
       "updateCheck",
       "connectionState",
+      "connectionAdvance",
       "refusedCalls",
       "wrongSignIn",
       "signIn",
@@ -1049,5 +1050,49 @@ describe("the connection state as a process gives it before any pull (CHECK.conn
     for (const given of failing) expect(connectionStateProblems({ ...seen, ...given }), JSON.stringify(given)).not.toEqual([]);
     expect(connectionStateProblems({ ...seen, value: { ...value, visible: false } })).toEqual(["the shown window is not in sight"]);
     expect(connectionStateProblems({ ...seen, forged: { ok: true, value } })).toEqual(["a stamp the relay never gave was taken"]);
+  });
+});
+
+describe("the connection state after one step of the native check's clock (CHECK.connectionAdvance; kickoff answer 5.3)", () => {
+  const before = {
+    version: 9,
+    generation: 0,
+    lastAppliedMs: null,
+    ageMs: null,
+    locked: true,
+    why: "never",
+    graceMs: 600_000,
+    visible: true,
+    wake: { seq: 1, kind: "shown" },
+    pageLoads: 16,
+    recentLoads: 15,
+    bootMs: 1,
+  };
+  const after = { ...before, recentLoads: 0 };
+  const step = { ok: true as const, step: 1, total: CLOCK_STEP_MS, ackMs: 140 };
+
+  it("steps the memory breaker's whole window: every page load ages out of it", () => {
+    // src-tauri/src/connection.rs: RECENT_LOADS_WINDOW, 600 s.
+    const connection = readFileSync(join(desktop, "src-tauri", "src", "connection.rs"), "utf8");
+    const seconds = Number(/pub const RECENT_LOADS_WINDOW: Duration = Duration::from_secs\((\d+)\);/.exec(connection)?.[1]);
+    expect(CLOCK_STEP_MS).toBe(seconds * 1_000);
+  });
+
+  it("passes: the step acknowledged, no page load recent after it, and the rest as it was", () => {
+    expect(connectionAdvanceProblems({ before, after, step })).toEqual([]);
+    // The test shell has its first load alone, which is never recent: nothing to age, and still a pass.
+    expect(connectionAdvanceProblems({ before: { ...before, pageLoads: 1, recentLoads: 0 }, after: { ...after, pageLoads: 1 }, step })).toEqual([]);
+  });
+
+  it("names each thing that is wrong", () => {
+    expect(connectionAdvanceProblems({ before, after, step: { ok: false, why: "no acknowledgement of step 1 in 10 s" } })).toEqual(["the shell did not take the step: no acknowledgement of step 1 in 10 s"]);
+    expect(connectionAdvanceProblems({ before, after: null, step })).toEqual(["connection_state did not answer after the step"]);
+    expect(connectionAdvanceProblems({ before: null, after, step })).toEqual(["connection_state did not answer before the step"]);
+    expect(connectionAdvanceProblems({ before, after: { ...after, recentLoads: 15 }, step })).toEqual(["15 page load(s) still recent after a step of 10 minutes, not 0: the shell's clocks did not move"]);
+    expect(connectionAdvanceProblems({ before, after: { ...after, pageLoads: 17 }, step })).toEqual(["the page loads went from 16 to 17 with the step"]);
+    expect(connectionAdvanceProblems({ before, after: { ...after, version: 10 }, step })).toEqual(["the version moved with the step: time alone is no change"]);
+    expect(connectionAdvanceProblems({ before, after: { ...after, generation: 1 }, step })).toEqual(["the session's generation changed with the step"]);
+    expect(connectionAdvanceProblems({ before, after: { ...after, locked: false, why: "none" }, step })).toEqual(["not locked as none after the step, not as never: a step applies no pull"]);
+    expect(connectionAdvanceProblems({ before, after: { ...after, lastAppliedMs: 5, ageMs: 600_000 }, step })).toEqual(["an applied pull after the step, with none made"]);
   });
 });

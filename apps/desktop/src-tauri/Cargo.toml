@@ -17,11 +17,12 @@ name = "uniiverse"
 path = "src/main.rs"
 
 [features]
-# The native check's cut switch (src/commands.rs, CUT_VARIABLE; RV-F2-1): on only in the native check's
-# WebDriver builds (scripts/webdriver-build.mjs's webdriverArgs, which scripts/build-shells.mjs
-# --webdriver uses for both shells), and so in D2's check package, packed on the runner from the
-# WebDriver release shell (RV-F2-R2). Never a default: the release build, its NSIS installer and
-# anything the workflow uploads never carry it.
+# The native check's cut switch (src/commands.rs, CUT_VARIABLE; RV-F2-1) and its clock offset
+# (src/clock_steps.rs, CLOCK_VARIABLE; kickoff answer 5.3): on only in the native check's WebDriver
+# builds (scripts/webdriver-build.mjs's webdriverArgs, which scripts/build-shells.mjs --webdriver
+# uses for both shells), and so in D2's check package, packed on the runner from the WebDriver
+# release shell (RV-F2-R2). Never a default: the release build, its NSIS installer and anything the
+# workflow uploads never carry it.
 native-check-cuts = []
 
 [build-dependencies]

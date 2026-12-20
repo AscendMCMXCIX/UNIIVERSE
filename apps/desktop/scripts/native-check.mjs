@@ -35,6 +35,11 @@
     gives it: locked as never, the shown window in sight, its page load counted and the PC's boot
     time before now; the long-poll answers at once for an older version; a stamp the relay never
     gave is refused as notRelayed;
+  - the native check's clock offset (9ab; kickoff answer 5.3; scripts/native-check-clock.mjs) moves
+    the shell's clocks while the app runs: a step of 10 minutes written to the file the main
+    session's launch names in CLOCK_VARIABLE is acknowledged, and the connection state then finds
+    no page load recent, its page loads, version and lock as they were. The files are removed after
+    it, so no later launch reads the step;
   - server calls go through the native side only, to the routes page script may use: the action
     call (POST /api/desktop/actions/run, K6) and phase 9's three sync routes, each copy-only
     (9aa). With the action call: signed out nothing is sent; other methods, paths, the session's
@@ -363,6 +368,8 @@ import {
   buildMode,
   CHECK,
   CHECKS,
+  CLOCK_STEP_MS,
+  connectionAdvanceProblems,
   connectionNeededStart,
   connectionStateProblems,
   copyFound,
@@ -392,6 +399,7 @@ import { describeHandOff, judgeFirstAppearance, noteLook, notSeenYet, onInterrup
 // 8ab's protection rows and their calibration (lane G): namespaces of their own, beside the lists above.
 import * as nodeFs from "node:fs";
 import { cdpCrashPage } from "./native-check-attach.mjs";
+import { CLOCK_VARIABLE, shellClock } from "./native-check-clock.mjs";
 import * as protection from "./native-check-local.mjs";
 import * as markerScan from "./native-check-scan.mjs";
 import { buildPurgeTool, describeMeasured, firstPageExpression, gateStart, LABEL_LOCAL, measureStarts, PAGE_TIMINGS, runPurge } from "./native-check-measure.mjs";
@@ -493,6 +501,12 @@ function unreadableIn(scan, places, markers) {
 
 // ---- The harness: one temporary root per run, each launch's data folder, the stand-in opener, the window from outside ----
 const scratch = mkdtempSync(join(tmpdir(), "uniiverse-native-check-"));
+/**
+ * The clock offset's step file (src-tauri/src/clock_steps.rs; scripts/native-check-clock.mjs): named
+ * in the main session's launch (CLOCK_VARIABLE), on Linux in every launch tauri-driver makes. Only the
+ * connectionAdvance row writes it, and removes it after.
+ */
+const clockSteps = join(scratch, "clock-steps");
 const openerLog = join(scratch, "xdg-open.log");
 const stubs = join(scratch, "bin");
 mkdirSync(stubs);
@@ -1349,12 +1363,13 @@ if (windows && nativeDriver && driverLog) {
 }
 const driverArgs = ["--port", String(driverPort), ...(platformDriver ? ["--native-driver", platformDriver] : [])];
 // The driver's environment reaches the app it starts: the refusing proxy, and on Linux the session's
-// own data folder, the run's cache and configuration folders and the stand-in opener. On Windows
-// msedgedriver gives the app's web view a profile of its own, and reads the DevTools port from it,
-// so the check's own WEBVIEW2_USER_DATA_FOLDER stays out of its way.
+// own data folder, the run's cache and configuration folders, the stand-in opener and the clock
+// offset's step file (a missing file is no step). On Windows msedgedriver gives the app's web view a
+// profile of its own, and reads the DevTools port from it, so the check's own
+// WEBVIEW2_USER_DATA_FOLDER stays out of its way.
 const driver = spawn(process.env.TAURI_DRIVER ?? "tauri-driver", driverArgs, {
   stdio: ["ignore", "pipe", "pipe"],
-  env: windows ? withVariable({ ...process.env }, "HTTPS_PROXY", refusingProxy) : launchEnvironment("session"),
+  env: windows ? withVariable({ ...process.env }, "HTTPS_PROXY", refusingProxy) : withVariable(launchEnvironment("session"), CLOCK_VARIABLE, clockSteps),
 });
 driver.stdout.on("data", (d) => driverOutput.push(String(d)));
 driver.stderr.on("data", (d) => driverOutput.push(String(d)));
@@ -4235,7 +4250,9 @@ try {
   const looks = windows ? [20, 50].map((s) => setTimeout(() => snapshots.push(windowsSnapshot(`${s} s into the session's start`)), s * 1000)) : [];
   let started;
   try {
-    started = await startSession();
+    // The main session's launch names the clock offset's step file (CHECK.connectionAdvance): on
+    // Windows here, on Linux in tauri-driver's environment.
+    started = await startSession({ variables: { [CLOCK_VARIABLE]: clockSteps } });
   } catch (error) {
     // On Windows, the two usual causes: a release build rather than the WebDriver build, whose
     // WebView2 opens no DevTools port (scripts/webdriver-build.mjs), and an msedgedriver of another
@@ -4812,6 +4829,26 @@ try {
     connectionProblems.length
       ? connectionProblems.join("; ")
       : `locked as never, in sight, ${state.pageLoads} page load(s), the boot time before now; the long-poll for an older version answered in ${sinceTookMs} ms; a forged stamp refused as notRelayed`,
+  );
+  // The native check's clock offset (9ab; kickoff answer 5.3): one step of the shell's clocks through
+  // the WebDriver build's step file, which the main session's launch names. Its files are removed
+  // after it, so that no later launch reads the step; this process keeps its clocks moved, which no
+  // later row reads.
+  const beforeStep = (await invoke("connection_state")).value ?? null;
+  const shellSteps = shellClock(clockSteps);
+  const stepped = await shellSteps.advance(CLOCK_STEP_MS).then(
+    (value) => ({ ok: /** @type {const} */ (true), ...value }),
+    (error) => ({ ok: /** @type {const} */ (false), why: error instanceof Error ? error.message : String(error) }),
+  );
+  const afterStep = stepped.ok ? ((await invoke("connection_state")).value ?? null) : null;
+  shellSteps.remove();
+  const stepProblems = connectionAdvanceProblems({ before: beforeStep, after: afterStep, step: stepped });
+  record(
+    CHECK.connectionAdvance,
+    stepProblems.length === 0,
+    stepProblems.length
+      ? stepProblems.join("; ")
+      : `step ${stepped.step} of ${CLOCK_STEP_MS / 60_000} minutes acknowledged in ${stepped.ackMs} ms; ${beforeStep.recentLoads} recent page load(s) before it, none after; ${afterStep.pageLoads} page load(s), the version and the lock as they were`,
   );
 
   // ---- Server calls through the native side (page script may use the action call, K6, and phase 9's three sync routes, each copy-only, 9aa; these rows send the action call) ----

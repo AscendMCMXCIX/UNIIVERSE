@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
@@ -61,6 +61,30 @@ describe("the WebDriver build's configuration", () => {
     expect(named).toEqual([`${CUT_FEATURE} = []`]);
     // The shell's own switch is compiled only with it (src/commands.rs).
     expect(readFileSync(join(tauri, "src", "commands.rs"), "utf8")).toContain(`#[cfg(feature = "${CUT_FEATURE}")]\n    fn reached(&self, step: Step) {`);
+  });
+
+  it("grants no new command or permission: the clock offset is a file the harness writes, never a command (kickoff answer 5.3)", () => {
+    // What tauri build merges is the windows alone: no capability, no permission, no plugin, no build setting.
+    const merged = webdriverConfig(conf);
+    expect(Object.keys(merged)).toEqual(["app"]);
+    expect(Object.keys(merged.app)).toEqual(["windows"]);
+    // The hook (src/clock_steps.rs) defines no command, and the app registers the same seven commands
+    // in every build: nothing in the list depends on the feature.
+    expect(readFileSync(join(tauri, "src", "clock_steps.rs"), "utf8")).not.toContain("tauri::command");
+    const lib = readFileSync(join(tauri, "src", "lib.rs"), "utf8");
+    const registered = lib.match(/generate_handler!\[([^\]]*)\]/)?.[1] ?? "";
+    expect(registered).not.toContain("cfg");
+    expect(registered.split(",").map((name) => name.trim()).filter(Boolean)).toEqual([
+      "commands::session_status",
+      "commands::sign_in",
+      "commands::sign_out",
+      "commands::server_request",
+      "commands::update_check",
+      "commands::update_install",
+      "commands::connection_state",
+    ]);
+    // The one capability file, as it was: the WebDriver build merges none (tests/config.rs holds what it grants).
+    expect(readdirSync(join(tauri, "capabilities"))).toEqual(["main.json"]);
   });
 
   it("the release configuration opens no DevTools port", () => {

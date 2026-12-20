@@ -5,6 +5,10 @@
 //! commands in `commands`, each granted by name in capabilities/main.json, and the image scheme,
 //! which answers the main window's image requests alone.
 
+// The native check's clock offset (src/clock_steps.rs; kickoff answer 5.3): only in the native
+// check's own builds, with the cut switch's feature, and in the tests.
+#[cfg(any(test, feature = "native-check-cuts"))]
+pub mod clock_steps;
 pub mod commands;
 pub mod connection;
 pub mod error;
@@ -50,9 +54,13 @@ fn shell(identifier: &str, version: &str) -> commands::Shell {
 
 /// The app's setup: the window first (src/window.rs: the instance lock, then the main window),
 /// then the session's work that waits for it, in the background: the pending end and the start's
-/// end check (src/commands.rs).
+/// end check (src/commands.rs). In the native check's own builds, the clock offset's reader too
+/// (src/clock_steps.rs), after the window, so that a second launch, which exits there, never
+/// starts it.
 fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     window::setup(app)?;
+    #[cfg(feature = "native-check-cuts")]
+    clock_steps::start_from_environment(&app.state::<commands::Shell>().connection);
     commands::after_window(app.handle());
     Ok(())
 }

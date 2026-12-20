@@ -21,8 +21,9 @@
 
   --webdriver merges the WebDriver build's configuration into both (scripts/webdriver-build.mjs:
   WebView2's DevTools port, which msedgedriver needs on Windows), and turns on the native check's
-  cut switch in both (webdriver-build.mjs, CUT_FEATURE; RV-F2-1). Both shells are then for the
-  native check only: build again without it before running either as the app.
+  cut switch and clock offset in both (webdriver-build.mjs, CUT_FEATURE; RV-F2-1; kickoff answer
+  5.3). Both shells are then for the native check only: build again without it before running
+  either as the app, or before release-scan.mjs --binary, whose check (k) finds the clock's names.
 
     node scripts/build-shells.mjs [--webdriver]
 */

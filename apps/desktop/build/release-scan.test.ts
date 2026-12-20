@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -8,7 +8,7 @@ import { build } from "vite";
 import { afterAll, describe, expect, it } from "vitest";
 import type { ChunkRecord, ModuleRecord, PageReport, WorkerReport } from "./build-report.ts";
 import { REPORT_VERSION, TESTING_DIR } from "./release-graph.mjs";
-import { isSecretCandidate, LOOPBACK_ORIGIN, parseEnvFile, readExceptions, refusedDataUrls, run, secretValues, TEST_MARKERS } from "./release-scan.mjs";
+import { HOOK_MARKERS, isSecretCandidate, LOOPBACK_ORIGIN, parseEnvFile, readExceptions, refusedDataUrls, run, secretValues, TEST_MARKERS } from "./release-scan.mjs";
 import { scannedNames } from "./server-names.mjs";
 
 /*
@@ -485,6 +485,20 @@ describe("(k) the shell binary", () => {
     const passed = scanFixture(base(), ["--binary", clean], { FIXTURE_SECRET: ENV_VALUE });
     expect(passed.code, passed.output).toBe(0);
     expect(passed.output).toContain(`uniiverse-clean.exe does not carry the loopback origin ${LOOPBACK_ORIGIN}`);
+  });
+  it("fails on any name of the native check's clock hook: a release shell is built without the WebDriver configuration (kickoff answer 5.3)", () => {
+    const dir = join(root, "binary-hook");
+    mkdirSync(dir, { recursive: true });
+    for (const marker of HOOK_MARKERS) {
+      const shell = join(dir, "uniiverse.exe");
+      writeFileSync(shell, Buffer.from(`MZ release shell\0${marker}\0https://uniiverse.example`));
+      const result = scanFixture(base(), ["--binary", shell]);
+      expectFinding(result, "k", `uniiverse.exe carries the native check's clock hook (${marker}): only a WebDriver build has it`);
+    }
+    // The names are the shell's own: its variable and its thread (src-tauri/src/clock_steps.rs).
+    const hook = readFileSync(join(desktop, "src-tauri", "src", "clock_steps.rs"), "utf8");
+    const constant = (name: string) => new RegExp(`pub const ${name}: &str = "([^"]+)";`).exec(hook)?.[1];
+    expect(HOOK_MARKERS).toEqual([constant("CLOCK_VARIABLE"), constant("CLOCK_THREAD")]);
   });
 });
 

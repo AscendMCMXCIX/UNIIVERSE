@@ -29,6 +29,7 @@ import { countNames, scannedNames } from "./server-names.mjs";
         extension gives: a .ts file is video/mp2t, a .tsx file application/octet-stream. Its text
         would then be base64, which no other check here reads;
     (d) no test hook: no __desktopDb, __desktopRouter, __desktopNavTimings or __desktopBoot, no
+        native check's page clock (__nativeCheckClock, scripts/native-check-clock.mjs), no
         prototype store name ("uniiverse-prototype-"), no demo image name ("demo-db.tar.gz"), no
         test migration ("e2e_", "test-migrations") in any file, the worker's included; no module
         of apps/desktop/src/testing/ or named test-migrations in a chunk; and the hooks' gates
@@ -50,7 +51,10 @@ import { countNames, scannedNames } from "./server-names.mjs";
     (j) --parity: the two flavors' module graphs (build/release-graph.mjs), after checking that
         dist-test/ and the test flavor's reports agree as dist/ and the release reports do;
     (k) --binary <file>: no secret value in the shell (its assets are compressed, which is why
-        dist is scanned first), and whether it carries the loopback origin;
+        dist is scanned first); none of the native check's clock hook's names (HOOK_MARKERS: only
+        the WebDriver builds have the hook, so a release shell is built without the WebDriver
+        configuration, `node scripts/build-shells.mjs` with no --webdriver); and whether it
+        carries the loopback origin;
     (l) --strict: any DEFERRED entry, and any budget allowance, fails. Phase 14's security review
         and every release candidate run it.
 
@@ -71,7 +75,13 @@ export const DATA_URL_TYPES = Object.freeze(["image/apng", "image/avif", "image/
 /** Where the resource-icons step puts its files (check c). */
 export const RESOURCE_ICONS_DIR = "resource-icons/";
 /** The test hooks' and the demo image's marks, in no file of the release build (check d). */
-export const TEST_MARKERS = Object.freeze(["__desktopDb", "__desktopRouter", "__desktopNavTimings", "__desktopBoot", "uniiverse-prototype-", "demo-db.tar.gz", "e2e_", "test-migrations"]);
+export const TEST_MARKERS = Object.freeze(["__desktopDb", "__desktopRouter", "__desktopNavTimings", "__desktopBoot", "__nativeCheckClock", "uniiverse-prototype-", "demo-db.tar.gz", "e2e_", "test-migrations"]);
+/**
+ * The native check's clock hook's names (check k; kickoff answer 5.3): its variable and its thread
+ * (src-tauri/src/clock_steps.rs, CLOCK_VARIABLE and CLOCK_THREAD). Only the WebDriver builds, with the
+ * native-check-cuts feature, compile the hook, so no release shell may hold them.
+ */
+export const HOOK_MARKERS = Object.freeze(["UNIIVERSE_CLOCK_STEPS", "uniiverse-clock-steps"]);
 /** The modules whose server variable reads switch on the web's test hooks (check d): never DEFERRED. */
 export const GATE_MODULES = Object.freeze(["src/server/demo/test-hooks.ts", "src/server/riot/browser-test.ts"]);
 /** The Riot client's marks (check h): never an exception. */
@@ -518,7 +528,8 @@ export function nameFindings(files, { page, worker, deferred, strict, windows })
 }
 
 /**
- * Check (k): the shell binary holds no secret, and whether it carries the loopback origin.
+ * Check (k): the shell binary holds no secret and none of the clock hook's names (HOOK_MARKERS), and
+ * whether it carries the loopback origin.
  * @param {Buffer} bytes
  * @param {string} label
  * @param {readonly SecretValue[]} values
@@ -526,6 +537,9 @@ export function nameFindings(files, { page, worker, deferred, strict, windows })
  */
 export function binaryFindings(bytes, label, values) {
   const findings = secretFindings(bytes, label, values, "k");
+  for (const marker of HOOK_MARKERS) {
+    if (occurrences(bytes, marker)) findings.push({ rule: "k", message: `${label} carries the native check's clock hook (${marker}): only a WebDriver build has it` });
+  }
   const loopback = occurrences(bytes, LOOPBACK_ORIGIN);
   const notes = [
     loopback

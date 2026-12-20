@@ -18,10 +18,15 @@
 
   It also has the native check's cut switch (CUT_FEATURE, the shell's native-check-cuts feature;
   src/commands.rs, CUT_VARIABLE; RV-F2-1): with UNIIVERSE_CUT_AFTER in its environment, a process
-  stops after that step of an identity change, as a process cut there would (LM15). No other build
-  has it: the feature is no default, and only these builds name it. D2's check package, which the
-  runner packs from this release shell, carries it with them (RV-F2-R2); the release build, its NSIS
-  installer and anything the workflow uploads never do.
+  stops after that step of an identity change, as a process cut there would (LM15). The same feature
+  compiles the native check's clock offset in (src/clock_steps.rs; kickoff answer 5.3): with
+  UNIIVERSE_CLOCK_STEPS in its environment naming a file, a thread reads the steps the harness writes
+  there and moves the connection state's clocks (scripts/native-check-clock.mjs). Neither is a
+  command or a permission: the configuration below adds the windows' arguments alone. No other build
+  has them: the feature is no default, and only these builds name it. D2's check package, which the
+  runner packs from this release shell, carries both (RV-F2-R2); the release build, its NSIS
+  installer and anything the workflow uploads never do (the release scan's check k holds a release
+  shell to it).
 
     node scripts/webdriver-build.mjs
 */
@@ -77,7 +82,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   mkdirSync(dirname(file), { recursive: true });
   writeFileSync(file, `${JSON.stringify(webdriverConfig(conf), null, 2)}\n`);
   const args = ["build", "--no-bundle", ...webdriverArgs(file)];
-  console.log(`The WebDriver build (the release build with a DevTools port and the cut switch): tauri ${args.join(" ")}`);
+  console.log(`The WebDriver build (the release build with a DevTools port, the cut switch and the clock offset): tauri ${args.join(" ")}`);
   // The Tauri CLI's own entry point through this Node, so no shell parses the arguments.
   const cli = createRequire(import.meta.url).resolve("@tauri-apps/cli/tauri.js");
   const build = spawnSync(process.execPath, [cli, ...args], { cwd: root, stdio: "inherit" });

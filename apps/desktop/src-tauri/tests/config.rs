@@ -930,6 +930,72 @@ fn the_cut_switch_is_in_the_native_check_s_builds_alone() {
     );
 }
 
+/// Whether `needle`, in `source`, comes right after the attribute `cfg` (comments before it).
+fn under(source: &str, needle: &str, cfg: &str) -> bool {
+    source[..position(source, needle)].trim_end().ends_with(cfg)
+}
+
+#[test]
+fn the_clock_offset_is_in_the_native_check_s_builds_alone() {
+    // Kickoff answer 5.3 (PLAN-phase9.md 9ab): the native check's clock offset (src/clock_steps.rs)
+    // is a test hook of ADR 0031's kind, as the cut switch is. Its module, the connection state's
+    // offset and the reader's start are compiled only with the native-check-cuts feature, which the
+    // WebDriver builds alone turn on (the_cut_switch_is_in_the_native_check_s_builds_alone), or in
+    // the tests. It reads the environment once, for its own variable, and it is no command: the
+    // page reaches nothing of it (one_capability_grants_the_app_s_commands_and_nothing_else).
+    let features = "#[cfg(feature = \"native-check-cuts\")]";
+    let features_or_tests = "#[cfg(any(test, feature = \"native-check-cuts\"))]";
+    let lib = text("src/lib.rs");
+    assert!(under(&lib, "pub mod clock_steps;", features_or_tests));
+    assert!(under(
+        &lib,
+        "clock_steps::start_from_environment(",
+        features
+    ));
+    assert_eq!(lib.matches("clock_steps::").count(), 1);
+    // In the setup, after the window: a second launch exits in window::setup, before it.
+    let setup = &lib[position(&lib, "fn setup(")..];
+    assert!(
+        position(setup, "window::setup(app)?;")
+            < position(setup, "clock_steps::start_from_environment(")
+    );
+    let hook = text("src/clock_steps.rs");
+    assert!(under(&hook, "pub fn start_from_environment(", features));
+    assert!(
+        !hook.contains("tauri::command"),
+        "the clock offset is no command"
+    );
+    let connection = text("src/connection.rs");
+    assert!(under(
+        &connection,
+        "offset_ms: AtomicU64,",
+        features_or_tests
+    ));
+    assert!(under(&connection, "pub fn offset_to(", features_or_tests));
+    // The release build's clocks are read without it.
+    assert_eq!(connection.matches("fn now(&self) -> At {").count(), 2);
+    assert!(under(
+        &connection,
+        "fn now(&self) -> At {",
+        "#[cfg(not(any(test, feature = \"native-check-cuts\")))]"
+    ));
+    // The environment is read for the variable in one place, the start under the feature.
+    let reads: Vec<(String, usize)> = sources()
+        .into_iter()
+        .map(|(path, source)| {
+            let count = source.matches("env::var_os(CLOCK_VARIABLE)").count()
+                + source.matches("env::var(CLOCK_VARIABLE)").count();
+            (path, count)
+        })
+        .filter(|(_, count)| *count > 0)
+        .collect();
+    assert_eq!(reads.len(), 1, "{reads:?}");
+    assert!(reads[0].0.ends_with("clock_steps.rs") && reads[0].1 == 1);
+    let read = position(&hook, "env::var_os(CLOCK_VARIABLE)");
+    assert!(position(&hook, "pub fn start_from_environment(") < read);
+    assert!(read < position(&hook, "#[cfg(test)]"));
+}
+
 #[test]
 fn the_server_client_names_the_system_proxy_itself() {
     // desktop-session §3.5 (PLAN-phase8.md, correction 2): Windows' own proxy settings reach the

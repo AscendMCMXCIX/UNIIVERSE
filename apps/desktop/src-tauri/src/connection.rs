@@ -32,8 +32,16 @@
 //! move the wall clock and the monotonic clock apart. This module is the state alone: the page
 //! reaches it only through a command of its own (`connection_state`, with its own permission), and
 //! the relay's stamps and the window's events are given to it by the code that receives them.
+//!
+//! The native check's own builds, and the tests, also have a clock offset (`offset_to`): both
+//! clocks read that much later, so that a check sees the grace end without a real wait. Only the
+//! native check's harness sets it, through a file (src/clock_steps.rs; kickoff answer 5.3), never
+//! the page. The release build has none of it: the field and its reading are compiled only with
+//! the `native-check-cuts` feature, which only the WebDriver builds turn on.
 
 use std::collections::VecDeque;
+#[cfg(any(test, feature = "native-check-cuts"))]
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -150,6 +158,17 @@ impl At {
         let mono = now.mono.saturating_sub(self.mono).as_millis();
         let mono = i64::try_from(mono).unwrap_or(i64::MAX);
         u64::try_from(wall.max(mono)).unwrap_or(0)
+    }
+
+    /// This moment on both clocks moved `ms` later (the clock offset), each saturating.
+    #[cfg(any(test, feature = "native-check-cuts"))]
+    fn later(self, ms: u64) -> At {
+        At {
+            wall: self
+                .wall
+                .saturating_add(i64::try_from(ms).unwrap_or(i64::MAX)),
+            mono: self.mono.saturating_add(Duration::from_millis(ms)),
+        }
     }
 }
 
@@ -284,6 +303,10 @@ pub struct Connection {
     state: Mutex<State>,
     /// Told of every change, so that each waiting call reads the state again.
     changes: watch::Sender<()>,
+    /// The clock offset in milliseconds (`offset_to`): 0 until the native check's harness moves
+    /// it, and only ever larger. Written under the state's lock.
+    #[cfg(any(test, feature = "native-check-cuts"))]
+    offset_ms: AtomicU64,
 }
 
 impl Connection {
@@ -310,6 +333,8 @@ impl Connection {
                 recent_loads: VecDeque::new(),
             }),
             changes: watch::Sender::new(()),
+            #[cfg(any(test, feature = "native-check-cuts"))]
+            offset_ms: AtomicU64::new(0),
         }
     }
 
@@ -506,11 +531,41 @@ impl Connection {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    #[cfg(not(any(test, feature = "native-check-cuts")))]
     fn now(&self) -> At {
         At {
             wall: self.clock.now(),
             mono: self.clock.steady(),
         }
+    }
+
+    /// The clocks, each moved by the clock offset (`offset_to`).
+    #[cfg(any(test, feature = "native-check-cuts"))]
+    fn now(&self) -> At {
+        let at = At {
+            wall: self.clock.now(),
+            mono: self.clock.steady(),
+        };
+        at.later(self.offset_ms.load(Ordering::SeqCst))
+    }
+
+    /// The native check's clock offset (src/clock_steps.rs; kickoff answer 5.3), in its own builds
+    /// and the tests alone: from now on both clocks read `total_ms` later than they would, the
+    /// offset since the process started, never a difference. Every waiting call is told, so that it
+    /// reads the clocks again and sets its timer for the grace's end at its new time; the version
+    /// goes up only for an expiry the clocks reached. Refused, with nothing changed, for a total
+    /// below the one in force.
+    #[cfg(any(test, feature = "native-check-cuts"))]
+    pub fn offset_to(&self, total_ms: u64) -> bool {
+        let mut state = self.state();
+        if total_ms < self.offset_ms.load(Ordering::SeqCst) {
+            return false;
+        }
+        self.offset_ms.store(total_ms, Ordering::SeqCst);
+        let now = self.now();
+        self.commit(&mut state, now, false);
+        self.changes.send_modify(|_| {});
+        true
     }
 }
 
@@ -581,6 +636,7 @@ mod tests {
     /// The boot time the tests give.
     const BOOT: i64 = T0 - 3_600_000;
     const MINUTE_MS: i64 = 60_000;
+    const MINUTE_MS_U64: u64 = 60_000;
     const MINUTE: Duration = Duration::from_secs(60);
     const MS: Duration = Duration::from_millis(1);
     const SECOND: Duration = Duration::from_secs(1);
@@ -1120,6 +1176,92 @@ mod tests {
         assert_eq!(connection.snapshot().why, Why::Never);
         assert!(!pull(&connection).locked);
         assert!(applied.version < connection.snapshot().version);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_advance_moves_both_clocks_and_recomputes_the_grace_timer() {
+        // The native check's clock offset (src/clock_steps.rs; kickoff answer 5.3): one advance
+        // moves the wall clock and the monotonic clock alike, and a document already waiting hears
+        // the grace's end at its new time.
+        let (connection, clocks) = process();
+        let applied = pull(&connection);
+        let waiting = waiter(&connection, applied.version, HOUR);
+        run_waiters().await;
+        assert!(connection.offset_to(9 * MINUTE_MS_U64));
+        run_waiters().await;
+        // Both clocks moved by the offset, with no time passing.
+        let now = connection.now();
+        assert_eq!((now.wall, now.mono), (T0 + 9 * MINUTE_MS, 9 * MINUTE));
+        // Time alone is no change for the documents: the waiting call reads the clocks again and
+        // waits on.
+        assert!(!waiting.is_finished());
+        let moved = connection.snapshot();
+        assert_eq!(
+            (moved.age_ms, moved.locked, moved.why, moved.version),
+            (Some(540_000), false, Why::None, applied.version)
+        );
+        // Either clock alone keeps the age: the wall clock set back by the offset leaves the
+        // monotonic clock's nine minutes.
+        clocks.move_wall(-9 * MINUTE_MS);
+        assert_eq!(connection.snapshot().age_ms, Some(540_000));
+        clocks.move_wall(9 * MINUTE_MS);
+        // The grace timer was recomputed: one more minute ends the grace, not ten.
+        advance(MINUTE - MS).await;
+        run_waiters().await;
+        assert!(!waiting.is_finished());
+        advance(MS).await;
+        run_waiters().await;
+        assert!(waiting.is_finished());
+        let expired = waiting.await.unwrap();
+        assert_eq!(
+            (expired.locked, expired.why, expired.age_ms, expired.version),
+            (true, Why::Grace, Some(600_000), applied.version + 1)
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_advance_past_the_grace_locks_at_once_and_an_offset_never_goes_back() {
+        let (connection, _) = process();
+        let applied = pull(&connection);
+        let waiting = waiter(&connection, applied.version, HOUR);
+        run_waiters().await;
+        // The whole grace in one step: every waiting document hears the lock at once.
+        assert!(connection.offset_to(GRACE_MS));
+        run_waiters().await;
+        assert!(waiting.is_finished());
+        let locked = waiting.await.unwrap();
+        assert_eq!(
+            (locked.locked, locked.why, locked.age_ms, locked.version),
+            (true, Why::Grace, Some(600_000), applied.version + 1)
+        );
+        // An offset below the one in force is refused and changes nothing; the same one again is
+        // taken and changes nothing either.
+        assert!(!connection.offset_to(GRACE_MS - 1));
+        assert!(connection.offset_to(GRACE_MS));
+        assert_eq!(connection.snapshot(), locked);
+        let now = connection.now();
+        assert_eq!((now.wall, now.mono), (T0 + 600_000, CONNECTION_GRACE));
+        // A pull after it is dated on the moved clocks, and opens the window from there.
+        let again = pull(&connection);
+        assert_eq!(
+            (again.locked, again.last_applied_ms, again.age_ms),
+            (false, Some(T0 + 600_000), Some(0))
+        );
+        // Page loads age by an advance too: the memory breaker's window is on the same clocks.
+        connection.page_loaded();
+        connection.page_loaded();
+        let loads = connection.snapshot();
+        assert_eq!((loads.page_loads, loads.recent_loads), (2, 1));
+        assert!(connection.offset_to(GRACE_MS + RECENT_LOADS_WINDOW_MS));
+        let aged = connection.snapshot();
+        assert_eq!(
+            (aged.page_loads, aged.recent_loads, aged.why),
+            (2, 0, Why::Grace)
+        );
+        // An offset too large for the wall clock saturates; nothing panics.
+        assert!(connection.offset_to(u64::MAX));
+        assert_eq!(connection.now().wall, i64::MAX);
+        assert_eq!(connection.snapshot().why, Why::Grace);
     }
 
     #[test]

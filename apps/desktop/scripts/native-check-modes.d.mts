@@ -74,6 +74,14 @@ export declare function sessionEndsProblems(seen: { expired: WatchedEnd & { requ
 export declare const SINCE_ANSWERS_WITHIN: number;
 /** 9ab's connectionState: what failed, each in words; none when it passes. */
 export declare function connectionStateProblems(seen: { value: unknown; since: unknown; sinceTookMs: number; forged: unknown; now: number }): string[];
+/** How far the connectionAdvance row steps the shell's clocks: the memory breaker's window. */
+export declare const CLOCK_STEP_MS: number;
+/** 9ab's connectionAdvance: what failed, each in words; none when it passes. */
+export declare function connectionAdvanceProblems(seen: {
+  before: unknown;
+  after: unknown;
+  step: { ok: true; step: number; total: number; ackMs: number } | { ok: false; why: string };
+}): string[];
 /** Phase 8's N6 (sessionRefreshed): what failed, each in words; none when it passes. */
 export declare function sessionRefreshProblems(seen: {
   changed: { mounted: boolean; before: boolean; refreshes: number; newDocument: boolean; after: boolean };
