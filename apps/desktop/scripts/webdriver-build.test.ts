@@ -87,6 +87,20 @@ describe("the WebDriver build's configuration", () => {
     expect(readdirSync(join(tauri, "capabilities"))).toEqual(["main.json"]);
   });
 
+  it("is the only build that turns the feature on: the release and test configurations name no feature, and no platform file is merged over them", () => {
+    // The Tauri CLI merges tauri.<platform>.conf.json (and its JSON5 and TOML forms) over
+    // tauri.conf.json by itself; a build.features there would compile the cut switch and the clock
+    // offset into the build the installer is made from.
+    const configurations = readdirSync(tauri)
+      .filter((name) => /^tauri\b.*\.(json5?|toml)$/i.test(name))
+      .sort();
+    expect(configurations).toEqual(["tauri.conf.json", "tauri.test.conf.json"]);
+    for (const name of configurations) {
+      const config = JSON.parse(readFileSync(join(tauri, name), "utf8"));
+      expect(config.build?.features ?? [], name).toEqual([]);
+    }
+  });
+
   it("the release configuration opens no DevTools port", () => {
     for (const window of conf.app.windows as Array<{ additionalBrowserArgs?: string }>) {
       expect(window.additionalBrowserArgs ?? "").not.toMatch(/remote-debugging/);
