@@ -143,3 +143,20 @@ export function importMetaReads(text: string): string[] {
   });
   return found;
 }
+
+/**
+ * Every text a module writes out, with its line: its strings, each part of its template literals
+ * between their substitutions, and the text of its JSX elements; never a comment. For the test that
+ * holds the app's advice to one module (src/platform/device-advice.test.ts: no other module writes
+ * one of its sentences out itself).
+ */
+export function textLiterals(text: string): Array<{ text: string; line: number }> {
+  const source = parse(text);
+  const found: Array<{ text: string; line: number }> = [];
+  walk(source, (node) => {
+    if (ts.isStringLiteralLike(node) || ts.isTemplateHead(node) || ts.isTemplateMiddle(node) || ts.isTemplateTail(node) || ts.isJsxText(node)) {
+      found.push({ text: node.text, line: lineOf(source, node) });
+    }
+  });
+  return found;
+}

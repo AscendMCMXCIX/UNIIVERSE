@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { addressReads, codeNames, importMetaReads, pageReads, valueImports } from "./source-scan.ts";
+import { addressReads, codeNames, importMetaReads, pageReads, textLiterals, valueImports } from "./source-scan.ts";
 
 /*
   The source checks fire on what they look for, and only on code: the tests that use them
@@ -153,5 +153,26 @@ describe("importMetaReads", () => {
       'const text = "import.meta.env in a string";',
     ].join("\n");
     expect(importMetaReads(text)).toEqual(["url", "glob", "env", "[env]", "(whole)"]);
+  });
+});
+
+describe("textLiterals", () => {
+  it("gives every text the module writes out, with its line: strings, template parts and JSX text, and nothing from comments", () => {
+    const text = [
+      'const quoted = "a string";',
+      "const templated = `before ${quoted} after`;",
+      "const plain = `no substitution`;",
+      "// a comment's words",
+      "/* a block comment's words */",
+      'const Line = () => <p title="an attribute">the text of an element</p>;',
+    ].join("\n");
+    expect(textLiterals(text)).toEqual([
+      { text: "a string", line: 1 },
+      { text: "before ", line: 2 },
+      { text: " after", line: 2 },
+      { text: "no substitution", line: 3 },
+      { text: "an attribute", line: 6 },
+      { text: "the text of an element", line: 6 },
+    ]);
   });
 });

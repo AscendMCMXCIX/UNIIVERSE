@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { DEFAULT_INSTALLATION_NAME } from "../../build/installation-name";
-import { PROTECTION_ADVICE } from "./device-advice";
+import { DEVICE_ADVICE, PROTECTION_ADVICE, PROTECTION_REASONS } from "./device-advice";
 import {
   ACTION_LABELS,
   CHANGED_LINES,
@@ -73,6 +73,15 @@ describe("the session screens", () => {
     expect(notice.title).toBe("Your team's data on this PC");
     expect(notice.body).toHaveLength(3);
     expect(notice.actions).toEqual(["continue", "signOut"]);
+  });
+
+  it("says device-advice.ts's own texts, which INSTALL.md carries too: the notice, the Memory line and each change's line (RV-P-3)", () => {
+    const notice = sessionScreen("encryptionNotice");
+    expect(notice.title).toBe(DEVICE_ADVICE.title);
+    expect(notice.body).toEqual(DEVICE_ADVICE.paragraphs);
+    expect(MEMORY_LINE).toBe(PROTECTION_ADVICE.loading);
+    // start-status.ts's changeOf: a paused drive's change is "suspended", any other reason's "notConfirmed".
+    for (const reason of PROTECTION_REASONS) expect(CHANGED_LINES[reason === "suspended" ? "suspended" : "notConfirmed"], reason).toBe(PROTECTION_ADVICE.changed(reason));
   });
 });
 
