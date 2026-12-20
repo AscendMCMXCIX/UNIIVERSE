@@ -4,7 +4,8 @@ import type { Db } from "@/server/db/types";
 import { REPLICATED, replicatedTable, syncedColumns, type ReplicatedTable, type UniqueKey } from "./catalogue";
 import { audienceSet } from "./audience";
 import { tableColumns } from "./columns";
-import type { ScopeView, SnapshotPage, TableChanges } from "./protocol";
+import type { TableChanges } from "./protocol";
+import type { PrototypeScopeView as ScopeView, SnapshotPage } from "./prototype-protocol";
 
 /*
   The client's side of a pull (docs/2.0/SYNC.md, "Applying"): writes what the server sent into the
