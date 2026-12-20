@@ -405,8 +405,29 @@ export function describeReset(result) {
   ].join("; ");
 }
 
+/**
+ * The volume's own folder at its root that Windows' access list lets SYSTEM alone into: the
+ * shadow copies', the indexer's and BitLocker's own files. The app, which runs as the signed-in
+ * account, can neither write nor read it, and nor can the check: every read of it is refused (EPERM).
+ * So the scans after the exit leave it out of the app's folder in the disk pass (appFolderPlace), as
+ * LM25's scan of the VHDX leaves it out: RV-X-A7's rule failed LM16, LM17, LM21 and LM21b on it in
+ * run 50601239016.
+ */
+export const VOLUME_SYSTEM_FOLDER = "System Volume Information";
 /** A mounted volume's own folders at its root, which the reset leaves where they are. */
-export const MOUNT_KEEPS = Object.freeze(["System Volume Information", "$RECYCLE.BIN"]);
+export const MOUNT_KEEPS = Object.freeze([VOLUME_SYSTEM_FOLDER, "$RECYCLE.BIN"]);
+/**
+ * The app's folder as a scan's place: in the disk pass (`mounted`), the root of the volume mounted
+ * there, without the volume's SYSTEM-only folder (VOLUME_SYSTEM_FOLDER); everything else is read,
+ * $RECYCLE.BIN and the launches' TEMP included. Elsewhere, all of it.
+ * @param {string} folder
+ * @param {{ mounted: boolean }} where
+ * @returns {{ place: string, path: string, except?: string[] }}
+ */
+export function appFolderPlace(folder, { mounted }) {
+  const place = { place: "the app's folder", path: folder };
+  return mounted ? { ...place, except: [join(folder, VOLUME_SYSTEM_FOLDER)] } : place;
+}
 /**
  * The launches' TEMP folder in the disk pass (K18): `<letter>:\tmp`, at the root of the volume
  * mounted at the app's folder, so in that folder too. The reset keeps it and empties it: the app's

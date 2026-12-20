@@ -294,6 +294,7 @@ import {
   userDirs,
 } from "./native-check-files.mjs";
 import {
+  appFolderPlace,
   COPY_DIRECTORY,
   COPY_READ,
   COPY_SEAL,
@@ -349,6 +350,7 @@ import {
   serverMode,
   signedInOf,
   TOKEN_SCAN_WITHIN,
+  VOLUME_SYSTEM_FOLDER,
   webState,
 } from "./native-check-local.mjs";
 import { describeScan, newMarker, scanForMarkers, scanForTokens, tokenFormsInText } from "./native-check-scan.mjs";
@@ -2511,7 +2513,7 @@ function protectionHarness({ reset, inPage, invoke, outcomeNow, settledOutcome, 
       const copies = row.markers.filter((each) => each.name === "copy");
       if (pass === null || copies.length === 0) return { found: 0, files: 0, unreadable: 0, said: pass === null ? "no disk pass" : "no copy marker was written" };
       const volume = `${pass.letter}:\\`;
-      const scanned = [{ path: volume, place: "the VHDX", except: [join(volume, "System Volume Information")] }];
+      const scanned = [{ path: volume, place: "the VHDX", except: [join(volume, VOLUME_SYSTEM_FOLDER)] }];
       // Once the app has closed, a file the scan cannot read may hold the marker: it reads again while one stays unread, 10 s at most (RV-X-A7).
       const { scan } = await markerScan.scanAfterExit(() => markerScan.scanForMarkers(scanned, copies, { caseless: true }), { sleep });
       const read = markersOf(scan, scanned, copies);
@@ -2964,10 +2966,11 @@ async function runLocalMode() {
    * Where a marker may be after a session (LM17's places): the app's folder, %APPDATA%\<identifier>,
    * and %TEMP%'s files written since the run began, outside the check's own folder, as LM23's places
    * leave it (its stubs, its logs and the copies webData reads and deletes are the check's, not the
-   * app's; RV-X-A7). The launches' TEMP is inside the app's folder in the disk pass.
+   * app's; RV-X-A7). In the disk pass the app's folder is the root of the volume mounted there, which
+   * holds the launches' TEMP and the volume's SYSTEM-only folder, left out (appFolderPlace).
    */
   const everywhere = () => [
-    { place: "the app's folder", path: localDataFolder },
+    appFolderPlace(localDataFolder, { mounted: diskPass !== null }),
     { place: "%APPDATA%\\<identifier>", path: join(process.env.APPDATA ?? join(homedir(), "AppData", "Roaming"), IDENTIFIER) },
     { place: "%TEMP%", path: tmpdir(), newerThan: runStarted, except: [scratch] },
     ...(launchTemp && !launchTemp.toLowerCase().startsWith(localDataFolder.toLowerCase()) ? [{ place: "the launches' TEMP", path: launchTemp, newerThan: runStarted }] : []),

@@ -44,7 +44,9 @@ export interface ResetResult {
 }
 export declare function reset(ops: ResetOperations, options: { ci: boolean; first: boolean; keepAuthFailures?: boolean }): Promise<ResetResult>;
 export declare function describeReset(result: ResetResult): string;
+export declare const VOLUME_SYSTEM_FOLDER: "System Volume Information";
 export declare const MOUNT_KEEPS: readonly string[];
+export declare function appFolderPlace(folder: string, where: { mounted: boolean }): { place: string; path: string; except?: string[] };
 export declare const LAUNCH_TEMP: "tmp";
 export declare function emptyFolder(folder: string, options?: { temp?: string | null; fs?: { readdirSync: typeof readdirSync; rmSync: typeof rmSync } }): { removed: number; kept: number; failed: number };
 

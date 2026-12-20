@@ -12,7 +12,8 @@ import { tooManyAttempts } from "@/server/auth/sign-in";
 import { DEFAULT_INSTALLATION_NAME } from "../build/installation-name";
 import { SIGN_IN_MESSAGES } from "../src/platform/sign-in";
 import type { RecordedRequest } from "./local-server.mjs";
-import { tokenFormsInText, type TokenScan } from "./native-check-scan.mjs";
+import * as nodeFs from "node:fs";
+import { newMarker, scanForMarkers, tokenFormsInText, type TokenScan } from "./native-check-scan.mjs";
 import {
   APP_PAGE,
   BACK_WITHIN,
@@ -81,6 +82,8 @@ import {
   SESSION_PATHS,
   SETUP_BUTTONS,
   SHOWN_WITHIN,
+  VOLUME_SYSTEM_FOLDER,
+  appFolderPlace,
   appOpened,
   copyEntries,
   copyModeOf,
@@ -473,6 +476,66 @@ describe("a mounted folder, emptied", () => {
     writeFileSync(join(mount, LAUNCH_TEMP.toUpperCase(), "staged.tmp"), "x");
     expect(emptyFolder(mount)).toEqual({ removed: 1, kept: MOUNT_KEEPS.length, failed: 0 });
     expect(readdirSync(mount).sort()).toEqual([...MOUNT_KEEPS].sort());
+  });
+});
+
+/*
+  The app's folder as the scans after the exit read it (LM16, LM17, LM21, LM21b; LM4's token scan).
+  In the disk pass it is the root of the BitLocker volume mounted there, which holds the volume's
+  own System Volume Information: Windows' access list for it lets SYSTEM alone in, so the scan's
+  every read of it is refused (EPERM), however long it waits, and RV-X-A7's rule failed the four
+  checks on it in run 50601239016. The app, which runs as the signed-in account, can neither write
+  nor read that folder. The scans leave it out, as LM25's scan of the VHDX leaves it out, and read
+  everything else in the folder.
+*/
+describe("the app's folder as the scans after the exit read it", () => {
+  /** A volume's root as the disk pass mounts it at the app's folder: its own folders, the launches' TEMP and the app's web folder. */
+  const volume = () => {
+    const mount = join(scratch(), "app.uniiverse.desktop");
+    mkdirSync(join(mount, VOLUME_SYSTEM_FOLDER), { recursive: true });
+    writeFileSync(join(mount, VOLUME_SYSTEM_FOLDER, "tracking.log"), "the volume's");
+    mkdirSync(join(mount, "$RECYCLE.BIN"));
+    mkdirSync(join(mount, LAUNCH_TEMP));
+    writeFileSync(join(mount, LAUNCH_TEMP, "staged.tmp"), "x");
+    mkdirSync(join(mount, "web", "a"), { recursive: true });
+    writeFileSync(join(mount, "web", "a", "Cookies"), "x");
+    return mount;
+  };
+  /** Node's file system, on which listing the volume's own folder is refused as Windows refuses it to every account but SYSTEM (EPERM). */
+  const refusingSystemFolder = (mount: string) => ({
+    ...nodeFs,
+    readdirSync: ((path: nodeFs.PathLike, options?: unknown) => {
+      if (String(path) === join(mount, VOLUME_SYSTEM_FOLDER)) throw Object.assign(new Error("refused"), { code: "EPERM" });
+      return nodeFs.readdirSync(path, options as never);
+    }) as typeof nodeFs.readdirSync,
+  });
+
+  it("in the disk pass, leaves out the volume's own SYSTEM-only folder, and reads everything else, the recycle bin and the launches' TEMP included", () => {
+    const mount = volume();
+    const marker = { name: "username", text: newMarker("user") };
+    writeFileSync(join(mount, "$RECYCLE.BIN", "R1.tmp"), marker.text);
+    const place = appFolderPlace(mount, { mounted: true });
+    expect(place.place).toBe("the app's folder");
+    expect(place.path).toBe(mount);
+    const scan = scanForMarkers([place], [marker], { fs: refusingSystemFolder(mount) });
+    expect(scan).toMatchObject({ files: 3, unreadable: 0, codes: {}, unfinished: false, holding: 1 });
+    expect(scan.byMarker.username).toBe(1);
+    // Nothing of the volume's own folder is read, even where it could be.
+    expect(scanForMarkers([place], [marker]).files).toBe(3);
+  });
+
+  it("off the disk pass, leaves nothing out, so anything there that cannot be read still counts", () => {
+    const mount = volume();
+    const marker = { name: "username", text: newMarker("user") };
+    const place = appFolderPlace(mount, { mounted: false });
+    expect(place).toEqual({ place: "the app's folder", path: mount });
+    expect(scanForMarkers([place], [marker], { fs: refusingSystemFolder(mount) })).toMatchObject({ files: 2, unreadable: 1, codes: { EPERM: 1 } });
+    expect(scanForMarkers([place], [marker]).files).toBe(3);
+  });
+
+  it("is one of the folders the reset keeps, and the one LM25's scan of the VHDX leaves out", () => {
+    expect(MOUNT_KEEPS).toContain(VOLUME_SYSTEM_FOLDER);
+    expect(VOLUME_SYSTEM_FOLDER).toBe("System Volume Information");
   });
 });
 
@@ -1448,9 +1511,13 @@ describe("8p's identity checks (LM13-LM17, LM21-LM21c), against a model of the s
     expect(harness).toContain("unreadableIn(scan, places, markers)");
     const everywhere = nativeCheck.slice(nativeCheck.indexOf("const everywhere = () => ["), nativeCheck.indexOf("/** The status's fields the checks compare. */"));
     expect(everywhere).toContain('{ place: "%TEMP%", path: tmpdir(), newerThan: runStarted, except: [scratch] }');
-    // LM25's scan of the VHDX reads again too.
+    // In the disk pass the app's folder is the mounted volume's root, whose SYSTEM-only folder the scans leave out (run 50601239016).
+    expect(everywhere).toContain("appFolderPlace(localDataFolder, { mounted: diskPass !== null })");
+    expect(everywhere).not.toContain('{ place: "the app\'s folder", path: localDataFolder }');
+    // LM25's scan of the VHDX reads again too, and leaves out the same folder.
     const volume = nativeCheck.slice(nativeCheck.indexOf("scanVolume: async () => {"), nativeCheck.indexOf("gateCase: async ("));
     expect(volume).toContain("markerScan.scanAfterExit(");
+    expect(volume).toContain("except: [join(volume, VOLUME_SYSTEM_FOLDER)]");
   });
 });
 
