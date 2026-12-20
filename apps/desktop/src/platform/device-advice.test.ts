@@ -313,12 +313,12 @@ describe("every reason", () => {
     }
   });
 
-  it("changed: a paused drive's own text, and one text for every other reason (§5.4)", () => {
+  it("changed: a paused drive's own text, and one text for every other reason, which names the web view's crash report as Memory's texts do (§5.4, RV-G2-CR1)", () => {
     for (const reason of PROTECTION_REASONS) {
       expect(PROTECTION_ADVICE.changed(reason), reason).toBe(
         reason === "suspended"
           ? "Windows has paused this drive's encryption, usually to finish an update. Restart the PC when you can, and the app keeps its copy. To go on now, close and reopen the app: it then keeps the data in memory only until the restart."
-          : "This PC's drive is no longer confirmed encrypted, so the app has stopped saving team data to it. Close and reopen the app: it will then keep the data in memory only.",
+          : "This PC's drive is no longer confirmed encrypted, so the app has stopped saving team data to it. If the app's web view crashes, its crash report stays on the drive until the app deletes it, within 2 minutes while the app stays open; what is deleted can be read back until it is overwritten. Close and reopen the app: it will then keep the data in memory only.",
       );
     }
   });

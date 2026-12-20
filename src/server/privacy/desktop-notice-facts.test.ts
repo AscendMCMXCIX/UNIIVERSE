@@ -15,7 +15,7 @@ import { syncScope } from "@/server/sync/scope";
   leaves on the PC or what it reaches, or that calls built what a later phase builds, promises what the
   app does not do. So each check reads what the code does (the shell's sources, the server's own
   functions and constants) and holds the records to it (RV-X-A3, B2, B5, B6 and B7, and the rechecks'
-  AR1, AR4 and BR2), as certification-notes.test.ts holds CERTIFICATION.md to the panel's text. When
+  AR1, AR4 and BR2, and RV-G2's BR1 and CR1), as certification-notes.test.ts holds CERTIFICATION.md to the panel's text. When
   the code changes, the check's first expectation fails: change the records with it, and this test.
 */
 
@@ -220,6 +220,42 @@ describe("the records of the desktop's data, against the code (Q1a's facts)", ()
     expect(saved, "Q1a's fact 2").toContain("`desktop-session-end`");
     expect(saved, "Q1a's fact 2").toContain("until the server has ended that session");
     expect(fact(1), "Q1a's fact 1").toContain("whose sign-out never reached the server");
+  });
+
+  it("say what the member's browser may keep of the pages the app opens there, as the account menu's panel does (RV-G2-B4, BR1)", () => {
+    // The panel's paragraph ends with the browser's sentence (device-advice.ts; device-advice.test.ts holds the paragraph whole).
+    const advice = read("apps/desktop/src/platform/device-advice.ts");
+    const browser = /^const BROWSER_KEEPS = "([^"]+)";$/m.exec(advice);
+    expect(browser, "BROWSER_KEEPS: if the panel no longer says what the browser keeps, change the records below").not.toBeNull();
+    expect(browser![1]).toBe("Pages the app opens in your browser, such as a player's OP.GG page, may stay in that browser's history and cache on the drive.");
+    expect(advice, "the panel's paragraph says it").toMatch(/paragraph: `[^`]*\$\{BROWSER_KEEPS\}`/);
+    const adr = read("docs/2.0/decisions/0032-encryption-gate-and-memory-only-mode.md");
+    for (const [where, text] of [
+      ["Q1a's fact 9", fact(9)],
+      ["Q1a's memory-only item", lineStarting(MUST_STATE, "- on a PC where the app cannot confirm that protection")],
+      ["D4's browser item", lineStarting(REGISTER, "- **The member's browser.**")],
+      ["P8-M", between(REGISTER, "**What phases 8 and 9 build without waiting**", "**Part 1:")],
+      ["ADR 0032's residual", between(adr, "## Residual", "## Alternatives rejected")],
+    ] as const) {
+      expect(text, where).toMatch(/pages the app opens in the member's browser, such as a player's OP\.GG page/i);
+      expect(text, where).toContain("history and cache");
+    }
+  });
+
+  it("say that once a reading refuses, a crash report of the web view can still reach the drive until the app deletes it, and that deleting is not erasing (RV-G2-C1, CR1)", () => {
+    // From the reading that sets `changed`, a Disk process deletes its crash reports as a Memory start
+    // does (follow_reports): one written after it lies on the drive until then.
+    const webviewEnv = read("apps/desktop/src-tauri/src/webview_env.rs");
+    expect(rustFn(webviewEnv, "follow_reports"), "Disk deletes its reports once changed: if it no longer does, change ADR 0032's lines below").toMatch(/Mode::Disk => \{\s*if guards\.keep_reports_in\(folder\) \{[\s\S]*protection\.when_changed\([\s\S]*\.delete_reports_now\(\);/);
+    expect(webviewEnv).toMatch(/pub const CLEANUP_AFTER_FAILURE: \[Duration; 3\] = \[\s*Duration::from_secs\(5\),\s*Duration::from_secs\(30\),\s*Duration::from_secs\(120\),\s*\];/);
+    const adr = read("docs/2.0/decisions/0032-encryption-gate-and-memory-only-mode.md");
+    expect(lineStarting(adr, "- A reading that refuses sets `changed`"), "ADR 0032's changed bullet names the crash report beside what no longer reaches the disk").toMatch(/crash report/);
+    const after = between(adr, "## Residual", "## Alternatives rejected")
+      .split("\n")
+      .filter((line) => line.startsWith("- ") && /a reading that refuses/i.test(line) && /crash report/.test(line));
+    expect(after, "ADR 0032's residual: the crash report after a reading that refuses").toHaveLength(1);
+    expect(after[0]).toContain("within 2 minutes");
+    expect(after[0]).toContain("free space until overwritten");
   });
 });
 

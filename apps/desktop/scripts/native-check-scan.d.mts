@@ -3,6 +3,7 @@ export declare const ENCODINGS: readonly ["utf8", "utf16le", "percent", "base64u
 export type Encoding = (typeof ENCODINGS)[number];
 export declare const MARKER_LENGTH: number;
 export declare function newMarker(kind: string, random?: (size: number) => Buffer): string;
+export declare function newLetterMarker(kind: string, random?: (size: number) => Buffer): string;
 export declare function encodedForms(text: string): { encoding: Encoding; bytes: Buffer }[];
 /** A folder to scan, the words that name it in the output, for %TEMP% the time before which a file is left out, and the folders under it never entered. */
 export interface Place {

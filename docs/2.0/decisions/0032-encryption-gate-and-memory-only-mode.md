@@ -33,7 +33,7 @@ When a gate volume lies off the system volume, the system volume must read on or
 
 - At every start, before any member data is downloaded or written.
 - In a Disk process, before every write of member data, which needs a full confirming reading no older than 60 s.
-- A reading that refuses sets `changed`: no new member data from the server reaches the disk (every relayed answer is marked, and phase 9's copy-only routes are refused), and the next start condemns the folder. A reading that fails holds only the write it guards.
+- A reading that refuses sets `changed`: no new member data from the server reaches the app's files on the disk (every relayed answer is marked, and phase 9's copy-only routes are refused), and the next start condemns the folder. Only a crash report of the web view, which holds page memory, can still reach the disk, and the app deletes it (the next bullet; Residual). A reading that fails holds only the write it guards.
 - A Disk process keeps WebView2's crash reports only while its copy may stay. From the reading that sets `changed`, or a failed web view process the write gate does not answer Disk for, it deletes them as Memory does, the first at once (RV-G2-C1).
 
 ### Memory mode
@@ -80,6 +80,7 @@ P replaces the 2 MB that the gate's design assumed in N, the number of PCs that 
 - A report of the shell's own crash, which Windows may keep and send as its diagnostic settings allow.
 - Pages the app opens in the member's browser, such as a player's OP.GG page, whose address holds that player's Riot ID: the browser may keep them in its history and cache, unencrypted on such a PC, as it would from the website. The account menu's panel says so (RV-G2-B4).
 - Until the next start, a Disk process whose protection was lost may still write what it already held: PGlite's checkpoints, and the web's own items in local and session storage.
+- After a reading that refuses, a crash report of the web view, which holds page memory and so members' data, lies on that drive until the app deletes it: at once, and within 2 minutes of a crash while the session runs. One left by an app that stopped sooner stays until a later start removes the folder it lies in, or, outside the web folder, until a later session finds the protection lost. Deleting is not erasing: a deleted report's contents can stay in the drive's free space until overwritten (RV-G2-C1). The line the member reads after the change says so.
 
 ## Alternatives rejected
 

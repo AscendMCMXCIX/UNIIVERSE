@@ -1001,18 +1001,59 @@ describe("watching a renderer crash's dumps inside the web folder (LM24's harnes
 
 describe("LM23's context menu in native-check.mjs (8ab's harness)", () => {
   const nativeCheck = readFileSync(new URL("./native-check.mjs", import.meta.url), "utf8");
-
-  it("opens on an empty field of the check's own, focused first: the shell keeps only editing items (MENU_ITEMS_KEPT), so over the page with nothing editable focused the menu is empty and nothing can be read (run 50530357965); the field is removed after", () => {
+  /** The menu step's source: from its name to the step after it. */
+  const menuStep = () => {
     const from = "    menu: async () =>";
     const start = nativeCheck.indexOf(from);
     expect(start, from).toBeGreaterThan(-1);
     expect(nativeCheck.indexOf(from, start + 1), `${from} once`).toBe(-1);
-    const menu = nativeCheck.slice(start, nativeCheck.indexOf("\n    observe: async", start));
+    return nativeCheck.slice(start, nativeCheck.indexOf("\n    observe: async", start));
+  };
+
+  it("opens over a misspelled word in a field of the check's own, focused first: the shell keeps only editing items (MENU_ITEMS_KEPT), so over the page with nothing editable focused the menu is empty and nothing can be read (run 50530357965); the field is removed after", () => {
+    const menu = menuStep();
     const focused = menu.indexOf("field.focus();");
     const opened = menu.indexOf('win(["menu", identity(attachedLaunch.root), IDENTIFIER, 3000]');
     expect(focused, "the field focused").toBeGreaterThan(-1);
     expect(opened, "the menu opened after it").toBeGreaterThan(focused);
     expect(menu.indexOf("finally", opened), "the field removed whatever the menu did").toBeGreaterThan(opened);
     expect(menu.indexOf("field.remove();", opened), "the field removed").toBeGreaterThan(opened);
+  });
+
+  // RV-G2-B1's proof on Windows rests on these lines: only a marked word asks the menu for its
+  // spelling group, so a field that is empty, unmarked or not yet checked shows no spelling item
+  // whether the shell keeps it or not (RV-G2-BR2).
+  it("the field holds the row's marker in letters only, spellchecked and selected, and the menu opens once the spellchecker has had time to mark it (RV-G2-B1)", () => {
+    const menu = menuStep();
+    const word = menu.indexOf('const word = marker("menu", true);');
+    const call = menu.indexOf("await inPage(");
+    expect(word, "the word: a marker of the row's, in letters").toBeGreaterThan(-1);
+    expect(call, "the field made in the page after it").toBeGreaterThan(word);
+    const script = menu.slice(call, menu.indexOf("[word],", call));
+    expect(menu.indexOf("[word],", call), "the word passed to the page's script").toBeGreaterThan(call);
+    expect(script, "spellchecked").toContain("field.spellcheck = true;");
+    expect(script, "holding the word").toContain("field.value = arguments[0];");
+    const focused = script.indexOf("field.focus();");
+    expect(focused, "focused").toBeGreaterThan(-1);
+    expect(script.indexOf("field.setSelectionRange(0, field.value.length);", focused), "the word selected after the focus").toBeGreaterThan(focused);
+    const waited = menu.indexOf("await sleep(MENU_WORD_MARKED_WITHIN);");
+    expect(waited, "time for the spellchecker").toBeGreaterThan(call);
+    expect(menu.indexOf('win(["menu"', waited), "the menu opened after the wait").toBeGreaterThan(waited);
+    // Blink marks a field's text once it has been idle for a second (its cold mode).
+    const within = /^const MENU_WORD_MARKED_WITHIN = (\d+);$/m.exec(nativeCheck);
+    expect(within, "MENU_WORD_MARKED_WITHIN").not.toBeNull();
+    expect(Number(within![1])).toBeGreaterThanOrEqual(2000);
+    // A marker in letters is newLetterMarker's (native-check-scan.test.ts holds it to no digit).
+    expect(nativeCheck).toContain("const text = letters ? markerScan.newLetterMarker(name) : markerScan.newMarker(name);");
+  });
+
+  it("the after-exit scan reads Windows' spelling dictionaries, where Add to dictionary writes a word, for files written since the row began (RV-G2-B1)", () => {
+    const from = "  const places = () => {";
+    const start = nativeCheck.indexOf(from);
+    expect(start, from).toBeGreaterThan(-1);
+    expect(nativeCheck.indexOf(from, start + 1), `${from} once`).toBe(-1);
+    const places = nativeCheck.slice(start, nativeCheck.indexOf("\n  };\n", start));
+    expect(places).toContain("const since = row.started;");
+    expect(places).toContain('{ path: join(process.env.APPDATA, "Microsoft", "Spelling"), place: "%APPDATA%\\\\Microsoft\\\\Spelling", newerThan: since }');
   });
 });

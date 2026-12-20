@@ -2134,8 +2134,7 @@ function protectionHarness({ reset, inPage, invoke, outcomeNow, settledOutcome, 
    * digits (LM23's misspelled word). @param {string} name @param {boolean} [letters]
    */
   const marker = (name, letters = false) => {
-    const random = markerScan.newMarker(name).slice(name.length);
-    const text = name + (letters ? random.replace(/[0-9a-f]/g, (digit) => String.fromCharCode(97 + Number.parseInt(digit, 16))) : random);
+    const text = letters ? markerScan.newLetterMarker(name) : markerScan.newMarker(name);
     row.markers.push({ name, text });
     made.push({ name, text });
     return text;

@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, rmSync, symlinkSync, utimesSync, writeFileSync 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { AFTER_EXIT_READ_WITHIN, DESKTOP_TOKEN, describeScan, describeTokenScan, ENCODINGS, encodedForms, MARKER_LENGTH, newMarker, scanAfterExit, scanForMarkers, scanForTokens, tokenFormsInBytes, tokenFormsInText } from "./native-check-scan.mjs";
+import { AFTER_EXIT_READ_WITHIN, DESKTOP_TOKEN, describeScan, describeTokenScan, ENCODINGS, encodedForms, MARKER_LENGTH, newLetterMarker, newMarker, scanAfterExit, scanForMarkers, scanForTokens, tokenFormsInBytes, tokenFormsInText } from "./native-check-scan.mjs";
 
 /*
   The local mode's scans (PLAN-phase8 8c; local-protection.md §3.13; desktop-session.md §3.19):
@@ -36,7 +36,19 @@ describe("the markers", () => {
   });
 
   it("refuse a kind that is not a few letters: a marker is searched for whole, and printed never", () => {
-    for (const kind of ["", "a b", "x-1", "averyveryverylongkind", "名前"]) expect(() => newMarker(kind), kind).toThrow(/kind/);
+    for (const kind of ["", "a b", "x-1", "averyveryverylongkind", "名前"]) {
+      expect(() => newMarker(kind), kind).toThrow(/kind/);
+      expect(() => newLetterMarker(kind), kind).toThrow(/kind/);
+    }
+  });
+
+  it("in letters only: each hexadecimal digit written as a letter from a to p, no digit left, new at every call (LM23's misspelled word, RV-G2-BR2)", () => {
+    const bytes = Buffer.from("0123456789abcdeffedcba98", "hex");
+    expect(newLetterMarker("menu", (size) => bytes.subarray(0, size))).toBe("menuabcdefghijklmnopponmlkji");
+    const one = newLetterMarker("menu");
+    expect(one).toMatch(/^menu[a-p]{24}$/);
+    expect(one).not.toMatch(/\d/);
+    expect(newLetterMarker("menu")).not.toBe(one);
   });
 });
 

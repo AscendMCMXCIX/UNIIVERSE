@@ -53,6 +53,18 @@ export function newMarker(kind, random = randomBytes) {
 }
 
 /**
+ * A marker in letters only: newMarker's, with each hexadecimal digit written as a letter from a to p
+ * (0 as a, f as p). A word no dictionary holds and no spellchecker skips for its digits, so that a
+ * field holding it is marked misspelled (LM23's menu, RV-G2-B1).
+ * @param {string} kind
+ * @param {(size: number) => Buffer} [random]
+ */
+export function newLetterMarker(kind, random = randomBytes) {
+  const marker = newMarker(kind, random);
+  return kind + marker.slice(kind.length).replace(/[0-9a-f]/g, (digit) => String.fromCharCode(97 + Number.parseInt(digit, 16)));
+}
+
+/**
  * The base64 characters that hold `bytes` alone when they start `shift` bytes into a group of
  * three: base64's character j holds the bits 6j to 6j + 5 of what was encoded, so a character holds
  * only the marker's bits from ceil(8 * shift / 6) to floor(8 * (shift + length) / 6) - 1.

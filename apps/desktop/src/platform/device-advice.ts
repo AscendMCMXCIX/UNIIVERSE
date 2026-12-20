@@ -161,11 +161,15 @@ export const PROTECTION_ADVICE = {
   removedWipes: (reason: ProtectionReason): boolean => TURNED_OFF.has(reason) || MAY_HAVE_BEEN_OFF.has(reason),
   /** Whether the panel opens by itself, once, at a start that removed a copy for this reason (§5.3). */
   removedOpensPanel: (reason: ProtectionReason): boolean => TURNED_OFF.has(reason),
-  /** A change mid-session (`changed`): in the account menu, and as a line under the page header (§5.4). */
+  /**
+   * A change mid-session (`changed`): in the account menu, and as a line under the page header (§5.4).
+   * From then on the process deletes its web view's crash reports as a Memory start does (RV-G2-C1),
+   * so a text that says the app stopped saving names the crash report, as Memory's texts do (RV-G2-CR1).
+   */
   changed: (reason: ProtectionReason): string =>
     reason === "suspended"
       ? "Windows has paused this drive's encryption, usually to finish an update. Restart the PC when you can, and the app keeps its copy. To go on now, close and reopen the app: it then keeps the data in memory only until the restart."
-      : "This PC's drive is no longer confirmed encrypted, so the app has stopped saving team data to it. Close and reopen the app: it will then keep the data in memory only.",
+      : `This PC's drive is no longer confirmed encrypted, so the app has stopped saving team data to it. ${CRASH_REPORT} Close and reopen the app: it will then keep the data in memory only.`,
   /** In Disk mode, on the notice and in the account menu: one residual entry's line, or null when it names no drive (§5.5). */
   residual: (kind: ResidualKind, drive: string | null): string | null => {
     const letter = driveLetter(drive);
