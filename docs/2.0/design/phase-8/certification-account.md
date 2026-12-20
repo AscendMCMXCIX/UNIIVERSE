@@ -543,7 +543,7 @@ It holds no password in any file. The panel's dialog fills in the date, the user
 >
 > What you will see: the team's real League of Legends data from Riot Games' API: games, ranks, champion statistics, leaderboards and the team's lineup. To protect the members' privacy, their names and Riot IDs are replaced by labels such as "Player K7Q2", pictures are not shown, dates have no times, and some figures (League Points, win and loss counts, mastery points) show "Not shown to this account". The other players in the members' games are not shown.
 >
-> What this account cannot do: it can only view. Saving a change shows "This account can only view. Nothing was changed." Opening a game's details, a player's quick view, a champion preview, possible groups, players met or a card preview, and the refresh and sync buttons, show "This isn't available to this account." No administrator functions are available. The account has no player profile, so My Profile is empty.
+> What this account cannot do: it can only view. Saving a change shows "This account can only view. Nothing was changed." Opening a game's details, a player's quick view, a champion preview, possible groups or players met shows "This isn't available to this account." No administrator functions are available. The account has no player profile, so My Profile is empty.
 >
 > If the app cannot reach our server for 10 minutes, it locks; reconnect and choose Try again.
 >
@@ -917,6 +917,6 @@ After :1349, add to "What the check cannot prove":
 
 **C2. `docs/RIOT_COMPLIANCE.md` (the riot branch; a session note, not pasted).** After :48, add:
 
-> - the certification account's cache on the testers' PCs holds only its server-limited scope, as the server projects it: labels in place of names, Riot IDs and pictures, and no other player in members' games (`docs/2.0/CERTIFICATION.md`). The pasted sentence "each PC keeps a performance cache of only what its member may see on the website" describes members' PCs; the account sentence before it, and the ticket's item 3, describe the testers'. If the description must be cut, edit 13's text ("only what its member may see") holds for both.
+> - the certification account's cache on the testers' PCs holds only its server-limited scope, as the server projects it: labels in place of names, Riot IDs and pictures, and nothing of other players in members' games but the lane opponent's champion (`docs/2.0/CERTIFICATION.md`). The pasted sentence "each PC keeps a performance cache of only what its member may see on the website" describes members' PCs; the account sentence before it, and the ticket's item 3, describe the testers'. If the description must be cut, edit 13's text ("only what its member may see") holds for both.
 
 **C3. Phase 10's plan** takes §8.1 as its input for the certification account.

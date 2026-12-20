@@ -788,6 +788,8 @@ The copy never holds emails or phone numbers (register D4, "What is stored").
 
 No text names the product (Q4) or the member. None can be dismissed. None offers a way around the gate.
 
+**As built (20 Dec 2026):** `apps/desktop/src/platform/device-advice.ts` holds the texts, and where they differ from this section's, they hold. RV-X-A2 added the web view's crash report to §5.1's line and §5.2's paragraph ("If the app's web view crashes, its crash report stays on the drive until the app deletes it, within 2 minutes while the app stays open; what is deleted can be read back until it is overwritten.", as RV-X-AR4 limited it), and changed §5.2's note and §5.3's rule, as below. RV-X-A5 words the Windows Home commands as attempts with a fallback until they have run there (phase 18: `PLAN.md` §8).
+
 ### 5.1 A Memory start: the progress line (the start screen, under 7o's progress)
 
 > Loading your team's data into memory. This PC's drive is not confirmed encrypted, so the app keeps none of it on the drive, and starts more slowly.
@@ -839,8 +841,8 @@ When the latest reading confirms (`reason: null`), the last sentence becomes:
 **Two corrections to `local-protection.md` §3.9:**
 - **Its step 3** ("With a local account it stays off until you turn it on") is wrong. With a local account, device encryption can be on with a clear key: `clearKey` above.
 - **"The entire drive"** is cited there as ADR 0019:45's wording (`local-protection.md:446`). ADR 0019 at edb894d (:47) asked for "the whole drive (not only its used space)". At 52b0473 (:48) it asks only for encryption "before the app's first sync on that PC".
-  - Under the gate, data written after confirmation is encrypted, so used-space-only encryption is enough for the app's data, and the `off` steps above do not ask for the entire drive.
-  - The entire drive, or a free-space wipe, matters only after a loss of protection (§5.3).
+  - Under the gate, data written after confirmation is encrypted, so used-space-only encryption is enough for the copy the app keeps, and the `off` steps above do not ask for the entire drive.
+  - It is not enough for what the app left while the drive was not encrypted (RV-X-A2): a Memory start's crash reports, which the app deletes but whose contents can stay in the free space until overwritten, and a copy deleted after encryption was turned off. So the panel, once the app has run on the PC, adds a line after its closing (`afterUse`): while encryption is off or being turned off, an administrator turning it on can choose to encrypt the entire drive (in **Manage BitLocker**, Windows Pro), or else try the free-space wipe once encryption is on; for every other reason, and once the drive is confirmed, the same wipe if the drive was not encrypted at any time while the app ran. The install instructions, read before the app has run, leave that line out, and the panel leaves it out where §5.3's text gives the wipe.
 
 ### 5.3 After a Memory start that removed a disk copy (`removed`)
 
@@ -851,6 +853,8 @@ The line keeps the panel reachable. The panel adds a paragraph that depends on t
   > The app removed its copy from this drive because it could not confirm the drive's encryption when it started. Nothing else is needed: once the drive is confirmed encrypted, the app keeps a copy again from its next start.
 
 This keeps register D4 addition 1's free-space advice where it applies: after encryption was turned off. On a suspended drive the data stayed encrypted under the same key (§2.5), and for the other reasons, encryption was not shown to be lost (a time limit at a busy start, say).
+
+**As built (RV-X-A2):** `converting` and `unknown` give the wipe too. A copy decrypted where it lies, and deleted while Windows encrypts the drive again, stays in the free space, which encryption of the used space alone leaves as it is; and the app cannot tell what a drive it cannot read went through. Their text adds, after its first sentence: "If this drive's encryption was turned off at any time since the app made its copy, then to wipe the drive's free space once encryption is on, an administrator can try `manage-bde -w C:` … Otherwise nothing else is needed: …". `suspended`, `clearKey` and `locked` keep "Nothing else is needed": the drive stayed encrypted, or finished encrypting what it holds. `off` and `decrypting` offer the entire drive in **Manage BitLocker** (Windows Pro), then the wipe as an attempt with a fallback. The panel still opens by itself for `off` and `decrypting` alone.
 
 ### 5.4 A change mid-session (`changed`): in the account menu, and as a line under the page header
 
