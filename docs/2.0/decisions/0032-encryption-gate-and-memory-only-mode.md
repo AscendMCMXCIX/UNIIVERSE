@@ -24,7 +24,7 @@ For every gate volume, as written and as resolved:
 
 - `FveGetStatusW`, loaded from System32's `fveapi.dll` with its path checked, gives a reading that passes the structure checks;
 - its flags hold 0x1109, none of 0x2CF4, and neither 0x2 nor 0x8000;
-- the drive letter still names the volume read, before and after the reading;
+- the name fveapi is given, the drive letter or the volume's GUID name, still names the volume read, before and after the reading (the GUID name since RV-G2-A1);
 - the shell property `System.Volume.BitLockerProtection`, where it gives a value, reads `VT_I4` 1.
 
 When a gate volume lies off the system volume, the system volume must read on or off. Everything else, every error and every timeout included, is "not confirmed".
@@ -34,6 +34,7 @@ When a gate volume lies off the system volume, the system volume must read on or
 - At every start, before any member data is downloaded or written.
 - In a Disk process, before every write of member data, which needs a full confirming reading no older than 60 s.
 - A reading that refuses sets `changed`: no new member data from the server reaches the disk (every relayed answer is marked, and phase 9's copy-only routes are refused), and the next start condemns the folder. A reading that fails holds only the write it guards.
+- A Disk process keeps WebView2's crash reports only while its copy may stay. From the reading that sets `changed`, or a failed web view process the write gate does not answer Disk for, it deletes them as Memory does, the first at once (RV-G2-C1).
 
 ### Memory mode
 
@@ -43,7 +44,7 @@ When a gate volume lies off the system volume, the system volume must read on or
 - The start says in one line that the team's data loads into memory because the drive is not confirmed encrypted. The reason and what an administrator of the PC can do are in the account menu's panel (8u). No text offers a way around the gate.
 - A fresh folder at each Memory start stays only while the Memory start and the frame meet their targets (Measurements). Otherwise one kept Memory folder takes its place, its crash-report folder emptied at each start, by the path LM24 verified. As measured, both meet their targets, so the fresh folder stays and no kept folder is built.
 
-On every PC, the web view's Save As and Print are off.
+On every PC, the web view's Save As and Print are off, and its context menu keeps only cut, copy, paste, paste as plain text, select all, undo and redo, as commands: no spelling item, since Add to dictionary writes the word to Windows' own dictionary, outside every folder the app sweeps (RV-G2-B1). Nothing is dragged out of the window, where a drop on a folder could write it as a file on any drive: images and links are not draggable, and every dragstart is cancelled (RV-G2-C2).
 
 ### P8-M, as built until the owner answers
 
@@ -77,6 +78,7 @@ P replaces the 2 MB that the gate's design assumed in N, the number of PCs that 
 - Windows' paging file, hibernation file and crash dumps, which the app reports but cannot prevent.
 - A deleted crash report's contents in the free space of a drive that is not encrypted.
 - A report of the shell's own crash, which Windows may keep and send as its diagnostic settings allow.
+- Pages the app opens in the member's browser, such as a player's OP.GG page, whose address holds that player's Riot ID: the browser may keep them in its history and cache, unencrypted on such a PC, as it would from the website. The account menu's panel says so (RV-G2-B4).
 - Until the next start, a Disk process whose protection was lost may still write what it already held: PGlite's checkpoints, and the web's own items in local and session storage.
 
 ## Alternatives rejected
