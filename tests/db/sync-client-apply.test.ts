@@ -8,6 +8,7 @@ import { installCapture } from "@/server/sync/capture";
 import {
   applyPull,
   applySnapshotPage,
+  copyWrite,
   copyWriteOpen,
   emptyCopy,
   narrow,
@@ -19,7 +20,9 @@ import {
   type WriteGuard,
   type WriteTarget,
 } from "@/sync/apply";
-import { MIN_LIMIT, PULL_LIMIT, pageScopeTag, runSync, type RunCopy, type RunnerRules, type RunOptions, type ScopeGrowth, type SyncPort } from "@/sync/client";
+import { CATALOGUE_RULES, catalogueDigests, MIN_LIMIT, PULL_LIMIT, pageScopeTag, runSync, type RunCopy, type RunnerRules, type RunOptions, type ScopeGrowth, type SyncPort } from "@/sync/client";
+import { MULTIKILL_RATES_KEY, REPLICATED } from "@/sync/catalogue";
+import { tableDigest } from "@/sync/digest";
 import {
   encodeCursor,
   SYNC_PROTOCOL,
@@ -49,9 +52,14 @@ import { newState, prepareSyncSchema, readState, rowsOf, SYNC_WRITTEN, type Sync
     a copy on disk (mutant 16); the resync breaker; halving; a resumed full sync;
   - K5: a write path's retention deletes add no sync_log row.
 
+  - P1 (client.md §4): every path passes each row through redactRow and ends with the catalogue's
+    enforce; W4 stores a game whole or not at all; the catalogue's growth reads read the multikill
+    rates' row again when St grows; a value stored before its reduction existed is reduced by the
+    refill its digest change starts; the client's digests come from the copy's migrated columns.
+
   The server here is a stand-in that answers protocol 2's three requests from rows it holds (its
-  scope already applied), and the rules are the test's own (the catalogue's are PLAN-phase9
-  9s-redact's). Every value is random per run; nothing is printed.
+  scope already applied). The rules are the test's own, except where a test names the catalogue's
+  (CATALOGUE_RULES). Every value is random per run; nothing is printed.
 */
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -67,7 +75,14 @@ const SHELL = Object.freeze({ patch: null, staticUpdatedAt: null, warnings: [] a
 /** The column a growth read's `owners` narrows each table by. */
 const OWNER_COLUMN: Readonly<Record<string, number>> = Object.freeze({ players: 0, riot_accounts: 1, account_matches: 0 });
 
+const GAME_COLS = ["match_id", "game_creation", "game_duration", "teams", "participants"];
+const TIMELINE_COLS = ["match_id", "participants", "frames"];
+
 const digest = () => randomBytes(16).toString("base64url").slice(0, 22);
+/** A value of a stand-in's form (src/server/sync/stand-in.ts): "~1." and 22 base64url characters. */
+const standIn = () => `~1.${randomBytes(16).toString("base64url").slice(0, 22)}`;
+const marker = () => `m${randomBytes(10).toString("hex")}`;
+const gameId = () => `EUW1_${randomBytes(5).toString("hex")}`;
 const cursorAt = (xid: number) => encodeCursor({ xid: BigInt(xid), id: 0n, e8: "AAAAAAAA", u8: "BBBBBBBB" });
 
 function scopeOf(players: string[], accounts: string[], scopeDigest = digest()): ScopeView {
@@ -350,7 +365,20 @@ describe("the client's write paths and runner core", () => {
       ["W1", (on, s) => applyPull(on, [true], { state: s, changes: [{ t: "players", cols: PLAYER_COLS, rows: [playerRow(ids[0]!, "W1 row")], del: [[ids[1]!]] }], scope: s.scope, narrow: false, drop: NO_DROP, refill: [], emptied: [] })],
       ["W2", (on, s) => applySnapshotPage(on, [true], { state: s, table: "players", rows: { cols: PLAYER_COLS, rows: [playerRow(ids[2]!, "W2 row")] }, scope: s.scope, analyze: true })],
       ["W3", (on, s) => swapRefill(on, [true, true], { state: s, table: "players", pages: [{ cols: PLAYER_COLS, rows: [playerRow(ids[0]!, "W3 row")] }, { cols: PLAYER_COLS, rows: [] }], scope: s.scope })],
-      ["W4", (on, s) => storeOnDemand(on, [true], { state: s, scopeDigest: s.scope!.digest, tables: [{ t: "last_known_ranks", cols: RANK_COLS, rows: [[`~1.${randomBytes(6).toString("hex")}`, "GOLD", new Date().toISOString(), "match lookup"]] }] })],
+      [
+        "W4",
+        (on, s) => {
+          const participant = standIn();
+          return storeOnDemand(on, [true], {
+            state: s,
+            scopeDigest: s.scope!.digest,
+            tables: [
+              { t: "match_details", cols: GAME_COLS, rows: [[gameId(), Date.now(), 1800, [], [{ puuid: participant }]]] },
+              { t: "last_known_ranks", cols: RANK_COLS, rows: [[participant, "GOLD", new Date().toISOString(), "match lookup"]] },
+            ],
+          });
+        },
+      ],
       ["W5", (on, s) => narrow(on, { state: s, scope: { ...s.scope!, roster: ids.slice(0, 2) }, tables: "all", drop: NO_DROP })],
       ["W5 (verifyCopy)", (on, s) => verifyCopy(on, s)],
       ["W6", (on, s) => emptyCopy(on, { ...s, cursor: null, scope: null })],
@@ -740,7 +768,16 @@ describe("the client's write paths and runner core", () => {
   it("drops every on-demand row with the scope's narrowing in the pull's own W1, and enforces the new scope there", async () => {
     const fake = fakeServer(3);
     await synced(fake);
-    await storeOnDemand(target, [true], { state: await stateNow(), scopeDigest: fake.scope.digest, tables: [{ t: "last_known_ranks", cols: RANK_COLS, rows: [[`~1.${randomBytes(6).toString("hex")}`, "GOLD", new Date().toISOString(), "match lookup"]] }] });
+    const participant = standIn();
+    await storeOnDemand(target, [true], {
+      state: await stateNow(),
+      scopeDigest: fake.scope.digest,
+      tables: [
+        { t: "match_details", cols: GAME_COLS, rows: [[gameId(), Date.now(), 1800, [], [{ puuid: participant }]]] },
+        { t: "last_known_ranks", cols: RANK_COLS, rows: [[participant, "GOLD", new Date().toISOString(), "match lookup"]] },
+      ],
+    });
+    expect([await count("match_details"), await count("last_known_ranks")]).toEqual([1, 1]);
     const removed = fake.scope.roster[2]!;
     fake.scope = { ...fake.scope, roster: fake.scope.roster.slice(0, 2), digest: digest() };
     fake.data.players.rows = fake.data.players.rows.filter((r) => r[0] !== removed);
@@ -750,6 +787,212 @@ describe("the client's write paths and runner core", () => {
     expect(events).toEqual(["pull", "W1"]);
     expect(await count("players")).toBe(2);
     expect(await count("last_known_ranks")).toBe(0);
+    expect(await count("match_details")).toBe(0);
     expect((await stateNow()).scope!.digest).toBe(fake.scope.digest);
+  });
+
+  // The catalogue's rules.
+
+  /** The text of every row the sync writes, for markers that must not be held anywhere. */
+  const heldText = async () => {
+    let text = "";
+    for (const t of SYNC_WRITTEN) text += rowsOf<{ j: string }>(await db.execute(sql`SELECT coalesce(string_agg(to_jsonb(t)::text, ' '), '') AS j FROM ${sql.raw(`"${t}"`)} t`))[0]!.j;
+    return text;
+  };
+  const emptied = () => emptyCopy(target, newState({ schemaLevel: "77:client_core_test", serverOrigin: ORIGIN, copyId: null }));
+
+  it("passes every row each path writes through redactRow, and ends each path with the catalogue's enforce (P1)", async () => {
+    let refused = 0;
+    const on: WriteTarget = { db, guard: NO_GUARD, rules: CATALOGUE_RULES, refused: () => void (refused += 1) };
+    const [member, coPlayer, stranger] = [randomUUID(), randomUUID(), randomUUID()];
+    const [seen, raw, unseen] = [randomUUID(), randomUUID(), randomUUID()];
+    const shown = { name: marker(), otherName: marker() };
+    // Text markers, searched for in the whole copy; a role is an enum, so the rows' roles are compared directly below.
+    const withheld = { riotId: marker(), notes: marker(), stranger: marker(), tier: marker(), puuid: marker(), unseen: marker() };
+    // A member without view-players: the roster's profiles, a co-player's name, and two accounts a held game named.
+    const scope: ScopeView = { ...scopeOf([member], []), rights: ["view-team"], coPlayers: [coPlayer], coAccounts: [seen, raw] };
+    const players: TableRows = {
+      cols: ["id", "team_id", "display_name", "primary_role", "riot_id", "notes"],
+      rows: [
+        [member, team, "Member", "MID", withheld.riotId, withheld.notes],
+        [coPlayer, team, "Co-player", "TOP", null, ""],
+        [stranger, team, withheld.stranger, null, null, ""],
+      ],
+    };
+    const accounts: TableRows = {
+      cols: ["id", "player_id", "owner_type", "game_name", "tag_line", "platform", "label", "puuid", "tier"],
+      rows: [
+        [seen, coPlayer, "player", shown.name, "EUW", "euw1", "main", standIn(), withheld.tier],
+        [raw, coPlayer, "player", shown.otherName, "EUW", "euw1", "alt", withheld.puuid, null],
+        [unseen, stranger, "player", withheld.unseen, "EUW", "euw1", "main", standIn(), null],
+      ],
+    };
+    const state = (): SyncStateV2 => ({ ...newState({ schemaLevel: "77:client_core_test", serverOrigin: ORIGIN, copyId: null }), cursor: cursorAt(1), scope, heldFrom: Date.now() - 400 * DAY });
+    const paths: Array<[string, () => Promise<unknown>]> = [
+      ["W1", () => applyPull(on, [true], { state: state(), changes: [{ t: "players", ...players, del: [] }, { t: "riot_accounts", ...accounts, del: [] }], scope, narrow: false, drop: NO_DROP, refill: [], emptied: [] })],
+      ["W2", async () => applySnapshotPage(on, [true], { state: await applySnapshotPage(on, [true], { state: state(), table: "players", rows: players, scope, analyze: false }), table: "riot_accounts", rows: accounts, scope, analyze: true })],
+      ["W3", async () => swapRefill(on, [true], { state: await swapRefill(on, [true], { state: state(), table: "players", pages: [players], scope }), table: "riot_accounts", pages: [accounts], scope })],
+    ];
+    const byId = <T extends { id: string }>(rows: T[]) => [...rows].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+    for (const [path, write] of paths) {
+      await emptied();
+      refused = 0;
+      await write();
+      // The roster's profile in full but for the owner's own Riot ID; the co-player's name alone; no stranger.
+      expect({ path, players: byId(rowsOf<{ id: string }>(await db.execute(sql`SELECT id, display_name, primary_role, riot_id, notes FROM players`))) }).toEqual({
+        path,
+        players: byId([
+          { id: member, display_name: "Member", primary_role: "MID", riot_id: null, notes: "" },
+          { id: coPlayer, display_name: "Co-player", primary_role: null, riot_id: null, notes: "" },
+        ]),
+      });
+      // The two accounts the game named, with their names and no rank; the PUUID that is not a stand-in stored as NULL.
+      expect({ path, accounts: byId(rowsOf<{ id: string }>(await db.execute(sql`SELECT id, game_name, tag_line, label, puuid IS NULL AS no_puuid, tier FROM riot_accounts`))) }).toEqual({
+        path,
+        accounts: byId([
+          { id: seen, game_name: shown.name, tag_line: "EUW", label: "alt", no_puuid: false, tier: null },
+          { id: raw, game_name: shown.otherName, tag_line: "EUW", label: "alt", no_puuid: true, tier: null },
+        ]),
+      });
+      const text = await heldText();
+      expect({ path, held: Object.values(withheld).filter((value) => text.includes(value)).length, refused }).toEqual({ path, held: 0, refused: 1 });
+    }
+  });
+
+  it("stores an on-demand game whole or not at all, and refuses a rank row whose key is not a stand-in (W4; catalogue §3.3, §3.6)", async () => {
+    let refused = 0;
+    const on: WriteTarget = { db, guard: NO_GUARD, rules: CATALOGUE_RULES, refused: () => void (refused += 1) };
+    const [kept, refusedGame] = [gameId(), gameId()];
+    const [player, other, stranger] = [standIn(), standIn(), standIn()];
+    const raw = { frame: marker(), rank: marker() };
+    const scope = scopeOf([], []);
+    const now = new Date().toISOString();
+    const state: SyncStateV2 = { ...newState({ schemaLevel: "77:client_core_test", serverOrigin: ORIGIN, copyId: null }), cursor: cursorAt(1), scope, heldFrom: Date.now() - 400 * DAY };
+    const stored = await storeOnDemand(on, [true], {
+      state,
+      scopeDigest: scope.digest,
+      tables: [
+        {
+          t: "match_details",
+          cols: GAME_COLS,
+          rows: [
+            [kept, Date.now(), 1800, [], [{ puuid: player }, { puuid: "" }]],
+            [refusedGame, Date.now(), 1500, [], [{ puuid: other }]],
+          ],
+        },
+        {
+          t: "match_timelines",
+          cols: TIMELINE_COLS,
+          rows: [
+            [kept, [{ puuid: player }], { p: { [player]: { level: 1 } } }],
+            [refusedGame, [{ puuid: other }], { p: { [raw.frame]: { level: 1 } } }],
+          ],
+        },
+        {
+          t: "last_known_ranks",
+          cols: RANK_COLS,
+          rows: [
+            [player, "GOLD", now, "match lookup"],
+            [raw.rank, "SILVER", now, "match lookup"],
+            [stranger, "BRONZE", now, "match lookup"],
+          ],
+        },
+      ],
+    });
+    expect(stored).not.toBeNull();
+    // The refused game's record goes with its timeline; a rank row stays only for a stored game's participant.
+    expect(rowsOf(await db.execute(sql`SELECT match_id FROM match_details`))).toEqual([{ match_id: kept }]);
+    expect(rowsOf(await db.execute(sql`SELECT match_id FROM match_timelines`))).toEqual([{ match_id: kept }]);
+    expect(rowsOf(await db.execute(sql`SELECT puuid FROM last_known_ranks`))).toEqual([{ puuid: player }]);
+    const text = await heldText();
+    expect({ held: Object.values(raw).filter((value) => text.includes(value)).length, refused }).toEqual({ held: 0, refused: 2 });
+  });
+
+  it("reads the multikill rates' row again when St grows for a stats holder, so a returning member's own entry is back (catalogue 3.4, Widening)", async () => {
+    const fake = fakeServer(2);
+    const [p1, p2] = fake.scope.roster as [string, string];
+    const own = { [p1]: { share: 0.25 }, [p2]: { share: 0.5 } };
+    fake.scope = { ...fake.scope, rights: ["view-teammate-stats"], stats: [p1], digest: digest() };
+    fake.digests = { app_settings: digest() };
+    fake.data.app_settings = { cols: ["key", "value", "updated_at"], rows: [[MULTIKILL_RATES_KEY, { seasons: { "2026": { rows: {}, own } } }, new Date().toISOString()]] };
+    expect((await runSync(copyOn("memory"), portOf(fake), CATALOGUE_RULES, FIRST)).end).toBe("caughtUp");
+    const ownHeld = async () => Object.keys(rowsOf<{ own: Record<string, unknown> }>(await db.execute(sql`SELECT value #> '{seasons,2026,own}' AS own FROM app_settings WHERE key = ${MULTIKILL_RATES_KEY}`))[0]!.own).sort();
+    expect(await ownHeld()).toEqual([p1]);
+    // A right restored: St grows, and the next pull's scope starts a read of the row's table.
+    fake.scope = { ...fake.scope, stats: [p1, p2], digest: digest() };
+    fake.xid += 1;
+    fake.pulls.push(() => ({ scope: fake.scope }));
+    events = [];
+    const port = portOf(fake);
+    const report = await runSync(copyOn("memory"), port, CATALOGUE_RULES, FIRST);
+    expect(report).toMatchObject({ end: "caughtUp", grown: 1 });
+    expect(port.snapshots.map((s) => [s.table, s.owners, s.refill])).toEqual([["app_settings", undefined, true]]);
+    expect(await ownHeld()).toEqual([p1, p2].sort());
+    expect((await stateNow()).scope!.digest).toBe(fake.scope.digest);
+  });
+
+  it("reads a grown scope's tables parents first, whatever order its growth lists them in, so a game two members played together keeps its bookmark (catalogue §3.8, Growth reads)", async () => {
+    const fake = fakeServer(2);
+    const [p1, p3] = fake.scope.roster as [string, string];
+    const [a1, a3] = fake.scope.linked as [string, string];
+    const [game, bookmark] = [gameId(), randomUUID()];
+    // Listed children first: the runner orders the reads itself.
+    const rulesG: RunnerRules = { ...CATALOGUE_RULES, growth: () => ({ tables: ["team_bookmarks", "account_matches", "riot_accounts"], owners: [] }) };
+    const holder = (players: string[], accounts: string[]): ScopeView => ({ ...scopeOf(players, accounts), rights: ["view-matches", "view-teammate-stats"], stats: players });
+    fake.scope = holder([p1], [a1]);
+    fake.digests = { players: digest(), riot_accounts: digest(), account_matches: digest(), team_bookmarks: digest() };
+    fake.data.account_matches = { cols: [...MATCH_COLS, "champion_id"], rows: [[a1, game, Date.now() - DAY, "1"], [a3, game, Date.now() - DAY, "2"]] };
+    // A mark on a game played together: no player of its own, held while two members of R played it (rules.ts together).
+    fake.data.team_bookmarks = { cols: ["id", "team_id", "riot_match_id", "player_id", "created_at"], rows: [[bookmark, team, game, null, new Date().toISOString()]] };
+    const marked = async () => rowsOf<{ n: number }>(await db.execute(sql`SELECT count(*)::int AS n FROM team_bookmarks WHERE id = ${bookmark}`))[0]!.n;
+    expect((await runSync(copyOn("memory"), portOf(fake), rulesG, FIRST)).end).toBe("caughtUp");
+    expect(await marked()).toBe(0);
+    // p3 joins: R, St and their accounts grow, and the next pull's scope starts the reads.
+    fake.scope = { ...holder([p1, p3], [a1, a3]), digest: digest() };
+    fake.xid += 1;
+    fake.pulls.push(() => ({ scope: fake.scope }));
+    const port = portOf(fake);
+    const report = await runSync(copyOn("memory"), port, rulesG, FIRST);
+    expect(report).toMatchObject({ end: "caughtUp", grown: 3 });
+    expect(port.snapshots.map((s) => s.table)).toEqual(["riot_accounts", "account_matches", "team_bookmarks"]);
+    expect(await marked()).toBe(1);
+  });
+
+  it("reduces a value stored before its reduction existed with the refill its digest change starts (9b's note; catalogue §3.8)", async () => {
+    const fake = fakeServer(1);
+    const [player] = fake.scope.roster as [string];
+    const [account] = fake.scope.linked as [string];
+    const startedAt = new Date().toISOString();
+    const positions = { season: 2026, startedAt, completedAt: null, queues: { "420": { offset: 40, done: true, start: 7 }, "440": { offset: 2, done: false, start: 9 } } };
+    const summary = { season: 2026, startedAt, completedAt: null, queues: { all: { offset: 42, done: false } } };
+    fake.digests = { riot_accounts: digest() };
+    fake.data.riot_accounts = { cols: [...ACCOUNT_COLS, "history_backfill", "puuid"], rows: [[account, player, "player", "Name", "EUW", "euw1", positions, marker()]] };
+    await synced(fake);
+    const backfill = async () => rowsOf<{ b: unknown }>(await db.execute(sql`SELECT history_backfill AS b FROM riot_accounts WHERE id = ${account}`))[0]!.b;
+    // A build without the reduction stored the value whole, and recorded its own digest of the table.
+    await copyWrite(db, "W5", NO_GUARD, [], async (tx) => {
+      await tx.execute(sql`UPDATE riot_accounts SET history_backfill = ${JSON.stringify(positions)}::jsonb WHERE id = ${account}`);
+    });
+    const held = await stateNow();
+    await narrow(target, { state: { ...held, tables: { ...held.tables, riot_accounts: { server: held.tables.riot_accounts!.server, client: "an older build's" } } }, scope: held.scope, tables: [], drop: NO_DROP });
+    expect(await backfill()).toEqual(positions);
+    const report = await runSync(copyOn("memory"), portOf(fake), CATALOGUE_RULES, FIRST);
+    expect(report).toMatchObject({ end: "caughtUp", refilled: ["riot_accounts"], refused: 1 });
+    expect(await backfill()).toEqual(summary);
+    expect((await stateNow()).tables.riot_accounts!.client).toBe((await catalogueDigests(db)).riot_accounts);
+  });
+
+  it("works out its own digest of each table from the catalogue and the copy's migrated columns (catalogue §3.8, Digests)", async () => {
+    const digests = await catalogueDigests(db);
+    for (const rule of REPLICATED) expect({ table: rule.table, digest: digests[rule.table] }).toEqual({ table: rule.table, digest: await tableDigest(rule, { columns: Object.keys(rule.columns) }) });
+    // A copy whose migrations did not give players one of its columns: that table's digest differs, no other's.
+    const other = await testDb();
+    try {
+      await other.db.execute(sql`ALTER TABLE players DROP COLUMN card_style`);
+      const older = await catalogueDigests(other.db);
+      expect(REPLICATED.filter((rule) => older[rule.table] !== digests[rule.table]).map((rule) => rule.table)).toEqual(["players"]);
+    } finally {
+      await other.close();
+    }
   });
 });

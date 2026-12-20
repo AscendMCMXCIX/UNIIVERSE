@@ -1,13 +1,14 @@
 import type { Db } from "@/server/db/types";
-import { REPLICATED, replicatedTable } from "./catalogue";
 import {
   applyPull,
   applySnapshotPage,
   copyHoldsRows,
   countRows,
   emptyCopy,
+  enforceCatalogue,
   narrow,
   NO_DROP,
+  NO_SETS,
   swapRefill,
   verifyCopy,
   WriteRefused,
@@ -15,6 +16,10 @@ import {
   type WriteGuard,
   type WriteTarget,
 } from "./apply";
+import { holds, isPlayerSet, members, type AudienceSets, type IdSet, type ViewerSet } from "./audience";
+import { REPLICATED, replicatedTable, type TableRule } from "./catalogue";
+import { tableColumns } from "./columns";
+import { tableDigest } from "./digest";
 import {
   SYNC_PROTOCOL,
   type FullCause,
@@ -30,6 +35,7 @@ import {
   type StartRequest,
   type TableRows,
 } from "./protocol";
+import { rowOwner } from "./rules";
 import { newState, readState, type SnapshotProgress, type StateIdentity, type SyncStateV2, type TableDigests } from "./state";
 
 /*
@@ -49,9 +55,11 @@ import { newState, readState, type SnapshotProgress, type StateIdentity, type Sy
               a pull with nothing more.
 
   Every write is one of the paths of apply.ts, and none is open while a request is: the transport
-  refuses to send while one is (copyWriteOpen). The held scope never claims more than the copy holds
-  in full: before growth reads end it is the part of the new scope the old one held (heldScope), with
-  digest "", so the next pull gets the scope again and the reads start over.
+  refuses to send while one is (copyWriteOpen). The rules are the catalogue's (CATALOGUE_RULES): the
+  enforce that ends each path, the growth reads a grown scope needs, and the client's own digests.
+  The held scope never claims more than the copy holds in full: before growth reads end it is the
+  part of the new scope the old one held (heldScope), with digest "", so the next pull gets the scope
+  again and the reads start over.
 */
 
 /** Rows per snapshot page, and changes per pull; halved on an answer too large, at most three times, to at least 250 (client.md 3.6). */
@@ -100,7 +108,7 @@ export interface ScopeGrowth {
   owners: Array<{ table: string; owners: string[] }>;
 }
 
-/** The catalogue's rules, as the runner needs them (PLAN-phase9 9b–9d; 9s-redact gives the catalogue's own). */
+/** The rules, as the runner needs them: the catalogue's own are CATALOGUE_RULES (PLAN-phase9 9b–9d); a test may give its own. */
 export interface RunnerRules extends CopyRules {
   growth(held: ScopeView | null, next: ScopeView): ScopeGrowth;
   /** The client's own digest of each table it knows, from its rules and the copy's migrated columns (catalogue §3.8, "Digests"). */
@@ -144,6 +152,8 @@ export interface RunReport {
   refilled: string[];
   /** Growth pages read. */
   grown: number;
+  /** PUUID-bearing values the stand-in check refused in this run's writes (catalogue §3.3): a server fault, counted. */
+  refused: number;
   /** The state as last written. */
   state: SyncStateV2 | null;
 }
@@ -218,6 +228,86 @@ export function heldScope(held: ScopeView | null, next: ScopeView): ScopeView {
   };
 }
 
+/** The ids `next` holds in a set that `held` did not. */
+function joined(held: AudienceSets, next: AudienceSets, set: IdSet): string[] {
+  const had = new Set(members(held, set));
+  return members(next, set).filter((id) => !had.has(id));
+}
+
+/** The column a set is tested on (rules.ts inSets): a player set on the player column, an account set on the account column, "self" by user on the user column. */
+function testedColumn(rule: TableRule, set: IdSet, by: "player" | "account" | "user"): string | undefined {
+  if (set === "self" && by === "user") return rule.ids?.user;
+  return isPlayerSet(set) ? rule.ids?.player : rule.ids?.account;
+}
+
+/** The sets a reduction reads (redact.ts), each tested as a `to` rule by player or account; multikillRates is apart (its row has no owner). */
+const REDUCTION_SETS: Readonly<Record<"historyBackfill" | "setupDone" | "demoMark" | "publicLinks", readonly IdSet[]>> = Object.freeze({
+  historyBackfill: ["L"],
+  setupDone: ["self"],
+  demoMark: ["L"],
+  publicLinks: ["self", "R", "K", "D"],
+});
+
+/**
+ * The growth reads a scope that grew needs (catalogue §3.8, "Growth reads"), from the catalogue's
+ * rules: for each table `next` lets the viewer hold, every row whose owner joined a set that its row
+ * rule or one of its column rules tests on the owner column, read with `owners`; the whole table when
+ * a viewer set (the table's, its `all` or a gate's) newly holds, when a set that a rule tests on
+ * another column grows, when `together`'s members grow, or for a new viewer. The multikill rates' row
+ * has no owner: when St grows for a stats holder it is read again (catalogue §3.4, "Widening") with
+ * app_settings whole, which holds a handful of keys, since protocol 2's snapshot has no key filter.
+ * Reads come in the catalogue's order, parents first.
+ */
+export function catalogueGrowth(held: ScopeView | null, next: ScopeView): ScopeGrowth {
+  const newViewer = held === null || held.userId !== next.userId;
+  const before: AudienceSets = newViewer ? NO_SETS : held;
+  const growth: ScopeGrowth = { tables: [], owners: [] };
+  const newly = (set: ViewerSet) => holds(next, set) && !holds(before, set);
+  for (const rule of REPLICATED) {
+    const rows = rule.rows;
+    if (!holds(next, rows.viewers)) continue;
+    const owner = rows.sets ? rowOwner(rule) : null;
+    const owners = new Set<string>();
+    let whole = newViewer || newly(rows.viewers) || (rows.all !== undefined && newly(rows.all)) || (rows.gates ?? []).some((g) => newly(g.viewers));
+    const tested = (sets: readonly IdSet[], by: "player" | "account" | "user") => {
+      for (const set of sets) {
+        // "self" by user is the viewer's user id, the same for every scope of one viewer.
+        if (set === "self" && by === "user") continue;
+        const ids = joined(before, next, set);
+        if (!ids.length) continue;
+        if (owner && testedColumn(rule, set, by) === owner.column) for (const id of ids) owners.add(id);
+        else whole = true;
+      }
+    };
+    // The row rule's sets (tested by player, as rowCondition does), unless `all` already gives the viewer every row.
+    if (rows.sets && !(rows.all !== undefined && holds(next, rows.all))) tested(rows.sets, "player");
+    if (rows.together && joined(before, next, rows.together.members).length) whole = true;
+    for (const r of Object.values(rule.columns)) {
+      if (r.kind === "to") tested(r.sets, r.by);
+      else if (r.kind !== "reduce") continue;
+      else if (r.fn !== "multikillRates") tested(REDUCTION_SETS[r.fn], "player");
+      else if (holds(next, "statsHolder") && joined(before, next, "St").length) whole = true;
+    }
+    if (whole) growth.tables.push(rule.table);
+    else if (owners.size) growth.owners.push({ table: rule.table, owners: [...owners].sort() });
+  }
+  return growth;
+}
+
+/**
+ * The client's own digest of each replicated table: its rules and the copy's migrated columns
+ * (catalogue §3.8, "Digests"; phase 7's contract). keyId and heldFrom are in the server's digests,
+ * which the state tracks apart.
+ */
+export async function catalogueDigests(db: Db): Promise<Record<string, string>> {
+  const digests: Record<string, string> = {};
+  for (const rule of REPLICATED) digests[rule.table] = await tableDigest(rule, { columns: await tableColumns(db, rule.table) });
+  return digests;
+}
+
+/** The catalogue's rules for the runner: apply.ts's enforce, the growth reads and the client's digests. */
+export const CATALOGUE_RULES: RunnerRules = Object.freeze({ enforce: enforceCatalogue, growth: catalogueGrowth, digests: catalogueDigests });
+
 const isTooLarge = (err: unknown): boolean => typeof err === "object" && err !== null && (err as { tooLarge?: unknown }).tooLarge === true;
 const known = (table: string): boolean => replicatedTable(table) !== undefined;
 const uniqueNames = (names: readonly string[]): string[] => [...new Set(names)];
@@ -239,7 +329,7 @@ export async function runSync(copy: RunCopy, port: SyncPort, rules: RunnerRules,
 
 class Runner {
   private readonly target: WriteTarget;
-  private readonly report: RunReport = { end: "applied", pulls: 0, full: null, stale: [], refilled: [], grown: 0, state: null };
+  private readonly report: RunReport = { end: "applied", pulls: 0, full: null, stale: [], refilled: [], grown: 0, refused: 0, state: null };
   private readonly known: { current: Known };
   private mismatches = 0;
   private pullLimit = PULL_LIMIT;
@@ -250,7 +340,7 @@ class Runner {
     private readonly rules: RunnerRules,
     private readonly options: RunOptions,
   ) {
-    this.target = { db: copy.db, guard: copy.guard, rules };
+    this.target = { db: copy.db, guard: copy.guard, rules, refused: () => void (this.report.refused += 1) };
     this.known = options.known ?? { current: { ...EMPTY_KNOWN } };
   }
 
@@ -476,11 +566,15 @@ class Runner {
 
   /**
    * Growth reads (F2): the rows the new scope added, read in full with `owners` (or whole tables),
-   * each page by W2. The scope is the server's only after the last one. A page under another scope
+   * each page by W2, parents first: a row rule that reads another table (two members' games) then
+   * reads it grown. The scope is the server's only after the last one. A page under another scope
    * stops them: the next pull brings the scope, and they start over.
    */
   private async readGrowth(state: SyncStateV2, scope: ScopeView, growth: ScopeGrowth, disk: boolean): Promise<SyncStateV2 | null> {
-    const reads = [...growth.tables.map((table) => ({ table, owners: undefined as string[] | undefined })), ...growth.owners.map((g) => ({ table: g.table, owners: g.owners }))].filter((r) => known(r.table));
+    const order = (table: string) => REPLICATED.findIndex((r) => r.table === table);
+    const reads = [...growth.tables.map((table) => ({ table, owners: undefined as string[] | undefined })), ...growth.owners.map((g) => ({ table: g.table, owners: g.owners }))]
+      .filter((r) => known(r.table))
+      .sort((a, b) => order(a.table) - order(b.table));
     for (const [i, read] of reads.entries()) {
       const fetched = await this.fetchPages(state, read.table, scope.digest, read.owners);
       if (!fetched) {

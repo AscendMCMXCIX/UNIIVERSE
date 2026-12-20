@@ -1,12 +1,14 @@
 import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
-import { heldScope, pageScopeTag, tablesDigestOf } from "./client";
+import { REPLICATED } from "./catalogue";
+import { catalogueGrowth, heldScope, pageScopeTag, tablesDigestOf } from "./client";
 import type { ScopeView } from "./protocol";
 
 /*
   The runner core's pure parts (PLAN-phase9 9s; client.md 3.11; server.md §3.4): the pages' scope
-  tag, the tables digest a pull sends, and what the copy holds in full of a scope that changed. The
-  runner itself runs against a copy in tests/db/sync-client-apply.test.ts.
+  tag, the tables digest a pull sends, what the copy holds in full of a scope that changed, and the
+  growth reads the catalogue's rules ask for when it grows (catalogueGrowth). The runner itself runs
+  against a copy in tests/db/sync-client-apply.test.ts.
 */
 
 const scope = (fields: Partial<ScopeView>): ScopeView => ({
@@ -68,5 +70,47 @@ describe("heldScope", () => {
     const other = heldScope(scope({}), scope({ userId: "u2", digest: "d2" }));
     expect(other).toMatchObject({ userId: "u2", self: null, roster: [], linked: [], digest: "" });
     expect(heldScope(null, scope({}))).toMatchObject({ roster: [], digest: "" });
+  });
+});
+
+describe("catalogueGrowth", () => {
+  const PLAYER_TABLES = ["players", "users", "player_champion_pools", "player_role_pools"];
+  const owned = (tables: readonly string[], ids: string[]) => tables.map((table) => ({ table, owners: ids }));
+
+  it("reads again by owner the rows of a player who joined a set the rules test on the owner column, and whole a table that tests the set on another column (catalogue §3.8, Growth reads)", () => {
+    const rights: ScopeView["rights"] = ["view-team", "view-players"];
+    const growth = catalogueGrowth(scope({ rights }), scope({ rights, roster: ["p1", "p2", "p3"], directory: ["p1", "p2", "p3"], digest: "d2" }));
+    // riot_accounts tests D on its player column for game_name, tag_line and sync_error, but its rows are owned by account.
+    expect(growth).toEqual({ tables: ["riot_accounts"], owners: owned([...PLAYER_TABLES, "lineup_substitutes"], ["p3"]) });
+  });
+
+  it("reads an account that joined CA by owner, on the account column its row rule and game_name's rule test (catalogue §3.2)", () => {
+    expect(catalogueGrowth(scope({}), scope({ coAccounts: ["a9"], digest: "d2" }))).toEqual({ tables: [], owners: [{ table: "riot_accounts", owners: ["a9"] }] });
+  });
+
+  it("reads the multikill rates' row again, with app_settings whole, when St grows for a stats holder, and not for a viewer who holds no statistics (catalogue §3.4, Widening)", () => {
+    const rights: ScopeView["rights"] = ["view-team", "view-teammate-stats"];
+    expect(catalogueGrowth(scope({ rights }), scope({ rights, stats: ["p1", "p2", "p3"], digest: "d2" }))).toEqual({ tables: ["app_settings"], owners: [] });
+    expect(catalogueGrowth(scope({}), scope({ stats: ["p1", "p2", "p3"], digest: "d2" }))).toEqual({ tables: [], owners: [] });
+  });
+
+  it("reads whole a table whose viewer set or gate the viewer newly holds, and two members' games whole when R grows (team_bookmarks' together)", () => {
+    const rights: ScopeView["rights"] = ["view-team", "view-matches", "view-teammate-stats"];
+    expect(catalogueGrowth(scope({}), scope({ rights, digest: "d2" }))).toEqual({ tables: ["app_settings", "team_bookmarks"], owners: [] });
+    expect(catalogueGrowth(scope({ rights }), scope({ rights, roster: ["p1", "p2", "p3"], digest: "d2" }))).toEqual({
+      tables: ["team_bookmarks"],
+      owners: owned([...PLAYER_TABLES, "lineup_substitutes"], ["p3"]),
+    });
+  });
+
+  it("reads every table the next scope lets the viewer hold whole for a new viewer, in the catalogue's order", () => {
+    const every = REPLICATED.map((rule) => rule.table).filter((table) => table !== "team_bookmarks");
+    expect(catalogueGrowth(null, scope({}))).toEqual({ tables: every, owners: [] });
+    expect(catalogueGrowth(scope({}), scope({ userId: "u2", digest: "d2" }))).toEqual({ tables: every, owners: [] });
+  });
+
+  it("reads nothing when nothing grew, or when the scope only shrank", () => {
+    expect(catalogueGrowth(scope({}), scope({ digest: "d2" }))).toEqual({ tables: [], owners: [] });
+    expect(catalogueGrowth(scope({}), scope({ roster: ["p1"], stats: ["p1"], linked: ["a1"], accounts: ["a1"], digest: "d2" }))).toEqual({ tables: [], owners: [] });
   });
 });

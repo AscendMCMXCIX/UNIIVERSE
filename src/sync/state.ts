@@ -1,6 +1,6 @@
 import { sql, type SQL } from "drizzle-orm";
 import type { Db } from "@/server/db/types";
-import { REPLICATED } from "./catalogue";
+import { CACHED, REPLICATED } from "./catalogue";
 import { parseCursor, type FullCause, type FullMark, type MemoryReason, type ScopeView } from "./protocol";
 
 /*
@@ -28,8 +28,8 @@ import { parseCursor, type FullCause, type FullMark, type MemoryReason, type Sco
   - Never in the state: a failure, a backoff, the session, the facts, or the `known` digests.
 */
 
-/** The on-demand tables the copy caches (catalogue §3.6). PLAN-phase9 9b's CACHED list in catalogue.ts replaces this. */
-export const CACHED_TABLES: readonly string[] = Object.freeze(["match_details", "match_timelines", "last_known_ranks"]);
+/** The on-demand tables the copy caches (catalogue §3.6). */
+export const CACHED_TABLES: readonly string[] = Object.freeze(CACHED.map((t) => t.table));
 
 /** Every table the sync writes, parents first: REPLICATED ∪ the cached tables (catalogue §3.8, F1). */
 export const SYNC_WRITTEN: readonly string[] = Object.freeze([...REPLICATED.map((t) => t.table), ...CACHED_TABLES]);
