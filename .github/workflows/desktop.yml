@@ -7,7 +7,8 @@
 #   Chromium), and the shell's Rust checks: cargo fmt, clippy with warnings as errors, cargo test,
 #   against the WebKitGTK libraries the shell links.
 # - Windows (windows-2025): the same unit tests, so the build's path rules and their fixture builds
-#   run on Windows' own paths; the specs; clippy and cargo test with MSVC (Credential Manager is the
+#   run on Windows' own paths; the sync suites on PGlite (src/sync/ and tests/db's replication suites,
+#   PLAN-phase9 9a); the specs; clippy and cargo test with MSVC (Credential Manager is the
 #   real one); the server client's proxy from Windows' own settings (tests/proxy_windows.rs, which
 #   changes the current user's proxy settings for a moment; they are put back after it whatever
 #   happens); the shell built with MSVC (tauri build --no-bundle, which runs the desktop build and
@@ -63,10 +64,11 @@
 # comment has the measured times).
 #
 # The local server's checks (PLAN-phase8 8b and 8c, which apply K9, K18 and D7's local harness) run
-# the same way, only with their own input local_server ticked, as seven steps of the Windows job right after
+# the same way, only with their own input local_server ticked, as eight steps of the Windows job right after
 # the native checks (so a failure of theirs costs the native checks nothing) and before the package
 # checks, which turn Defender's real-time protection on. They start the image's PostgreSQL 17 (its
-# service, postgresql-x64-17, which the image leaves stopped and disabled), build the website as it
+# service, postgresql-x64-17, which the image leaves stopped and disabled), run the sync suites on it
+# (PLAN-phase9 9a, below), build the website as it
 # is deployed (pnpm build: next build), and run the server check (apps/desktop/scripts/server-check.mjs)
 # against it through the harness (apps/desktop/scripts/local-server.mjs): next start, run by Node
 # itself with no shell, on a database the harness creates on that service and drops at the end (it
@@ -82,13 +84,30 @@
 # only with those left out. The database URL in the server check's step is the image's documented
 # account on loopback (runner-images' Windows Server 2025 readme), not a secret.
 #
+# The sync suites (PLAN-phase9 9a, which applies K7 and K8): src/sync/ and tests/db's replication
+# suites, with the root's vitest and its configuration, through apps/desktop/scripts/run-sync-suites.mjs.
+# Its list names every suite phase 9 adds, by name, before it is written; the path filter names each
+# too, so a sub-step that adds its suite edits neither this file nor its test. The script passes
+# vitest only the listed suites that exist, starts it with Node itself and no shell, and prints
+# counts only: listed, present and passed, with the tests passed, failed and skipped (for a suite that
+# did not pass, its name from the list and counts), never a test's title, message or value. A suite
+# passes only when a test of each of its files ran and passed: one whose tests were all skipped (a
+# PostgreSQL-only body on PGlite, say) fails its step. On every run, on PGlite in memory, right after
+# the desktop unit tests (TEST_DATABASE_URL unset: no step but the next sets it). By hand with
+# local_server ticked, on the image's PostgreSQL 17, right after its start: the same list, each suite
+# on throw-away databases of its own that it drops, the server's version printed first; the script
+# takes a database on loopback only (the harness's rule). Each step has a limit of 15 minutes. 1.0's
+# Riot account sync suites (tests/db/sync-deadlines, sync-leases and sync-overlap) are the website's,
+# which CI runs: neither on the list nor in the filter.
+#
 # The memory-only prototype (PLAN-phase8 8ac; ADR 0022's decision 6) runs the same way, only with its
 # own input memory_prototype ticked, in one step after the package checks and before the failure
 # upload: synthetic data at production's volume (pnpm memory-data: the demo database scaled, never
 # production's), then the test shell's WebDriver build started from the empty-schema image and by
 # initdb, then an hour of use with a pull every 3 minutes (scripts/memory-prototype.mjs). It prints
 # figures, counts and booleans only, each labelled "local: synthetic data, no network". Its hour does
-# not fit the job's 100 minutes, so a run with it ticked, and only such a run, has 180.
+# not fit the job's 100 minutes, so a run with it ticked has 180. A run by hand with local_server
+# ticked has 140 (PLAN-phase9 9a; the limit's comment has the arithmetic); every other run, 100.
 #
 # The Windows 11 Arm job runs that probe alone, in a job of its own on GitHub's standard Windows 11
 # Arm runner (windows-11-arm, free in a public repository), only when the workflow is started by hand
@@ -128,7 +147,12 @@ on:
     # and the release scan looks for; the root PostCSS configuration, which Vite loads because
     # apps/desktop has none; the root tsconfig.json, which Vite's transform reads for the web's
     # files; the browser tests' Data Dragon pin, which the demo database image takes; the install;
-    # the line endings of the Windows checkout; this file.
+    # the line endings of the Windows checkout; this file. And for the sync suites' steps
+    # (PLAN-phase9 9a, K7): the root's vitest configuration, the database tests' helpers they import,
+    # and each suite of run-sync-suites.mjs's list by its name, written or not yet (never a pattern,
+    # which would take in 1.0's sync suites, the website's alone). And the website's rule for embedding
+    # its migrations, which local-server.mjs imports: the desktop unit tests and the sync suites'
+    # PostgreSQL 17 step read it (RV-A-5).
     paths:
       - "apps/desktop/**"
       - "src/**"
@@ -144,6 +168,30 @@ on:
       - ".npmrc"
       - ".gitattributes"
       - ".github/workflows/desktop.yml"
+      - "vitest.config.mts"
+      - "tests/db/helpers.ts"
+      - "tests/db/desktop-copy-harness.ts"
+      - "tests/db/sync-audience.test.ts"
+      - "tests/db/sync-capture.test.ts"
+      - "tests/db/sync-capture-drift.test.ts"
+      - "tests/db/sync-catalogue.test.ts"
+      - "tests/db/sync-certification.test.ts"
+      - "tests/db/sync-client-apply.test.ts"
+      - "tests/db/sync-client-fingerprint.test.ts"
+      - "tests/db/sync-counts.test.ts"
+      - "tests/db/sync-endpoints.test.ts"
+      - "tests/db/sync-erasure.test.ts"
+      - "tests/db/sync-identity.test.ts"
+      - "tests/db/sync-narrowing.test.ts"
+      - "tests/db/sync-ondemand.test.ts"
+      - "tests/db/sync-privacy-scan.test.ts"
+      - "tests/db/sync-protocol.test.ts"
+      - "tests/db/sync-prune.test.ts"
+      - "tests/db/sync-retention.test.ts"
+      - "tests/db/sync-scope.test.ts"
+      - "tests/db/sync-tier-c.test.ts"
+      - "tests/db/sync-versions.test.ts"
+      - "scripts/migrations-embedding.ts"
   # By hand: the branch as it stands. Each input is off unless ticked: package_checks adds D2's and
   # A7's package checks to the Windows job (gh workflow run desktop.yml --ref <branch> -f
   # package_checks=true), bitlocker_probe D4's BitLocker probe (-f bitlocker_probe=true), local_server
@@ -161,7 +209,7 @@ on:
         type: boolean
         default: false
       local_server:
-        description: "Also build the website, run the server check against next start on the Windows runner's PostgreSQL 17, and the native check's local modes on a BitLocker volume (about 5 more minutes)"
+        description: "Also run the sync suites on the Windows runner's PostgreSQL 17, build the website, run the server check against next start there, and the native check's local modes on a BitLocker volume (about 24 more minutes; the job's limit is then 140)"
         type: boolean
         default: false
       memory_prototype:
@@ -290,12 +338,26 @@ jobs:
     # specs 42), and 1.5 in run 50474132442 (the disk pass 65 s, A 15 s, B 5 s, the clean-up 4 s; the
     # job 44 minutes, its specs 28.5): with them, a run with all three inputs and the probe at its
     # limit comes to about 98, so the probe and the local server are best run apart.
+    # The local server's checks grew through phase 8 (8d to 8x: the server check's rows, local modes A
+    # and B's): phase 8's last run with local_server ticked (50624844559, at 8d56774) took 97 of its
+    # 100 minutes. PLAN-phase9 9a adds the sync suites, on PGlite on every run and on PostgreSQL 17
+    # with local_server, each limited to 15. Its baseline run (50646132035, at 5b9a485, local_server
+    # ticked) took 98.2 minutes: the specs 49.2, the sync suites on PGlite 57 s, and the local server's
+    # steps 23.8 (PostgreSQL's start 3 s, the sync suites on PostgreSQL 17 62 s, the build 50 s, the
+    # server check 29 s, the disk pass 97 s, local mode A 577 s, B 604 s, the clean-up 5 s). So a pull
+    # request's run, which has none of the local server's steps, takes about 74 of its 100 minutes,
+    # 11 inside K7's 85 (past 85, the sync suites on PGlite would run by hand only), and a run by hand
+    # with local_server ticked about 98, which has 140 (K7; the kickoff answers' §6.2: a dispatched
+    # run's limit, never a pull request's).
     # The memory-only prototype's step (8ac, memory_prototype) adds about 75 minutes, its hour of use
-    # among them, with a limit of 90 of its own: a run by hand with it ticked, and only such a run,
-    # has 180 (100, the package checks, the probe, the local server's checks and the prototype's 90
-    # come to 230 at most, but the steps take about 68, 3, 6, 3 and 75). This line, the gates below
-    # and the Windows 11 Arm job's condition are the only readers of inputs.
-    timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && inputs.memory_prototype && 180 || 100 }}
+    # among them, with a limit of 90 of its own: a run by hand with it ticked has 180, and one with
+    # local_server ticked as well has 220 (RV-A-4). The job's parts take about 74, 3, 6, 24 and 75
+    # minutes (a pull request's part, the package checks, the probe, the local server's steps and the
+    # prototype), about 182 with every input ticked, which 180 would cut short. Their own limits
+    # (100, 60, 25, 100 and 90) come to 375, more than GitHub's 360, so the prototype and the local
+    # server's steps are still best run apart. This line, the gates below and the Windows 11 Arm job's
+    # condition are the only readers of inputs.
+    timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && inputs.memory_prototype && inputs.local_server && 220 || github.event_name == 'workflow_dispatch' && inputs.memory_prototype && 180 || github.event_name == 'workflow_dispatch' && inputs.local_server && 140 || 100 }}
     env:
       # The package checks (D2 and A7), the BitLocker probe (D4), the local server's checks (8b and 8c)
       # and the memory-only prototype (8ac): each only on a run started by hand with its input ticked;
@@ -370,6 +432,16 @@ jobs:
       - name: Desktop unit tests (Windows paths and fixture builds)
         if: ${{ !cancelled() && steps.typecheck.outcome == 'success' }}
         run: pnpm --dir apps/desktop test:unit
+      # The sync suites on PGlite (PLAN-phase9 9a, K7 and K8), on every run: src/sync/ and the
+      # replication suites of tests/db that exist, with the root's vitest and its configuration, each
+      # suite's database PGlite in memory (TEST_DATABASE_URL unset: no step, job or workflow env here
+      # sets it). Counts only: listed, present and passed, with the tests passed, failed and skipped; a
+      # suite that ran no test does not pass.
+      - id: sync-pglite
+        name: Sync tests on PGlite
+        if: ${{ !cancelled() && steps.typecheck.outcome == 'success' }}
+        timeout-minutes: 15
+        run: node apps/desktop/scripts/run-sync-suites.mjs
       - name: Shell lints (clippy with MSVC, warnings as errors)
         if: ${{ !cancelled() && steps.typecheck.outcome == 'success' }}
         working-directory: apps/desktop/src-tauri
@@ -605,6 +677,19 @@ jobs:
           & (Join-Path $bin 'pg_isready.exe') -h 127.0.0.1 -p 5432 -t 60
           if ($LASTEXITCODE -ne 0) { throw "PostgreSQL 17 did not accept connections on 127.0.0.1:5432 within 60 s (pg_isready exited $LASTEXITCODE)." }
           "- PostgreSQL: the image's service postgresql-x64-17, $((Get-Service -Name postgresql-x64-17).Status)" >> $env:GITHUB_STEP_SUMMARY
+      # The sync suites on that PostgreSQL 17 (PLAN-phase9 9a, K7 and K8; only when LOCAL_SERVER is
+      # true): the same list as on PGlite, each suite on throw-away databases of its own that it makes
+      # on the service and drops (tests/db/helpers.ts). The script takes the database on loopback only
+      # (the harness's rule, local-server.mjs, whose TypeScript import Node would warn about) and prints
+      # the server's version first, then counts. Its URL is the image's documented account on loopback,
+      # the server check's, not a secret.
+      - id: sync-postgres
+        name: "Sync tests on PostgreSQL 17 (the image's, by hand only)"
+        if: ${{ !cancelled() && env.LOCAL_SERVER == 'true' && steps.postgres.outcome == 'success' && steps.typecheck.outcome == 'success' }}
+        timeout-minutes: 15
+        env:
+          TEST_DATABASE_URL: postgres://postgres:root@127.0.0.1:5432/postgres
+        run: node --no-warnings apps/desktop/scripts/run-sync-suites.mjs
       # The website's production build (next build), as CI builds it, for next start to serve.
       - id: web-build
         name: "Local server: the website's production build (pnpm build, by hand only)"
