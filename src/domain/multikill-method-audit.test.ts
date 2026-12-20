@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { AUDIT_PULLS, cellBand, cellPredictions, deviance, durationBand, factorCheck, fitRates, gapsWithinError, heldOutAccuracy, methodAuditSummary, pearson, performanceOrder, placesChanged, poolSize, rankCorrelation, spearmanBrown, stableHalf, subtractTotals, type FactorGroup, type MethodAuditMember, type PoolCell } from "./multikill-method-audit";
+import { AUDIT_PULLS, cellBand, cellPredictions, deviance, durationBand, factorCheck, fitRates, gapsWithinError, heldOutAccuracy, methodAuditSummary, pearson, performanceOrder, placesChanged, poolSize, rankCorrelation, spearmanBrown, stableHalf, subtractTotals, type FactorGroup, type MethodAuditInput, type MethodAuditMember, type PoolCell } from "./multikill-method-audit";
 import type { Baseline } from "./multikill-performance";
 
 const cell = (position: string | null, championId: string | null, half: 0 | 1, games: number, made: number, squares = made, ylny = 0): PoolCell => ({ position, championId, half, games, made, squares, ylny });
@@ -105,6 +105,10 @@ describe("pool size, predictions and leave-one-out totals", () => {
     expect(size).toMatchObject({ games: 44, noChampion: 2, byRole: { MID: 30, SUPPORT: 9, none: 3 }, cells: 2, cellsAtLeast: { "10": 1, "25": 1, "50": 0, "100": 0 } });
     expect(size.shareInCells25).toBeCloseTo(30 / 39, 10);
   });
+  it("lists the pool's roles in the board's order, none last, whatever order the statement's rows come in (Database tests at defdaf7)", () => {
+    const cells = [cell("UTILITY", "Lulu", 0, 9, 0), cell(null, "Lulu", 0, 3, 0), cell("MIDDLE", "Ahri", 0, 20, 1), cell("TOP", "Garen", 1, 4, 1)];
+    for (const rows of [cells, [...cells].reverse()]) expect(Object.keys(poolSize(rows).byRole)).toEqual(["TOP", "MID", "SUPPORT", "none"]);
+  });
   it("predicts each cell on its own half, from the other and from the whole pool, once per position, champion and half", () => {
     const p = cellPredictions([cell("MIDDLE", "Ahri", 0, 100, 80), cell("MIDDLE", "Ahri", 1, 100, 40), cell("", "Ahri", 0, 1, 0), cell(null, "Ahri", 0, 1, 0)]);
     expect(p).toHaveLength(3);
@@ -146,7 +150,7 @@ describe("methodAuditSummary", () => {
   const shared: Baseline = { perGame: (g) => (g.role === "SUPPORT" ? 0.15 : 0.5), poolGames: () => 40 };
   const cells = [cell("MIDDLE", "Ahri", 0, 100, 50, 60), cell("MIDDLE", "Ahri", 1, 100, 50, 60), cell("UTILITY", "Lulu", 0, 100, 10), cell("UTILITY", "Lulu", 1, 100, 10)];
   const members = [member("secret-a", 40, 0.6), member("secret-b", 30, 0.3, "SUPPORT"), member("secret-c", 12, 0.9)];
-  const summary = methodAuditSummary({
+  const input: MethodAuditInput = {
     season: 16,
     counting: "nested",
     rule: "nested",
@@ -159,7 +163,8 @@ describe("methodAuditSummary", () => {
     factorGroups: [],
     availability: { seasonGames: 82, allMembersSeasonGames: 82, withCounters: 82, withoutCounters: 0, noPosition: 0, matchesWithTwoOrMoreMembers: 0, duplicatePlayerMatchOnBoard: 0, rawAccountRows: 82, playerMatchPairs: 82, linkedAccountDuplicates: 0, emptyPuuidRows: 0, poolRowsWithoutMemberRow: 0, poolRowsWhereRecordHasNoMember: 0, matchesWithoutCounters: 0 },
     cost: { totalMs: 1 },
-  });
+  };
+  const summary = methodAuditSummary(input);
   it("labels members P1… in Performance order, with their figures and standard errors", () => {
     expect(performanceOrder(members, "nested", (id) => id)).toEqual(["secret-b", "secret-a", "secret-c"]);
     expect(summary.figures.map((f) => [f.label, f.place, f.unplaced])).toEqual([
@@ -181,6 +186,18 @@ describe("methodAuditSummary", () => {
     // The shared baseline makes 0.15 a Support game: (9 − 4.5) ÷ 30 → +15 per 100.
     expect(b.sharedBaseline).toBe(15);
     expect(summary.leaveOneOut).toMatchObject({ members: 3, maxAbsDelta: 0, sharedShiftMaxAbs: 5, storedVsFreshMaxAbs: 0 });
+  });
+  it("gives the same answer, every key in the same order, whatever order the statement's rows come in (Database tests at defdaf7: the pool's roles came back in another order)", () => {
+    const groups: FactorGroup[] = [
+      { queueId: 420, band: 1, half: 0, games: 60, made: 30, expectedIn: 28.1, expectedOut: 29.3, expectedFull: 28.7 },
+      { queueId: 420, band: 1, half: 1, games: 60, made: 27, expectedIn: 29.4, expectedOut: 28.2, expectedFull: 28.7 },
+      { queueId: 440, band: 3, half: 0, games: 40, made: 22, expectedIn: 19.6, expectedOut: 20.9, expectedFull: 20.1 },
+      { queueId: 440, band: 3, half: 1, games: 40, made: 18, expectedIn: 20.7, expectedOut: 19.4, expectedFull: 20.1 },
+      { queueId: null, band: null, half: 0, games: 10, made: 3, expectedIn: 4.2, expectedOut: 3.9, expectedFull: 4 },
+    ];
+    const asRead = JSON.stringify(methodAuditSummary({ ...input, factorGroups: groups }));
+    expect(JSON.stringify(methodAuditSummary({ ...input, cells: [...cells].reverse(), factorGroups: [...groups].reverse() }))).toBe(asRead);
+    expect(JSON.stringify(methodAuditSummary({ ...input, cells: [cells[2]!, cells[0]!, cells[3]!, cells[1]!], factorGroups: [groups[4]!, groups[2]!, groups[0]!, groups[3]!, groups[1]!] }))).toBe(asRead);
   });
   it("prints no id, name or match id, and no champion", () => {
     const text = JSON.stringify(summary);
