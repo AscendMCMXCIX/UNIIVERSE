@@ -1075,6 +1075,8 @@ pub struct SignedOut {
 pub struct PageReply {
     pub status: u16,
     pub body: Value,
+    /// Whether a 401 says the stored session that sent the request is over (`on_unauthorized`):
+    /// false for a session a newer sign-in had replaced (RC1), which the page calls `stale`.
     pub ended: bool,
     /// Whether the page may store this answer in a copy on the disk (encryption-gate.md §2.5): a
     /// Disk process, before `changed`, under a full confirming reading no older than
@@ -1286,8 +1288,10 @@ async fn end_account<H: Host>(host: &H, sessions: &Sessions, sent: &Token) -> bo
 
 /// A 401 for `sent` on the refresh or the action call (desktop-session §3.3): `account-ended`
 /// removes the record while it holds `sent` (K3); any other 401 ends a live record holding `sent`,
-/// keeping the token for the end check. A 401 for an older token changes nothing. Whether this
-/// answer ended the stored session.
+/// keeping the token for the end check. A 401 for an older token changes nothing. Whether the
+/// stored session that sent it is over: this answer ended it (or removed it), or an earlier answer
+/// for the same token had ended it, as when two requests were out at once (RV-E-A1). Not for a
+/// record holding another token, or none (RC1, or after an `account-ended` removal).
 async fn on_unauthorized<H: Host>(
     host: &H,
     sessions: &Sessions,
@@ -1302,7 +1306,9 @@ async fn on_unauthorized<H: Host>(
         session_changed(host, None).await;
         return true;
     }
-    false
+    // Already ended, by an earlier answer for the same token: nothing changes, and the page is told
+    // the session is over rather than that a newer sign-in replaced it.
+    matches!(sessions.ended_token(now).await, Ok(Some(token)) if token == *sent)
 }
 
 /// What a refresh did.
@@ -1834,8 +1840,8 @@ pub async fn sign_out_now<H: Host>(host: &H) -> Result<SignedOut> {
 /// nothing sent otherwise, `signedOut` with no live session, `dataFolder` or `protection` where
 /// the status blocks the record (`page_token`, waiting for the checks as it does: RV-D-A1), and
 /// `restarting` once an identity change has asked for the restart (K2), before the checks or
-/// after them. A 401 is handled by `on_unauthorized`; `ended` says whether this answer ended the
-/// stored session.
+/// after them. A 401 is handled by `on_unauthorized`; `ended` says whether the stored session that
+/// sent the request is over: this answer ended it, or an earlier one for the same token had.
 pub async fn page_request<H: Host>(
     host: &H,
     method: &str,

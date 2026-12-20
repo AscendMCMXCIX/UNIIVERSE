@@ -84,8 +84,8 @@ At `55b5b82` unless said otherwise; the levels are `PLAN.md` §1's. Each Windows
     - in attempt 1, LM15 in local mode B, with Credential Manager. Ten interrupted sign-outs all stopped done and were signed out after the relaunch. The cuts after the state, the record and the pictures exited with 86 after 44, 57 and 63 ms. They gave rows 7, 6 and 6 at the relaunch, the server was told, and the pending entry, the row, the picture folders and the trash were all gone;
     - in attempt 2, RV-F2-2's and RV-F2-3's tests (`an_unreadable_state_is_not_damaged_and_no_row_acts_on_it`, the byte-range lock's twin, `crash_points_claim` and the others) passed with the mock credential store, not Credential Manager (RV-F2-R3);
   - LM9, the same member's sign-in keeping the folder: run 50562713133 (lane H);
-  - the account menu's sign-out (8u), LM13 through the menu: runs 50549440525 and 50559765381.
+  - the account menu's sign-out (8u), LM13 through the menu: runs 50549440525 and 50559765381;
+  - every lane's fixes together, on the phase branch at `7badcb6`: run 50573825465 (the pull request's Desktop on Windows, RV-F2-R1's twin among its tests) and run 50573839574 (`local_server`: local mode A 16 of 16, local mode B 17 of 17); and at later heads, runs 50601216977 and 50601239016 (`d770acb`). In 50601239016 LM16, LM17, LM21 and LM21b failed only because their scans after the exit could not read the disk pass's volume's own System Volume Information folder, which the scans now leave out (`074ea0f`, `TESTING.md`).
 - **Not yet:**
-  - every lane's fixes together on Windows: the phase branch's own runs at `7badcb6` and after, which RV-F2-R1's twin is in;
   - the picture parts of LM13 and LM17: local mode keeps no member's picture yet, so they check nothing (`PLAN.md` §8);
   - real hardware, Defender on, a standard user: phase 18.

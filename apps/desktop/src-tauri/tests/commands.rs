@@ -1008,6 +1008,60 @@ async fn rc2_a_401_for_the_stored_token_ends_the_session_and_keeps_the_token() {
     assert_eq!(h.actions().len(), 1);
 }
 
+/// Two calls out at once with the live token, a focus refresh and a save or two reads, both
+/// answered `signed-out` (RV-E-A1): the first answer ends the record, and the second, for the token
+/// the ended record still holds, says the session ended too, not that a newer sign-in had replaced
+/// it (`stale`, RC1).
+#[tokio::test]
+async fn rc2_a_second_401_for_the_ended_session_s_token_says_ended_too() {
+    let h = harness().await;
+    h.sign_in(1).await.unwrap();
+    let (first, second) = (gate(), gate());
+    for held in [&first, &second] {
+        let answer = json_answer(401, refused("signed-out")).gated(held.clone());
+        Script::queue(&h.script.action, answer);
+    }
+    let calls = [h.action_later(), h.action_later()];
+    wait_until(|| h.actions().len() == 2).await;
+    first.add_permits(1);
+    wait_until(|| matches!(h.record(), Some(Record::Ended(_)))).await;
+    h.advance(1_000);
+    second.add_permits(1);
+    for call in calls {
+        let reply = call.await.unwrap().unwrap();
+        assert_eq!((reply.status, reply.ended), (401, true));
+    }
+    // The record ended once, at the first answer, and keeps the token for the end check (K3).
+    match h.status().await {
+        SessionState::Ended { user_id, ended_at } => {
+            assert_eq!((user_id.as_str(), ended_at), (USER, T0));
+        }
+        other => panic!("not ended: {other:?}"),
+    }
+    assert_eq!(h.ended_token().await, Some(token(1)));
+    assert!(h.pending().await.is_empty());
+    assert_eq!(h.actions(), vec![bearer(1), bearer(1)]);
+}
+
+/// The same when the session check found out first (RV-E-A1): the refresh's `signed-out` ends the
+/// record, and a save sent with the same token, answered 401 after it, says the session ended.
+#[tokio::test]
+async fn rc2_a_401_after_the_refresh_ended_the_same_token_says_ended() {
+    let h = harness().await;
+    h.sign_in(1).await.unwrap();
+    let held = gate();
+    let answer = json_answer(401, refused("signed-out")).gated(held.clone());
+    Script::queue(&h.script.action, answer);
+    let save = h.action_later();
+    wait_until(|| h.actions().len() == 1).await;
+    Script::queue(&h.script.session, json_answer(401, refused("signed-out")));
+    assert!(matches!(h.refresh().await, SessionState::Ended { .. }));
+    held.add_permits(1);
+    let reply = save.await.unwrap().unwrap();
+    assert_eq!((reply.status, reply.ended), (401, true));
+    assert_eq!(h.ended_token().await, Some(token(1)));
+}
+
 #[tokio::test]
 async fn rc3_an_attempt_sent_twice_signs_in_once() {
     let h = harness().await;
