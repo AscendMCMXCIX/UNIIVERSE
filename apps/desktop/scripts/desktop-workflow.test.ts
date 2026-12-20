@@ -1,11 +1,12 @@
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import ts from "typescript";
 import { describe, expect, it } from "vitest";
 import { databaseHostProblem } from "./local-server.mjs";
 import { spawnPowerShell } from "./powershell-test-env.ts";
-import { SYNC_SUITES, VITEST_BIN, vitestLaunch } from "./run-sync-suites.mjs";
+import { presentSuites, SYNC_SUITES, VITEST_BIN, vitestLaunch } from "./run-sync-suites.mjs";
 
 /*
   The Desktop workflow (.github/workflows/desktop.yml), read as text:
@@ -31,8 +32,9 @@ import { SYNC_SUITES, VITEST_BIN, vitestLaunch } from "./run-sync-suites.mjs";
     on a run by hand with local_server ticked, right after the image's PostgreSQL starts, within 15
     minutes, on loopback: both scripts/run-sync-suites.mjs, which starts the root's vitest with Node
     itself and no shell. The path filter names each suite of its list (SYNC_SUITES) whether or not it
-    exists yet, and holds the files they read outside apps/desktop and src/; every
-    tests/db/sync-*.test.ts is either on the list or one of 1.0's three, which only the website runs;
+    exists yet, and holds the files they read outside its folders (apps/desktop, src/ and the others),
+    found by a walk of the suites' imports at any depth (RV-A-2); every tests/db/sync-*.test.ts is
+    either on the list or one of 1.0's three, which only the website runs;
   - its Edge driver step takes a driver only of the WebView2 runtime's whole version. The step's own
     script runs here with stand-in drivers wherever PowerShell does, except on Windows, where a
     stand-in msedgedriver.exe cannot be a script (there the native check compares the two versions
@@ -117,6 +119,53 @@ function filterMatches(pattern: string, path: string): boolean {
     .map((part) => part.split("*").map(escape).join("[^/]*"))
     .join(".*");
   return new RegExp(`^${source}$`).test(path);
+}
+
+/**
+ * The repository's file that a module's import names: relative to the module, or under src/ for "@/"
+ * (tsconfig.json's paths, which the root's vitest takes), with TypeScript's and Node's endings and a
+ * folder's index; null for a package or a built-in, which the install's files stand for in the filter.
+ * One it cannot find fails the walk: a gap of the walk's, never a file left out of it.
+ */
+function importTarget(root: string, from: string, specifier: string): string | null {
+  // Vite's suffixes (?raw and the like) name the file before them.
+  const name = specifier.split("?")[0]!;
+  const base = name.startsWith("@/") ? join(root, "src", name.slice(2)) : /^\.\.?(\/|$)/.test(name) ? join(dirname(from), name) : null;
+  if (base === null) return null;
+  const endings = [".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs", ".json"];
+  const candidates = [base, base.replace(/\.([mc]?)js(x?)$/, ".$1ts$2"), ...endings.map((ending) => `${base}${ending}`), ...endings.map((ending) => join(base, `index${ending}`))];
+  const found = candidates.find((candidate) => existsSync(candidate) && statSync(candidate).isFile());
+  if (found === undefined) throw new Error(`the import walk cannot resolve ${specifier} in ${relative(root, from)}`);
+  return found;
+}
+/**
+ * The files under `root` that `entries` read through their imports at any depth, the entries among
+ * them, each a path from `root` with /: static and dynamic imports, re-exports and type imports, as
+ * TypeScript's own scan finds them (so none in a comment or a string).
+ */
+function importWalk(root: string, entries: readonly string[]): string[] {
+  const seen = new Set<string>();
+  const queue = entries.map((entry) => join(root, entry));
+  for (let file = queue.pop(); file !== undefined; file = queue.pop()) {
+    if (seen.has(file)) continue;
+    seen.add(file);
+    // JSON and the other files a module can import import nothing themselves.
+    if (!/\.[cm]?[jt]sx?$/.test(file)) continue;
+    for (const { fileName } of ts.preProcessFile(readFileSync(file, "utf8"), true, true).importedFiles) {
+      const target = importTarget(root, file, fileName);
+      if (target !== null) queue.push(target);
+    }
+  }
+  return [...seen].map((file) => relative(root, file).split(sep).join("/")).sort();
+}
+/** Where the sync suites' step's vitest starts: its configuration, and each present entry of the list (a folder's test files, under it). */
+function syncStepEntries(root: string): string[] {
+  const testsUnder = (folder: string) =>
+    readdirSync(join(root, folder), { recursive: true })
+      .map((name) => String(name).split(sep).join("/"))
+      .filter((name) => name.endsWith(".test.ts"))
+      .map((name) => `${folder}${name}`);
+  return ["vitest.config.mts", ...presentSuites(SYNC_SUITES, root).flatMap((suite) => (suite.endsWith("/") ? testsUnder(suite) : [suite]))];
 }
 
 const ON = lineOf("on:");
@@ -321,6 +370,54 @@ describe("the Desktop workflow", () => {
       expect(existsSync(join(repo, file)), file).toBe(true);
       expect(SYNC_SUITES, `${file}: ${why}`).not.toContain(file);
       expect(NOT_INPUTS[file], file).toBe(why);
+    }
+  });
+
+  it("holds in its path filter, and in INPUTS, each file outside its folders that the sync suites' vitest reads: its configuration and what the suites import at any depth (RV-A-2)", () => {
+    const read = importWalk(repo, syncStepEntries(repo));
+    // The walk follows the suites' relative and @/ imports into the code they test, and on from there.
+    expect(read).toEqual(expect.arrayContaining(["vitest.config.mts", "tests/db/sync-catalogue.test.ts", "tests/db/helpers.ts", "src/sync/catalogue.ts", "src/sync/apply.test.ts"]));
+    // The filter's folders (apps/desktop/**, src/**, drizzle/** and the others) hold their files. Every
+    // other file is in the filter by name and, but for the listed suites (each named in the filter
+    // whether or not it exists, by its own case), in INPUTS with what reads it. A later sub-step's
+    // fixture outside them (K9 lets none of them edit this test or the workflow) fails here, rather
+    // than leaving a pull request that changes only that fixture without a Desktop run.
+    const folders = PATHS.filter((pattern) => pattern.endsWith("/**"));
+    const outside = read.filter((file) => !folders.some((pattern) => filterMatches(pattern, file)));
+    const unlisted = outside.filter((file) => !PATHS.some((pattern) => filterMatches(pattern, file)) || (!SYNC_SUITES.includes(file) && !(file in INPUTS)));
+    expect(unlisted, "files the sync suites' step reads, missing from the path filter or INPUTS").toEqual([]);
+  });
+
+  it("walks static and dynamic imports, re-exports, type imports and @/ paths at any depth, past packages, and fails on an import it cannot resolve (the walk of the case above)", () => {
+    const root = mkdtempSync(join(tmpdir(), "desktop-import-walk-"));
+    const write = (file: string, text: string) => {
+      mkdirSync(dirname(join(root, file)), { recursive: true });
+      writeFileSync(join(root, file), text);
+    };
+    try {
+      write("tests/db/sync-a.test.ts", 'import { x } from "./zz-fixture";\nimport type { T } from "./zz-types";\nimport { it } from "vitest";\nimport { join } from "node:path";\n// import "./zz-comment";\nconst later = () => import("./zz-later.js");\n');
+      write("tests/db/zz-fixture.ts", 'export * from "@/sync/b";\nexport const x = 1;\n');
+      write("tests/db/zz-types.ts", "export type T = number;\n");
+      write("tests/db/zz-later.ts", 'import table from "../../data/table.json";\nimport sql from "../../data/0001.sql?raw";\n');
+      write("tests/db/zz-comment.ts", "export {};\n");
+      write("data/table.json", "{}\n");
+      write("data/0001.sql", "select 1;\n");
+      write("src/sync/b/index.ts", 'export { y } from "../../../scripts/deep.mjs";\n');
+      write("scripts/deep.mjs", "export const y = 2;\n");
+      expect(importWalk(root, ["tests/db/sync-a.test.ts"])).toEqual([
+        "data/0001.sql",
+        "data/table.json",
+        "scripts/deep.mjs",
+        "src/sync/b/index.ts",
+        "tests/db/sync-a.test.ts",
+        "tests/db/zz-fixture.ts",
+        "tests/db/zz-later.ts",
+        "tests/db/zz-types.ts",
+      ]);
+      write("tests/db/sync-b.test.ts", 'import "./zz-missing";\n');
+      expect(() => importWalk(root, ["tests/db/sync-b.test.ts"])).toThrow("the import walk cannot resolve ./zz-missing");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
     }
   });
 
