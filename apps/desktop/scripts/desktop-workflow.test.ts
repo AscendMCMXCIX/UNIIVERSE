@@ -23,10 +23,11 @@ import { presentSuites, SYNC_SUITES, VITEST_BIN, vitestLaunch } from "./run-sync
     run never has them; each has a time limit of its own; a package check that fails fails the run,
     the probe never does and runs last, after the failure upload; and that upload takes the package
     checks' screenshots and logs only, never a package, an installer or a certificate;
-  - the Windows job's limit is 100 minutes on a pull request's run and on every run by hand but two:
-    180 with memory_prototype ticked, whose hour of use does not fit in 100, and 140 with local_server
+  - the Windows job's limit is 100 minutes on a pull request's run and on every run by hand but three:
+    180 with memory_prototype ticked, whose hour of use does not fit in 100, 140 with local_server
     ticked, whose runs took 97 of their 100 before the sync suites and 98 with them (PLAN-phase9 9a,
-    K7): that line and the gates are the only readers of the inputs;
+    K7), and 220 with both, whose parts take about 182 (RV-A-4): that line and the gates are the only
+    readers of the inputs;
   - the sync suites (PLAN-phase9 9a, K7 and K8): "Sync tests on PGlite" on every Windows run, right
     after the desktop unit tests, with TEST_DATABASE_URL unset, and "Sync tests on PostgreSQL 17" only
     on a run by hand with local_server ticked, right after the image's PostgreSQL starts, within 15
@@ -200,6 +201,10 @@ const INPUTS: Record<string, string> = {
   "tests/db/desktop-copy-harness.ts": "the desktop's copy for the sync suites (tests/db/sync-protocol.test.ts imports it)",
   "tests/db/sync-catalogue.test.ts": "a sync suite of the list (SYNC_SUITES), run by the sync suites' steps",
   "tests/db/sync-protocol.test.ts": "a sync suite of the list (SYNC_SUITES), run by the sync suites' steps",
+  // RV-A-5: phase 8's gap, found by 9a. local-server.mjs imports it, so the desktop unit tests read it
+  // on every run (local-server.test.ts, this file, run-sync-suites.test.ts) and the sync suites'
+  // PostgreSQL 17 step runs it (run-sync-suites.mjs imports local-server.mjs).
+  "scripts/migrations-embedding.ts": "the website's migration-embedding rule, which local-server.mjs imports (its embeddedMigrations): the desktop unit tests and the sync suites' PostgreSQL 17 step read it",
 };
 /** The inputs of a run by hand, each a boolean off unless ticked, with what it adds. */
 const DISPATCH_INPUTS: Record<string, string> = {
@@ -267,15 +272,19 @@ const GATES = [
   { input: "memory_prototype", variable: "MEMORY_PROTOTYPE", steps: MEMORY_STEPS, marks: MEMORY_MARKS, longest: 90 },
 ];
 /**
- * The Windows job's limit: 100 minutes on a pull request's run and on every run by hand but two. One
- * with memory_prototype ticked has 180 (the job takes about 74 minutes, the prototype's step about 75,
- * limited to 90); one with local_server ticked has 140 (phase 8's last took 97 of its 100 minutes, run
- * 50624844559, and 9a's baseline 98 with the sync suites on PGlite and on PostgreSQL 17, run
+ * The Windows job's limit: 100 minutes on a pull request's run and on every run by hand but three.
+ * One with memory_prototype ticked has 180 (the job takes about 74 minutes, the prototype's step about
+ * 75, limited to 90); one with local_server ticked has 140 (phase 8's last took 97 of its 100 minutes,
+ * run 50624844559, and 9a's baseline 98 with the sync suites on PGlite and on PostgreSQL 17, run
  * 50646132035: K7, and the kickoff answers' §6.2, raise a dispatched run's limit within 15 minutes of
- * it). With the Windows 11 Arm job's condition, one of the two readers of an input outside the gates.
+ * it); one with both ticked has 220 (RV-A-4: the job, the package checks, the probe, the local server's
+ * steps and the prototype take about 74, 3, 6, 24 and 75 minutes, about 182 with every input ticked,
+ * so 180 would cut it short; the steps' own limits add up to more than GitHub's maximum, so such a run
+ * is best split in two). With the Windows 11 Arm job's condition, one of the two readers of an input
+ * outside the gates.
  */
 const JOB_LIMIT =
-  "    timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && inputs.memory_prototype && 180 || github.event_name == 'workflow_dispatch' && inputs.local_server && 140 || 100 }}";
+  "    timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && inputs.memory_prototype && inputs.local_server && 220 || github.event_name == 'workflow_dispatch' && inputs.memory_prototype && 180 || github.event_name == 'workflow_dispatch' && inputs.local_server && 140 || 100 }}";
 /** GitHub's longest time for a job on its own runners (6 hours): no limit may ask for more. */
 const GITHUB_JOB_MAXIMUM = 360;
 /** A gate's line in the Windows job's env: true only on a run by hand with its input ticked. */
@@ -421,7 +430,7 @@ describe("the Desktop workflow", () => {
     }
   });
 
-  it("limits the Windows job to 100 minutes but on a run by hand with local_server (140) or memory_prototype (180) ticked, within GitHub's maximum", () => {
+  it("limits the Windows job to 100 minutes but on a run by hand with local_server (140), memory_prototype (180) or both (220) ticked, within GitHub's maximum", () => {
     const windows = lineOf("  windows:", JOBS);
     expect(under(windows).filter((line) => line.startsWith("    timeout-minutes: "))).toEqual([JOB_LIMIT]);
     // The limit as GitHub works it out: == compares, && and || give one of their operands, as in
@@ -453,7 +462,11 @@ describe("the Desktop workflow", () => {
     expect(limitOf("workflow_dispatch", ["local_server"])).toBe(140);
     expect(limitOf("workflow_dispatch", ["local_server", "package_checks"])).toBe(140);
     expect(limitOf("workflow_dispatch", ["memory_prototype"])).toBe(180);
-    expect(limitOf("workflow_dispatch", ["memory_prototype", "local_server"])).toBe(180);
+    // Both ticked (RV-A-4): the steps take about 74, 3, 6, 24 and 75 minutes, about 182 with every
+    // input ticked (run 50646132035 and 8ac's), which 180 does not hold; 220 does, within the maximum.
+    expect(limitOf("workflow_dispatch", ["memory_prototype", "local_server"])).toBe(220);
+    expect(limitOf("workflow_dispatch", ["memory_prototype", "local_server", "package_checks", "bitlocker_probe"])).toBe(220);
+    expect(limitOf("workflow_dispatch", ["memory_prototype", "package_checks", "bitlocker_probe"])).toBe(180);
     // Within GitHub's maximum (K7; RV-A-3), read from the line itself: every limit it gives, on either
     // event with any set of the inputs ticked, is a whole number of minutes from 1 to the maximum, and
     // so is every number it holds (its only numbers are its limits, a branch no input reaches among

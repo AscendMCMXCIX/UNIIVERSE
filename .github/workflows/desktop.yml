@@ -150,7 +150,9 @@ on:
     # the line endings of the Windows checkout; this file. And for the sync suites' steps
     # (PLAN-phase9 9a, K7): the root's vitest configuration, the database tests' helpers they import,
     # and each suite of run-sync-suites.mjs's list by its name, written or not yet (never a pattern,
-    # which would take in 1.0's sync suites, the website's alone).
+    # which would take in 1.0's sync suites, the website's alone). And the website's rule for embedding
+    # its migrations, which local-server.mjs imports: the desktop unit tests and the sync suites'
+    # PostgreSQL 17 step read it (RV-A-5).
     paths:
       - "apps/desktop/**"
       - "src/**"
@@ -189,6 +191,7 @@ on:
       - "tests/db/sync-scope.test.ts"
       - "tests/db/sync-tier-c.test.ts"
       - "tests/db/sync-versions.test.ts"
+      - "scripts/migrations-embedding.ts"
   # By hand: the branch as it stands. Each input is off unless ticked: package_checks adds D2's and
   # A7's package checks to the Windows job (gh workflow run desktop.yml --ref <branch> -f
   # package_checks=true), bitlocker_probe D4's BitLocker probe (-f bitlocker_probe=true), local_server
@@ -347,12 +350,14 @@ jobs:
     # with local_server ticked about 98, which has 140 (K7; the kickoff answers' §6.2: a dispatched
     # run's limit, never a pull request's).
     # The memory-only prototype's step (8ac, memory_prototype) adds about 75 minutes, its hour of use
-    # among them, with a limit of 90 of its own: a run by hand with it ticked has 180, local_server
-    # ticked or not (100, the package checks, the probe, the local server's checks and the prototype's
-    # 90 come to 230 at most, but the steps take about 74, 3, 6, 24 and 75, about 182 with all of
-    # them), so the prototype and the local server's checks are best run apart. This line, the gates
-    # below and the Windows 11 Arm job's condition are the only readers of inputs.
-    timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && inputs.memory_prototype && 180 || github.event_name == 'workflow_dispatch' && inputs.local_server && 140 || 100 }}
+    # among them, with a limit of 90 of its own: a run by hand with it ticked has 180, and one with
+    # local_server ticked as well has 220 (RV-A-4). The job's parts take about 74, 3, 6, 24 and 75
+    # minutes (a pull request's part, the package checks, the probe, the local server's steps and the
+    # prototype), about 182 with every input ticked, which 180 would cut short. Their own limits
+    # (100, 60, 25, 100 and 90) come to 375, more than GitHub's 360, so the prototype and the local
+    # server's steps are still best run apart. This line, the gates below and the Windows 11 Arm job's
+    # condition are the only readers of inputs.
+    timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && inputs.memory_prototype && inputs.local_server && 220 || github.event_name == 'workflow_dispatch' && inputs.memory_prototype && 180 || github.event_name == 'workflow_dispatch' && inputs.local_server && 140 || 100 }}
     env:
       # The package checks (D2 and A7), the BitLocker probe (D4), the local server's checks (8b and 8c)
       # and the memory-only prototype (8ac): each only on a run started by hand with its input ticked;
