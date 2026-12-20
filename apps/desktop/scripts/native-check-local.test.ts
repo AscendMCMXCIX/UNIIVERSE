@@ -827,6 +827,8 @@ interface Faults {
   keepCredential?: boolean;
   /** Reactivated, the account's end check still deletes (LM21c's rule broken). */
   deleteWhenSignedOut?: boolean;
+  /** A start that finds a folder with no owner beside a record keeps the record (row 7 broken: RV-F2-1's mutant). */
+  row7KeepsRecord?: boolean;
 }
 
 function identityWorld(faults: Faults = {}) {
@@ -866,9 +868,11 @@ function identityWorld(faults: Faults = {}) {
     if (w.web === null) newFolder();
     const web = w.web!;
     if (web.owner === null && w.record) {
-      w.pending.push(w.record.who);
-      w.record = null;
-      w.kept = false;
+      if (!faults.row7KeepsRecord) {
+        w.pending.push(w.record.who);
+        w.record = null;
+        w.kept = false;
+      }
     } else if (web.owner !== null && w.record && web.owner === tag(w.record.who)) {
       const who = w.record.who;
       if (w.deactivated.has(who) || (faults.deleteWhenSignedOut && w.revoked.has(who))) {
@@ -901,7 +905,12 @@ function identityWorld(faults: Faults = {}) {
     while (boot()) w.running = false;
     return restarted();
   };
-  const status = () => ({ state: w.record ? (w.record.live ? "live" : "ended") : "none", member: w.record?.who ?? null, notice: !w.record && w.web?.notice ? w.web.notice : null });
+  // A live record runs only in its member's folder (LP1): elsewhere the status is blocked.
+  const status = () => ({
+    state: w.record ? (!w.record.live ? "ended" : w.web?.owner === tag(w.record.who) ? "live" : "blocked") : "none",
+    member: w.record?.who ?? null,
+    notice: !w.record && w.web?.notice ? w.web.notice : null,
+  });
   const ok = { ok: true, refused: null, processes: { before: 0, after: 0 }, folder: { before: false, after: false }, credentials: { before: 0, deleted: 0, after: 0 }, authFailures: { cleared: 0, left: 0 } };
   const context: IdentityContext = {
     reset: async () => {
@@ -1063,6 +1072,18 @@ describe("8p's identity checks (LM13-LM17, LM21-LM21c), against a model of the s
     const early = await lm15(identityWorld().context, { random: () => 0 });
     expect(early.status, early.detail).toBe("pass");
     expect(early.detail).toMatch(/10 signed in, in the same folder/);
+  });
+
+  it("LM15 fails when a start's row 7 keeps the record, whenever its interruptions land (RV-F2-1)", async () => {
+    // A sign-out cut after its state: no owner, a new folder, the record still there. Row 7 must end the record; kept, it
+    // is blocked beside a folder that is not its member's, its credential present. The interruptions alone, sent from
+    // outside the app, land before the sign-out's native work or after all of it, never between its steps: LM15 has to
+    // cut there itself.
+    for (const value of [0, 0.25, 0.5, 0.99]) {
+      const verdict = await lm15(identityWorld({ row7KeepsRecord: true }).context, { random: () => value });
+      expect(verdict.status, `${value}: ${verdict.detail}`).toBe("fail");
+      expect(verdict.detail, String(value)).toMatch(/cut after the state/);
+    }
   });
 
   it("LM16 fails when the notice does not show again for B, and when A's markers are left", async () => {
