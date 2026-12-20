@@ -61,7 +61,7 @@ ADR 0006 chose device sessions whose token stays in the operating system's store
 
 - a plain reactivation before the PC's next contact (P8-R part 2, as recommended);
 - a desktop below the server's minimum version, until it updates;
-- changes made outside the app's code, such as a deactivation in SQL, which deletes no row and so writes no note: the PC is told `signed-out`;
+- changes made outside the app's code, such as a deactivation or a deletion in SQL, until the PC's ended session is noted. Such a change deletes no row through the app, so it writes no note, and the PC is told `signed-out`. A revocation's note (a password change, say) or, about a week after the session's 24 hours end, the daily housekeeping's (`deleteEndedSessions` deletes the row and notes it with the account's id) ends that: from then, while the note lasts, the PC's end check is told `account-ended`. A deletion in SQL before any note takes the account's rows with it unnoted (the foreign key's cascade), as `DELETE FROM sessions WHERE client = 'desktop'` (D8) does: those PCs are never told. (Corrected on 20 Dec 2026, RV-X-B6: this item said such a change is never reached; tests/db's `ended-desktop-sessions` holds both parts.)
 - a PC whose next contact comes after the note has gone (30 days): its copy goes by D4 #4 or at another member's sign-in.
 
 ## Alternatives rejected
