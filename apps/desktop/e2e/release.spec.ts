@@ -654,6 +654,8 @@ test("in Memory, the account menu's first line opens the panel, whose steps are 
       await expect(panel.getByTestId("protection-steps")).toHaveCount(0);
       await expect(panel.getByTestId("protection-closing")).toHaveText(PROTECTION_ADVICE.panel.confirmed);
     }
+    // After the closing, the free-space wipe (RV-X-A2): once confirmed, on the drive the start named.
+    await expect(panel.getByTestId("protection-after-use")).toHaveText(shown(PROTECTION_ADVICE.panel.afterUse(reason, "D")));
     // Nothing to dismiss and nothing to turn off: the dialog's one button closes it.
     await expect(dialog.getByRole("button")).toHaveCount(1);
     await dialog.getByTestId("dialog-close").click();
@@ -687,6 +689,9 @@ test("a Memory start that removed the copy: the panel says why, and opens by its
     await expect(panel).toHaveAttribute("data-reason", reason);
     await expect(panel.getByTestId("protection-removed")).toHaveText(shown(PROTECTION_ADVICE.removed(reason, "D")));
     await expect(panel.getByTestId("protection-steps")).toHaveText(shown(PROTECTION_ADVICE.panel.steps(reason, "D")));
+    // The free-space wipe once (RV-X-A2): in the removed text when it gives it, else after the closing.
+    if (PROTECTION_ADVICE.removedWipes(reason)) await expect(panel.getByTestId("protection-after-use")).toHaveCount(0);
+    else await expect(panel.getByTestId("protection-after-use")).toHaveText(shown(PROTECTION_ADVICE.panel.afterUse(reason, "D")));
     await dialog.getByTestId("dialog-close").click();
     await expect(dialog).toHaveCount(0);
     if (PROTECTION_ADVICE.removedOpensPanel(reason)) {

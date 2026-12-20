@@ -39,7 +39,7 @@ When a gate volume lies off the system volume, the system volume must read on or
 
 - A fresh WebView2 folder in InPrivate mode at each start. A start is blocked if InPrivate, the crash-report folder or WebView2's overrides cannot be confirmed.
 - The copy in PGlite's memory file system; members' pictures in the shell's memory; no snapshot in the credential record; the route pattern in memory.
-- WebView2's crash reports kept on the PC, and deleted every 60 s and within 2 minutes of a crash.
+- WebView2's crash reports kept on the PC, and deleted every 60 s and within 2 minutes of a crash while the app runs; a report left when the app stopped sooner stays until a later start removes its folder.
 - The start says in one line that the team's data loads into memory because the drive is not confirmed encrypted. The reason and what an administrator of the PC can do are in the account menu's panel (8u). No text offers a way around the gate.
 - A fresh folder at each Memory start stays only while the Memory start and the frame meet their targets (Measurements). Otherwise one kept Memory folder takes its place, its crash-report folder emptied at each start, by the path LM24 verified. As measured, both meet their targets, so the fresh folder stays and no kept folder is built.
 

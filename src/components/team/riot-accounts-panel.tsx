@@ -133,8 +133,9 @@ export function RiotAccountsPanel({ playerId, accounts, riotConfigured, editable
             // as Refresh, and what the sync found, never "up to date" for the click alone.
             const retry = async () => {
               setBusy(a.id);
-              const r = await syncPlayerAccountAction(playerId, a.id);
-              setBusy(null);
+              // A call that rejects frees the panel's buttons too (the desktop's action call, when it
+              // has no answer: RV-X-B4); its rejection goes on to whoever handles one, as before.
+              const r = await syncPlayerAccountAction(playerId, a.id).finally(() => setBusy(null));
               if (!r.ok) toast.error(r.error);
               else if (r.data.status === "recent") toast.info(`${a.riotId} was checked recently · try again in ${waitText(r.data.retryInSeconds)}`);
               else if (r.data.error) (r.data.status === "pending" ? toast.warning : toast.error)(r.data.error);
