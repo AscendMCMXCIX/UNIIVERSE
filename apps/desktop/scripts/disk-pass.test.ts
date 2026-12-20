@@ -1,10 +1,10 @@
-import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { diskPassState } from "./native-check-local.mjs";
+import { spawnPowerShell } from "./powershell-test-env.ts";
 
 /*
   The native check's disk pass (scripts/disk-pass.ps1; PLAN-phase8 8c, K18), which the Desktop
@@ -85,9 +85,9 @@ const ACTIONS = ["Mount", "RemovePath", "AddPath", "Suspend", "Resume", "MountSe
 const windows = process.platform === "win32";
 const shell = windows ? "powershell.exe" : "pwsh";
 const shellEnv = Object.fromEntries(Object.entries(process.env).filter(([key]) => key.toUpperCase() !== "PSMODULEPATH" && key !== "GITHUB_ACTIONS"));
-const powershell = spawnSync(shell, ["-NoProfile", "-NonInteractive", "-Command", "$PSVersionTable.PSVersion.ToString()"], { encoding: "utf8", env: shellEnv }).status === 0;
+const powershell = spawnPowerShell(shell, ["-NoProfile", "-NonInteractive", "-Command", "$PSVersionTable.PSVersion.ToString()"], { encoding: "utf8", env: shellEnv }).status === 0;
 function runPowerShell(script: string, env: Record<string, string> = {}) {
-  const result = spawnSync(shell, ["-NoProfile", "-NonInteractive", "-Command", script], { encoding: "utf8", env: { ...shellEnv, SCRIPT_FILE: SCRIPT, ...env }, timeout: 110_000 });
+  const result = spawnPowerShell(shell, ["-NoProfile", "-NonInteractive", "-Command", script], { encoding: "utf8", env: { ...shellEnv, SCRIPT_FILE: SCRIPT, ...env }, timeout: 110_000 });
   return { status: result.status, output: `${result.error ? `${result.error.message}\n` : ""}${result.stdout ?? ""}${result.stderr ?? ""}`.trim() };
 }
 /** The script's top-level functions defined, its main code left unrun, with its script-wide values as its first lines set them. */
@@ -137,7 +137,7 @@ if ($problems.Count) { $problems } else { 'parsed' }`;
     () => {
       const state = join(scratch(), "state.json");
       for (const action of ACTIONS) {
-        const run = spawnSync(shell, ["-NoProfile", "-NonInteractive", "-File", SCRIPT, "-Action", action, "-State", state], { encoding: "utf8", env: shellEnv, timeout: 110_000 });
+        const run = spawnPowerShell(shell, ["-NoProfile", "-NonInteractive", "-File", SCRIPT, "-Action", action, "-State", state], { encoding: "utf8", env: shellEnv, timeout: 110_000 });
         expect(run.status, action).toBe(2);
         expect(run.stdout, action).toContain("refused: it runs in GitHub Actions only");
       }

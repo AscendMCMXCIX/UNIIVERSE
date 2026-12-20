@@ -26,6 +26,7 @@ import {
   webViewDataFolders,
 } from "./native-check-win32.mjs";
 import { type FirstAppearance, judgeFirstAppearance } from "./native-check-window.mjs";
+import { spawnPowerShell } from "./powershell-test-env.ts";
 
 /*
   The native check's Windows side (native-check-win32.mjs): where it expects the shell to place a
@@ -614,7 +615,7 @@ describe.skipIf(!windows)("the Win32 tool's watch and its ends, on stand-ins (Wi
 });
 
 // The tool is built with the .NET Framework's csc.exe, which knows C# 5 and nothing newer.
-const powershell = process.platform !== "win32" && spawnSync("pwsh", ["-NoProfile", "-NonInteractive", "-Command", "$PSVersionTable.PSVersion.ToString()"], { encoding: "utf8" }).status === 0;
+const powershell = process.platform !== "win32" && spawnPowerShell("pwsh", ["-NoProfile", "-NonInteractive", "-Command", "$PSVersionTable.PSVersion.ToString()"], { encoding: "utf8" }).status === 0;
 
 describe("the Win32 tool's source", () => {
   it.skipIf(process.platform !== "win32")(
@@ -660,7 +661,7 @@ describe("the Win32 tool's source", () => {
       const script = `$source = Get-Content -Raw -LiteralPath $env:WIN32_SOURCE
         Add-Type -TypeDefinition $source -Language CSharp -CompilerOptions '-langversion:5' -ErrorAction Stop
         'compiled'`;
-      const result = spawnSync("pwsh", ["-NoProfile", "-NonInteractive", "-Command", script], { encoding: "utf8", env: { ...process.env, WIN32_SOURCE }, timeout: 110_000 });
+      const result = spawnPowerShell("pwsh", ["-NoProfile", "-NonInteractive", "-Command", script], { encoding: "utf8", env: { ...process.env, WIN32_SOURCE }, timeout: 110_000 });
       expect(`${result.stdout}${result.stderr}`.trim()).toBe("compiled");
     },
     120_000,
@@ -764,7 +765,7 @@ describe("the Win32 tool's local mode commands (8c), through PowerShell on Linux
         asked = @($cases.asked | ForEach-Object { Ask ([string[]]$_) })
       }
       $result | ConvertTo-Json -Compress -Depth 6`;
-    const result = spawnSync("pwsh", ["-NoProfile", "-NonInteractive", "-Command", script], {
+    const result = spawnPowerShell("pwsh", ["-NoProfile", "-NonInteractive", "-Command", script], {
       encoding: "utf8",
       env: { ...process.env, WIN32_SOURCE, CASES: JSON.stringify(cases) },
       timeout: 110_000,
