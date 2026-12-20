@@ -2927,6 +2927,15 @@ export async function lm18(context) {
 
   What a check says is paths, counts, kinds, statuses and booleans: never a name, a username, a
   password, a token, a copy's id, or an alert's text other than the app's own sentences, named.
+
+  Passed on Windows, each a Disk start in the disk pass, in Desktop run 50562713133 (20 Dec 2026, at
+  0aa6e7b), local mode A's 15 of 16 (LM18 alone failed, at its sign-out, before 8u) and local mode
+  B's 17 of 17. LM1 in 5 s and LM2 in 6 s. LM3 in 21 s, through the notice: the attempt asked again
+  answered 200 with no request and no token. LM4 in 24 s: 2202 files read, 1 unreadable (EPERM).
+  LM5 in 22 s: 4 requests; its action call, IdentityContext's call(), is refused as no call (args
+  null: 400, once the bearer has given a session). LM9 in 36 s: the same copyId after the relaunch
+  and after the ended session. LM12 in 31 s: one end check after the refusal, answered 401, and the
+  4 markers kept. LM20 last, in 13 s: 16 of the throttle's rows and a wait of 15 minutes.
 */
 /** The server's sentence for a wrong username or password (src/domain/login-messages.ts, explainLoginFailure, for a username with no "@"). */
 export const GENERIC_REFUSAL = "Username or password not recognised. Forgot your password? Ask an admin to issue a temporary one. Owners who forgot their username or password can use owner recovery (link below).";
