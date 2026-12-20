@@ -1,16 +1,16 @@
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { sessionFromUser } from "@/server/auth/session-record";
 
 /*
   The facts the owner words the privacy notice's desktop paragraph from (docs/2.0/DECISION_REGISTER.md,
-  Q1a, "Phase 8's facts to word"), and the records that say the same: D4's "What is stored, and where".
-  A notice worded from a fact that leaves out what the code keeps promises what the app does not do.
-  So each check reads what the code does (the shell's sources, the server's own functions) and holds
-  the records to it (RV-X-A3), as certification-notes.test.ts holds CERTIFICATION.md to the panel's
-  text. When the code changes, the check's first expectation fails: change the records with it, and
-  this test.
+  Q1a, "Phase 8's facts to word"), and the records that say the same: D4's "What is stored, and where"
+  and its crash reports. A notice worded from a fact that leaves out what the code keeps, or what it
+  leaves on the PC, promises what the app does not do. So each check reads what the code does (the
+  shell's sources, the server's own functions) and holds the records to it (RV-X-A3, B2), as
+  certification-notes.test.ts holds CERTIFICATION.md to the panel's text. When the code changes, the
+  check's first expectation fails: change the records with it, and this test.
 */
 
 const ROOT = path.resolve(__dirname, "../../..");
@@ -27,7 +27,15 @@ function between(text: string, start: string, end: string): string {
   return text.slice(from, to);
 }
 
+/** The one line of `text` that starts with `start`. */
+function lineStarting(text: string, start: string): string {
+  const lines = text.split("\n").filter((line) => line.startsWith(start));
+  expect(lines, start).toHaveLength(1);
+  return lines[0]!;
+}
+
 const Q1A = between(REGISTER, "### Q1a · Privacy notice: a paragraph for the desktop", "### Q1b");
+const MUST_STATE = between(Q1A, "**What it must state:**", "**Phase 8's facts to word**");
 
 /** Q1a's fact `n`: its numbered line and what follows it, up to the next fact. */
 function fact(n: number): string {
@@ -67,6 +75,29 @@ describe("the records of the desktop's data, against the code (Q1a's facts)", ()
     ] as const) {
       expect(text, where).toContain("username");
       expect(text, where).toContain("display name");
+    }
+  });
+
+  it("say that a Disk start keeps WebView2's crash reports where it finds them outside the web folder, which sign-out does not remove (RV-X-B2)", () => {
+    const webviewEnv = read("apps/desktop/src-tauri/src/webview_env.rs");
+    // In Disk, a crash-report folder outside the web folder, on a confirmed volume, lets the start go on.
+    const judge = rustFn(webviewEnv, "judge_crash_folder");
+    expect(judge, "a Disk start accepts an outside folder on a confirmed volume: if it no longer does, change fact 7 and the items below").toMatch(/Mode::Disk => [\s\S]*Ok\(CrashReports::OnConfirmedVolume\)/);
+    // Only a Memory start deletes crash reports; in Disk they go only with the web folder.
+    const guards = rustFn(webviewEnv, "attach_guards");
+    expect(guards, "the crash reports' deletion is Memory's alone").toMatch(/\(Mode::Memory, Some\(folder\)\) => \{\s*guards\.delete_reports_in\(folder\);\s*true\s*\}\s*_ => false,/);
+    // And nothing else deletes them: outside the shell's tests, that is the deletion's one call.
+    const shell = "apps/desktop/src-tauri/src";
+    const calls = readdirSync(path.join(ROOT, shell), { recursive: true, encoding: "utf8" })
+      .filter((file) => file.endsWith(".rs"))
+      .flatMap((file) => [...read(path.join(shell, file)).split("\n#[cfg(test)]\nmod tests")[0]!.matchAll(/\.delete_reports_in\(/g)].map(() => file));
+    expect(calls, "the crash reports' deletions outside the tests").toEqual(["webview_env.rs"]);
+    for (const [where, text] of [
+      ["Q1a's fact 7", fact(7)],
+      ["Q1a's sign-out item", lineStarting(MUST_STATE, "- sign-out deletes")],
+      ["D4's crash reports", lineStarting(REGISTER, "- **Crash reports.**")],
+    ] as const) {
+      expect(text, where).toMatch(/outside the member's web folder/);
     }
   });
 });
