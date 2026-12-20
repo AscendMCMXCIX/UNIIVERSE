@@ -704,7 +704,7 @@ impl Harness {
 }
 
 /// What the test's credential store refuses, every time until told otherwise (the mock's own
-/// injected error answers the next call only).
+/// injected error answers the next call only), and how many reads of the record it was asked for.
 #[derive(Default)]
 struct Refusals {
     /// Deleting the record: `take`, `take_if` and `take_to_pending` fail, and it stays.
@@ -718,6 +718,9 @@ struct Refusals {
     /// (another program holding it with no read sharing, or with a byte-range lock): not the
     /// store's, the harness's stand-in for the start's state read (RV-F2-2).
     state_reads: AtomicBool,
+    /// How many reads of the record the store was asked for, answered or refused: a test waits
+    /// for a command's read to know that it has taken the record as it stood then (RV-N-1).
+    record_reads_asked: AtomicUsize,
 }
 
 /// The mock store, refusing what `Refusals` says.
@@ -761,6 +764,11 @@ impl CredentialApi for RefusingCredential {
         self.inner.set_secret(secret)
     }
     fn get_secret(&self) -> keyring_core::Result<Vec<u8>> {
+        if !self.pending {
+            self.refusals
+                .record_reads_asked
+                .fetch_add(1, Ordering::SeqCst);
+        }
         if !self.pending && self.refusals.record_reads_missing.load(Ordering::SeqCst) {
             return Err(keyring_core::Error::NoEntry);
         }
@@ -5481,8 +5489,8 @@ async fn a_sync_answer_s_age_runs_from_its_arrival_not_from_the_drive_s_reading(
     );
 }
 
-/// The generation is read as the request is sent: an answer to a request sent before the session
-/// changed is stamped with the generation before, and the page cannot report it applied.
+/// The generation is read before the request is sent: an answer to a request sent before the
+/// session changed is stamped with the generation before, and the page cannot report it applied.
 #[tokio::test]
 async fn a_sync_answer_keeps_the_generation_its_request_was_sent_in() {
     let h = harness().await;
@@ -5504,6 +5512,60 @@ async fn a_sync_answer_keeps_the_generation_its_request_was_sent_in() {
     // A request sent in the new generation: its answer is taken.
     let now = h.sync("/api/desktop/sync/pull").await.unwrap();
     assert!(connection.applied(now.stamp.unwrap()).is_ok());
+}
+
+/// RV-N-1: the generation is read before the request's token, as `update_check` reads its own
+/// (P8D-06). A pull that has taken the live token, then waits for the start's protection checks
+/// while the session changes with no restart (here a status finding that the record left live,
+/// which it does without waiting for the checks), is stamped with the generation before the
+/// change: sent with the previous session's token, its answer cannot be reported applied, and the
+/// new session stays locked until a pull of its own is applied (X11).
+#[tokio::test]
+async fn a_sync_answer_keeps_the_generation_its_token_was_taken_in() {
+    let h = harness_of(quick(), Some(FolderState::Own), None).await;
+    assert!(h.app.0.shell.protection.set_mode(Mode::Memory));
+    h.plant_live(1).await;
+    h.app.settle().await;
+    let connection = Arc::clone(&h.app.0.shell.connection);
+    let before = connection.generation();
+    let reads = || h.refusals.record_reads_asked.load(Ordering::SeqCst);
+    let read_before = reads();
+    let pulled = json_answer(200, json!({ "ok": true, "protocol": 2 }));
+    Script::queue(&h.script.sync, pulled);
+    let app = h.app.clone();
+    let pull = tokio::spawn(async move {
+        page_request(&app, "POST", "/api/desktop/sync/pull", Some(json!({}))).await
+    });
+    // The pull has read the live record, so its token is token(1), and it waits for the checks.
+    wait_until(|| reads() > read_before).await;
+    // The device's clock ends the session: a status finds it without waiting for the checks, and
+    // the session changes, with no restart.
+    h.advance(25 * HOUR);
+    let app = h.app.clone();
+    let found = tokio::spawn(async move { status(&app, false).await });
+    wait_until(|| connection.generation() > before).await;
+    assert!(!pull.is_finished(), "the pull waits for the checks");
+    assert!(h.app.0.shell.protection.check.set(Ok(())));
+    let reply = pull.await.unwrap().unwrap();
+    assert_eq!(reply.status, 200);
+    assert_eq!(
+        h.sent("POST", "/api/desktop/sync/pull"),
+        vec![bearer(1)],
+        "sent with the previous session's token"
+    );
+    let stamp = reply.stamp.expect("a sync route's 200 is stamped");
+    let refused = connection_state_for(&h.app, Some(stamp), None).await;
+    assert_eq!(
+        refused.map_err(|error| error.kind()),
+        Err("notRelayed"),
+        "an answer to the previous session's token does not unlock the new session"
+    );
+    let after = h.connection().await;
+    assert_eq!((after.locked, after.why), (true, connection::Why::Never));
+    assert!(after.generation > before);
+    let found = found.await.unwrap().unwrap();
+    assert!(matches!(found.session, SessionState::Ended { .. }));
+    assert_eq!(h.app.restarts(), 0);
 }
 
 /// Kickoff answers §5.1: a 401 `account-ended` on any sync route removes the ended account's

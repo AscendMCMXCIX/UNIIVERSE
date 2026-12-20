@@ -1274,6 +1274,7 @@ fn refusal_body(body: &Value) -> Value {
 /// A change of the session: no early check, a new generation, no update, the connection state
 /// locked until a pull is applied in the new generation (X11; client.md 3.8), and the members'
 /// pictures moved to match (`live_key`, the new live session's key, keeps its folder alone; None keeps none).
+/// Called once the record has changed, which `page_request`'s stamp relies on (RV-N-1).
 async fn session_changed<H: Host>(host: &H, live_key: Option<String>) {
     // The early check was the previous session's: the next check sends anew.
     lock(&host.shell().early).take();
@@ -2026,14 +2027,19 @@ pub async fn page_request<H: Host>(
     if route == Route::CopyOnly && shell.protection.changed() {
         return Err(Error::ProtectionChanged);
     }
+    // The session generation the request is sent in, for its answer's stamp (client.md 3.8): read
+    // before the token, as `update_check` reads its own (P8D-06). Every change of the session
+    // writes the record before it moves the generation (`session_changed`), so a change between
+    // the two can pair an earlier generation with the new session's token, whose answer the page
+    // then cannot report applied (one more pull), but never the previous session's token with the
+    // new generation (RV-N-1).
+    let sent_in = shell.connection.generation();
     // The token only where the status would not block the record (RV-D-A1).
     let token = shell.page_token(sessions).await?;
     // The checks can have waited: an identity change since then asked for the restart (K2).
     if shell.restarting() {
         return Err(Error::Restarting);
     }
-    // The session generation the request is sent in, for its answer's stamp (client.md 3.8).
-    let sent_in = shell.connection.generation();
     let answer = server.request(&call, body, &token).await?;
     // A sync route's 200: the clocks as it arrives, before the drive's reading below.
     let arrival =

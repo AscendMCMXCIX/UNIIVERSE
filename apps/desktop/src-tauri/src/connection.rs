@@ -313,7 +313,8 @@ impl Connection {
         }
     }
 
-    /// The session generation in force. A request reads it as it is sent, for its answer's stamp.
+    /// The session generation in force. A request reads it before its token, for its answer's
+    /// stamp (src/commands.rs, `page_request`; RV-N-1).
     pub fn generation(&self) -> u64 {
         self.state().generation
     }
@@ -336,8 +337,8 @@ impl Connection {
 
     /// The stamp of a sync answer of 200 that the relay passes to the page, given as it arrives.
     /// Both clocks are read now, and kept with `sent_in`, the generation its request was sent in
-    /// (`generation`, read before sending). Nothing changes for the page until it reports the
-    /// answer applied.
+    /// (`generation`, read before the request's token). Nothing changes for the page until it
+    /// reports the answer applied.
     pub fn stamp(&self, sent_in: u64) -> u64 {
         self.stamp_arrived(sent_in, self.arrival())
     }
