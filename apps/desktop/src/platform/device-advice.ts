@@ -78,8 +78,12 @@ const MAY_HAVE_BEEN_OFF: ReadonlySet<ProtectionReason> = new Set<ProtectionReaso
 const wipeFreeSpace = (command: string): string =>
   `wipe the drive's free space once encryption is on, an administrator can try \`manage-bde -w ${command}\` in a command prompt run as administrator; if Windows says it is not available, what was deleted can be read back until it is overwritten.`;
 
-/** The web view's crash report, which the app deletes within 2 minutes of the crash (webview_env.rs; the register's fact 7): RV-X-A2. */
-const CRASH_REPORT = "If the app's web view crashes, its crash report stays on the drive for up to 2 minutes, and what is deleted can be read back until it is overwritten.";
+/**
+ * The web view's crash report, which the app deletes within 2 minutes of the crash while it runs
+ * (webview_env.rs, CLEANUP_AFTER_FAILURE; the register's fact 7): RV-X-A2. An app that stops first
+ * leaves it until a later start removes its folder, so the 2 minutes are the open app's (RV-X-AR4).
+ */
+const CRASH_REPORT = "If the app's web view crashes, its crash report stays on the drive until the app deletes it, within 2 minutes while the app stays open; what is deleted can be read back until it is overwritten.";
 
 const RESIDUAL_NAMES: Record<ResidualKind, string> = { pagingFile: "paging file", hibernation: "hibernation file", crashDump: "crash dumps" };
 

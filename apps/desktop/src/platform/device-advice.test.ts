@@ -507,8 +507,20 @@ describe("what no text suggests (§5.6)", () => {
  */
 const COMMANDS = ["manage-bde -protectors -enable", "manage-bde -resume", "manage-bde -w"];
 
-/** Whether TESTING.md records a run of the command on Windows Home: a line naming both. */
-const ranOnHome = (command: string, testing = TESTING) => testing.split("\n").some((line) => line.includes(`\`${command} `) && /\bWindows (11 )?Home\b/.test(line));
+/**
+ * Whether TESTING.md records a run of the command on Windows Home that worked, as phase 18 records it:
+ * a table row whose first cell names the command, on Windows 11 Home, with exit code 0 and
+ * `manage-bde -status` before and after. A line that says the command was not run never counts, nor
+ * a failed run: its text stays an attempt (RV-X-AR3).
+ */
+function ranOnHome(command: string, testing = TESTING): boolean {
+  return testing.split("\n").some((line) => {
+    const cells = line.trim().startsWith("|") ? line.trim().slice(1).split("|") : [];
+    if (cells.length < 2 || !cells[0]!.includes(`\`${command} `)) return false;
+    const rest = cells.slice(1).join("|");
+    return /\bWindows 11 Home\b/.test(rest) && /\bexit code 0\b/.test(rest) && /`manage-bde -status`[^|]*\bbefore\b[^|]*\bafter\b/.test(rest) && !/\bnot (yet )?(run|tested)\b|\bnot run yet\b|\bunconfirmed\b|\buntested\b/i.test(rest);
+  });
+}
 
 /** Whether PLAN.md's §8 ("Found and tracked") names the command. */
 function trackedInPlan(command: string): boolean {
