@@ -690,6 +690,7 @@ The rows are `local-protection.md` §3.2's rows 1–10. They still decide the re
   - in Disk mode, the residual line names the drive (§5.5);
   - Q1a states it, as the register already does (D4).
 - **Also outside the app's control:** what the member or an administrator copies elsewhere; screenshots; clipboard history; restore points and backups.
+- **As built (RV-G2-B4): pages the app opens in the member's browser.** In every mode the shell hands each public https address the page opens to the default browser, and an OP.GG profile's address holds the player's Riot ID. The browser may keep such a page in its history and cache, on the drive the gate did not confirm, as it would from the website. The panel (§5.2) says so in one sentence (`device-advice.ts`), and Q1a states it.
 
 ### 3.10 Saving and printing
 
