@@ -3,10 +3,13 @@
   the account that can only view with 403 "certification" (8z), and the action call rejects with its
   own failure (server-actions.ts), whose message is all the member sees: "This account can only view.
   Nothing was changed." for a write, "This isn't available to this account." for a read, naming no
-  product and no member. The web's components await their actions without catching what they throw,
-  so the refusal would end as a rejection nobody handled, shown nowhere: here the desktop's root
-  layout shows its message as an error toast, once, and the page stays as it was, its fields as typed.
-  Every other rejection is left as it was. Phase 10 shows refused reads in place (certification-account.md §4).
+  product and no member. Most of the web's components await their actions without catching what
+  they throw, so the refusal would end as a rejection nobody handled, shown nowhere: here the
+  desktop's root layout shows its message as an error toast, once, and the page stays as it was, its
+  fields as typed. Every other rejection is left as it was. The refresh store (refresh-store.ts)
+  catches its own, and says to try again in a few minutes; the account is offered neither the
+  profile's Refresh nor Retry sync (profile-sections.tsx's refreshFor, the accounts panel's
+  editable: RV-X-B4). Phase 10 shows refused reads in place (certification-account.md §4).
 */
 import { useEffect } from "react";
 import { toast } from "@/components/ui/toast";

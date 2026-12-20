@@ -162,6 +162,8 @@ export interface PanelText {
   stepsHeading: string | null;
   steps: string | null;
   closing: string;
+  /** After the closing: what the app's run may have left in the drive's free space (RV-X-A2); none when the removed text gives it. */
+  afterUse: string | null;
   /** The reason the text is for; null when confirmed. */
   reason: ProtectionReason | null;
 }
@@ -175,6 +177,8 @@ export function panelText(view: ProtectionView): PanelText {
     stepsHeading: reason ? PROTECTION_ADVICE.panel.stepsHeading : null,
     steps: reason ? PROTECTION_ADVICE.panel.steps(reason, drive) : null,
     closing: reason ? PROTECTION_ADVICE.panel.closing : PROTECTION_ADVICE.panel.confirmed,
+    // A confirmed reading names no drive: the app's data is on the drive the start read.
+    afterUse: view.removed && PROTECTION_ADVICE.removedWipes(view.removedReason ?? "unknown") ? null : PROTECTION_ADVICE.panel.afterUse(reason, reason ? drive : view.removedDrive),
     reason,
   };
 }
