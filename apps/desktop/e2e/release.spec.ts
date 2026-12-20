@@ -554,6 +554,13 @@ test("setup unfinished: the website's screen, with nothing of the copy; its Cont
   its line under the page header and in the menu (§5.4); in Disk, a residual place that names a drive
   has its line on the notice and in the menu (§5.5). Nothing can be dismissed, and nothing turns the
   protection off.
+
+  Like every spec here, these run in Playwright's Chromium under vite preview, in the container and
+  on the Desktop workflow's runners, never in WebView2: tested locally, and passed in Playwright's
+  Chromium on both runners, which is not a Windows result (PLAN.md §1; RV-P-2). 8u's Windows results
+  are N8's form half (the release shell's stub mode) and LM13 through the account menu (local mode
+  B), both in Desktop run 50549440525; the protection line's texts get a WebView2 result only with
+  LM23-LM26.
 */
 
 /** A text of device-advice.ts as the page shows it: its marks drawn, so none in its text. */
