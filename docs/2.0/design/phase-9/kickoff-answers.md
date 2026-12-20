@@ -1,0 +1,60 @@
+# Phase 9: the main session's answers to the kickoff notes' §5 and §6
+
+20 Dec 2026, written before M8 (phase 8's merge into `uniiverse-2.0`, #411). They bind every sub-step, as the kickoff notes do. Each is a routine engineering choice within the approved scope (the owner's instruction of 9 Dec 2026 on routine, reversible matters), so none waits for the owner. A sub-step that meets a question these do not answer stops at that point and reports.
+
+## §5.1 The wire's error codes
+
+- On the wire every code is kebab-case, as phase 8 built and ADR 0030 records. The designs' camelCase names (`SyncErrorKind`: `badRequest`, `tooLarge`, `signedOut`, `accountEnded`, …) are TypeScript names only; what goes into `body.error` is their kebab-case form (`bad-request`, `too-large`, `signed-out`, `account-ended`, …).
+- The sync routes share the prelude's codes and meanings: a sync 401 is `signed-out` or `account-ended`, and `account-ended` triggers the shell's K3 removal exactly as on the action call (`account_ended` in `commands.rs` reads the exact string). A test on each sync route asserts the string the shell matches.
+- A code that would reuse an existing code with another meaning gets its own kebab-case name. 9o's "500 `tooLarge`" (an answer too large to send) is not the action call's 413 `too-large` (a request too large): it is sent as `answer-too-large`. Each new code is listed in the sync record with its status and meaning.
+
+## §5.2 The request allowlist
+
+- Phase 9's sync record amends ADR 0030's allowlist statement ("`server_request` allows only `POST /api/desktop/actions/run`") and ADR 0002's "one-entry request allowlist", each with its own "Amended by" line, as built: method and path, with the copy-only kinds in `COPY_ONLY_ROUTES`.
+- 9aa adds the entries in `server.rs` (whose comment already says "Phase 9 adds its sync paths here, in its record") with a test per entry, and the native check's refusal rows keep holding every path outside the list.
+
+## §5.3 The clock offset and ADR 0031's test-hook rule
+
+- No page-reachable command, and no capability for it. The offset is a test hook of the kind ADR 0031 records: the harness sets it from outside the page, through `webdriverArgs` (a launch argument) under the WebDriver-only Cargo feature (`native-check-cuts`, or a sibling feature with the same rule), as phase 8's hook does. A check that needs another offset relaunches.
+- If the plan's checks cannot be met that way, 9ab stops and reports before building any command.
+- D2's check package carries the feature, as it carries phase 8's hook (RV-F2-R2). That is accepted and recorded in the sync record: the check package is signed with a throwaway certificate trusted only on the runner and never ships. The release build never carries it, and the release scan and its tests hold that.
+
+## §5.4 The write permit, and ADR 0032
+
+ADR 0032 is accepted at phase 8's close (the closing records after #411, 20 Dec 2026), so the sync record amends an accepted record in the usual way. X8's 45 s permit stays within ADR 0032's 60 s.
+
+## §6.1 X8's and X10's shell halves
+
+- Lane N owns them, in 9aa: `session_status({write: true})` with `write: {ok, ageMs}` (X8), and `serverTime` in the status (X10), each with its Rust tests and its `native.ts` types. N alone edits `src-tauri` and `native.ts`.
+- Lane D builds 9y and 9u against a stand-in shell with that interface, and wires the real one once N's 9aa is on the phase branch, merging it forward first.
+
+## §6.2 PostgreSQL 17 and the dispatched budget
+
+- No new dispatch input in wave "01". The local server's checks already run on the runner's PostgreSQL 17 in `local_server` dispatches; phase 9's sync checks join them there.
+- 9a reads phase 8's exit dispatch (run 50624844559) for the Windows job's time. If a `local_server` dispatch's Windows job is within 15 minutes of its 100-minute limit, 9a raises that limit for dispatched runs only (an expression on the dispatch inputs; pull requests keep 100), within GitHub's maximum, with `actionlint`, and records it in `TESTING.md` §5 and `PLAN.md` §8's row. It adds no job, matrix or schedule.
+
+## §6.3 The prototype's importers
+
+Each rewriting sub-step keeps every importer of the prototype's sync modules compiling, `memory-prototype.ts` among them (the test flavor compiles it), held by the desktop's typecheck and unit tests. The `memory_prototype` dispatch (a 180-minute job) is not run for that.
+
+## §6.4 `PLAN.md` §8's rows that phase 8 added for phase 9
+
+- :557, a Disk start's later start misses its targets (5,285 ms median warm against 1.5 s): 9r finds where the time goes, and measures the start again with its pull; 9u's start gate is measured with it.
+- :558, how the release build makes a Memory start's copy (initdb or the image): 9z decides, measured on the runner, and records it.
+- :560, P, the members' pictures' bytes (N computed with 2 MB until measured): 9r.
+- :561, the hour in the built Memory mode, and with the copy on disk: 9z for Memory and 9r for the copy on disk.
+- :572, the Windows job's time with `local_server`: 9a (above, §6.2).
+- :581, a focus refresh reloads the page only when the snapshot changed, and facts that change alone wait for the next start: 9w (the session in answers), as the facts then come with each answer.
+- 9ad closes each row it settles, or carries it, with its reason.
+
+## §6.5 The demo image and 0078's triggers
+
+9j checks phase 7's demo image builder against 0078: the image is built with the triggers in place and the copy flag set as the server sets it, with a test that fails if the builder's schema and `drizzle/`'s differ after 0078.
+
+## §6.6 Clippy with phase 8's feature
+
+Beside §0's runs, any lane that touches code under `native-check-cuts` also runs `cargo clippy --all-targets --features native-check-cuts -- -D warnings`, on the host and for `x86_64-pc-windows-gnu`.
+
+## Records
+
+Phase 9's decision records start at ADR 0033.

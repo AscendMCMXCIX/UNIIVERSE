@@ -534,6 +534,7 @@ Every write order above has the same shape: the state first, then the record. So
 4. **`sign_in` step 5** (`accountRefused`, `take_if_user`), S10, L9's deletion and P4's third clause wait for the owner (section 7). Until then, a refusal changes nothing.
 5. **`SessionStatus`** gains `{state: "blocked", reason: "dataFolder"}`.
    - New start-screen kinds: `dataFolder` ("This PC's settings keep the app's web data in another folder, which signing out could not remove, so your session is not opened here", with **Sign out on this PC**) and `signingOut`, which has no actions.
+   - *As built: the start's stop for `dataFolder` reads "The app's folder on this PC could not be prepared" (8s), since RV-F2-2 and RV-F1-1 widened the block beyond a settings redirect; the sign-in's refusal opens the same way and gives the steps: close and reopen the app, then an administrator's check for a policy, an environment variable or a link that moves WebView2's data folder (RV-E-B5, `acb6eb8`).*
 6. **The page's wipe** (`wipe.ts`, the owner mark, the wipe rows, `storageNotCleared`): recommended to drop (3.8). R3 is settled by removing the folder. R12 becomes 3.8's phase 12 bullet.
 7. **The notice marker** is kept per web folder (3.9).
 8. **Retention:** `facts.changeLogRetentionDays`, with a default of 30 and its parity test (3.12). This replaces the top-level field and the default of 7.

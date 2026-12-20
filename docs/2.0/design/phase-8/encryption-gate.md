@@ -2190,6 +2190,8 @@ append, after one space:
 Under ADR 0021 the app writes no member data before the protection is confirmed, so this applies after a loss of protection: the app removes its data at the next start, and gives this advice then (the protection record).
 ~~~
 
+*As built (RV-E-B3, `08470dd`): the register says "at the next start that still cannot confirm the protection". A start whose own reading confirms again is Disk and keeps the folder (§2.5; LM26's relaunch). RV-E-B4 (`910449f`) also names the one exception to "no member data before the protection is confirmed": the web view's crash report (B4, below).*
+
 **B3 · The "Crash reports" consequence** (line 261). Replace the bullet with:
 
 ~~~markdown
@@ -2201,6 +2203,8 @@ Under ADR 0021 the app writes no member data before the protection is confirmed,
 ~~~markdown
 - **Windows' own copies of memory.** On a memory-only PC the app writes no member data to its files, but Windows may write parts of the app's memory to its paging file, hibernation file or crash dumps, which may not be encrypted there. The app cannot prevent that. Its panel says so, and Q1a states it.
 ~~~
+
+*As built (RV-E-B4, `910449f`): the register names the one exception to "no member data to its files": after a crash of the web view, its crash report, which holds page memory, until the app deletes it (within 2 minutes of the crash while it runs; a deleted report's contents can stay in the drive's free space until overwritten). Its "Needs you" paragraph says the same.*
 
 **B5 · "The cost" consequence** (line 263). Find `The app checks the drive's protection (ADR 0021). How it does, and whether that takes a new native command, with its own record, permission and tests, follows from the investigation.`. Replace with:
 
