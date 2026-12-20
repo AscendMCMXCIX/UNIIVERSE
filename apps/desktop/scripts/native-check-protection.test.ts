@@ -491,7 +491,7 @@ describe("LM25: Disk to Memory at a start", () => {
     gone: { gone: true, ms: 800 },
     pictures: { private: 0, tmp: 0 },
     snapshot: false,
-    volume: { found: 0, files: 40, unreadable: 1, said: "none of 1 marker(s) found in 40 file(s) read; 1 could not be read (EPERM 1)" },
+    volume: { found: 0, files: 40, unreadable: 0, said: "none of 1 marker(s) found in 40 file(s) read" },
     resumed: done,
   });
 
@@ -522,6 +522,12 @@ describe("LM25: Disk to Memory at a start", () => {
     expect(lm25Verdict({ ...good(), volume: { found: 1, files: 40, unreadable: 0, said: "1 of 1 marker(s) found" } }).status).toBe("fail");
     expect(lm25Verdict({ ...good(), volume: null }).status).toBe("fail");
     expect(lm25Verdict({ ...good(), resumed: failed }).status).toBe("fail");
+  });
+
+  it("fails when the VHDX's scan, once the app has closed, could not read a file: it may hold the copy's marker (RV-X-A7)", () => {
+    const unread = lm25Verdict({ ...good(), volume: { found: 0, files: 40, unreadable: 1, said: "none of 1 marker(s) found in 40 file(s) read; 1 could not be read (EPERM 1)" } });
+    expect(unread.status).toBe("fail");
+    expect(unread.detail).toContain("the VHDX's files: none of 1 marker(s) found in 40 file(s) read; 1 could not be read (EPERM 1)");
   });
 
   it("claims the folder for the member once the Disk session has ended, as 8p's sign-in will (until 8p a sign-in claims nothing, so the next start ends the record and condemns no owned folder, start row 7: removed no, run 50538638294); a folder the sign-in claimed is said so", () => {
@@ -905,7 +911,7 @@ function stand({ calls, ...over }: Partial<ProtectionContext> & { calls: string[
       return until === "stays" ? { crashed: true, appeared: 1000, gone: null, inside: 1, outside: 0 } : { crashed: true, appeared: 1000, gone: 5200, inside: 0, outside: 0 };
     },
     crashShell: async () => (calls.push("crashShell"), { started: true, exited: true, files: 1, marker: false }),
-    scanVolume: async () => (calls.push("scanVolume"), { found: 0, files: 30, unreadable: 1, said: "none of 1 marker(s) found in 30 file(s) read" }),
+    scanVolume: async () => (calls.push("scanVolume"), { found: 0, files: 30, unreadable: 0, said: "none of 1 marker(s) found in 30 file(s) read" }),
     gateCase: async (name, phase) => (calls.push(`${phase} ${name}`), done),
     close: async () => (calls.push("close"), { exited: true }),
     ...over,
