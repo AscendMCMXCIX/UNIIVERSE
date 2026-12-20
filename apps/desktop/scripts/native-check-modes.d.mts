@@ -77,6 +77,10 @@ export declare function sessionRefreshProblems(seen: {
 }): string[];
 /** Phase 8's N15, the shell's half (memoryStart): what was wrong, each in words; none when it passes. */
 export declare function memoryStartProblems(seen: { windows: boolean; status: unknown; fileSystems: { found: number; unlisted: number } | null }): string[];
+/** RV-G2-C2's probe (dragOut): an async function body run in the page. */
+export declare const DRAG_OUT_PROBE: string;
+/** RV-G2-C2 (dragOut): what the drags' probe found wrong, each in words; none when it passes. */
+export declare function dragOutProblems(seen: unknown): string[];
 export declare function connectionNeededStart(seen: { signedIn: number | null; claimed: boolean; closed: number; screen: string | null; memberTexts: number | null; state: string | null }): boolean;
 export declare const CHECKS: Readonly<Record<string, Readonly<Check>>>;
 export declare const CHECK: Readonly<Record<string, string>>;

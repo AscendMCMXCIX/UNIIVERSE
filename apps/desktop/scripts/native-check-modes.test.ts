@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import { defaultPaths } from "../build/release-scan.mjs";
 import { COPY_NAME, SEAL_NAME } from "../src/platform/copy-files";
 import { readSession } from "../src/platform/session-snapshot";
-import { buildMode, CHECK, CHECKS, checksOf, connectionNeededStart, copyFound, copyNames, diskStoreWithoutOpfs, ENDED_SHOWN_WITHIN, formSignInProblems, memoryStartProblems, MODES, mergePatch, NO_OPFS, ownCopy, refusalLayer, requestKind, runsIn, sessionEndsProblems, sessionRefreshProblems, shellOf, showsSignIn, signedOutStart, SIGNED_IN_REPLY, undecided, userAgentOf, userAgentProblems } from "./native-check-modes.mjs";
+import { buildMode, CHECK, CHECKS, checksOf, connectionNeededStart, copyFound, copyNames, diskStoreWithoutOpfs, dragOutProblems, ENDED_SHOWN_WITHIN, formSignInProblems, memoryStartProblems, MODES, mergePatch, NO_OPFS, ownCopy, refusalLayer, requestKind, runsIn, sessionEndsProblems, sessionRefreshProblems, shellOf, showsSignIn, signedOutStart, SIGNED_IN_REPLY, undecided, userAgentOf, userAgentProblems } from "./native-check-modes.mjs";
 
 /*
   The native check's two modes (native-check-modes.mjs): which shell each checks, which checks each
@@ -111,7 +111,7 @@ describe("the checks each mode runs", () => {
     expect(byMode("test")).toEqual(["hooks", "diskStore", "teamHub"]);
   });
 
-  it("the window's checks, the image, download and clipboard checks, all driven by script, and the release build's own run in release mode (K14)", () => {
+  it("the window's checks, the image, download, clipboard and drag checks, all driven by script, and the release build's own run in release mode (K14)", () => {
     expect(byMode("release")).toEqual([
       "shown",
       "close",
@@ -133,6 +133,7 @@ describe("the checks each mode runs", () => {
       "credentialGone",
       "download",
       "clipboard",
+      "dragOut",
       "noHooks",
       "start",
       "addressParameters",
@@ -958,5 +959,47 @@ describe("N8's form half (8u; desktop-session.md's N8): a form's POST on the app
     expect(check).toContain("added.length === 0");
     expect(check).toContain("seen.length === requests");
     expect(check).toContain("!restarted");
+  });
+});
+
+describe("nothing dragged out of the window (release: dragOut, RV-G2-C2)", () => {
+  const passing = { image: "none", link: "none", cancelled: { image: true, link: true, text: true } };
+
+  it("passes when images and links are not draggable and every dragstart came back cancelled", () => {
+    expect(dragOutProblems(passing)).toEqual([]);
+  });
+
+  it("fails when an image or a link can be dragged, naming its -webkit-user-drag, or the engine gave none", () => {
+    expect(dragOutProblems({ ...passing, image: "auto" })).toEqual(['an image\'s -webkit-user-drag was "auto", not "none"']);
+    expect(dragOutProblems({ ...passing, link: "element" })).toEqual(['a link\'s -webkit-user-drag was "element", not "none"']);
+    expect(dragOutProblems({ ...passing, image: null, link: undefined })).toEqual(['an image\'s -webkit-user-drag was not given, not "none"', 'a link\'s -webkit-user-drag was not given, not "none"']);
+  });
+
+  it("fails for each dragstart not cancelled, and when the cancellations were not read", () => {
+    expect(dragOutProblems({ ...passing, cancelled: { image: false, link: true, text: true } })).toEqual(["a dragstart on an image (its own handler stopping it) was not cancelled"]);
+    expect(dragOutProblems({ ...passing, cancelled: { image: true, link: "yes", text: true } })).toEqual(["a dragstart on a link was not cancelled"]);
+    expect(dragOutProblems({ ...passing, cancelled: { image: true, link: true } })).toEqual(["a dragstart on a selection's paragraph was not cancelled"]);
+    expect(dragOutProblems({ image: "none", link: "none" })).toEqual([
+      "a dragstart on an image (its own handler stopping it) was not cancelled",
+      "a dragstart on a link was not cancelled",
+      "a dragstart on a selection's paragraph was not cancelled",
+    ]);
+  });
+
+  it("fails when the probe gave nothing", () => {
+    for (const seen of [null, undefined, "none", 7]) expect(dragOutProblems(seen)).toEqual(["the page's probe gave nothing"]);
+  });
+
+  // The probe's own run in a DOM, against drag-out.ts's listener and without it, is drag-out.test.ts's (jsdom).
+
+  it("runs in release mode after the clipboard check: the probe in the page, its verdict recorded under the check's name", () => {
+    expect(CHECKS.dragOut).toMatchObject({ mode: "release", hooks: false });
+    expect(CHECK.dragOut).toMatch(/\(RV-G2-C2\)$/);
+    for (const name of ["DRAG_OUT_PROBE", "dragOutProblems"]) expect(nativeCheck).toMatch(new RegExp(`^import \\{[^}]*\\b${name}\\b[^}]*\\} from "\\./native-check-modes\\.mjs";$`, "m"));
+    const start = nativeCheck.indexOf('if (runs("dragOut")) {');
+    expect(start).toBeGreaterThan(nativeCheck.indexOf('if (runs("clipboard")) {'));
+    expect(nativeCheck.indexOf('if (runs("dragOut")) {', start + 1)).toBe(-1);
+    const block = nativeCheck.slice(start, nativeCheck.indexOf("\n  }\n", start));
+    for (const step of ["await inPage(DRAG_OUT_PROBE)", "dragOutProblems(probe.value)", "record(dragOutName, problems.length === 0", "failUndecided([dragOutName], error)"]) expect(block).toContain(step);
   });
 });

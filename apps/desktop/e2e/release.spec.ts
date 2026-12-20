@@ -6,6 +6,7 @@ import { connectSrcProblems, RELEASE_BUDGET, samePolicy, servedPolicy } from "..
 import { RESOURCE_ICON_ASSETS } from "../../../src/domain/resource-entry.ts";
 import { DEFAULT_INSTALLATION_NAME } from "../build/installation-name.ts";
 import { PROTECTION_ADVICE, PROTECTION_REASONS } from "../src/platform/device-advice.ts";
+import { DRAG_OUT_PROBE, dragOutProblems } from "../scripts/native-check-modes.mjs";
 import { CHANGED_LINES, sessionScreen } from "../src/platform/session-screens.ts";
 import { endedStatus, IMAGE_BASE, liveStatus, SIGNED_OUT, STAND_IN_ACCOUNT, STAND_IN_SESSION, withSessionShell, type SessionShell } from "./helpers";
 
@@ -781,6 +782,54 @@ test("a start blocked by its protection: the stop screen's words, nothing to pre
   expect(shell.calls).toEqual([{ command: "session_status", refresh: false }]);
   expect(workerAsked(seen.requests)).toBe(false);
   expect(await originPrivateRoot(page)).toEqual([]);
+});
+
+/*
+  RV-G2-C2: nothing of the page is dragged out of the window. The shell leaves drags to the web view
+  (tauri.conf.json, dragDropEnabled: false), which hands a dragged image's bytes, or a link, to the
+  window it is dropped on, a folder included, where the system writes it as a file. So the desktop's
+  style sheet makes no image or link draggable (styles.css), and start.ts cancels every dragstart in
+  the capture phase on the document, before the page's own handlers (drag-out.ts). Here in Chromium,
+  under the shell's policy: the page's own images and links, the drags' probe the native check runs
+  in each shell's web view (native-check-modes.mjs, CHECK.dragOut), and a drag with the mouse from
+  one of the page's links. That a drop onto a folder makes no file is a look by hand on the runner.
+*/
+test("nothing is dragged out of the window: the page's images and links are not draggable, a dragstart is cancelled before the page's own handlers, and a drag with the mouse starts none (RV-G2-C2) @release", async ({ page }) => {
+  await withSessionShell(page, liveStatus());
+  await noticeShown(page);
+  const errors = pageErrors(page);
+  await settled(page);
+  const own = await page.evaluate(() => [...document.querySelectorAll("img, a[href]")].map((element) => getComputedStyle(element).getPropertyValue("-webkit-user-drag").trim()));
+  expect(own.length).toBeGreaterThan(0);
+  expect(own.filter((value) => value !== "none")).toEqual([]);
+  expect(dragOutProblems(await page.evaluate(`(async () => { ${DRAG_OUT_PROBE} })()`))).toEqual([]);
+
+  // A drag with the mouse, from a link of the page's to its heading: what reached the window, last.
+  await page.evaluate(() => {
+    const seen: Array<{ trusted: boolean; prevented: boolean }> = [];
+    (window as unknown as { __e2eDrags: typeof seen }).__e2eDrags = seen;
+    window.addEventListener("dragstart", (event) => void seen.push({ trusted: event.isTrusted, prevented: event.defaultPrevented }));
+  });
+  // The middle of the first of the page's own links that is drawn where the mouse can press it.
+  const from = await page.evaluate(() => {
+    for (const link of document.querySelectorAll('a[href^="/"]')) {
+      const box = link.getBoundingClientRect();
+      const [x, y] = [box.left + box.width / 2, box.top + box.height / 2];
+      const hit = box.width >= 16 && box.height >= 16 ? document.elementFromPoint(x, y) : null;
+      if (hit !== null && link.contains(hit)) return { x, y };
+    }
+    return null;
+  });
+  expect(from).not.toBeNull();
+  const to = (await page.getByRole("heading", { level: 1, name: "Settings" }).boundingBox())!;
+  await page.mouse.move(from!.x, from!.y);
+  await page.mouse.down();
+  await page.mouse.move(to.x + to.width / 2, to.y + to.height / 2, { steps: 12 });
+  await page.mouse.up();
+  const drags = await page.evaluate(() => (window as unknown as { __e2eDrags: Array<{ trusted: boolean; prevented: boolean }> }).__e2eDrags);
+  expect(drags.filter((drag) => !drag.prevented)).toEqual([]);
+  await expect(page).toHaveURL(/\/settings$/);
+  expect(errors).toEqual([]);
 });
 
 test("the test migrations an address asks for change nothing: a migration that fails on any database is not run @release", async ({ page }) => {

@@ -24,9 +24,11 @@
   Before anything else, the sign-out forms are taken over (sign-out.ts, 8u): a POST to
   /api/auth/logout signs out through native's sign_out (K2), with the signingOut screen until the
   app restarts, and signOutUnfinished if it does not within 15 s. Sign out on this PC on the start's
-  own screens is the same sign-out. Every status the start and the watch read also tells the page
-  what it knows of the drive's protection (protection-state.ts), for the account menu's line, its
-  panel and the line under the page header (protection-line.tsx, 8u).
+  own screens is the same sign-out. Then every drag that starts in the page is cancelled, so nothing
+  of it can be dropped out of the window as a file (drag-out.ts, RV-G2-C2). Every status the start
+  and the watch read also tells the page what it knows of the drive's protection
+  (protection-state.ts), for the account menu's line, its panel and the line under the page header
+  (protection-line.tsx, 8u).
   The first page is prepared through the router's gate (router/app.tsx, prepareInitial) only after
   that: nothing is mounted before the check's 200. Until something is rendered, index.html's frame
   stays, with its outline and, after 2 s, "Connecting to the server…" (ADR 0022 decision 1). A start
@@ -50,6 +52,7 @@ import { chooseStore, type CopyMode } from "./copy-store";
 import { copyText, readCopyFinding, reloadWindow, stopDetails, windowCopyDeps, windowLog } from "./copy-window";
 import { setDbHandle } from "./db-client";
 import { openDesktopDb } from "./db-create";
+import { stopDragsOut } from "./drag-out";
 import { NativeError, onSignedOut } from "./native";
 import { ProtectionNotices } from "./protection-line";
 import { noteProtection, openPanelIfRemoved, setProtection, setProtectionReader } from "./protection-state";
@@ -96,6 +99,8 @@ function reasonOf(error: unknown): ConnectionReason | null {
 export async function start(): Promise<void> {
   // First (8u): a sign-out form's POST signs out through native, and nothing else of the page sees it first.
   installSignOutForms(document, () => void signOutHere());
+  // And nothing of the page is dragged out of the window, to be dropped as a file (drag-out.ts; RV-G2-C2).
+  stopDragsOut(document);
   const begun = performance.now();
   /** Milliseconds from the start: the copy open (with any image it fetched), the app's handle, the first page prepared. */
   const marks: Record<string, number> = {};

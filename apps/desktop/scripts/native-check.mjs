@@ -360,6 +360,8 @@ import {
   copyFound,
   copyNames,
   diskStoreWithoutOpfs,
+  DRAG_OUT_PROBE,
+  dragOutProblems,
   ENDED_SHOWN_WITHIN,
   formSignInProblems,
   memoryStartProblems,
@@ -5434,6 +5436,26 @@ try {
       failUndecided([clipboardName], error);
     } finally {
       await inPage(`document.getElementById("native-check-copy")?.remove(); document.getElementById("native-check-paste")?.remove();`).catch(() => {});
+    }
+  }
+
+  // ---- RV-G2-C2: nothing is dragged out of the window: release mode ----
+  // tauri.conf.json turns the shell's own drop handling off (dragDropEnabled: false), so the web view
+  // runs drags as a browser does, and a drag started on a picture or a link could be dropped on any
+  // folder, where the system writes it as a file. The page makes nothing draggable: styles.css gives
+  // images and links -webkit-user-drag: none, and start.ts cancels every dragstart in the capture
+  // phase on the document (drag-out.ts), before the page's own handlers. The probe (native-check-
+  // modes.mjs) makes an image, a link and a paragraph, reads their computed -webkit-user-drag,
+  // dispatches a dragstart on each and removes them; that a real drag onto a folder then makes no
+  // file is a look by hand on the runner.
+  const dragOutName = CHECK.dragOut;
+  if (runs("dragOut")) {
+    try {
+      const probe = await inPage(DRAG_OUT_PROBE);
+      const problems = probe.ok ? dragOutProblems(probe.value) : [`the probe failed (${String(probe.error)})`];
+      record(dragOutName, problems.length === 0, problems.length === 0 ? "images and links not draggable; a dragstart on each element cancelled, the image's despite its own handler" : problems.join("; "));
+    } catch (error) {
+      failUndecided([dragOutName], error);
     }
   }
 
