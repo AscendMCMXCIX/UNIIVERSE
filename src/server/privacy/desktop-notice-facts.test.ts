@@ -15,7 +15,7 @@ import { syncScope } from "@/server/sync/scope";
   leaves on the PC or what it reaches, or that calls built what a later phase builds, promises what the
   app does not do. So each check reads what the code does (the shell's sources, the server's own
   functions and constants) and holds the records to it (RV-X-A3, B2, B5, B6 and B7, and the rechecks'
-  AR1, AR4 and BR2, and RV-G2's BR1 and CR1), as certification-notes.test.ts holds CERTIFICATION.md to the panel's text. When
+  AR1, AR4 and BR2, RV-G2's BR1 and CR1, and RV-E's B3), as certification-notes.test.ts holds CERTIFICATION.md to the panel's text. When
   the code changes, the check's first expectation fails: change the records with it, and this test.
 */
 
@@ -256,6 +256,28 @@ describe("the records of the desktop's data, against the code (Q1a's facts)", ()
     expect(after, "ADR 0032's residual: the crash report after a reading that refuses").toHaveLength(1);
     expect(after[0]).toContain("within 2 minutes");
     expect(after[0]).toContain("free space until overwritten");
+  });
+
+  it("say that the next start after a loss of protection condemns the folder only if its own reading still does not confirm, and keeps it in Disk once that reading confirms again (RV-E-B3)", () => {
+    // The start's mode is its own reading's (first_mode): Disk when that reading confirms, whatever an
+    // earlier session read. A Disk start keeps the member's own folder (plan_start's row 8); a Memory
+    // start puts a new one in its place, which condemns it. LM26 relaunches after Resume-BitLocker:
+    // copy "disk", the folder kept.
+    const webFolder = read("apps/desktop/src-tauri/src/web_folder.rs");
+    expect(rustFn(webFolder, "first_mode"), "the start's mode follows its own reading: if it no longer does, change the records below").toMatch(/let mode = if first\.decision\.confirmed \{\s*Mode::Disk\s*\} else \{\s*Mode::Memory\s*\};/);
+    expect(lineStarting(webFolder, "/// | 8 |"), "row 8: Disk keeps the folder, Memory makes a new one").toBe("/// | 8 | owner T | member T | keep; sweep | new folder, owner T; sweep; pictures out |");
+    const plan = rustFn(webFolder, "plan_start");
+    expect(plan, "row 8 condemns nothing by itself").toMatch(/\(Some\(owner\), Holder::Member \{ tag, \.\. \}\) if tag == owner => \(8, None\)/);
+    expect(plan, "a Disk start keeps the state's folder").toMatch(/Mode::Disk => \{[^}]*let kept = State \{\s*disk: true,\s*\.\.state\s*\};\s*swept\(row, kept,/);
+    // The sentences that say what the next start does once the protection is lost.
+    const nextStart = (text: string) => text.split(/(?<=\.)\s+/).filter((sentence) => /\bnext start\b/.test(sentence));
+    const adr = nextStart(lineStarting(read("docs/2.0/decisions/0032-encryption-gate-and-memory-only-mode.md"), "- A reading that refuses sets `changed`"));
+    expect(adr, "ADR 0032's changed bullet: the next start").toHaveLength(1);
+    expect(adr[0], "ADR 0032's changed bullet: condemned only if the next start's reading still does not confirm").toMatch(/condemns the folder if its reading still does not confirm/);
+    expect(adr[0], "ADR 0032's changed bullet: kept in Disk once it confirms again").toMatch(/confirms again[^.]*\bDisk\b[^.]*keeps the folder/);
+    const additionOne = nextStart(lineStarting(REGISTER, "1. **Encryption first, enforced**"));
+    expect(additionOne, "D4's addition 1: the next start").toHaveLength(1);
+    expect(additionOne[0], "D4's addition 1: the data removed only at a start that still cannot confirm").toMatch(/next start that still cannot confirm the protection/);
   });
 });
 
