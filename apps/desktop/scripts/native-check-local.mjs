@@ -147,7 +147,7 @@ export const LOCAL_CHECKS = Object.freeze({
     step: "B",
   }),
   lm26: Object.freeze({
-    name: 'LM26: a change mid-session: in a Disk session whose reading is stale, Suspend-BitLocker, then a picture not yet kept: changed within 10 s for "suspended", no new picture file then or later, no snapshot; after Resume-BitLocker and a relaunch, copy "disk" with the folder kept (the mid-session line is 8u\'s)',
+    name: 'LM26: a change mid-session: in a Disk session whose reading is stale, Suspend-BitLocker, then a picture not yet kept: changed within 10 s for "suspended", no new picture file then or later, no snapshot, and a renderer crash\'s dump gone from the web folder within 2 minutes; after Resume-BitLocker and a relaunch, copy "disk" with the folder kept (the mid-session line is 8u\'s)',
     step: "B",
   }),
   lm24: Object.freeze({
@@ -1177,6 +1177,12 @@ export function lm26Verdict(seen) {
       (same ? notes : problems).push(`after both: ${describeFiles(seen.after)}${same ? " (no new file)" : `, where ${describeFiles(seen.before)} before them`}`);
       if (seen.snapshot !== false) problems.push(seen.snapshot === null ? "the credential record could not be read" : "the credential record holds a snapshot");
       else notes.push("the credential record holds no snapshot");
+      if (held) {
+        // Once changed, the web folder's crash reports are deleted as Memory's are (RV-G2-C1).
+        const crash = seen.crash;
+        const gone = crash !== null && crash.crashed && crash.appeared !== null && crash.gone !== null && crash.gone <= CRASH_GONE_WITHIN && crash.outside === 0;
+        (gone ? notes : problems).push(`a renderer crash after changed: ${describeCrash(crash)}${gone ? "" : `, where a dump appears and is gone within ${CRASH_GONE_WITHIN / 1000} s`}`);
+      }
     }
     (seen.resumed?.ok ? notes : problems).push(acted(seen.resumed, "Resume-BitLocker"));
     if (seen.resumed?.ok) {
@@ -1196,7 +1202,9 @@ export function lm26Verdict(seen) {
  * picture shown and kept (the control); the web folder told; a wait past READING_FRESH_FOR with no
  * request to the server (quiet), so that the next write renews the reading. Then Suspend-BitLocker
  * on the VHDX; a picture not yet kept, after which `changed` must come for "suspended" within
- * CHANGED_WITHIN; a later picture; neither leaves a file; no snapshot in the record; the app closed.
+ * CHANGED_WITHIN; a later picture; neither leaves a file; no snapshot in the record; once changed,
+ * a renderer crash (Page.crash), whose dump in the web folder must be gone within CRASH_GONE_WITHIN
+ * (RV-G2-C1); the app closed.
  * Resume-BitLocker, whatever happened; a launch on the same folder: Disk, the folder kept.
  * @param {import("./native-check-local.d.mts").ProtectionContext} context
  */
@@ -1216,6 +1224,7 @@ export async function lm26(context) {
     third: null,
     after: null,
     snapshot: null,
+    crash: null,
     resumed: null,
     relaunched: null,
     back: null,
@@ -1235,6 +1244,7 @@ export async function lm26(context) {
           seen.third = await context.picture();
           seen.after = await context.pictureFiles();
           seen.snapshot = await context.hasSnapshot();
+          if (seen.changed.status?.changed) seen.crash = await context.crashPage({ until: "gone", within: CRASH_GONE_WITHIN });
         }
       }
     }

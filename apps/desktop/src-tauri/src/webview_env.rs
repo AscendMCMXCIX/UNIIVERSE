@@ -16,7 +16,9 @@
 //!     Disk, its volume must be confirmed; outside it in Memory, or unreadable, the start is
 //!     blocked;
 //!   - `Cleanup`: in Memory, what lies under that folder is deleted at +5 s, +30 s and +120 s after
-//!     a web view process fails, every 60 s, and at exit, following no link and counting only;
+//!     a web view process fails, every 60 s, and at exit, following no link and counting only; in
+//!     Disk it is kept until the copy may not stay, then deleted the same way, the first time at
+//!     once (`follow_reports`, `web_view_failed`: RV-G2-C1);
 //!   - `inprivate_verdict`: in Memory, the web view's profile must read InPrivate within 5 s;
 //!   - `stops_key` and `keeps_menu_item`: Save As and Print are off on every PC (§3.10), and the
 //!     context menu keeps no item of the spelling group (RV-G2-B1).
@@ -33,6 +35,7 @@ use std::time::{Duration, Instant};
 use tauri::utils::config::WindowConfig;
 use tokio::sync::Notify;
 
+use crate::commands::{ProtectionState, Shell, WriteGate};
 use crate::web_folder::{lies_inside, note, Mode, Swept};
 
 /// What wry passes to WebView2 when a window sets no arguments of its own (wry-0.58.2
@@ -86,8 +89,9 @@ pub const MENU_ITEMS_KEPT: [&str; 8] = [
     "redo",
 ];
 
-/// After a web view process fails, in Memory: when what lies under the crash-report folder is
-/// deleted (Crashpad writes asynchronously, so one deletion could miss a file).
+/// After a web view process fails, wherever the crash reports are deleted (Memory, or Disk once its
+/// copy may not stay): when what lies under the crash-report folder is deleted (Crashpad writes
+/// asynchronously, so one deletion could miss a file).
 pub const CLEANUP_AFTER_FAILURE: [Duration; 3] = [
     Duration::from_secs(5),
     Duration::from_secs(30),
@@ -420,8 +424,8 @@ pub fn nearest_existing(path: &Path) -> Option<PathBuf> {
         .find_map(|candidate| std::fs::canonicalize(candidate).ok())
 }
 
-/// When the crash reports are deleted, in Memory, on the session's steady clock: `CLEANUP_EVERY`
-/// from the start, and `CLEANUP_AFTER_FAILURE` after each failed process.
+/// When the crash reports are deleted, on the session's steady clock: `CLEANUP_EVERY` from the
+/// start, and `CLEANUP_AFTER_FAILURE` after each failed process.
 #[derive(Debug)]
 pub struct Cleanup {
     regular: Duration,
@@ -429,10 +433,19 @@ pub struct Cleanup {
 }
 
 impl Cleanup {
-    /// A schedule started at `now`.
+    /// A schedule started at `now` (Memory's, from the window).
     pub fn new(now: Duration) -> Self {
         Self {
             regular: now + CLEANUP_EVERY,
+            after_failure: Vec::new(),
+        }
+    }
+
+    /// A schedule started at `now` whose first deletion is due at once (Disk's, from the moment
+    /// its copy may not stay: RV-G2-C1).
+    pub fn at_once(now: Duration) -> Self {
+        Self {
+            regular: now,
             after_failure: Vec::new(),
         }
     }
@@ -561,19 +574,21 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 // --- The running process's guards (window.rs) -------------------------------------------------------
 
 /// The web view's guards in the running process (src/window.rs, in Tauri's managed state): the
-/// attempts stopped, and, in Memory, the deletion of what lies under the crash-report folder.
+/// attempts stopped, and the deletion of what lies under the crash-report folder: in Memory from
+/// the window on, in Disk once its copy may not stay (`follow_reports`, RV-G2-C1).
 #[derive(Debug, Default)]
 pub struct Guards {
     pub stopped: Stopped,
     reports: OnceLock<Reports>,
 }
 
-/// In Memory: the crash-report folder whose contents are deleted, and when.
+/// The crash-report folder whose contents are deleted, and, once the deletions have started,
+/// when: none while a Disk process keeps them.
 #[derive(Debug)]
 struct Reports {
     folder: PathBuf,
     started: Instant,
-    schedule: Mutex<Cleanup>,
+    schedule: Mutex<Option<Cleanup>>,
     wake: Condvar,
 }
 
@@ -590,34 +605,85 @@ impl Guards {
     /// started it: once per process, and false if its thread could not start (the deletion at exit
     /// still runs).
     pub fn delete_reports_in(self: &Arc<Self>, folder: PathBuf) -> bool {
+        self.keep_reports_in(folder) && self.start_deletions(Cleanup::new)
+    }
+
+    /// In Disk, once the window exists: `folder` is kept, and nothing under it is deleted while the
+    /// disk copy may stay, as LM24's Disk case has it, until `delete_reports_now`. Whether this call
+    /// set it: once per process.
+    pub fn keep_reports_in(&self, folder: PathBuf) -> bool {
         let reports = Reports {
             folder,
             started: Instant::now(),
-            schedule: Mutex::new(Cleanup::new(Duration::ZERO)),
+            schedule: Mutex::new(None),
             wake: Condvar::new(),
         };
-        if self.reports.set(reports).is_err() {
-            return false;
-        }
-        let guards = Arc::clone(self);
-        thread::Builder::new()
-            .name("crash-reports".to_owned())
-            .spawn(move || guards.deletions())
-            .is_ok()
+        self.reports.set(reports).is_ok()
     }
 
-    /// A web view process failed (`ProcessFailed`): deletions at +5 s, +30 s and +120 s.
+    /// In Disk, once its copy may not stay (`changed`, or a failed process the write gate does not
+    /// answer `Disk` for: `web_view_failed`): Memory's deletions from now on, the first at once
+    /// (RV-G2-C1). Whether this call started them: false where they run already or no folder is
+    /// kept. If their thread cannot start, the deletion at once runs here, and the one at exit
+    /// still runs.
+    pub fn delete_reports_now(self: &Arc<Self>) -> bool {
+        self.start_deletions(Cleanup::at_once)
+    }
+
+    /// A crash-report folder is kept and nothing under it is deleted yet (Disk, before its copy may
+    /// not stay).
+    pub fn keeps_reports(&self) -> bool {
+        self.reports
+            .get()
+            .is_some_and(|reports| lock(&reports.schedule).is_none())
+    }
+
+    fn start_deletions(self: &Arc<Self>, schedule: fn(Duration) -> Cleanup) -> bool {
+        let Some(reports) = self.reports.get() else {
+            return false;
+        };
+        {
+            let mut current = lock(&reports.schedule);
+            if current.is_some() {
+                return false;
+            }
+            *current = Some(schedule(reports.now()));
+        }
+        let guards = Arc::clone(self);
+        let started = thread::Builder::new()
+            .name("crash-reports".to_owned())
+            .spawn(move || guards.deletions())
+            .is_ok();
+        if !started {
+            let due = lock(&reports.schedule)
+                .as_mut()
+                .is_some_and(|schedule| schedule.due(reports.now()));
+            if due {
+                self.delete(reports);
+            }
+        }
+        started
+    }
+
+    /// A web view process failed (`ProcessFailed`): deletions at +5 s, +30 s and +120 s, where the
+    /// deletions run.
     pub fn process_failed(&self) {
         if let Some(reports) = self.reports.get() {
-            lock(&reports.schedule).failed(reports.now());
+            if let Some(schedule) = lock(&reports.schedule).as_mut() {
+                schedule.failed(reports.now());
+            }
             reports.wake.notify_all();
         }
     }
 
-    /// At the app's exit (`RunEvent::Exit`): the last deletion, then the counts, for the log.
+    /// At the app's exit (`RunEvent::Exit`): the last deletion, where the deletions run, then the
+    /// counts, for the log.
     pub fn at_exit(&self) {
         if let Some(reports) = self.reports.get() {
-            self.delete(reports);
+            let deleting = lock(&reports.schedule).is_some();
+            if deleting {
+                self.delete(reports);
+            }
         }
         note(&self.stopped.line());
     }
@@ -634,15 +700,18 @@ impl Guards {
         };
         loop {
             let due = {
-                let mut schedule = lock(&reports.schedule);
+                let mut current = lock(&reports.schedule);
                 let now = reports.now();
+                let Some(schedule) = current.as_mut() else {
+                    return;
+                };
                 let due = schedule.due(now);
                 if !due {
                     let wait = schedule.next(now);
                     drop(
                         reports
                             .wake
-                            .wait_timeout(schedule, wait)
+                            .wait_timeout(current, wait)
                             .unwrap_or_else(PoisonError::into_inner),
                     );
                 }
@@ -653,6 +722,47 @@ impl Guards {
             }
         }
     }
+}
+
+/// The crash reports' deletion in the running process, once the window exists (`win::attach_guards`;
+/// §3.4): in Memory, from now on (`Guards::delete_reports_in`). In Disk the folder is kept while
+/// the copy may stay, and its deletions start, on Memory's schedule and the first at once, from the
+/// reading that sets `changed` (`ProtectionState::when_changed`, now if it already has), or from a
+/// failed process the write gate does not answer `Disk` for (`web_view_failed`): RV-G2-C1.
+pub fn follow_reports(
+    guards: &Arc<Guards>,
+    mode: Mode,
+    reports: Option<PathBuf>,
+    protection: &ProtectionState,
+) {
+    let Some(folder) = reports else {
+        return;
+    };
+    match mode {
+        Mode::Memory => {
+            guards.delete_reports_in(folder);
+        }
+        Mode::Disk => {
+            if guards.keep_reports_in(folder) {
+                let deletes = Arc::clone(guards);
+                protection.when_changed(Arc::new(move || {
+                    deletes.delete_reports_now();
+                }));
+            }
+        }
+    }
+}
+
+/// A web view process failed (`ProcessFailed`, on every PC; a dump may follow). Where a Disk
+/// process keeps its crash reports, the write gate is asked first, renewing a stale reading: unless
+/// it answers `Disk`, the deletions start (`Guards::delete_reports_now`). A renewal that refuses
+/// sets `changed`, and one that fails counts as not confirmed (RV-G2-C1). Then the deletions after
+/// a failure, where they run (`Guards::process_failed`).
+pub async fn web_view_failed(shell: &Shell, guards: &Arc<Guards>, held: bool) {
+    if guards.keeps_reports() && shell.write_gate(held).await != WriteGate::Disk {
+        guards.delete_reports_now();
+    }
+    guards.process_failed();
 }
 
 /// `Guards::at_exit` for the app's own guards, if setup made them (src/lib.rs, `RunEvent::Exit`).
@@ -710,12 +820,13 @@ pub mod win {
     use windows_core::{Interface, BOOL, HSTRING, PCWSTR, PWSTR};
 
     use super::{
-        browser_args, executable_name, inprivate_verdict, judge_crash_folder, judge_policies,
-        keeps_menu_item, policies_line, policy_value_names, read_policies, stops_key, CrashReports,
-        Guard, Guards, Hive, InPrivate, MenuItemKind, ProtectionCheck, RegistryValue, Stopped,
-        INPRIVATE_LIMIT,
+        browser_args, executable_name, follow_reports, inprivate_verdict, judge_crash_folder,
+        judge_policies, keeps_menu_item, policies_line, policy_value_names, read_policies,
+        stops_key, web_view_failed, CrashReports, Guard, Guards, Hive, InPrivate, MenuItemKind,
+        ProtectionCheck, RegistryValue, Stopped, INPRIVATE_LIMIT,
     };
     use crate::commands::Shell;
+    use crate::instance::InstanceLock;
     use crate::protection::Item;
     use crate::web_folder::{self, note, Mode};
 
@@ -783,35 +894,32 @@ pub mod win {
     }
 
     /// Once the window is built (§3.2, §3.4, §3.10): Save As and Print off on every PC (the keys,
-    /// the context menu and Save As itself); in Memory, the crash reports' deletion, moved by each
-    /// failed process, and the InPrivate check, whose verdict sets `Shell.protection.check` (in
-    /// Disk the check is passed here, unless something before the window blocked it). A web view
-    /// that could not be given its handlers fails the start: Save As would stay open.
+    /// the context menu and Save As itself); the crash reports' deletion (`follow_reports`: in
+    /// Memory from now on, in Disk once its copy may not stay), moved by each failed process,
+    /// whose handler is attached on every PC (`web_view_failed`, RV-G2-C1); in Memory, the
+    /// InPrivate check, whose verdict sets `Shell.protection.check` (in Disk the check is passed
+    /// here, unless something before the window blocked it). A web view that could not be given
+    /// its handlers fails the start: Save As would stay open.
     pub fn attach_guards<R: Runtime>(
         window: &WebviewWindow<R>,
         mode: Mode,
         guards: &Arc<Guards>,
         reports: Option<PathBuf>,
     ) -> Result<(), String> {
-        let deletes = match (mode, reports) {
-            (Mode::Memory, Some(folder)) => {
-                guards.delete_reports_in(folder);
-                true
-            }
-            _ => false,
-        };
+        let app = window.app_handle().clone();
+        follow_reports(guards, mode, reports, &app.state::<Shell>().protection);
         let (sent, attached) = mpsc::channel();
         let handlers = Arc::clone(guards);
+        let failed = app.clone();
         window
             .with_webview(move |webview| {
-                let outcome = attach(&webview.controller(), &handlers, deletes);
+                let outcome = attach(&webview.controller(), &handlers, failed);
                 let _ = sent.send(outcome.map_err(|error| error.to_string()));
             })
             .map_err(|error| error.to_string())?;
         attached.try_recv().unwrap_or_else(|_| {
             Err("the web view was not given its Save As and Print handlers in setup".to_owned())
         })?;
-        let app = window.app_handle().clone();
         if mode == Mode::Disk {
             app.state::<Shell>().protection.check.set(Ok(()));
             return Ok(());
@@ -850,11 +958,12 @@ pub mod win {
         app.state::<Shell>().protection.check.set(verdict);
     }
 
-    /// The handlers, on the web view's own thread (the main thread, inside `with_webview`).
-    fn attach(
+    /// The handlers, on the web view's own thread (the main thread, inside `with_webview`). A failed
+    /// process is handled on the async runtime (`web_view_failed` may renew a reading).
+    fn attach<R: Runtime>(
         controller: &ICoreWebView2Controller,
         guards: &Arc<Guards>,
-        deletes: bool,
+        app: tauri::AppHandle<R>,
     ) -> windows_core::Result<()> {
         let keys = Arc::clone(guards);
         let keys = AcceleratorKeyPressedEventHandler::create(Box::new(move |_, args| match args {
@@ -873,7 +982,11 @@ pub mod win {
         }));
         let failures = Arc::clone(guards);
         let failures = ProcessFailedEventHandler::create(Box::new(move |_, _| {
-            failures.process_failed();
+            let (app, guards) = (app.clone(), Arc::clone(&failures));
+            tauri::async_runtime::spawn(async move {
+                let held = app.try_state::<InstanceLock>().is_some();
+                web_view_failed(&app.state::<Shell>(), &guards, held).await;
+            });
             Ok(())
         }));
         let mut token = 0i64;
@@ -899,9 +1012,7 @@ pub mod win {
                     "[webview] no ICoreWebView2_25: Save As is stopped at its keys and in the menu",
                 ),
             }
-            if deletes {
-                webview.add_ProcessFailed(&failures, &mut token)?;
-            }
+            webview.add_ProcessFailed(&failures, &mut token)?;
         }
         Ok(())
     }
@@ -1565,6 +1676,13 @@ mod tests {
         late.failed(s(1));
         assert!(late.due(s(500)));
         assert!(!late.due(s(501)));
+        // Disk's, from the moment its copy may not stay (RV-G2-C1): due at once, then every 60 s.
+        let mut now = Cleanup::at_once(s(300));
+        assert_eq!(now.next(s(300)), s(0));
+        assert!(now.due(s(300)));
+        assert!(!now.due(s(301)));
+        assert_eq!(now.next(s(301)), s(59));
+        assert!(now.due(s(360)));
 
         // The deletion: everything under the folder, links removed and never followed.
         let root = tempfile::tempdir().unwrap();
@@ -1623,12 +1741,29 @@ mod tests {
         // Counted as the sweep counts: each entry directly under the folder.
         assert_eq!(guards.stopped.reports_deleted.load(Ordering::Relaxed), 2);
         assert!(kept.join("member.txt").exists(), "only the folder given");
-        // Without a folder (Disk, or a folder that blocked the start), the exit deletes nothing.
+        // Without a folder (a folder that blocked the start), the exit deletes nothing.
         let disk = Guards::default();
         disk.process_failed();
         disk.at_exit();
         assert_eq!(disk.stopped.reports_deleted.load(Ordering::Relaxed), 0);
         assert!(disk.stopped.line().contains("crash reports deleted: 0"));
+        // In Disk the folder is kept: a failure and the exit delete nothing until the deletions
+        // start (`delete_reports_now`, RV-G2-C1), once.
+        let kept_reports = root.path().join("Crashpad-kept");
+        fs::create_dir_all(&kept_reports).unwrap();
+        fs::write(kept_reports.join("c.dmp"), b"dump").unwrap();
+        let disk = Arc::new(Guards::default());
+        assert!(!disk.delete_reports_now(), "no folder kept yet");
+        assert!(disk.keep_reports_in(kept_reports.clone()));
+        assert!(disk.keeps_reports());
+        disk.process_failed();
+        disk.at_exit();
+        assert_eq!(fs::read_dir(&kept_reports).unwrap().count(), 1, "kept");
+        assert!(disk.delete_reports_now());
+        assert!(!disk.delete_reports_now(), "started once");
+        assert!(!disk.keeps_reports());
+        disk.at_exit();
+        assert_eq!(fs::read_dir(&kept_reports).unwrap().count(), 0);
     }
 
     #[test]

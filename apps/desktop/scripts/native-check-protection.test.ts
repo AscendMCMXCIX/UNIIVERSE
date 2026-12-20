@@ -607,6 +607,7 @@ describe("LM26: a change mid-session", () => {
     third: { loaded: true, ms: 30 },
     after: { private: 1, tmp: 0 },
     snapshot: false,
+    crash: { crashed: true, appeared: 1000, gone: 5200, inside: 1, outside: 0 },
     resumed: done,
     relaunched: attached,
     back: diskStatus(),
@@ -628,6 +629,23 @@ describe("LM26: a change mid-session", () => {
     expect(lm26Verdict({ ...good(), after: { private: 1, tmp: 1 } }).status).toBe("fail");
     expect(lm26Verdict({ ...good(), snapshot: true }).status).toBe("fail");
     expect(lm26Verdict({ ...good(), second: { loaded: false, ms: null } }).status).toBe("fail");
+  });
+
+  it("fails when, after changed, a renderer crash's dump stays in the web folder past 2 minutes, never appears, or lands outside it (RV-G2-C1)", () => {
+    for (const crash of [
+      { crashed: true, appeared: 1000, gone: null, inside: 1, outside: 0 },
+      { crashed: true, appeared: 1000, gone: CRASH_GONE_WITHIN + 1, inside: 1, outside: 0 },
+      { crashed: true, appeared: null, gone: null, inside: 0, outside: 0 },
+      { crashed: true, appeared: 1000, gone: 5200, inside: 1, outside: 1 },
+      { crashed: false, appeared: null, gone: null, inside: 0, outside: 0 },
+      null,
+    ]) {
+      const verdict = lm26Verdict({ ...good(), crash });
+      expect(verdict.status, verdict.detail).toBe("fail");
+      expect(verdict.detail).toContain("a renderer crash after changed:");
+      quiet(verdict.detail);
+    }
+    expect(lm26Verdict(good()).detail).toContain("a renderer crash after changed: a dump appeared after 1.0 s, gone after 5.2 s; 1 inside the web folder at most, 0 outside it");
   });
 
   it("fails without its controls: a first picture not kept, a reading not stale before the suspension, a Disk session that did not open", () => {
@@ -664,6 +682,7 @@ describe("LM26: a change mid-session", () => {
       "picture",
       "pictureFiles",
       "hasSnapshot",
+      "crashPage gone",
       "close",
       "diskPass Resume",
       "launch keep {}",

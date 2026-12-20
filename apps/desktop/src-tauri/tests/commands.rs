@@ -43,7 +43,9 @@ use uniiverse_desktop::web_folder::{
     self, carry_out, new_folder_id, owner_tag, plan_start, FolderId, FolderState, Holder, Mode,
     Notice, Outcome, OwnerTag, Plan, Read, StartSteps, State, Why, FORMAT, WEB_ROOT,
 };
-use uniiverse_desktop::webview_env::{inprivate_verdict, Guard, InPrivate};
+use uniiverse_desktop::webview_env::{
+    follow_reports, inprivate_verdict, web_view_failed, Guard, Guards, InPrivate,
+};
 
 const VERSION: &str = "9.8.7-test.1";
 const IDENTIFIER: &str = "app.uniiverse.desktop.test";
@@ -4602,6 +4604,157 @@ async fn changed_after_refusal() {
     h.sign_in(1).await.unwrap();
     assert!(h.app.0.shell.record_reading(refusing(), false));
     assert_eq!(h.stored_snapshot().unwrap()["label"], "Demo");
+}
+
+/// A crash-report folder under `root` as a failed web view process leaves it: a dump in `reports`
+/// and Crashpad's settings, two entries directly under it (the sweep counts each once).
+fn crash_folder(root: &Path) -> PathBuf {
+    let folder = root.join("Crashpad");
+    fs::create_dir_all(folder.join("reports")).unwrap();
+    fs::write(folder.join("reports").join("a.dmp"), b"dump").unwrap();
+    fs::write(folder.join("settings.dat"), b"settings").unwrap();
+    folder
+}
+
+/// How many entries `folder` holds.
+fn entries(folder: &Path) -> usize {
+    fs::read_dir(folder).map_or(0, Iterator::count)
+}
+
+/// The crash reports' count of entries deleted, once it reaches `n` or after 5 s (the deletion at
+/// once runs on the guards' own thread).
+async fn deleted(guards: &Guards, n: usize) -> usize {
+    let started = Instant::now();
+    loop {
+        let count = guards.stopped.reports_deleted.load(Ordering::SeqCst);
+        if count >= n || started.elapsed() > Duration::from_secs(5) {
+            return count;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+#[tokio::test]
+async fn c1_a_disk_process_deletes_its_crash_reports_once_changed() {
+    // RV-G2-C1: a Disk process keeps WebView2's crash reports in the web folder while the disk
+    // copy may stay. A failed web view process asks the write gate, which renews a stale reading;
+    // a renewal that refuses sets `changed`: the dump is deleted at once, then after each failure
+    // and at exit, and counted.
+    let h = harness().await;
+    let shell = &h.app.0.shell;
+    let renewals = h.disk(vec![refusing()]);
+    let root = tempfile::tempdir().unwrap();
+    let folder = crash_folder(root.path());
+    let guards = Arc::new(Guards::default());
+    follow_reports(&guards, Mode::Disk, Some(folder.clone()), &shell.protection);
+    assert_eq!(entries(&folder), 2, "kept while the disk copy may stay");
+    h.advance(61_000);
+    web_view_failed(shell, &guards, true).await;
+    assert_eq!(deleted(&guards, 2).await, 2, "deleted at once once changed");
+    assert_eq!(entries(&folder), 0);
+    assert!(folder.is_dir(), "the folder itself stays");
+    assert_eq!(renewals.load(Ordering::SeqCst), 1);
+    assert!(shell.protection.changed());
+    // A later dump: the next failure moves the deletions, and the exit deletes it.
+    fs::write(folder.join("b.dmp"), b"dump").unwrap();
+    web_view_failed(shell, &guards, true).await;
+    guards.at_exit();
+    assert_eq!(entries(&folder), 0, "deleted at exit");
+    assert_eq!(guards.stopped.reports_deleted.load(Ordering::SeqCst), 3);
+    assert_eq!(
+        renewals.load(Ordering::SeqCst),
+        1,
+        "changed: nothing reads again"
+    );
+
+    // A renewal that confirms: the dump stays (LM24's Disk case), and nothing is counted.
+    let h = harness().await;
+    let shell = &h.app.0.shell;
+    let renewals = h.disk(vec![reading(true, None, None)]);
+    let root = tempfile::tempdir().unwrap();
+    let folder = crash_folder(root.path());
+    let guards = Arc::new(Guards::default());
+    follow_reports(&guards, Mode::Disk, Some(folder.clone()), &shell.protection);
+    h.advance(61_000);
+    web_view_failed(shell, &guards, true).await;
+    assert_eq!(renewals.load(Ordering::SeqCst), 1);
+    assert!(!shell.protection.changed());
+    // A fresh reading: no renewal, and the dump stays too.
+    web_view_failed(shell, &guards, true).await;
+    assert_eq!(renewals.load(Ordering::SeqCst), 1);
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    guards.at_exit();
+    assert_eq!(entries(&folder), 2, "a confirming reading keeps the dump");
+    assert_eq!(guards.stopped.reports_deleted.load(Ordering::SeqCst), 0);
+
+    // A renewal that fails counts as not confirmed: deleted, though `changed` is not set.
+    let h = harness().await;
+    let shell = &h.app.0.shell;
+    let renewals = h.disk(Vec::new());
+    let root = tempfile::tempdir().unwrap();
+    let folder = crash_folder(root.path());
+    let guards = Arc::new(Guards::default());
+    follow_reports(&guards, Mode::Disk, Some(folder.clone()), &shell.protection);
+    h.advance(61_000);
+    web_view_failed(shell, &guards, true).await;
+    assert_eq!(renewals.load(Ordering::SeqCst), 1);
+    assert!(!shell.protection.changed());
+    assert_eq!(deleted(&guards, 2).await, 2, "a failed renewal: deleted");
+    assert_eq!(entries(&folder), 0);
+
+    // `changed` with no failed process: a write's renewal refuses after the window exists, or the
+    // start's full reading refused before it. Deleted at once either way.
+    let h = harness().await;
+    let shell = &h.app.0.shell;
+    h.disk(vec![refusing()]);
+    let root = tempfile::tempdir().unwrap();
+    let folder = crash_folder(root.path());
+    let guards = Arc::new(Guards::default());
+    follow_reports(&guards, Mode::Disk, Some(folder.clone()), &shell.protection);
+    h.advance(61_000);
+    assert_eq!(shell.write_gate(true).await, WriteGate::Changed);
+    assert_eq!(deleted(&guards, 2).await, 2, "a write's refusing renewal");
+    assert_eq!(entries(&folder), 0);
+    let h = harness().await;
+    let shell = &h.app.0.shell;
+    h.disk(Vec::new());
+    assert!(shell.record_reading(refusing(), true));
+    let root = tempfile::tempdir().unwrap();
+    let folder = crash_folder(root.path());
+    let guards = Arc::new(Guards::default());
+    follow_reports(&guards, Mode::Disk, Some(folder.clone()), &shell.protection);
+    assert_eq!(deleted(&guards, 2).await, 2, "changed before the window");
+    assert_eq!(entries(&folder), 0);
+
+    // A Disk start the protection checks blocked writes nothing (`WriteGate::Memory`): a failed
+    // process starts the deletions too.
+    let h = harness_of(quick(), Some(FolderState::Own), Some(Err(Guard::Policies))).await;
+    let shell = &h.app.0.shell;
+    h.disk(Vec::new());
+    let root = tempfile::tempdir().unwrap();
+    let folder = crash_folder(root.path());
+    let guards = Arc::new(Guards::default());
+    follow_reports(&guards, Mode::Disk, Some(folder.clone()), &shell.protection);
+    web_view_failed(shell, &guards, true).await;
+    assert_eq!(deleted(&guards, 2).await, 2, "a blocked Disk start");
+
+    // Memory, as before: the deletions run from the start; a failure moves them, the exit deletes.
+    let h = harness().await;
+    let shell = &h.app.0.shell;
+    assert!(shell.protection.set_mode(Mode::Memory));
+    let root = tempfile::tempdir().unwrap();
+    let folder = crash_folder(root.path());
+    let guards = Arc::new(Guards::default());
+    follow_reports(
+        &guards,
+        Mode::Memory,
+        Some(folder.clone()),
+        &shell.protection,
+    );
+    web_view_failed(shell, &guards, true).await;
+    guards.at_exit();
+    assert_eq!(entries(&folder), 0);
+    assert_eq!(guards.stopped.reports_deleted.load(Ordering::SeqCst), 2);
 }
 
 #[tokio::test]

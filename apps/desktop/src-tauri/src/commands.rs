@@ -308,6 +308,11 @@ pub fn relay(route: Route, gate: WriteGate) -> Result<bool> {
 /// folders; tests give their own). Run on a blocking thread, waited for up to `RENEW_LIMIT`.
 pub type Renewer = Arc<dyn Fn() -> Reading + Send + Sync>;
 
+/// What a Disk process does once `changed` (`ProtectionState::when_changed`): window.rs's starts
+/// the deletion of WebView2's crash reports in the web folder (`webview_env::follow_reports`,
+/// RV-G2-C1). It may run more than once.
+pub type ChangedHook = Arc<dyn Fn() + Send + Sync>;
+
 /// The drive's protection as this process read it (K17; encryption-gate.md §2.4, §2.5, §3.11):
 /// the mode the start decided, which never changes within a process; the latest reading with the
 /// steady time it was recorded; the last full reading that confirmed; whether a reading refused
@@ -336,6 +341,9 @@ struct Readings {
     refused: bool,
     /// The residual places that are not confirmed, from the latest full reading (§2.3).
     residual: Vec<Residual>,
+    /// Run once `changed` (`when_changed`): kept under the same lock as `refused`, so that a hook
+    /// set as a reading refuses is run by one of the two, or both.
+    on_changed: Option<ChangedHook>,
 }
 
 impl ProtectionState {
@@ -399,6 +407,28 @@ impl ProtectionState {
     /// The reading a write renews a stale one with; the first set stays.
     pub fn set_renewer(&self, renewer: Renewer) -> bool {
         self.renewer.set(renewer).is_ok()
+    }
+
+    /// Runs `hook` once `changed` (§2.5): now if it already is, otherwise after the reading that
+    /// sets it (`Shell::record_reading`). The first hook set stays; whether this call set it.
+    pub fn when_changed(&self, hook: ChangedHook) -> bool {
+        let (set, now) = {
+            let mut readings = lock(&self.readings);
+            let set = readings.on_changed.is_none();
+            if set {
+                readings.on_changed = Some(Arc::clone(&hook));
+            }
+            (set, readings.refused && self.mode() == Mode::Disk)
+        };
+        if set && now {
+            hook();
+        }
+        set
+    }
+
+    /// The hook `changed` runs, if one was set.
+    fn changed_hook(&self) -> Option<ChangedHook> {
+        lock(&self.readings).on_changed.clone()
     }
 
     /// What a write may do at `now` without a new reading; none when a Disk process's last full
@@ -694,11 +724,16 @@ impl Shell {
 
     /// Keeps `reading` as the latest, with the steady time now. A reading that refuses in a Disk
     /// process sets `changed` (encryption-gate.md §2.5): the record's snapshot is stripped then,
-    /// in a process that holds the instance lock (`held`). Whether this reading set `changed`.
+    /// in a process that holds the instance lock (`held`), and the hook window.rs set runs (the
+    /// crash reports' deletion, `ProtectionState::when_changed`). Whether this reading set
+    /// `changed`.
     pub fn record_reading(&self, reading: Reading, held: bool) -> bool {
         let changed = self.protection.record(reading, self.clock.steady());
         if changed {
             self.strip_snapshot(held);
+            if let Some(hook) = self.protection.changed_hook() {
+                hook();
+            }
         }
         changed
     }
