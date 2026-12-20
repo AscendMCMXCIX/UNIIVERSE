@@ -2212,14 +2212,18 @@ async fn o8_the_status_names_the_copy_s_mode_and_the_drive_s_protection() {
     // A Disk start, its reading confirmed: no reason, no drive.
     let shell = &h.app.0.shell;
     assert!(shell.protection.set_mode(Mode::Disk));
-    shell.record_reading(reading(true, None, None), true);
+    shell.record_reading(reading(true, None, None), shell.steady(), true);
     let value = shown(&status(&h.app, false).await.unwrap());
     assert_eq!(value["copy"], "disk");
     assert_eq!(value["reason"], Value::Null);
     assert_eq!(value["drive"], Value::Null);
     // The mode never changes within a process; the reason and the drive follow the latest reading.
     assert!(!shell.protection.set_mode(Mode::Memory));
-    shell.record_reading(reading(false, Some(Reason::Suspended), Some('D')), true);
+    shell.record_reading(
+        reading(false, Some(Reason::Suspended), Some('D')),
+        shell.steady(),
+        true,
+    );
     let value = shown(&status(&h.app, false).await.unwrap());
     assert_eq!(value["copy"], "disk");
     assert_eq!(value["reason"], "suspended");
@@ -2228,13 +2232,17 @@ async fn o8_the_status_names_the_copy_s_mode_and_the_drive_s_protection() {
     let h = harness().await;
     let shell = &h.app.0.shell;
     assert!(shell.protection.set_mode(Mode::Memory));
-    shell.record_reading(reading(false, Some(Reason::Off), Some('C')), true);
+    shell.record_reading(
+        reading(false, Some(Reason::Off), Some('C')),
+        shell.steady(),
+        true,
+    );
     let value = shown(&status(&h.app, false).await.unwrap());
     assert_eq!(
         (&value["copy"], &value["reason"], &value["drive"]),
         (&json!("memory"), &json!("off"), &json!("C"))
     );
-    shell.record_reading(reading(false, None, None), true);
+    shell.record_reading(reading(false, None, None), shell.steady(), true);
     assert_eq!(
         shown(&status(&h.app, false).await.unwrap())["reason"],
         "unknown"
@@ -4052,7 +4060,7 @@ impl Harness {
     fn disk(&self, renewals: Vec<Reading>) -> Arc<AtomicUsize> {
         let shell = &self.app.0.shell;
         assert!(shell.protection.set_mode(Mode::Disk));
-        assert!(!shell.record_reading(reading(true, None, None), true));
+        assert!(!shell.record_reading(reading(true, None, None), shell.steady(), true));
         let queue = Mutex::new(VecDeque::from(renewals));
         let count = Arc::new(AtomicUsize::new(0));
         let counted = Arc::clone(&count);
@@ -4115,7 +4123,7 @@ async fn keep_snapshot_rules() {
     let h = harness().await;
     let shell = &h.app.0.shell;
     assert!(shell.protection.set_mode(Mode::Disk));
-    shell.record_reading(gate_only(), true);
+    shell.record_reading(gate_only(), shell.steady(), true);
     h.sign_in(1).await.unwrap();
     assert_eq!(h.stored_snapshot(), None);
     assert_eq!(h.shown_snapshot().await.unwrap()["label"], "Demo");
@@ -4232,7 +4240,7 @@ async fn write_freshness() {
     let mut partial = reading(true, None, None);
     partial.full = false;
     partial.shell_ms = None;
-    shell.record_reading(partial, true);
+    shell.record_reading(partial, shell.steady(), true);
     assert_eq!(
         shell.write_gate(true).await,
         WriteGate::Unread,
@@ -4296,7 +4304,11 @@ async fn a_reading_s_freshness_counts_from_its_start() {
     // 60 s after the renewal began (55 s after it was recorded): served without a reading.
     h.advance(55_000);
     assert_eq!(shell.write_gate(true).await, WriteGate::Disk);
-    assert_eq!(count.load(Ordering::SeqCst), 1, "60 s after the renewal began");
+    assert_eq!(
+        count.load(Ordering::SeqCst),
+        1,
+        "60 s after the renewal began"
+    );
     // 61 s after it began: read again, though it was recorded only 56 s ago.
     h.advance(1_000);
     assert_eq!(shell.write_gate(true).await, WriteGate::Disk);
@@ -4304,6 +4316,48 @@ async fn a_reading_s_freshness_counts_from_its_start() {
         count.load(Ordering::SeqCst),
         2,
         "61 s after the renewal began: read again"
+    );
+}
+
+/// RV-G2-A3: a reading that began before the latest (the start's full reading, completed on its
+/// own thread after a write's renewal) replaces neither the latest nor the confirming one. A
+/// refusal that began earlier still sets `changed`, and the status's reason and drive say what
+/// refused.
+#[tokio::test]
+async fn an_older_reading_recorded_late_replaces_no_newer_one() {
+    let h = harness().await;
+    let shell = &h.app.0.shell;
+    assert!(shell.protection.set_mode(Mode::Disk));
+    // The start's reading began first; a write's renewal began 3 s later and was recorded first.
+    let start = shell.steady();
+    h.advance(3_000);
+    let renewal = shell.steady();
+    let newer = reading(true, None, None);
+    assert!(!shell.record_reading(newer.clone(), renewal, true));
+    // The start's full reading comes in after it: it confirms the gate but not the profile.
+    assert!(!shell.record_reading(gate_only(), start, true));
+    assert_eq!(
+        shell.protection.latest(),
+        Some((newer, renewal)),
+        "the newer reading stays the latest"
+    );
+    assert!(
+        shell.keeps_snapshot(),
+        "the newer reading, which confirmed the profile's volumes, still decides"
+    );
+    // The renewal's reading serves the writes until 60 s after it began; no renewer: unread.
+    h.advance(60_000);
+    assert_eq!(shell.write_gate(true).await, WriteGate::Disk);
+    h.advance(1);
+    assert_eq!(shell.write_gate(true).await, WriteGate::Unread);
+    // A refusal that began before the latest still sets `changed`, and becomes the latest.
+    assert!(shell.record_reading(refusing(), start, true));
+    assert!(shell.protection.changed());
+    assert_eq!(shell.write_gate(true).await, WriteGate::Changed);
+    assert_eq!(
+        shell.protection.latest(),
+        Some((refusing(), start)),
+        "the status says what refused"
     );
 }
 
@@ -4407,7 +4461,7 @@ async fn changed_after_refusal() {
     let shell = &h.app.0.shell;
     assert!(!shell.protection.changed());
     assert!(
-        shell.record_reading(refusing(), true),
+        shell.record_reading(refusing(), shell.steady(), true),
         "the reading set changed"
     );
     let value = shown(&status(&h.app, false).await.unwrap());
@@ -4423,16 +4477,16 @@ async fn changed_after_refusal() {
         "kept in memory"
     );
     // A later confirming reading does not undo it; the next refusing one sets nothing new.
-    assert!(!shell.record_reading(reading(true, None, None), true));
+    assert!(!shell.record_reading(reading(true, None, None), shell.steady(), true));
     assert!(shell.protection.changed());
     assert_eq!(shell.write_gate(true).await, WriteGate::Changed);
-    assert!(!shell.record_reading(refusing(), true));
+    assert!(!shell.record_reading(refusing(), shell.steady(), true));
     // A failed reading does not set `changed`; it holds only its write.
     let h = harness().await;
     h.disk(Vec::new());
     h.sign_in(1).await.unwrap();
     let shell = &h.app.0.shell;
-    assert!(!shell.record_reading(failing(), true));
+    assert!(!shell.record_reading(failing(), shell.steady(), true));
     assert!(!shell.protection.changed());
     assert_eq!(
         h.stored_snapshot().unwrap()["label"],
@@ -4446,20 +4500,24 @@ async fn changed_after_refusal() {
     // A partial reading that refuses (no shell answer yet) is no full reading: no `changed`.
     let mut partial = refusing();
     partial.full = false;
-    assert!(!shell.record_reading(partial, true));
+    assert!(!shell.record_reading(partial, shell.steady(), true));
     assert!(!shell.protection.changed());
     // In Memory a refusing reading changes nothing: `changed` is a Disk process's.
     let h = harness().await;
     let shell = &h.app.0.shell;
     assert!(shell.protection.set_mode(Mode::Memory));
     h.sign_in(1).await.unwrap();
-    assert!(!shell.record_reading(refusing(), true));
+    assert!(!shell.record_reading(refusing(), shell.steady(), true));
     assert!(!shell.protection.changed());
     // Without the instance lock nothing is stripped (one writer for the credential, P8D-08).
     let h = harness().await;
     h.disk(Vec::new());
     h.sign_in(1).await.unwrap();
-    assert!(h.app.0.shell.record_reading(refusing(), false));
+    assert!(h
+        .app
+        .0
+        .shell
+        .record_reading(refusing(), h.app.0.shell.steady(), false));
     assert_eq!(h.stored_snapshot().unwrap()["label"], "Demo");
 }
 
@@ -4554,7 +4612,7 @@ async fn status_shape() {
             drive: None,
         },
     ];
-    shell.record_reading(full, true);
+    shell.record_reading(full, shell.steady(), true);
     shell.protection.mark_removed();
     let value = shown(&status(&h.app, false).await.unwrap());
     assert_eq!(
@@ -4574,7 +4632,7 @@ async fn status_shape() {
     // A partial reading keeps the residual places of the last full one.
     let mut partial = refusing();
     partial.full = false;
-    shell.record_reading(partial, true);
+    shell.record_reading(partial, shell.steady(), true);
     let value = shown(&status(&h.app, false).await.unwrap());
     assert_eq!(value["residual"].as_array().unwrap().len(), 2);
     assert_eq!(value["changed"], false);

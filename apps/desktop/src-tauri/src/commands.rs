@@ -78,7 +78,8 @@ pub const RESTART_DELAY: Duration = Duration::from_millis(100);
 /// policies, its crash-report folder, and in Memory the InPrivate check): with no result by then,
 /// the start is blocked (`protection`).
 pub const PROTECTION_CHECK_LIMIT: Duration = Duration::from_secs(5);
-/// How long a full confirming reading serves the writes of member data (encryption-gate.md §2.4).
+/// How long a full confirming reading serves the writes of member data (encryption-gate.md §2.4),
+/// counted from when the reading began (RV-G2-A3).
 pub const READING_FRESH_FOR: Duration = Duration::from_secs(60);
 /// How long a write waits for a staler reading to be renewed (encryption-gate.md §2.4).
 pub const RENEW_LIMIT: Duration = Duration::from_secs(5);
@@ -310,7 +311,7 @@ pub type Renewer = Arc<dyn Fn() -> Reading + Send + Sync>;
 
 /// The drive's protection as this process read it (K17; encryption-gate.md §2.4, §2.5, §3.11):
 /// the mode the start decided, which never changes within a process; the latest reading with the
-/// steady time it was recorded; the last full reading that confirmed; whether a reading refused
+/// steady time it began; the last full reading that confirmed; whether a reading refused
 /// (in Disk, `changed`); the residual places; whether the start removed a disk copy; and the
 /// start's protection checks (8ab).
 #[derive(Default)]
@@ -326,11 +327,14 @@ pub struct ProtectionState {
     renewing: tokio::sync::Mutex<()>,
 }
 
+/// Each reading is kept with the steady time it began (RV-G2-A3), not the time it was recorded: a
+/// reading's answers can come up to `RENEW_LIMIT` after its start, and a write rests on what the
+/// drive was then.
 #[derive(Default)]
 struct Readings {
     latest: Option<(Reading, Duration)>,
-    /// When the last full reading that confirmed was recorded, and whether it confirmed the
-    /// profile's volumes (`keep_snapshot`, §2.2).
+    /// When the last full reading that confirmed began, and whether it confirmed the profile's
+    /// volumes (`keep_snapshot`, §2.2).
     confirmed: Option<(Duration, bool)>,
     /// A full reading refused: in a Disk process, `changed` (§2.5).
     refused: bool,
@@ -349,26 +353,42 @@ impl ProtectionState {
         self.mode.get().copied().unwrap_or(Mode::Memory)
     }
 
-    /// The latest reading, with the steady time it was recorded.
+    /// The latest reading, with the steady time it began.
     pub fn latest(&self) -> Option<(Reading, Duration)> {
         lock(&self.readings).latest.clone()
     }
 
-    /// Keeps `reading` as the latest, recorded at `at`. A full reading that confirms serves the
-    /// writes for `READING_FRESH_FOR`; one that refuses sets `changed` in a Disk process; one that
-    /// fails (no reading) changes neither. Whether this reading set `changed`.
-    fn record(&self, reading: Reading, at: Duration) -> bool {
+    /// Keeps `reading`, which began at `began`. A full reading that confirms serves the writes for
+    /// `READING_FRESH_FOR` from `began`; one that refuses sets `changed` in a Disk process; one
+    /// that fails (no reading) changes neither. A reading that began before the latest (the
+    /// start's full reading, completed on its own thread after a write's renewal) replaces neither
+    /// the latest nor the confirming one; a refusal still sets `changed`, and becomes the latest
+    /// whenever it began, so that the status's reason and drive say what refused. Whether this
+    /// reading set `changed`.
+    fn record(&self, reading: Reading, began: Duration) -> bool {
         let mut readings = lock(&self.readings);
         let was = readings.refused;
+        let refusal = reading.full && !reading.decision.confirmed && reading.decision.refused;
+        let newest = refusal
+            || readings
+                .latest
+                .as_ref()
+                .is_none_or(|(_, latest)| began >= *latest);
         if reading.full {
             if reading.decision.confirmed {
-                readings.confirmed = Some((at, reading.profile_confirmed == Some(true)));
+                if readings.confirmed.is_none_or(|(at, _)| began >= at) {
+                    readings.confirmed = Some((began, reading.profile_confirmed == Some(true)));
+                }
             } else if reading.decision.refused {
                 readings.refused = true;
             }
-            readings.residual = reading.residual.clone();
+            if newest {
+                readings.residual = reading.residual.clone();
+            }
         }
-        readings.latest = Some((reading, at));
+        if newest {
+            readings.latest = Some((reading, began));
+        }
         !was && readings.refused && self.mode() == Mode::Disk
     }
 
@@ -652,11 +672,17 @@ impl Shell {
         self.newer_state.store(true, Ordering::SeqCst);
     }
 
-    /// Keeps `reading` as the latest, with the steady time now. A reading that refuses in a Disk
+    /// The steady time now: a reading's start, taken before it begins (`record_reading`).
+    pub fn steady(&self) -> Duration {
+        self.clock.steady()
+    }
+
+    /// Keeps `reading`, which began at the steady time `began` (`steady`, taken before the reading
+    /// started): its freshness counts from then (RV-G2-A3). A reading that refuses in a Disk
     /// process sets `changed` (encryption-gate.md §2.5): the record's snapshot is stripped then,
     /// in a process that holds the instance lock (`held`). Whether this reading set `changed`.
-    pub fn record_reading(&self, reading: Reading, held: bool) -> bool {
-        let changed = self.protection.record(reading, self.clock.steady());
+    pub fn record_reading(&self, reading: Reading, began: Duration, held: bool) -> bool {
+        let changed = self.protection.record(reading, began);
         if changed {
             self.strip_snapshot(held);
         }
@@ -695,10 +721,11 @@ impl Shell {
         let Some(renew) = protection.renewer.get().cloned() else {
             return WriteGate::Unread;
         };
+        let began = self.clock.steady();
         let renewed =
             tokio::time::timeout(RENEW_LIMIT, tokio::task::spawn_blocking(move || renew()));
         if let Ok(Ok(reading)) = renewed.await {
-            self.record_reading(reading, held);
+            self.record_reading(reading, began, held);
         }
         protection
             .settled(self.clock.steady())
