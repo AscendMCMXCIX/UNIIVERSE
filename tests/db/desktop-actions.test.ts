@@ -116,7 +116,7 @@ vi.mock("@/server/actions/matches", async (original) => {
 
 import { format } from "node:util";
 import { eq, sql } from "drizzle-orm";
-import { users } from "@/server/db/schema";
+import { players, teams, users } from "@/server/db/schema";
 import { POST } from "@/app/api/desktop/actions/run/route";
 import { ACTION_ARGS_LIMIT, ACTION_BODY_LIMIT, errorDigest } from "@/server/desktop/action-call";
 import { decodeWire, encodeWire } from "@/lib/action-wire";
@@ -187,15 +187,23 @@ describe("the desktop's action call", () => {
   });
 
   it("answers a write with the cursor that holds it, and a read with none", async () => {
-    const { token } = await desktopSession(ids.pat!);
-    const { body } = await run(token, "changeDisplayNameAction", ["Pat, logged"]);
+    // A member with a player profile: capture logs only the accounts a device may hold, those linked to a player (src/server/sync/capture.ts).
+    const [team] = await handle.db.insert(teams).values({ name: "Cursor test" }).returning({ id: teams.id });
+    const [player] = await handle.db.insert(players).values({ teamId: team!.id, displayName: "Lee" }).returning({ id: players.id });
+    const lee = await createUser(handle.db, { username: "lee", password: PASSWORD, role: "player", playerId: player!.id, setupCompletedAt: new Date() });
+    const desktop = await desktopSession(lee.id);
+    // The write's own entries: those after the account's creation and its session.
+    const last = (await handle.db.execute(sql`SELECT coalesce(max(id), 0)::text AS before FROM sync_log`)) as unknown as { rows?: { before: string }[] } | { before: string }[];
+    const before = (Array.isArray(last) ? last : (last.rows ?? []))[0]!.before;
+    const { body } = await run(desktop.token, "changeDisplayNameAction", ["Lee, logged"]);
     const cursor = decodeCursor(body.cursor as string);
     expect(cursor).not.toBeNull();
     // Every change-log entry of the write is below the cursor: a device that pulls past it holds the write.
-    const rows = (await handle.db.execute(sql`SELECT xid::text AS xid FROM sync_log WHERE tbl = 'users' AND k = ${JSON.stringify([ids.pat])}::jsonb`)) as unknown as { rows?: { xid: string }[] } | { xid: string }[];
+    const rows = (await handle.db.execute(sql`SELECT xid::text AS xid FROM sync_log WHERE tbl = 'users' AND k = ${JSON.stringify([lee.id])}::jsonb AND id > ${before}::bigint`)) as unknown as { rows?: { xid: string }[] } | { xid: string }[];
     const entries = Array.isArray(rows) ? rows : (rows.rows ?? []);
     expect(entries.length).toBeGreaterThan(0);
     for (const e of entries) expect(BigInt(e.xid) < BigInt(cursor!.xid)).toBe(true);
+    const { token } = await desktopSession(ids.pat!);
     const read = await run(token, "ownSocialLinksAction", []);
     expect(read.status).toBe(200);
     expect(read.body.cursor).toBeUndefined();
