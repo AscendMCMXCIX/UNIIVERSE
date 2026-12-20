@@ -1027,7 +1027,7 @@ ADR 0022 supersedes this section's offline rules. Without a connection:
 
 **Limits and remaining risks.**
 - **R1. Phase 7 dependencies** (section 6): 7o and 7j are unbuilt, and so is the 7u merge.
-- **R2. The device clock.** A clock moved back ends a live session and keeps the hidden copy. A jump forward ends sessions early, and can bring D4 #4 forward. Someone who controls the clock can read the files anyway.
+- **R2. The device clock.** A clock moved back ends a live session and keeps the hidden copy. A jump forward ends sessions early, and can bring D4 #4 forward. Either way, a sign-out or a sign-in still has the server end the session: the token the ended record kept goes to the pending end whatever its age (PLAN-phase8.md K2; RV-N2-R1, option A). A record that D4 #4 deletes takes its token with it, so after a jump forward past the retention the server's session, if it still holds it, runs on to its own end. Someone who controls the clock can read the files anyway.
 - **R3. WebView2 remnants after the wipe:** LevelDB logs before compaction, `Web Data`, History, crash reports. N10 detects them.
   - Contingency: a native "clear browsing data and wait" command that calls `ICoreWebView2Profile2::ClearBrowsingData` with its completion handler. That is a new power, so it needs its own permission, a test and an ADR 0002 amendment.
   - Tauri's `clear_all_browsing_data` does not wait (2.5).
