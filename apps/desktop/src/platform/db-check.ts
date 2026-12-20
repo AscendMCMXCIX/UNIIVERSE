@@ -16,7 +16,7 @@
 import type { PGliteInterface } from "@electric-sql/pglite";
 import { ledgerState, type LedgerRow } from "../../../../src/server/db/migrator";
 import type { EmbeddedMigration } from "../../../../src/server/db/migrations.generated";
-import { NOT_REPLICATED, REPLICATED } from "../../../../src/sync/catalogue";
+import { CACHED, NOT_REPLICATED, REPLICATED } from "../../../../src/sync/catalogue";
 
 /** Where an opening failed: before PGlite starts (features), as it starts (open, create), or around the migrations. */
 export type CopyStage = "features" | "open" | "create" | "precheck" | "migrate" | "postcheck" | "control";
@@ -107,7 +107,7 @@ export async function precheck(client: PGliteInterface, { sealed, migrations }: 
  * tests/db/sync-catalogue.test.ts): what must exist once the migrations have run. Extra tables (one
  * a later migration drops, a test's) are not looked at.
  */
-const CATALOGUED: readonly string[] = [...REPLICATED.map((table) => table.table), ...Object.keys(NOT_REPLICATED)];
+const CATALOGUED: readonly string[] = [...REPLICATED.map((table) => table.table), ...CACHED.map((table) => table.table), ...Object.keys(NOT_REPLICATED)];
 
 const MISSING_TABLES = "SELECT n FROM unnest($1::text[]) AS n WHERE to_regclass(format('public.%I', n)) IS NULL";
 

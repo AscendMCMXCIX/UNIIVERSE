@@ -1,7 +1,6 @@
 import { sql, type SQL } from "drizzle-orm";
 import type { Db } from "@/server/db/types";
-import { REPLICATED, replicatedTable, syncedColumns, type ReplicatedTable } from "@/sync/catalogue";
-import { audienceSet } from "@/sync/audience";
+import { audienceSet, REPLICATED, replicatedTable, syncedColumns, type ReplicatedTable } from "@/sync/prototype-catalogue";
 import { tableColumns } from "@/sync/columns";
 import { SYNC_PROTOCOL, decodeCursor, encodeCursor, type PullResult, type ScopeView, type SnapshotPage, type StartResult, type TableChanges } from "@/sync/protocol";
 import type { SyncScope } from "./scope";
