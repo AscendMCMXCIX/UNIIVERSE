@@ -342,8 +342,9 @@ impl Guard {
 }
 
 /// The start's protection checks: the policies, the crash-report folder and the InPrivate check,
-/// set once (the first block, or `Ok` once all passed), and waited for by `sign_in` and
-/// `session_status` as they wait for 8o's folder check.
+/// set once (the first block, or `Ok` once all passed), and waited for by `sign_in`,
+/// `session_status`, `server_request` and the members' pictures as they wait for 8o's folder
+/// check (`Shell::block`, and `Shell::page_token` for the last two: RV-D-A1, RV-G2-B3).
 #[derive(Debug, Default)]
 pub struct ProtectionCheck {
     state: OnceLock<Result<(), Guard>>,
