@@ -3,7 +3,8 @@ import type { Db } from "@/server/db/types";
 import { REPLICATED, replicatedTable, syncedColumns, type ReplicatedTable } from "@/sync/catalogue";
 import { audienceSet } from "@/sync/audience";
 import { tableColumns } from "@/sync/columns";
-import { SYNC_PROTOCOL, decodeCursor, encodeCursor, type PullResult, type ScopeView, type SnapshotPage, type StartResult, type TableChanges } from "@/sync/protocol";
+import type { TableChanges } from "@/sync/protocol";
+import { PROTOTYPE_PROTOCOL, decodePrototypeCursor, encodePrototypeCursor, type PrototypeScopeView, type PullResult, type SnapshotPage, type StartResult } from "@/sync/prototype-protocol";
 import type { SyncScope } from "./scope";
 
 /*
@@ -60,7 +61,7 @@ function where(conditions: readonly SQL[]): SQL {
   return conditions.length ? sql`WHERE ${sql.join([...conditions], sql` AND `)}` : sql``;
 }
 
-function scopeView(scope: SyncScope): ScopeView {
+function scopeView(scope: SyncScope): PrototypeScopeView {
   return { self: scope.self, admin: scope.admin, rights: [...scope.rights], profile: [...scope.profile], stats: [...scope.stats], accounts: [...scope.accounts], digest: scope.digest };
 }
 
@@ -72,7 +73,7 @@ export function tablesFor(scope: SyncScope): ReplicatedTable[] {
 /** Starts a client: the cursor that follows a snapshot read from now on. */
 export async function startSync(db: Db, scope: SyncScope): Promise<StartResult> {
   const [row] = rowsOf<{ horizon: string }>(await db.execute(sql`SELECT pg_snapshot_xmin(pg_current_snapshot())::text AS horizon`));
-  return { protocol: SYNC_PROTOCOL, cursor: encodeCursor({ xid: row!.horizon, id: "0" }), scope: scopeView(scope), tables: tablesFor(scope).map((t) => t.table) };
+  return { protocol: PROTOTYPE_PROTOCOL, cursor: encodePrototypeCursor({ xid: row!.horizon, id: "0" }), scope: scopeView(scope), tables: tablesFor(scope).map((t) => t.table) };
 }
 
 export interface SnapshotOptions {
@@ -144,8 +145,8 @@ export interface PullOptions {
 
 /** The changes since `cursorText` for this viewer, as the changed rows' current state. */
 export async function pullChanges(db: Db, scope: SyncScope, cursorText: string, options: PullOptions = {}): Promise<PullResult> {
-  const base = { protocol: SYNC_PROTOCOL as typeof SYNC_PROTOCOL, scope: scopeView(scope), changes: [] as TableChanges[], more: false };
-  const cursor = decodeCursor(cursorText);
+  const base = { protocol: PROTOTYPE_PROTOCOL as typeof PROTOTYPE_PROTOCOL, scope: scopeView(scope), changes: [] as TableChanges[], more: false };
+  const cursor = decodePrototypeCursor(cursorText);
   if (!cursor) return { ...base, cursor: cursorText, resync: "floor" };
   const [state] = rowsOf<{ xmax: string; floor: { xid: string; id: string } | null }>(
     await db.execute(sql`SELECT pg_snapshot_xmax(pg_current_snapshot())::text AS xmax, (SELECT value FROM app_settings WHERE key = 'sync_log_floor') AS floor`),
@@ -213,7 +214,7 @@ export async function pullChanges(db: Db, scope: SyncScope, cursorText: string, 
     }
     changes.push({ t: table.table, cols: columns, rows, del });
   }
-  return { ...base, cursor: encodeCursor(nextCursor), more, changes };
+  return { ...base, cursor: encodePrototypeCursor(nextCursor), more, changes };
 }
 
 /**
@@ -226,7 +227,7 @@ export async function pullChanges(db: Db, scope: SyncScope, cursorText: string, 
  */
 export async function cursorAfterWrites(db: Db): Promise<string> {
   const [row] = rowsOf<{ xmax: string }>(await db.execute(sql`SELECT pg_snapshot_xmax(pg_current_snapshot())::text AS xmax`));
-  return encodeCursor({ xid: row!.xmax, id: "0" });
+  return encodePrototypeCursor({ xid: row!.xmax, id: "0" });
 }
 
 /** Deletes log entries older than `before`, keeping the cursor floor so that an older client resyncs. */

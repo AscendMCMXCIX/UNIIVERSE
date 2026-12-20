@@ -126,7 +126,7 @@ import { createSession, endDesktopSession, findSession, revokeSession } from "@/
 import { setAccountActive } from "@/server/auth/account-admin";
 import { createUser, getUser } from "@/server/repositories/users";
 import { installCapture } from "@/server/sync/capture";
-import { decodeCursor } from "@/sync/protocol";
+import { decodePrototypeCursor } from "@/sync/prototype-protocol";
 import { AUDIT_BATCH_TEST_COOKIE } from "@/server/demo/test-hooks";
 import { DESKTOP_ACTIONS } from "@/lib/desktop-actions";
 import { createCertificationAccount, openCertificationWindow } from "@/server/auth/certification-account";
@@ -189,7 +189,7 @@ describe("the desktop's action call", () => {
   it("answers a write with the cursor that holds it, and a read with none", async () => {
     const { token } = await desktopSession(ids.pat!);
     const { body } = await run(token, "changeDisplayNameAction", ["Pat, logged"]);
-    const cursor = decodeCursor(body.cursor as string);
+    const cursor = decodePrototypeCursor(body.cursor as string);
     expect(cursor).not.toBeNull();
     // Every change-log entry of the write is below the cursor: a device that pulls past it holds the write.
     const rows = (await handle.db.execute(sql`SELECT xid::text AS xid FROM sync_log WHERE tbl = 'users' AND k = ${JSON.stringify([ids.pat])}::jsonb`)) as unknown as { rows?: { xid: string }[] } | { xid: string }[];
@@ -532,7 +532,7 @@ describe("the desktop's action call", () => {
     for (const action of ["getMatchDetailAction", "getMatchTimelineAction", "getMatchRanksAction"]) {
       const { status, body } = await run(token, action, [ids.pat, "EUW1_404"]);
       expect(status, action).toBe(200);
-      expect(decodeCursor(body.cursor as string), action).not.toBeNull();
+      expect(decodePrototypeCursor(body.cursor as string), action).not.toBeNull();
     }
   });
 });

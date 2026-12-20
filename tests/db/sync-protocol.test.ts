@@ -21,7 +21,7 @@ import { syncScope } from "@/server/sync/scope";
 import { pruneLog, pullChanges, snapshotPage, startSync } from "@/server/sync/pull";
 import { copyWrite, NESTED_WRITE, pruneRetention } from "@/sync/apply";
 import { syncNow, type SyncReport, type SyncState, type SyncStateStore, type SyncTransport } from "@/sync/client";
-import type { SnapshotPage } from "@/sync/protocol";
+import type { SnapshotPage } from "@/sync/prototype-protocol";
 
 /*
   The desktop sync prototype (docs/2.0/SYNC.md) end to end: a server database with the change log's

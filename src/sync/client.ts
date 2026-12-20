@@ -2,7 +2,7 @@ import { sql } from "drizzle-orm";
 import type { Db } from "@/server/db/types";
 import { REPLICATED, replicatedTable } from "./catalogue";
 import { applyChanges, applySnapshotPage, copyWrite, enforceScope, heldScope, NOTHING_HELD, scopeGrowth } from "./apply";
-import type { PullResult, ScopeView, SnapshotPage, StartResult } from "./protocol";
+import type { PrototypeScopeView as ScopeView, PullResult, SnapshotPage, StartResult } from "./prototype-protocol";
 
 /*
   The client's sync loop (docs/2.0/SYNC.md, "The client"), independent of how it reaches the server:
