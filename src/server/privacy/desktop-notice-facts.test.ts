@@ -156,6 +156,21 @@ describe("the records of the desktop's data, against the code (Q1a's facts)", ()
       expect(text, where).toContain("housekeeping");
     }
   });
+
+  it("say that sign-out and a new sign-in keep the token in a second entry until the server ends the session, and that an end that never reaches it leaves a note (RV-X-B7)", () => {
+    const session = read("apps/desktop/src-tauri/src/session.rs");
+    // Sign-out (take_to_pending) and a new sign-in (replace) move a token that can still be used to the pending end: a
+    // second credential, emptied only by the server's answer to its end (200 or 401) or by a start after its expiry.
+    expect(rustFn(session, "take_to_pending"), "sign-out moves the token: if it no longer does, change facts 1 and 2").toContain("push_pending(");
+    expect(rustFn(session, "replace"), "a new sign-in moves the earlier token: if it no longer does, change fact 2").toContain("push_pending(");
+    expect(read("apps/desktop/src-tauri/src/secure.rs"), "the pending end's name").toContain('format!("desktop-session-end:{identifier}@{authority}")');
+    // On the server, the housekeeping notes the desktop rows it deletes, so a row whose end never came is noted.
+    expect(topLevelFunction(read("src/server/auth/sessions.ts"), "deleteEndedSessions")).toContain("deleteNoting(");
+    const saved = fact(2);
+    expect(saved, "Q1a's fact 2").toContain("`desktop-session-end`");
+    expect(saved, "Q1a's fact 2").toContain("until the server has ended that session");
+    expect(fact(1), "Q1a's fact 1").toContain("whose sign-out never reached the server");
+  });
 });
 
 /** The top-level TypeScript function `name` in `source`: from its name to the brace that closes it, alone on its line. */
