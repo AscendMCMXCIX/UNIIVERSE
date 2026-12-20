@@ -473,6 +473,7 @@ impl Harness {
         let app_folder = parts.folder.path().to_path_buf();
         let holder = start_holder(&app).await;
         let live = matches!(holder, Holder::Member { live: true, .. });
+        let state_refused = parts.refusals.state_reads.load(Ordering::SeqCst);
         let steps = TestSteps {
             app: app.clone(),
             app_folder: app_folder.clone(),
@@ -483,14 +484,17 @@ impl Harness {
         let (plan, started) = tokio::task::spawn_blocking(move || {
             let mut steps = steps;
             let fresh = new_folder_id(&steps.app_folder).unwrap();
-            let plan = plan_start(
-                true,
-                web_folder::read(&steps.app_folder),
-                &origin,
-                holder,
-                mode,
-                fresh,
-            );
+            // The start's read, or the stand-in that refuses it (RV-F2-2) through the read's own
+            // retries and mapping.
+            let found = if state_refused {
+                let path = steps.app_folder.join(web_folder::STATE_FILE);
+                web_folder::read_with(&path, |_| {
+                    Err(io::Error::from(io::ErrorKind::PermissionDenied))
+                })
+            } else {
+                web_folder::read(&steps.app_folder)
+            };
+            let plan = plan_start(true, found, &origin, holder, mode, fresh);
             let started = carry_out(&plan, live, &mut steps);
             steps.app.0.shell.after_start(&started);
             (plan, started)
@@ -587,6 +591,10 @@ struct Refusals {
     record_reads_missing: AtomicBool,
     /// Reading the record fails: the store cannot be read (RV-F1-1).
     record_reads: AtomicBool,
+    /// The start's read of `web-folder.json` is refused at every attempt while the file is there
+    /// (another program holding it with no read sharing, or with a byte-range lock): not the
+    /// store's, the harness's stand-in for the start's state read (RV-F2-2).
+    state_reads: AtomicBool,
 }
 
 /// The mock store, refusing what `Refusals` says.
@@ -3442,6 +3450,135 @@ async fn commit_stress() {
         invariant(&h, seed).await;
     }
     assert!(restarted > 0, "the rounds changed identities");
+}
+
+// ---- RV-F2-2: a state file the start cannot read is not a damaged one (local-protection §3.1) -----
+
+/// Member 1 signed in, the page started on their live session (their web data in their folder),
+/// their pictures on the disk. The harness, their claim (the state file) and the web folders.
+async fn member_1_in_their_folder() -> (Harness, State, Vec<String>) {
+    let h = harness().await;
+    h.sign_in(1).await.unwrap();
+    h.app.settle().await;
+    assert!(matches!(h.page_start().await, SessionState::Live { .. }));
+    h.picture_on_disk(&token(1));
+    let claimed = h.state();
+    assert_eq!(claimed.owner, owned_by(USER));
+    let folders = h.web_folders();
+    (h, claimed, folders)
+}
+
+/// What the process whose start could not read the state file did wrong (RV-F2-2), member 1's
+/// folder and live record as they were before it (`claimed`, `folders`): no row may act on a file
+/// it cannot read. Its start writes, ends, takes out and sweeps nothing, and leaves the folder
+/// check unknown; the record stays live, nothing pending and no end sent; the web folders, member
+/// 1's web data and their pictures stay; the status answers blocked (dataFolder) and a sign-in
+/// dataFolder, with nothing sent. The state file is the caller's to read: it may hold it.
+async fn unread_start_verdicts(h: &Harness, claimed: &State, folders: &[String]) -> Vec<String> {
+    let mut wrong = Vec::new();
+    let plan = &h.plan;
+    if plan.write || plan.end_record || plan.pictures_out || plan.sweep {
+        wrong.push(format!(
+            "row {}: writes {}, ends the record {}, takes the pictures out {}, sweeps {}",
+            plan.row, plan.write, plan.end_record, plan.pictures_out, plan.sweep
+        ));
+    }
+    if !h.started.unchecked() {
+        wrong.push("the folder check is not left unknown".to_owned());
+    }
+    if h.web_folders() != folders {
+        wrong.push("the web folders changed".to_owned());
+    }
+    let data = web_folder::folder_path(h.app_folder(), &claimed.folder).join(web_data(USER));
+    if !data.exists() {
+        wrong.push("member 1's web data is gone".to_owned());
+    }
+    if h.live().await != Some(token(1)) {
+        wrong.push("the record is not live".to_owned());
+    }
+    if !h.pending().await.is_empty() {
+        wrong.push("a token is pending".to_owned());
+    }
+    if !h.ends().is_empty() {
+        wrong.push("an end was sent".to_owned());
+    }
+    if !h.private_folders().contains(&key(&token(1))) {
+        wrong.push("the start took member 1's pictures out".to_owned());
+    }
+    let status = h.status().await;
+    if status != folder_blocked() {
+        wrong.push(format!("the status answered {}", kind(&status)));
+    }
+    if !h.private_folders().contains(&key(&token(1))) {
+        wrong.push("the first status took member 1's pictures out".to_owned());
+    }
+    let sign_ins = h.sign_ins();
+    match h.sign_in_as(2, OTHER_USER).await {
+        Err(error) if error.kind() == "dataFolder" => {}
+        Err(error) => wrong.push(format!("a sign-in answered {}", error.kind())),
+        Ok(_) => wrong.push("a sign-in went through".to_owned()),
+    }
+    if h.sign_ins() != sign_ins {
+        wrong.push("a sign-in was sent".to_owned());
+    }
+    h.app.settle().await;
+    wrong
+}
+
+/// The next process, after the one whose start could not read the state file: it reads it, and
+/// keeps member 1's folder and session (row 8), their web data in their folder.
+async fn member_1_kept(h: Harness, claimed: &State) {
+    let h = h.next_process().await;
+    h.app.settle().await;
+    assert_eq!((h.plan.row, h.plan.outcome), (8, Outcome::Kept));
+    assert_eq!(h.state(), *claimed);
+    assert!(matches!(h.page_start().await, SessionState::Live { .. }));
+    assert!(h.holds_web_data_of(USER));
+    assert!(h.ends().is_empty());
+    assert_eq!(h.app.restarts(), 0);
+}
+
+#[tokio::test]
+async fn a_state_the_start_cannot_read_ends_nothing_and_sweeps_nothing() {
+    // RV-F2-2. The start's every attempt to read web-folder.json is refused (PermissionDenied: the
+    // harness's stand-in for the start's read, through its retries) while the file holds member
+    // 1's claim and their record is live: not a damaged file, and no row may act on it.
+    let (h, claimed, folders) = member_1_in_their_folder().await;
+    h.refusals.state_reads.store(true, Ordering::SeqCst);
+    let h = h.next_process().await;
+    h.refusals.state_reads.store(false, Ordering::SeqCst);
+    h.app.settle().await;
+    let mut wrong = unread_start_verdicts(&h, &claimed, &folders).await;
+    if web_folder::read(h.app_folder()) != Read::Ok(claimed.clone()) {
+        wrong.push("the state file changed".to_owned());
+    }
+    assert!(wrong.is_empty(), "row {}: {wrong:#?}", h.plan.row);
+    member_1_kept(h, &claimed).await;
+}
+
+#[cfg(windows)]
+#[tokio::test]
+async fn a_state_locked_across_the_start_ends_nothing_and_sweeps_nothing() {
+    // RV-F2-2 on Windows: another handle holds an exclusive byte-range lock over the whole of
+    // web-folder.json (LockFileEx) across the start, so that every read of it fails with a lock
+    // violation, an error that is neither NotFound nor InvalidData: no row may act on it.
+    let (h, claimed, folders) = member_1_in_their_folder().await;
+    let held = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(h.app_folder().join(web_folder::STATE_FILE))
+        .unwrap();
+    held.lock().unwrap();
+    let h = h.next_process().await;
+    h.app.settle().await;
+    let mut wrong = unread_start_verdicts(&h, &claimed, &folders).await;
+    held.unlock().unwrap();
+    drop(held);
+    if web_folder::read(h.app_folder()) != Read::Ok(claimed.clone()) {
+        wrong.push("the state file changed".to_owned());
+    }
+    assert!(wrong.is_empty(), "row {}: {wrong:#?}", h.plan.row);
+    member_1_kept(h, &claimed).await;
 }
 
 // ---- 8q: D4 #4, the age limit for a hidden copy (local-protection §3.12; PLAN-phase8.md K4) -------

@@ -260,9 +260,10 @@ pub fn read(app_folder: &Path) -> Read {
 }
 
 /// `read`'s work on the file at `path`, with `attempt` as its step that reads the file (tests make
-/// it fail). A file that is not a regular one (`InvalidData`) is final; any other error, NotFound
-/// included, is tried again after each of `READ_RETRY_DELAYS`, and the last one decides.
-fn read_with(path: &Path, mut attempt: impl FnMut(&Path) -> io::Result<Vec<u8>>) -> Read {
+/// it fail, tests/commands.rs's start among them). A file that is not a regular one
+/// (`InvalidData`) is final; any other error, NotFound included, is tried again after each of
+/// `READ_RETRY_DELAYS`, and the last one decides.
+pub fn read_with(path: &Path, mut attempt: impl FnMut(&Path) -> io::Result<Vec<u8>>) -> Read {
     let mut delays = READ_RETRY_DELAYS.iter();
     loop {
         match attempt(path) {
@@ -1951,6 +1952,52 @@ mod tests {
         let found = read(dir.path());
         letting_go.join().unwrap();
         assert_eq!(found, Read::Ok(state(None, true, None)));
+    }
+
+    /// RV-F2-2: a state file the start cannot read is not a damaged one. Another program can hold
+    /// it with no read sharing, or with a byte-range lock, for longer than the read's retries: here
+    /// every attempt is refused while the file holds member A's claim and A's record is live. No
+    /// row may act on that, in either mode: nothing written, no record ended, no pictures taken
+    /// out, nothing swept; the file is left as it was.
+    #[test]
+    fn an_unreadable_state_is_not_damaged_and_no_row_acts_on_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let claimed = state(Some(owner_tag(USER_A)), true, None);
+        write(dir.path(), &claimed).unwrap();
+        let path = dir.path().join(STATE_FILE);
+        let mut attempts = 0;
+        let found = read_with(&path, |_| {
+            attempts += 1;
+            Err(io::Error::from(io::ErrorKind::PermissionDenied))
+        });
+        assert_eq!(
+            attempts,
+            READ_RETRY_DELAYS.len() + 1,
+            "tried again, bounded"
+        );
+        let a_live = Holder::Member {
+            tag: owner_tag(USER_A),
+            live: true,
+        };
+        let acts: Vec<String> = [Mode::Disk, Mode::Memory]
+            .into_iter()
+            .map(|mode| {
+                let plan = plan_start(true, found.clone(), ORIGIN, a_live.clone(), mode, id('f'));
+                (mode, plan)
+            })
+            .filter(|(_, plan)| plan.write || plan.end_record || plan.pictures_out || plan.sweep)
+            .map(|(mode, plan)| {
+                format!(
+                    "{mode:?}: row {}: write {}, end the record {}, pictures out {}, sweep {}",
+                    plan.row, plan.write, plan.end_record, plan.pictures_out, plan.sweep
+                )
+            })
+            .collect();
+        assert!(
+            found != Read::Damaged && acts.is_empty(),
+            "read as {found:?}; {acts:#?}"
+        );
+        assert_eq!(read(dir.path()), Read::Ok(claimed), "the file as it was");
     }
 
     #[test]
