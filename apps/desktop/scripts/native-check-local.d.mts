@@ -143,6 +143,18 @@ export interface ShellCrash {
   files: number;
   marker: boolean;
 }
+/**
+ * What markersIn found: how many of the markers it looked for, how many files or folders it could
+ * not read, whether its walk stopped unfinished, and the scan in words. After the exit (folder null)
+ * it reads again while something stays unread, 10 s at most (RV-X-A7).
+ */
+export interface MarkersIn {
+  found: number;
+  unreadable: number;
+  unfinished: boolean;
+  said: string;
+}
+
 export interface VolumeScan {
   found: number;
   files: number;
@@ -517,7 +529,7 @@ export interface IdentityContext {
    * words. With `username` and null, its username too (LM17: the form's typed username): never for a check after which
    * another member's copy of the team's data holds it, as a synthetic member's display name.
    */
-  markersIn(who: string, folder: string | null, options?: { username?: boolean }): Promise<{ found: number; said: string }>;
+  markersIn(who: string, folder: string | null, options?: { username?: boolean }): Promise<MarkersIn>;
   /** Web Data and Login Data, copied from the folder `folder` (or with null from every web folder left) and read with node:sqlite. */
   webData(who: string, folder: string | null): Promise<{ read: number; autofill: number; logins: number }>;
   /** The administrator's action call (Node fetch, no Origin) on the member: whether it was done. */
