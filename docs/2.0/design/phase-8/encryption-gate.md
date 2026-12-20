@@ -1,6 +1,7 @@
 # The encryption gate and memory-only mode (D4 under ADR 0021): final design
 
 - **Status:** final design of 11 Dec 2026, revised after the attack round. Every finding of both reviews is settled in §9. Nothing was built, committed or run on Windows for it. Every level below is a target, unless it names a probe run or a check made today.
+- **As built (20 Dec 2026):** phase 8 built the gate and Memory mode; they are merged at `7badcb6` on `2.0/phase-8-desktop-sessions` (#411). ADR 0032 (a draft until RV-G2 and RV-E) records the build and 8w's measurements (Desktop run 50560316934), and where it and the text below differ, ADR 0032 holds. Of what this design left to the measurements: the Memory start and the frame met their targets, so the fresh folder at each Memory start stays and no kept Memory folder is built (§3.1); P could not be measured in phase 8, so N keeps its 2 MB until phase 9 measures P (§6.5).
 - **Basis:**
   - the owner's words of 11 Dec 2026 (ADR 0021:44–59): option B, with its eight safeguards; "appropriate protection before sensitive information is downloaded, not merely a warning users can overlook";
   - the research, `/home/user/p8-designs/d4-encryption-verification.md`;

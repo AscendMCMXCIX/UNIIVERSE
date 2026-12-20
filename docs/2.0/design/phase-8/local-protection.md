@@ -3,6 +3,12 @@
 - **Date:** 11 Dec 2026.
 - **Read at:** foundation 74a4a02, release-build 2c9aa8f, window-shell 34ed17c, images f0cc092, settings 6bfbba5, local-copy df644db, windows-ci 054077f, decision-register add31ae (which merges plan-consolidation ad2dc92, with ADR 0020). Sibling designs: `server.md` and `desktop-session.md` in this folder (11 Dec, 00:54).
 - **Verification level of everything below:** designed. Nothing here is implemented. Code claims come from reading the code (file:line). Tauri, wry and WebView2 claims come from the crates in `~/.cargo/registry` (file:line) and from Microsoft's pages, read on 11 Dec 2026.
+- **As built (20 Dec 2026):** phase 8 built this design; it is merged at `7badcb6` on `2.0/phase-8-desktop-sessions` (#411). ADR 0031 records the build, and where it and the text below differ, ADR 0031 holds. The differences:
+  - a start that cannot read `web-folder.json` acts on nothing: row 11 writes, ends, takes out and sweeps nothing, and the start falls back with the folder check unknown (RV-F2-2). So **Damaged** (§3.1) means only a file that does not parse or is not a regular file;
+  - the first status keeps a member's pictures only in a folder that member owns; where the start settled no folder, only on a Disk start (RV-F2-R1);
+  - §3.5's claim row is pinned by `crash_points_claim` (RV-F2-3);
+  - F4 and LP3's LM15 count where each interrupted sign-out stopped, and cut one sign-out after each of its steps with a cut switch compiled into the native check's WebDriver builds alone (RV-F2-1);
+  - §3.7's `empty_trash_now` is gone: the restarted process's start empties the trash (K2).
 
 ---
 
