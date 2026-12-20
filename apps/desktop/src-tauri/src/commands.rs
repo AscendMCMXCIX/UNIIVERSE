@@ -1025,15 +1025,18 @@ async fn session_changed<H: Host>(host: &H, live_key: Option<String>) {
 /// The first status of a process makes the members' pictures match the record, whatever came
 /// before it (P8D-09): a process stopped between a record's change and the pictures' move, a
 /// garbage record, a credential removed outside the app. A live session keeps its own folder
-/// alone, while its member owns the window's web folder; anything else keeps none, a live record
-/// the status does not use included (LP1; RV-F1-1), as the next start's row 7 or 9 would.
+/// alone, while its member owns the window's web folder, or while the start settled none (rows 2
+/// and 11, and a start that fell back: it took nothing out, the status uses no record, and the
+/// next start decides; RV-F2-2); anything else keeps none, a live record the status does not use
+/// beside a settled folder included (LP1; RV-F1-1), as the next start's row 7 or 9 would.
 async fn reconcile<H: Host>(host: &H, sessions: &Sessions) {
     let shell = host.shell();
     let live = sessions.live_token(shell.clock.now()).await;
+    let settled = shell.web_folder().is_some();
     let key = live
         .ok()
         .flatten()
-        .filter(|(_, user_id)| shell.owns(user_id))
+        .filter(|(_, user_id)| !settled || shell.owns(user_id))
         .map(|(token, _)| image_session(&token));
     let images = host.images();
     match key {
