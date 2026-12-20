@@ -3,6 +3,7 @@ import { PgTransaction } from "drizzle-orm/pg-core";
 import type { Db } from "@/server/db/types";
 import { REPLICATED, replicatedTable, type UniqueKey } from "./catalogue";
 import { tableColumns } from "./columns";
+import { neverColumns } from "./rules";
 import type { ScopeView, TableChanges, TableRows } from "./protocol";
 import { CACHED_TABLES, rowsOf, SYNC_WRITTEN, writeStateSql, type SyncStateV2 } from "./state";
 
@@ -144,7 +145,11 @@ const CACHED_KEYS: Readonly<Record<string, readonly string[]>> = Object.freeze({
 
 /** A replicated table (`cached` false) or an on-demand one; undefined for a table the client does not know. */
 function writtenTable(name: string, cached: boolean): WrittenTable | undefined {
-  if (!cached) return replicatedTable(name);
+  if (!cached) {
+    // Until 9s passes rows through redactRow: the rule model's never columns stay out of the copy (8i).
+    const rule = replicatedTable(name);
+    return rule && { table: rule.table, key: rule.key, unique: rule.unique, omit: neverColumns(rule) };
+  }
   const key = CACHED_KEYS[name];
   return key && CACHED_TABLES.includes(name) ? { table: name, key } : undefined;
 }

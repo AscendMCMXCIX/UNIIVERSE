@@ -16,7 +16,7 @@ import { syncStaticData } from "@/server/riot/static/sync";
 import { seedDemoAccounts, seedDemoRoster } from "@/server/demo/seed";
 import { getOrCreateTeam } from "@/server/repositories/team";
 import { installCapture } from "@/server/sync/capture";
-import { REPLICATED, replicatedTable } from "@/sync/catalogue";
+import { REPLICATED, replicatedTable } from "@/sync/prototype-catalogue";
 import { syncScope } from "@/server/sync/scope";
 import { pruneLog, pullChanges, snapshotPage, startSync } from "@/server/sync/pull";
 import { copyWrite, NESTED_WRITE, pruneRetention } from "@/sync/prototype-apply";

@@ -1,8 +1,7 @@
 import { sql, type SQL } from "drizzle-orm";
 import { PgTransaction } from "drizzle-orm/pg-core";
 import type { Db } from "@/server/db/types";
-import { REPLICATED, replicatedTable, syncedColumns, type ReplicatedTable, type UniqueKey } from "./catalogue";
-import { audienceSet } from "./audience";
+import { audienceSet, REPLICATED, replicatedTable, syncedColumns, type ReplicatedTable, type UniqueKey } from "./prototype-catalogue";
 import { tableColumns } from "./columns";
 import type { TableChanges } from "./protocol";
 import type { PrototypeScopeView as ScopeView, SnapshotPage } from "./prototype-protocol";
