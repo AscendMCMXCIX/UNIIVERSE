@@ -6,7 +6,10 @@ import type { DesktopServerFacts } from "@/server/desktop/server-facts";
   one module, imported by the server (src/server/sync) and by the client on the device (src/sync), so
   both read and write the same shapes, and the cursor is parsed and compared by one function on both
   sides. It runs on the device: it imports types only, and hashes with Web Crypto, never node:crypto
-  (src/app/client-imports.test.ts).
+  (src/app/client-imports.test.ts). Its tables are frozen; each freeze is marked pure, and the
+  helpers that freeze are marked free of side effects, so a bundle that takes only the module's
+  numbers leaves the tables out. The desktop's pages bring in src/server/auth/sessions.ts, which
+  reads CHANGE_LOG_RETENTION_DAYS and HIDDEN_COPY_MAX_DAYS (apps/desktop/build/protocol-bundle.test.ts).
 
   The shapes are a contract with installed desktops. Within a protocol, fields are only ever added,
   as optional ones, and an enum only gains values; nothing is renamed, retyped or removed
@@ -30,7 +33,7 @@ export const SYNC_PROTOCOL = 2;
  * a raise from N to N+1 is under way (server.md §3.8). A request below the first gets 409 "protocol",
  * one above the last 409 "ahead" (§3.5).
  */
-export const SUPPORTED_PROTOCOLS: readonly number[] = Object.freeze([2]);
+export const SUPPORTED_PROTOCOLS: readonly number[] = /* @__PURE__ */ Object.freeze([2]);
 
 /**
  * How long the server keeps its change log, in days (docs/2.0/PLAN.md, phase 8, K4; ADR 0019's D4 #4
@@ -257,7 +260,7 @@ export interface PullAnswer extends AnswerFields {
   asOf?: number;
 }
 
-const refusal = <S extends number, C extends string>(status: S, code: C) => Object.freeze({ status, code });
+const refusal = /* @__NO_SIDE_EFFECTS__ */ <S extends number, C extends string>(status: S, code: C) => Object.freeze({ status, code });
 
 /**
  * Every refusal: its HTTP status and the code in `error`. The names are TypeScript's; the codes are
@@ -266,7 +269,7 @@ const refusal = <S extends number, C extends string>(status: S, code: C) => Obje
  * "answer-too-large" is the server's answer over its byte guard, not "too-large", a request's body
  * over its limit. A code is only ever added, and never given another meaning.
  */
-export const SYNC_ERRORS = Object.freeze({
+export const SYNC_ERRORS = /* @__PURE__ */ Object.freeze({
   badRequest: refusal(400, "bad-request"),
   tooLarge: refusal(413, "too-large"),
   signedOut: refusal(401, "signed-out"),
@@ -297,14 +300,14 @@ export interface SyncRefusal {
   supported?: [number, number];
 }
 
-const key = (...columns: string[]): readonly string[] => Object.freeze(columns);
+const key = /* @__NO_SIDE_EFFECTS__ */ (...columns: string[]): readonly string[] => Object.freeze(columns);
 
 /**
  * Each replicated table's key columns, in order (server.md §3.1). Append-only: a table's key never
  * changes in place, and a new key is a new table. app_settings, team_bookmarks and brand_assets are
  * replicated from 9b on (catalogue-privacy.md §3.4 and §3.5).
  */
-export const PROTOCOL_KEYS: Readonly<Record<string, readonly string[]>> = Object.freeze({
+export const PROTOCOL_KEYS: Readonly<Record<string, readonly string[]>> = /* @__PURE__ */ Object.freeze({
   teams: key("id"),
   patches: key("id"),
   champions: key("id"),
