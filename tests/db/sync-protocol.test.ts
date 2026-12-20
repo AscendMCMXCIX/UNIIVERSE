@@ -19,8 +19,8 @@ import { installCapture } from "@/server/sync/capture";
 import { REPLICATED, replicatedTable } from "@/sync/catalogue";
 import { syncScope } from "@/server/sync/scope";
 import { pruneLog, pullChanges, snapshotPage, startSync } from "@/server/sync/pull";
-import { copyWrite, NESTED_WRITE, pruneRetention } from "@/sync/apply";
-import { syncNow, type SyncReport, type SyncState, type SyncStateStore, type SyncTransport } from "@/sync/client";
+import { copyWrite, NESTED_WRITE, pruneRetention } from "@/sync/prototype-apply";
+import { syncNow, type SyncReport, type SyncState, type SyncStateStore, type SyncTransport } from "@/sync/prototype-client";
 import type { SnapshotPage } from "@/sync/prototype-protocol";
 
 /*
@@ -227,8 +227,8 @@ describe("the desktop sync prototype", () => {
       handle = await createDb({ mode: "pglite-memory" });
       copies.push(handle);
       // Read-only, as the device's copy is once migrated (apps/desktop/src/platform/db-prepare.ts):
-      // every sync write asks to write (src/sync/apply.ts: copyWrite and pruneRetention; src/sync/client.ts:
-      // clearCopy, through copyWrite).
+      // every sync write asks to write (src/sync/prototype-apply.ts: copyWrite and pruneRetention;
+      // src/sync/prototype-client.ts: clearCopy, through copyWrite).
       await handle.db.execute(sql`SET default_transaction_read_only = on`);
     }
     const { db: copyDb } = handle;

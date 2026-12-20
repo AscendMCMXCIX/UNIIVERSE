@@ -50,7 +50,7 @@ const gc = () => (globalThis as { gc?: () => void }).gc?.();
 async function measureVariant(variant: Variant) {
   const { PGlite } = await import("@electric-sql/pglite");
   const { drizzle } = await import("drizzle-orm/pglite");
-  const { applyChanges, applySnapshotPage, enforceScope } = await import("@/sync/apply");
+  const { applyChanges, applySnapshotPage, enforceScope } = await import("@/sync/prototype-apply");
   const { prepareLocalDatabase } = await import("../src/platform/db-prepare");
   const { memfsUsage, PROTOTYPE_SETTINGS } = await import("../src/testing/memory-prototype");
   type Db = import("@/server/db/types").Db;

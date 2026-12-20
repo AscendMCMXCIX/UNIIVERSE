@@ -491,9 +491,10 @@ describe("the prototype's version 1 shapes (src/sync/prototype-protocol.ts)", ()
     const allowed = [
       "apps/desktop/src/testing/memory-prototype.ts",
       "src/server/sync/pull.ts",
-      "src/sync/apply.test.ts",
-      "src/sync/apply.ts",
-      "src/sync/client.ts",
+      // 9s moved the prototype's client side here, unchanged, for its importers (prototype-apply.ts).
+      "src/sync/prototype-apply.test.ts",
+      "src/sync/prototype-apply.ts",
+      "src/sync/prototype-client.ts",
       "tests/db/desktop-actions.test.ts",
       "tests/db/sync-protocol.test.ts",
     ];

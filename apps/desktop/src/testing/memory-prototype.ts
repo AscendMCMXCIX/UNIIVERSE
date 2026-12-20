@@ -7,7 +7,7 @@
   no network, as the figures say.
     - The database: PGlite in memory, made from the empty-schema image (loadDataDir) or by initdb,
       then prepared with the embedded migrations (src/platform/db-prepare.ts), each timed.
-    - The data: the member's first sync, applied as the sync applies it (src/sync/apply.ts), timed;
+    - The data: the member's first sync, applied as the prototype sync applies it (src/sync/prototype-apply.ts), timed;
       then, on the driver's call, each pull of the hour.
     - The readings: PGlite's own memory (its WebAssembly heap, and its memory file system, whose files
       are the page's typed arrays), the page's JavaScript heap where the browser reports it, PGlite's
@@ -21,7 +21,7 @@
 import { PGlite, type PGliteOptions } from "@electric-sql/pglite";
 import { drizzle } from "drizzle-orm/pglite";
 import type { Db } from "@/server/db/types";
-import { applyChanges, applySnapshotPage, enforceScope } from "@/sync/apply";
+import { applyChanges, applySnapshotPage, enforceScope } from "@/sync/prototype-apply";
 import type { TableChanges } from "@/sync/protocol";
 import type { PrototypeScopeView as ScopeView, SnapshotPage } from "@/sync/prototype-protocol";
 import { prepareLocalDatabase } from "../platform/db-prepare";
