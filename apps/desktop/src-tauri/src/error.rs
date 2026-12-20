@@ -36,7 +36,9 @@ pub enum Error {
     #[error("the {0} is longer than {1} bytes")]
     TooLong(&'static str, usize),
     /// The web view does not use the data folder the start chose, or that could not be told (the
-    /// folder check, src/web_folder.rs): a sign-in is refused, and nothing was sent.
+    /// folder check, src/web_folder.rs), or the live record's member does not own the window's
+    /// folder (LP1): a sign-in or a page's request (`server_request`) is refused, and nothing was
+    /// sent.
     #[error("the app's web data folder is not the one it chose")]
     DataFolder,
     /// A sign-out, or an ended account's removal, came while the sign-in was on its way: its
@@ -52,7 +54,7 @@ pub enum Error {
     Restarting,
     /// The start's protection checks did not pass (encryption-gate.md §3.2, §3.4, §3.11):
     /// WebView2's policies, its crash-report folder, or in Memory the InPrivate check. A sign-in
-    /// is refused, and nothing was sent.
+    /// or a page's request (`server_request`) is refused, and nothing was sent.
     #[error("the app could not set up its web view to keep the team's data off the drive")]
     Protection,
     /// A copy-only route's answer, in a Disk process after a reading refused (`changed`,

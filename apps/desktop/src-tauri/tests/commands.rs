@@ -21,6 +21,7 @@ use common::{serve_fn, Answer, Mock, Recorded};
 use keyring_core::api::{CredentialApi, CredentialStoreApi};
 use keyring_core::{CredentialStore, Entry};
 use serde_json::{json, Value};
+use tauri::http::{Method, Request, StatusCode};
 use tokio::sync::Semaphore;
 use uniiverse_desktop::commands::{
     after_window, end_check, page_request, relay, route_of, send_pending_ends, sign_in_attempt,
@@ -33,16 +34,18 @@ use uniiverse_desktop::error::Error;
 use uniiverse_desktop::images::Images;
 use uniiverse_desktop::protection::{Decision, Reading, Reason, Residual, ResidualKind};
 use uniiverse_desktop::secure::{platform_session_store, SessionStore};
-use uniiverse_desktop::server::{image_session, parse_origin, ServerClient, Timeouts};
+use uniiverse_desktop::server::{image_session, parse_origin, PictureGate, ServerClient, Timeouts};
 use uniiverse_desktop::session::{
-    decode, encode, reduce_facts, Decoded, Facts, Found, Live, Record, Sessions, Token, DAY_MS,
-    DEFAULT_RETENTION_DAYS, HIDDEN_COPY_MAX_DAYS, MAX_LIFETIME_MS,
+    decode, encode, reduce_facts, Decoded, Facts, Found, Keep, Live, Record, Sessions, Token,
+    DAY_MS, DEFAULT_RETENTION_DAYS, HIDDEN_COPY_MAX_DAYS, MAX_LIFETIME_MS,
 };
 use uniiverse_desktop::web_folder::{
     self, carry_out, new_folder_id, owner_tag, plan_start, FolderId, FolderState, Holder, Mode,
     Notice, Outcome, OwnerTag, Plan, Read, StartSteps, State, Why, FORMAT, WEB_ROOT,
 };
-use uniiverse_desktop::webview_env::{inprivate_verdict, Guard, InPrivate};
+use uniiverse_desktop::webview_env::{
+    follow_reports, inprivate_verdict, web_view_failed, Guard, Guards, InPrivate,
+};
 
 const VERSION: &str = "9.8.7-test.1";
 const IDENTIFIER: &str = "app.uniiverse.desktop.test";
@@ -110,6 +113,17 @@ fn refused(error: &str) -> Value {
     json!({ "ok": false, "error": error })
 }
 
+/// The Accept WebView2 sends with an image load (tests/images.rs), which the image scheme
+/// requires.
+const IMAGE_ACCEPT: &str = "image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8";
+
+/// The smallest PNG the shell's sniffing accepts: a member's picture, as the server sends it.
+fn png() -> Vec<u8> {
+    let mut body = b"\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR".to_vec();
+    body.extend_from_slice(&[0, 0, 0, 1, 0, 0, 0, 1, 8, 6, 0, 0, 0]);
+    body
+}
+
 /// What the synthetic server answers next, by request: the front of each queue first, then its
 /// default. A sign-in's default is a 200 with the next token (`token(1)`, `token(2)`, …).
 #[derive(Default)]
@@ -139,6 +153,10 @@ impl Script {
             }
             ("POST", "/api/desktop/actions/run") => Self::next(&self.action)
                 .unwrap_or_else(|| json_answer(200, json!({ "ok": true, "value": 1 }))),
+            // A member's picture, through the server's bearer route (`Harness::picture`).
+            ("GET", path) if path.starts_with("/api/desktop/images/") => {
+                Answer::new(200, "image/png", png())
+            }
             _ => Answer::untyped(404, Vec::new()),
         }
     }
@@ -823,6 +841,72 @@ impl Harness {
             .unwrap_or_default();
         found.sort();
         found
+    }
+
+    /// One member's picture, loaded by the window through the image scheme as lib.rs serves it:
+    /// through the shell's upstream, then kept (on the disk where the drive's protection lets
+    /// it). The answer's status.
+    async fn picture(&self) -> StatusCode {
+        let address = format!("imagecache://localhost/server/api/avatars/{USER}?v=1");
+        let request = Request::builder()
+            .method(Method::GET)
+            .uri(address)
+            .header("accept", IMAGE_ACCEPT)
+            .body(Vec::new())
+            .unwrap();
+        let shell = &self.app.0.shell;
+        let images = &self.app.0.images;
+        let (response, pending) = images
+            .serve(shell.upstream(true), "main", &request, self.app.cache_dir())
+            .await;
+        pending.keep(Some(shell as &dyn PictureGate), true).await;
+        response.status()
+    }
+
+    /// The bearer of each member's picture the server was asked for.
+    fn pictures_asked(&self) -> Vec<Option<String>> {
+        self.server
+            .recorded()
+            .into_iter()
+            .filter(|r| r.method == "GET" && r.path.starts_with("/api/desktop/images/"))
+            .map(|r| r.authorization)
+            .collect()
+    }
+
+    /// The window's other uses of a live record holding `token(n)` that the status blocks for
+    /// `reason` (RV-D-A1): an action call, refused as `reason` with nothing sent, then a member's
+    /// picture, 401 with nothing asked for and nothing kept under the record's session. What went
+    /// wrong, each said by kind and status alone.
+    async fn used_while_blocked(&self, n: usize, reason: &str) -> Vec<String> {
+        let mut wrong = Vec::new();
+        let (actions, pictures) = (self.actions().len(), self.pictures_asked().len());
+        let kept = self.pictures_kept(&token(n));
+        match self.action().await {
+            Ok(reply) => wrong.push(format!("the action call answered {}", reply.status)),
+            Err(error) if error.kind() != reason => {
+                wrong.push(format!("the action call was refused as {}", error.kind()));
+            }
+            Err(_) => {}
+        }
+        if self.actions().len() != actions {
+            wrong.push("the action call went out with the record's token".into());
+        }
+        let answered = self.picture().await;
+        if answered != StatusCode::UNAUTHORIZED {
+            wrong.push(format!("a member's picture answered {answered}"));
+        }
+        if self.pictures_asked().len() != pictures {
+            wrong.push("a member's picture was asked for with the record's token".into());
+        }
+        if self.pictures_kept(&token(n)) != kept {
+            wrong.push("a member's picture was kept under the record's session".into());
+        }
+        wrong
+    }
+
+    /// How many members' pictures `token`'s session folder holds on disk.
+    fn pictures_kept(&self, token: &str) -> usize {
+        fs::read_dir(self.private_dir().join(key(token))).map_or(0, |entries| entries.count())
     }
 
     /// A member's picture on disk in `token`'s session folder, as an earlier run left it.
@@ -2155,9 +2239,16 @@ async fn o8_a_record_is_blocked_unless_the_folder_is_the_app_s_own() {
         for member in ["userId", "snapshot", "facts", "expiresAt"] {
             assert!(value.get(member).is_none(), "{member}: {text}");
         }
-        // An ended record: blocked too.
-        Script::queue(&h.script.action, json_answer(401, refused("signed-out")));
-        assert!(h.action().await.unwrap().ended);
+        // Nor do the page's own requests use it (RV-D-A1): an action call and a member's picture
+        // are refused with nothing sent.
+        let wrong = h.used_while_blocked(1, "dataFolder").await;
+        assert!(wrong.is_empty(), "{folder:?}: {wrong:#?}");
+        // An ended record, as a `signed-out` 401 leaves it (put in place: no request goes out
+        // here to end it): blocked too.
+        let sent = Token::parse(&token(1)).unwrap();
+        let ended = h.sessions().forget_if(&sent, h.now(), Keep::Token).await;
+        assert!(ended.unwrap(), "{folder:?}");
+        assert_eq!(h.ended_token().await, Some(token(1)), "{folder:?}");
         assert_eq!(h.status().await, blocked, "{folder:?}");
         // Sign-out still works, and restarts the app (K2).
         assert!(sign_out_now(&h.app).await.unwrap().restarting);
@@ -2169,12 +2260,14 @@ async fn o8_a_record_is_blocked_unless_the_folder_is_the_app_s_own() {
 #[tokio::test]
 async fn o8_sign_in_and_status_wait_for_the_folder_check() {
     assert_eq!(FOLDER_CHECK_LIMIT, Duration::from_secs(5));
-    // No record: the status does not wait.
+    // No record: the status does not wait, nor the action call, signed out with nothing sent.
     let h = harness_folder(None).await;
     let started = Instant::now();
     assert_eq!(h.status().await, SessionState::None);
+    assert_eq!(h.action().await.unwrap_err().kind(), "signedOut");
     assert!(started.elapsed() < Duration::from_secs(2));
-    // A live record and a sign-in: both wait, then go on once the check answers `Own`.
+    // A live record, a sign-in and an action call (RV-D-A1): all wait, then go on once the check
+    // answers `Own`.
     h.plant_live(1).await;
     let app = h.app.clone();
     let status_later = tokio::spawn(async move { status(&app, false).await.unwrap().session });
@@ -2182,6 +2275,7 @@ async fn o8_sign_in_and_status_wait_for_the_folder_check() {
     let sign_in_later = tokio::spawn(async move {
         sign_in_attempt(&app, &attempt(2), "demo", "a synthetic password").await
     });
+    let action_later = h.action_later();
     tokio::time::sleep(Duration::from_millis(200)).await;
     assert!(
         !status_later.is_finished(),
@@ -2191,7 +2285,12 @@ async fn o8_sign_in_and_status_wait_for_the_folder_check() {
         !sign_in_later.is_finished(),
         "the sign-in waits for the check"
     );
+    assert!(
+        !action_later.is_finished(),
+        "the action call waits for the check"
+    );
     assert_eq!(h.sign_ins(), 0);
+    assert!(h.actions().is_empty(), "no action call sent yet");
     assert!(h.app.0.shell.data_folder.set(FolderState::Own));
     assert!(matches!(
         status_later.await.unwrap(),
@@ -2199,6 +2298,22 @@ async fn o8_sign_in_and_status_wait_for_the_folder_check() {
     ));
     assert_eq!(sign_in_later.await.unwrap().unwrap().status, 200);
     assert_eq!(h.sign_ins(), 1);
+    assert_eq!(action_later.await.unwrap().unwrap().status, 200);
+    assert_eq!(h.actions().len(), 1);
+    // A sign-out while an action call waits for the check: once the check answers, the call is
+    // `restarting`, with nothing sent (K2).
+    let h = harness_folder(None).await;
+    h.plant_live(1).await;
+    let action_later = h.action_later();
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(sign_out_now(&h.app).await.unwrap().restarting);
+    assert!(h.app.0.shell.data_folder.set(FolderState::Own));
+    let refused = action_later.await.unwrap().unwrap_err();
+    assert_eq!(refused.kind(), "restarting");
+    assert!(
+        h.actions().is_empty(),
+        "nothing sent once the restart is due"
+    );
 }
 
 #[tokio::test]
@@ -3066,22 +3181,55 @@ async fn account_ended_store_stuck() {
     }
     assert_eq!(h.app.restarts(), 1);
     assert_eq!(h.state().notice, Some(Notice::AccountEnded));
-    // The next start fails to end it again; a later `account-ended`, with no owner, writes nothing
-    // and asks no restart.
+    // The next start fails to end it again: its folder check is unknown, so nothing there sends
+    // the record's token (the status, the action call and the members' pictures are blocked,
+    // RV-D-A1; no end check runs), and nothing is written or restarted.
     let h = h.next_process().await;
     assert_eq!((h.plan.row, h.started.end_failed), (7, true));
     h.app.settle().await;
     let left = h.state();
-    Script::queue(&h.script.action, json_answer(401, refused("account-ended")));
-    let reply = h.action().await.unwrap();
-    assert_eq!((reply.status, reply.ended), (401, false));
+    let wrong = h.used_while_blocked(1, "dataFolder").await;
+    assert!(wrong.is_empty(), "{wrong:#?}");
+    assert_eq!(end_check(&h.app, Trigger::Focus).await, EndCheck::Skipped);
     assert_eq!(h.state(), left);
     assert!(h.record().is_some());
     assert_eq!(h.app.restarts(), 0);
-    // Once the store deletes again, the next one removes the record, still writing nothing else.
+
+    // A later `account-ended` with no owner: a start that read the record as absent left it
+    // beside a new folder with no owner (row 10), and it expired since, so the end check asks.
+    // With the store stuck it writes nothing and asks no restart; once the store deletes again,
+    // the next one removes the record, still writing nothing else.
+    let h = harness().await;
+    h.sign_in(1).await.unwrap();
+    h.app.settle().await;
+    h.refusals
+        .record_reads_missing
+        .store(true, Ordering::SeqCst);
+    let h = h.next_process().await;
+    h.refusals
+        .record_reads_missing
+        .store(false, Ordering::SeqCst);
+    assert_eq!(h.plan.row, 10);
+    h.app.settle().await;
+    let left = h.state();
+    assert_eq!(left.owner, None);
+    h.refusals.record_deletes.store(true, Ordering::SeqCst);
+    h.advance(24 * HOUR);
+    Script::queue(
+        &h.script.session,
+        json_answer(401, refused("account-ended")),
+    );
+    assert_eq!(end_check(&h.app, Trigger::Focus).await, EndCheck::Kept(401));
+    assert_eq!(h.state(), left);
+    assert!(h.record().is_some());
+    assert_eq!(h.app.restarts(), 0);
     h.refusals.record_deletes.store(false, Ordering::SeqCst);
-    Script::queue(&h.script.action, json_answer(401, refused("account-ended")));
-    assert!(h.action().await.unwrap().ended);
+    h.advance(HOUR);
+    Script::queue(
+        &h.script.session,
+        json_answer(401, refused("account-ended")),
+    );
+    assert_eq!(end_check(&h.app, Trigger::Focus).await, EndCheck::Removed);
     assert!(h.record().is_none());
     assert_eq!(h.state(), left);
     assert_eq!(h.app.restarts(), 0);
@@ -3284,29 +3432,41 @@ impl Harness {
     }
 }
 
-/// How member 1's session ends, once the start that misread its record is done (RV-F1-1).
+/// How member 1's session ends, once the start that misread its record is done (RV-F1-1). Its
+/// live record is not used there: the page's own requests are refused with nothing sent
+/// (RV-D-A1), so no answer to them can end it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Ending {
-    /// A `signed-out` 401 on the action call: the record ends, kept hidden.
-    SignedOut,
-    /// An `account-ended` 401 on the action call: in a folder with no owner, the record alone goes
-    /// (K3), and the folder stays.
+    /// Its expiry passes on the device's clock: the record ends, kept hidden, with its token.
+    Expired,
+    /// It expires, then the end check is answered `account-ended`: in a folder with no owner, the
+    /// record alone goes (K3), and the folder stays.
     AccountEnded,
     /// The app restarts: row 7 ends the record and, in Disk, keeps the folder.
     Restart,
 }
 
-/// Member 1's session ends as `ending` says; then member 2 signs in, the server giving `token(n)`,
-/// and the page starts on member 2's live session. The process member 2's session runs in.
+/// The page's own requests are refused for member 1's live record (RV-D-A1); then member 1's
+/// session ends as `ending` says; then member 2 signs in, the server giving `token(n)`, and the
+/// page starts on member 2's live session. The process member 2's session runs in.
 async fn member_2_after(h: Harness, ending: Ending, n: usize) -> Harness {
+    let wrong = h.used_while_blocked(1, "dataFolder").await;
+    assert!(wrong.is_empty(), "{ending:?}: {wrong:#?}");
     let h = match ending {
-        Ending::SignedOut | Ending::AccountEnded => {
-            let error = match ending {
-                Ending::SignedOut => "signed-out",
-                _ => "account-ended",
-            };
-            Script::queue(&h.script.action, json_answer(401, refused(error)));
-            assert!(h.action().await.unwrap().ended, "{ending:?}");
+        Ending::Expired | Ending::AccountEnded => {
+            h.advance(24 * HOUR);
+            assert_eq!(h.ended_token().await, Some(token(1)), "{ending:?}");
+            if ending == Ending::AccountEnded {
+                let left = h.state();
+                Script::queue(
+                    &h.script.session,
+                    json_answer(401, refused("account-ended")),
+                );
+                let checked = end_check(&h.app, Trigger::Focus).await;
+                assert_eq!(checked, EndCheck::Removed, "{ending:?}");
+                assert!(h.record().is_none(), "{ending:?}");
+                assert_eq!(h.state(), left, "{ending:?}: the folder stays");
+            }
             assert_eq!(h.app.restarts(), 0, "{ending:?}");
             h
         }
@@ -3371,7 +3531,7 @@ async fn a_record_the_start_read_as_absent_never_runs_in_a_folder_it_does_not_ow
     // with no owner: once their session ends, whichever way, member 2's sign-in claims that folder
     // in place, which is right only while it has held no member's session (F1).
     let mut wrong = Vec::new();
-    for ending in [Ending::SignedOut, Ending::AccountEnded, Ending::Restart] {
+    for ending in [Ending::Expired, Ending::AccountEnded, Ending::Restart] {
         let h = harness().await;
         h.sign_in(1).await.unwrap();
         h.app.settle().await;
@@ -3466,7 +3626,7 @@ async fn a_record_the_start_could_not_read_never_runs_in_a_folder_it_does_not_ow
         assert_eq!(h.live().await, Some(token(1)), "{case}: the record left");
         let first = h.page_start().await;
         let kept = h.private_folders().contains(&key(&token(1)));
-        let h = member_2_after(h, Ending::SignedOut, 3).await;
+        let h = member_2_after(h, Ending::Expired, 3).await;
         wrong.extend(verdicts(case, &h, &first, kept));
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
@@ -3478,8 +3638,11 @@ async fn a_switch_s_new_member_is_never_live_in_the_old_member_s_folder() {
     // the window keeps the old member's folder until the restart. A status between the record and
     // the restart (the switch's task, stopped there, stands for one paused there) finds the new
     // member's live record in the old member's folder: blocked, so that nothing of the new
-    // member's session opens there.
+    // member's session opens there. RV-D-A1: nor do the page's own requests use it there: an
+    // action call and a member's picture are refused with nothing sent, and no picture of the
+    // new member's session is kept. A Disk process, whose pictures go to the disk.
     let h = harness().await;
+    h.disk(Vec::new());
     h.sign_in(1).await.unwrap();
     h.app.settle().await;
     assert!(matches!(h.page_start().await, SessionState::Live { .. }));
@@ -3497,12 +3660,17 @@ async fn a_switch_s_new_member_is_never_live_in_the_old_member_s_folder() {
         "member 2's session runs in member 1's folder"
     );
     assert!(status == folder_blocked(), "{}", kind(&status));
+    let wrong = h.used_while_blocked(2, "dataFolder").await;
+    assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
 #[tokio::test]
 async fn a_switch_during_the_status_s_refresh_is_never_live_in_the_old_member_s_folder() {
     // RV-F1-1. The same, when the switch's record lands while the status's refresh is out: the
     // status answers the record as it loads it again, the new member's, in the old member's folder.
+    // RV-D-A1: a refresh waiting for that one (the start's early check stands in for it: it reads
+    // the record only once it has the refresh's lock, so after the switch) sends nothing for the
+    // new member's record either.
     let h = harness().await;
     h.sign_in(1).await.unwrap();
     h.app.settle().await;
@@ -3514,6 +3682,11 @@ async fn a_switch_during_the_status_s_refresh_is_never_live_in_the_old_member_s_
     let app = h.app.clone();
     let asked = tokio::spawn(async move { status(&app, true).await.unwrap().session });
     wait_until(|| h.checks().len() == 1).await;
+    Script::queue(
+        &h.script.session,
+        json_answer(200, session_answer(OTHER_USER, "Other")),
+    );
+    start_early_check(&h.app);
     Script::queue(&h.script.sign_in, granted_to(2, OTHER_USER));
     let app = h.app.clone();
     run_to(&h.app, Prefix::Cut(Step::Record), async move {
@@ -3524,6 +3697,10 @@ async fn a_switch_during_the_status_s_refresh_is_never_live_in_the_old_member_s_
     held.add_permits(1);
     let status = asked.await.unwrap();
     assert!(status == folder_blocked(), "{}", kind(&status));
+    h.app.settle().await;
+    let checks = h.checks();
+    assert_eq!(checks.len(), 1, "a refresh went out for member 2's record");
+    assert!(checks[0] == bearer(1), "the status's refresh, member 1's");
     assert_eq!(h.app.restarts(), 0);
 }
 
@@ -4429,6 +4606,157 @@ async fn changed_after_refusal() {
     assert_eq!(h.stored_snapshot().unwrap()["label"], "Demo");
 }
 
+/// A crash-report folder under `root` as a failed web view process leaves it: a dump in `reports`
+/// and Crashpad's settings, two entries directly under it (the sweep counts each once).
+fn crash_folder(root: &Path) -> PathBuf {
+    let folder = root.join("Crashpad");
+    fs::create_dir_all(folder.join("reports")).unwrap();
+    fs::write(folder.join("reports").join("a.dmp"), b"dump").unwrap();
+    fs::write(folder.join("settings.dat"), b"settings").unwrap();
+    folder
+}
+
+/// How many entries `folder` holds.
+fn entries(folder: &Path) -> usize {
+    fs::read_dir(folder).map_or(0, Iterator::count)
+}
+
+/// The crash reports' count of entries deleted, once it reaches `n` or after 5 s (the deletion at
+/// once runs on the guards' own thread).
+async fn deleted(guards: &Guards, n: usize) -> usize {
+    let started = Instant::now();
+    loop {
+        let count = guards.stopped.reports_deleted.load(Ordering::SeqCst);
+        if count >= n || started.elapsed() > Duration::from_secs(5) {
+            return count;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+#[tokio::test]
+async fn c1_a_disk_process_deletes_its_crash_reports_once_changed() {
+    // RV-G2-C1: a Disk process keeps WebView2's crash reports in the web folder while the disk
+    // copy may stay. A failed web view process asks the write gate, which renews a stale reading;
+    // a renewal that refuses sets `changed`: the dump is deleted at once, then after each failure
+    // and at exit, and counted.
+    let h = harness().await;
+    let shell = &h.app.0.shell;
+    let renewals = h.disk(vec![refusing()]);
+    let root = tempfile::tempdir().unwrap();
+    let folder = crash_folder(root.path());
+    let guards = Arc::new(Guards::default());
+    follow_reports(&guards, Mode::Disk, Some(folder.clone()), &shell.protection);
+    assert_eq!(entries(&folder), 2, "kept while the disk copy may stay");
+    h.advance(61_000);
+    web_view_failed(shell, &guards, true).await;
+    assert_eq!(deleted(&guards, 2).await, 2, "deleted at once once changed");
+    assert_eq!(entries(&folder), 0);
+    assert!(folder.is_dir(), "the folder itself stays");
+    assert_eq!(renewals.load(Ordering::SeqCst), 1);
+    assert!(shell.protection.changed());
+    // A later dump: the next failure moves the deletions, and the exit deletes it.
+    fs::write(folder.join("b.dmp"), b"dump").unwrap();
+    web_view_failed(shell, &guards, true).await;
+    guards.at_exit();
+    assert_eq!(entries(&folder), 0, "deleted at exit");
+    assert_eq!(guards.stopped.reports_deleted.load(Ordering::SeqCst), 3);
+    assert_eq!(
+        renewals.load(Ordering::SeqCst),
+        1,
+        "changed: nothing reads again"
+    );
+
+    // A renewal that confirms: the dump stays (LM24's Disk case), and nothing is counted.
+    let h = harness().await;
+    let shell = &h.app.0.shell;
+    let renewals = h.disk(vec![reading(true, None, None)]);
+    let root = tempfile::tempdir().unwrap();
+    let folder = crash_folder(root.path());
+    let guards = Arc::new(Guards::default());
+    follow_reports(&guards, Mode::Disk, Some(folder.clone()), &shell.protection);
+    h.advance(61_000);
+    web_view_failed(shell, &guards, true).await;
+    assert_eq!(renewals.load(Ordering::SeqCst), 1);
+    assert!(!shell.protection.changed());
+    // A fresh reading: no renewal, and the dump stays too.
+    web_view_failed(shell, &guards, true).await;
+    assert_eq!(renewals.load(Ordering::SeqCst), 1);
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    guards.at_exit();
+    assert_eq!(entries(&folder), 2, "a confirming reading keeps the dump");
+    assert_eq!(guards.stopped.reports_deleted.load(Ordering::SeqCst), 0);
+
+    // A renewal that fails counts as not confirmed: deleted, though `changed` is not set.
+    let h = harness().await;
+    let shell = &h.app.0.shell;
+    let renewals = h.disk(Vec::new());
+    let root = tempfile::tempdir().unwrap();
+    let folder = crash_folder(root.path());
+    let guards = Arc::new(Guards::default());
+    follow_reports(&guards, Mode::Disk, Some(folder.clone()), &shell.protection);
+    h.advance(61_000);
+    web_view_failed(shell, &guards, true).await;
+    assert_eq!(renewals.load(Ordering::SeqCst), 1);
+    assert!(!shell.protection.changed());
+    assert_eq!(deleted(&guards, 2).await, 2, "a failed renewal: deleted");
+    assert_eq!(entries(&folder), 0);
+
+    // `changed` with no failed process: a write's renewal refuses after the window exists, or the
+    // start's full reading refused before it. Deleted at once either way.
+    let h = harness().await;
+    let shell = &h.app.0.shell;
+    h.disk(vec![refusing()]);
+    let root = tempfile::tempdir().unwrap();
+    let folder = crash_folder(root.path());
+    let guards = Arc::new(Guards::default());
+    follow_reports(&guards, Mode::Disk, Some(folder.clone()), &shell.protection);
+    h.advance(61_000);
+    assert_eq!(shell.write_gate(true).await, WriteGate::Changed);
+    assert_eq!(deleted(&guards, 2).await, 2, "a write's refusing renewal");
+    assert_eq!(entries(&folder), 0);
+    let h = harness().await;
+    let shell = &h.app.0.shell;
+    h.disk(Vec::new());
+    assert!(shell.record_reading(refusing(), true));
+    let root = tempfile::tempdir().unwrap();
+    let folder = crash_folder(root.path());
+    let guards = Arc::new(Guards::default());
+    follow_reports(&guards, Mode::Disk, Some(folder.clone()), &shell.protection);
+    assert_eq!(deleted(&guards, 2).await, 2, "changed before the window");
+    assert_eq!(entries(&folder), 0);
+
+    // A Disk start the protection checks blocked writes nothing (`WriteGate::Memory`): a failed
+    // process starts the deletions too.
+    let h = harness_of(quick(), Some(FolderState::Own), Some(Err(Guard::Policies))).await;
+    let shell = &h.app.0.shell;
+    h.disk(Vec::new());
+    let root = tempfile::tempdir().unwrap();
+    let folder = crash_folder(root.path());
+    let guards = Arc::new(Guards::default());
+    follow_reports(&guards, Mode::Disk, Some(folder.clone()), &shell.protection);
+    web_view_failed(shell, &guards, true).await;
+    assert_eq!(deleted(&guards, 2).await, 2, "a blocked Disk start");
+
+    // Memory, as before: the deletions run from the start; a failure moves them, the exit deletes.
+    let h = harness().await;
+    let shell = &h.app.0.shell;
+    assert!(shell.protection.set_mode(Mode::Memory));
+    let root = tempfile::tempdir().unwrap();
+    let folder = crash_folder(root.path());
+    let guards = Arc::new(Guards::default());
+    follow_reports(
+        &guards,
+        Mode::Memory,
+        Some(folder.clone()),
+        &shell.protection,
+    );
+    web_view_failed(shell, &guards, true).await;
+    guards.at_exit();
+    assert_eq!(entries(&folder), 0);
+    assert_eq!(guards.stopped.reports_deleted.load(Ordering::SeqCst), 2);
+}
+
 #[tokio::test]
 async fn inprivate_rules_block_the_status_and_the_sign_in() {
     // The InPrivate check's verdicts (src/webview_env.rs), each set as the start sets it.
@@ -4468,8 +4796,12 @@ async fn inprivate_rules_block_the_status_and_the_sign_in() {
         );
         assert_eq!(h.sign_ins(), 0, "nothing sent: {answer:?}");
         assert!(h.checks().is_empty(), "{answer:?}");
+        // Nor do the page's own requests use it (RV-D-A1): an action call and a member's picture
+        // are refused with nothing sent.
+        let wrong = h.used_while_blocked(1, "protection").await;
+        assert!(wrong.is_empty(), "{answer:?}: {wrong:#?}");
     }
-    // No answer within 5 s: blocked too, after the wait.
+    // No answer within 5 s: blocked too, after the wait, and the action call refused after it.
     let h = harness_of(quick(), Some(FolderState::Own), None).await;
     h.plant_live(1).await;
     let started = Instant::now();
@@ -4477,6 +4809,7 @@ async fn inprivate_rules_block_the_status_and_the_sign_in() {
     let sign_in = tokio::spawn(async move {
         sign_in_attempt(&app, &attempt(2), "demo", "a synthetic password").await
     });
+    let action = h.action_later();
     assert_eq!(
         h.status().await,
         SessionState::Blocked {
@@ -4484,9 +4817,12 @@ async fn inprivate_rules_block_the_status_and_the_sign_in() {
         }
     );
     assert_eq!(sign_in.await.unwrap().unwrap_err().kind(), "protection");
+    assert_eq!(action.await.unwrap().unwrap_err().kind(), "protection");
     assert!(started.elapsed() >= PROTECTION_CHECK_LIMIT);
     assert_eq!(h.sign_ins(), 0);
-    // The folder check comes first: a folder that is not the app's own is `dataFolder`.
+    assert!(h.actions().is_empty());
+    // The folder check comes first: a folder that is not the app's own is `dataFolder`, for the
+    // status and the page's own requests alike.
     let h = harness_of(
         quick(),
         Some(FolderState::Elsewhere),
@@ -4500,6 +4836,8 @@ async fn inprivate_rules_block_the_status_and_the_sign_in() {
             reason: Block::DataFolder
         }
     );
+    let wrong = h.used_while_blocked(1, "dataFolder").await;
+    assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
 #[tokio::test]

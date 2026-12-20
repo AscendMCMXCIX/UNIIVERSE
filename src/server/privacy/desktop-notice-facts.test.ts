@@ -84,20 +84,25 @@ describe("the records of the desktop's data, against the code (Q1a's facts)", ()
     }
   });
 
-  it("say that a Disk start keeps WebView2's crash reports where it finds them outside the web folder, which sign-out does not remove (RV-X-B2)", () => {
+  it("say that a Disk start keeps WebView2's crash reports where it finds them outside the web folder, which sign-out does not remove (RV-X-B2), until a session finds the protection lost (RV-G2-C1)", () => {
     const webviewEnv = read("apps/desktop/src-tauri/src/webview_env.rs");
     // In Disk, a crash-report folder outside the web folder, on a confirmed volume, lets the start go on.
     const judge = rustFn(webviewEnv, "judge_crash_folder");
     expect(judge, "a Disk start accepts an outside folder on a confirmed volume: if it no longer does, change fact 7 and the items below").toMatch(/Mode::Disk => [\s\S]*Ok\(CrashReports::OnConfirmedVolume\)/);
-    // Only a Memory start deletes crash reports; in Disk they go only with the web folder.
-    const guards = rustFn(webviewEnv, "attach_guards");
-    expect(guards, "the crash reports' deletion is Memory's alone").toMatch(/\(Mode::Memory, Some\(folder\)\) => \{\s*guards\.delete_reports_in\(folder\);\s*true\s*\}\s*_ => false,/);
-    // And nothing else deletes them: outside the shell's tests, that is the deletion's one call.
+    // A Memory start deletes crash reports from its window on. A Disk start keeps them, and deletes
+    // them only from the moment its copy may not stay (RV-G2-C1): the reading that sets `changed`,
+    // or a failed web view process the write gate does not answer Disk for.
+    expect(rustFn(webviewEnv, "attach_guards"), "the window's one deletion rule").toMatch(/follow_reports\(guards, mode, reports, &app\.state::<Shell>\(\)\.protection\);/);
+    const follow = rustFn(webviewEnv, "follow_reports");
+    expect(follow, "Memory deletes from the window on").toMatch(/Mode::Memory => \{\s*guards\.delete_reports_in\(folder\);\s*\}/);
+    expect(follow, "Disk keeps them until changed").toMatch(/Mode::Disk => \{\s*if guards\.keep_reports_in\(folder\) \{[\s\S]*protection\.when_changed\([\s\S]*\.delete_reports_now\(\);/);
+    expect(rustFn(webviewEnv, "web_view_failed"), "a failed process deletes in Disk unless the write gate answers Disk").toMatch(/if guards\.keeps_reports\(\) && shell\.write_gate\(held\)\.await != WriteGate::Disk \{\s*guards\.delete_reports_now\(\);\s*\}/);
+    // And nothing else deletes them: outside the shell's tests, those are the deletion's calls.
     const shell = "apps/desktop/src-tauri/src";
     const calls = readdirSync(path.join(ROOT, shell), { recursive: true, encoding: "utf8" })
       .filter((file) => file.endsWith(".rs"))
-      .flatMap((file) => [...read(path.join(shell, file)).split("\n#[cfg(test)]\nmod tests")[0]!.matchAll(/\.delete_reports_in\(/g)].map(() => file));
-    expect(calls, "the crash reports' deletions outside the tests").toEqual(["webview_env.rs"]);
+      .flatMap((file) => [...read(path.join(shell, file)).split("\n#[cfg(test)]\nmod tests")[0]!.matchAll(/\.delete_reports_(?:in|now)\(/g)].map(() => file));
+    expect(calls, "the crash reports' deletions outside the tests").toEqual(["webview_env.rs", "webview_env.rs", "webview_env.rs"]);
     for (const [where, text] of [
       ["Q1a's fact 7", fact(7)],
       ["Q1a's sign-out item", lineStarting(MUST_STATE, "- sign-out deletes")],
@@ -105,12 +110,21 @@ describe("the records of the desktop's data, against the code (Q1a's facts)", ()
     ] as const) {
       expect(text, where).toMatch(/outside the member's web folder/);
     }
+    for (const [where, text] of [
+      ["Q1a's fact 7", fact(7)],
+      ["D4's crash reports", lineStarting(REGISTER, "- **Crash reports.**")],
+    ] as const) {
+      expect(text, `${where}: the reports outside are deleted once a session finds the protection lost (RV-G2-C1)`).toMatch(/finds the protection lost/);
+      expect(text, where).not.toMatch(/nothing the app does removes them/);
+    }
   });
 
   it("say that a Memory start's web view leaves its crash report on the disk until the app deletes it, wherever they say WebView2 keeps nothing there (RV-X-AR1)", () => {
     // A Memory start deletes the crash reports under the web folder: so they are written there first.
-    const guards = rustFn(read("apps/desktop/src-tauri/src/webview_env.rs"), "attach_guards");
-    expect(guards, "a Memory start deletes the crash reports: if it no longer does, change fact 9 and the Memory item").toMatch(/\(Mode::Memory, Some\(folder\)\) => \{\s*guards\.delete_reports_in\(folder\);/);
+    // The window's guards follow the mode's rule (follow_reports, RV-G2-C1).
+    const webviewEnv = read("apps/desktop/src-tauri/src/webview_env.rs");
+    expect(rustFn(webviewEnv, "attach_guards"), "the window's one deletion rule").toMatch(/follow_reports\(guards, mode, reports, &app\.state::<Shell>\(\)\.protection\);/);
+    expect(rustFn(webviewEnv, "follow_reports"), "a Memory start deletes the crash reports: if it no longer does, change fact 9 and the Memory item").toMatch(/Mode::Memory => \{\s*guards\.delete_reports_in\(folder\);/);
     const memoryItem = lineStarting(MUST_STATE, "- on a PC where the app cannot confirm that protection");
     const memoryBullet = lineStarting(fact(9), "   - WebView2 keeps");
     for (const [where, text] of [

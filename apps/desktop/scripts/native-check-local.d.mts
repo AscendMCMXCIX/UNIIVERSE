@@ -188,8 +188,11 @@ export interface ProtectionContext {
   hasSnapshot(): Promise<boolean | null>;
   /** `page`: how many of the keys the page received (its keydown, counted), when it could be read. */
   keys(): Promise<{ foreground: boolean; sent: number; dialogs: number; page?: number | null } | null>;
-  /** `requested`: whether the page received the menu's request (its contextmenu event), when it could be read. */
-  menu(): Promise<{ foreground: boolean; opened: boolean; items: string[]; requested?: boolean | null } | null>;
+  /**
+   * `requested`: whether the page received the menu's request (its contextmenu event), when it could be read; `by`: what read
+   * the items (Active Accessibility, else UI Automation), when any was read.
+   */
+  menu(): Promise<{ foreground: boolean; opened: boolean; items: string[]; requested?: boolean | null; by?: "accessibility" | "automation" | null } | null>;
   /** web-folder.json claimed for the row's member once its app has ended, as 8p's sign-in will write it; `owned` when it already named an owner (the sign-in's claim), null when it could not be read. */
   claimFolder(): Promise<{ planted: boolean; owned: boolean | null }>;
   observe(): Promise<Observed>;
@@ -226,7 +229,7 @@ export interface Lm23Seen {
   written: MarkersWritten | null;
   picture: { loaded: boolean; ms: number | null } | null;
   keys: { foreground: boolean; sent: number; dialogs: number; page?: number | null } | null;
-  menu: { foreground: boolean; opened: boolean; items: string[]; requested?: boolean | null } | null;
+  menu: { foreground: boolean; opened: boolean; items: string[]; requested?: boolean | null; by?: "accessibility" | "automation" | null } | null;
   during: Observed | null;
   closed: { exited: boolean } | null;
   after: Observed | null;
@@ -282,6 +285,8 @@ export interface Lm26Seen {
   third: { loaded: boolean; ms: number | null } | null;
   after: { private: number; tmp: number } | null;
   snapshot: boolean | null;
+  /** A renderer crash once changed (RV-G2-C1): its dump must be gone within CRASH_GONE_WITHIN. */
+  crash: PageCrash | null;
   resumed: DiskPassDone | null;
   relaunched: Launched | null;
   back: ProtectionStatus | null;

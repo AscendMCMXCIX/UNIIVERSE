@@ -393,6 +393,73 @@ export function memoryStartProblems({ windows, status, fileSystems }) {
 }
 
 /**
+ * The drags' probe (RV-G2-C2), an async function body run in the page, the native check's
+ * (CHECK.dragOut, through WebDriver) and release.spec.ts's in Chromium: an image, a link and a
+ * paragraph made in the page (the image with a handler of its own that stops a dragstart where it
+ * lands, as a page's could), each element's computed -webkit-user-drag, and whether a dragstart
+ * dispatched on each, bubbling and cancelable as the web view's own are, comes back cancelled. The
+ * elements are removed after. It sends nothing and names no one.
+ */
+export const DRAG_OUT_PROBE = `const made = [];
+  const make = (tag) => {
+    const element = document.createElement(tag);
+    document.body.append(element);
+    made.push(element);
+    return element;
+  };
+  try {
+    const image = make("img");
+    image.alt = "";
+    image.width = 8;
+    image.height = 8;
+    image.addEventListener("dragstart", (event) => event.stopPropagation());
+    const link = make("a");
+    link.href = "/team";
+    link.textContent = "a link";
+    const text = make("p");
+    text.textContent = "a selection";
+    const userDrag = (element) => getComputedStyle(element).getPropertyValue("-webkit-user-drag").trim() || null;
+    const cancelled = (element) => {
+      const init = { bubbles: true, cancelable: true };
+      const event = typeof DragEvent === "function" ? new DragEvent("dragstart", init) : new Event("dragstart", init);
+      return element.dispatchEvent(event) === false && event.defaultPrevented;
+    };
+    return { image: userDrag(image), link: userDrag(link), cancelled: { image: cancelled(image), link: cancelled(link), text: cancelled(text) } };
+  } finally {
+    for (const element of made) element.remove();
+  }`;
+
+/**
+ * RV-G2-C2 (CHECK.dragOut): what the drags' probe found wrong, each in words; none when it passes.
+ * An image and a link must not be draggable at all (-webkit-user-drag: none, styles.css), and every
+ * dragstart must come back cancelled, the image's despite its own handler (start.ts's listener, in
+ * the capture phase on the document: drag-out.ts).
+ * @param {unknown} seen the probe's answer
+ * @returns {string[]}
+ */
+export function dragOutProblems(seen) {
+  if (typeof seen !== "object" || seen === null) return ["the page's probe gave nothing"];
+  const found = /** @type {Record<string, unknown>} */ (seen);
+  const problems = [];
+  for (const [what, words] of /** @type {const} */ ([
+    ["image", "an image's"],
+    ["link", "a link's"],
+  ])) {
+    const value = found[what];
+    if (value !== "none") problems.push(`${words} -webkit-user-drag was ${typeof value === "string" ? JSON.stringify(value) : "not given"}, not "none"`);
+  }
+  const cancelled = typeof found.cancelled === "object" && found.cancelled !== null ? /** @type {Record<string, unknown>} */ (found.cancelled) : {};
+  for (const [what, words] of /** @type {const} */ ([
+    ["image", "an image (its own handler stopping it)"],
+    ["link", "a link"],
+    ["text", "a selection's paragraph"],
+  ])) {
+    if (cancelled[what] !== true) problems.push(`a dragstart on ${words} was not cancelled`);
+  }
+  return problems;
+}
+
+/**
  * @typedef {{ name: string, mode: "release" | "test" | "both", hooks: boolean }} Check
  */
 
@@ -484,6 +551,11 @@ export const CHECKS = Object.freeze({
   // Files and the clipboard, driven by script: release mode.
   download: { name: "the page's own download (a Blob, a detached <a download>, a click without a gesture) saves the same bytes in the download folder, and the page stays", mode: "release", hooks: false },
   clipboard: { name: "text a page writes to the clipboard on a click reaches the system clipboard: pasted back into the page, and read from outside where a reader is installed", mode: "release", hooks: false },
+  dragOut: {
+    name: "nothing is dragged out of the window, where a drop could write it as a file on any drive: images and links are not draggable (-webkit-user-drag: none), and a dragstart is cancelled before the page's own handlers, on an image whose handler stops it, a link and a selection's paragraph (RV-G2-C2)",
+    mode: "release",
+    hooks: false,
+  },
   tokenNativeOnly: { name: "the server never received the token from anywhere but the native side", mode: "both", hooks: false },
   userAgent: { name: "every request the server receives carries the shell's User-Agent, UNIIVERSE-Desktop/<the package's version>: sign-in, server calls and sign-out", mode: "both", hooks: false },
   memoryStart: {

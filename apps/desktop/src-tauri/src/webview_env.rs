@@ -16,9 +16,12 @@
 //!     Disk, its volume must be confirmed; outside it in Memory, or unreadable, the start is
 //!     blocked;
 //!   - `Cleanup`: in Memory, what lies under that folder is deleted at +5 s, +30 s and +120 s after
-//!     a web view process fails, every 60 s, and at exit, following no link and counting only;
+//!     a web view process fails, every 60 s, and at exit, following no link and counting only; in
+//!     Disk it is kept until the copy may not stay, then deleted the same way, the first time at
+//!     once (`follow_reports`, `web_view_failed`: RV-G2-C1);
 //!   - `inprivate_verdict`: in Memory, the web view's profile must read InPrivate within 5 s;
-//!   - `stops_key` and `keeps_menu_item`: Save As and Print are off on every PC (§3.10).
+//!   - `stops_key` and `keeps_menu_item`: Save As and Print are off on every PC (§3.10), and the
+//!     context menu keeps no item of the spelling group (RV-G2-B1).
 //!
 //! The rules are platform-free and tested here with injected readers; `win` holds the WebView2
 //! calls (Windows only).
@@ -32,6 +35,7 @@ use std::time::{Duration, Instant};
 use tauri::utils::config::WindowConfig;
 use tokio::sync::Notify;
 
+use crate::commands::{ProtectionState, Shell, WriteGate};
 use crate::web_folder::{lies_inside, note, Mode, Swept};
 
 /// What wry passes to WebView2 when a window sets no arguments of its own (wry-0.58.2
@@ -64,13 +68,17 @@ pub const PROXY_SWITCHES: [&str; 4] = [
 /// Where WebView2's policies are read, under HKLM and then HKCU, followed by the policy's name.
 pub const POLICY_KEY: &str = r"Software\Policies\Microsoft\Edge\WebView2";
 
-/// The context menu's items kept, by WebView2's item names (`ICoreWebView2ContextMenuItem::Name`):
-/// cut, copy, paste, paste as plain text, select all, undo, redo, and the spelling suggestions.
-/// The names are WebView2's English labels in lower camel case, its spelling suggestions
-/// `spellCheck` (as recalled from ICoreWebView2ContextMenuItem's page; LM23 reads the menu on
-/// Windows). Paste as plain text is kept under both of the names it may carry: Chromium's command
+/// The context menu's items kept, by WebView2's item names (`ICoreWebView2ContextMenuItem::Name`),
+/// on every PC: cut, copy, paste, paste as plain text, select all, undo and redo, each only as a
+/// command (`keeps_menu_item`). The names are WebView2's English labels in lower camel case. Paste
+/// as plain text is kept under both of the names it may carry: Chromium's command
 /// (`pasteAndMatchStyle`) and its label (`pasteAsPlainText`). A name missed only removes an item.
-pub const MENU_ITEMS_KEPT: [&str; 9] = [
+/// Nothing of the spelling group is kept (RV-G2-B1): WebView2 names all of it `spellCheck`
+/// ("spellcheck items will be spellCheck", ICoreWebView2ContextMenuItem::get_Name), Add to
+/// dictionary included, which writes the word to the profile's custom dictionary and to the
+/// Windows spellchecker's (%APPDATA%\Microsoft\Spelling), outside every folder the app sweeps. The
+/// misspelled word stays underlined; only the menu's suggestions are lost.
+pub const MENU_ITEMS_KEPT: [&str; 8] = [
     "cut",
     "copy",
     "paste",
@@ -79,11 +87,11 @@ pub const MENU_ITEMS_KEPT: [&str; 9] = [
     "selectAll",
     "undo",
     "redo",
-    "spellCheck",
 ];
 
-/// After a web view process fails, in Memory: when what lies under the crash-report folder is
-/// deleted (Crashpad writes asynchronously, so one deletion could miss a file).
+/// After a web view process fails, wherever the crash reports are deleted (Memory, or Disk once its
+/// copy may not stay): when what lies under the crash-report folder is deleted (Crashpad writes
+/// asynchronously, so one deletion could miss a file).
 pub const CLEANUP_AFTER_FAILURE: [Duration; 3] = [
     Duration::from_secs(5),
     Duration::from_secs(30),
@@ -338,8 +346,9 @@ impl Guard {
 }
 
 /// The start's protection checks: the policies, the crash-report folder and the InPrivate check,
-/// set once (the first block, or `Ok` once all passed), and waited for by `sign_in` and
-/// `session_status` as they wait for 8o's folder check.
+/// set once (the first block, or `Ok` once all passed), and waited for by `sign_in`,
+/// `session_status`, `server_request` and the members' pictures as they wait for 8o's folder
+/// check (`Shell::block`, and `Shell::page_token` for the last two: RV-D-A1, RV-G2-B3).
 #[derive(Debug, Default)]
 pub struct ProtectionCheck {
     state: OnceLock<Result<(), Guard>>,
@@ -415,8 +424,8 @@ pub fn nearest_existing(path: &Path) -> Option<PathBuf> {
         .find_map(|candidate| std::fs::canonicalize(candidate).ok())
 }
 
-/// When the crash reports are deleted, in Memory, on the session's steady clock: `CLEANUP_EVERY`
-/// from the start, and `CLEANUP_AFTER_FAILURE` after each failed process.
+/// When the crash reports are deleted, on the session's steady clock: `CLEANUP_EVERY` from the
+/// start, and `CLEANUP_AFTER_FAILURE` after each failed process.
 #[derive(Debug)]
 pub struct Cleanup {
     regular: Duration,
@@ -424,10 +433,19 @@ pub struct Cleanup {
 }
 
 impl Cleanup {
-    /// A schedule started at `now`.
+    /// A schedule started at `now` (Memory's, from the window).
     pub fn new(now: Duration) -> Self {
         Self {
             regular: now + CLEANUP_EVERY,
+            after_failure: Vec::new(),
+        }
+    }
+
+    /// A schedule started at `now` whose first deletion is due at once (Disk's, from the moment
+    /// its copy may not stay: RV-G2-C1).
+    pub fn at_once(now: Duration) -> Self {
+        Self {
+            regular: now,
             after_failure: Vec::new(),
         }
     }
@@ -506,9 +524,21 @@ pub fn stops_key(key: u32, ctrl: bool, shift: bool, alt: bool) -> bool {
     ctrl && !alt && (key == u32::from(b'P') || key == u32::from(b'S'))
 }
 
-/// Whether the context menu keeps an item, by its name (`MENU_ITEMS_KEPT`).
-pub fn keeps_menu_item(name: &str) -> bool {
-    MENU_ITEMS_KEPT.contains(&name)
+/// A context menu item's kind (`COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MenuItemKind {
+    Command,
+    CheckBox,
+    Radio,
+    Separator,
+    Submenu,
+}
+
+/// Whether the context menu keeps an item: a command named in `MENU_ITEMS_KEPT`. A submenu goes
+/// whatever its name, since the filter never reads its children (RV-G2-B1), and so does any other
+/// kind, or one that could not be read (`None`).
+pub fn keeps_menu_item(name: &str, kind: Option<MenuItemKind>) -> bool {
+    kind == Some(MenuItemKind::Command) && MENU_ITEMS_KEPT.contains(&name)
 }
 
 /// The attempts stopped, for the log: counts only.
@@ -544,19 +574,21 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 // --- The running process's guards (window.rs) -------------------------------------------------------
 
 /// The web view's guards in the running process (src/window.rs, in Tauri's managed state): the
-/// attempts stopped, and, in Memory, the deletion of what lies under the crash-report folder.
+/// attempts stopped, and the deletion of what lies under the crash-report folder: in Memory from
+/// the window on, in Disk once its copy may not stay (`follow_reports`, RV-G2-C1).
 #[derive(Debug, Default)]
 pub struct Guards {
     pub stopped: Stopped,
     reports: OnceLock<Reports>,
 }
 
-/// In Memory: the crash-report folder whose contents are deleted, and when.
+/// The crash-report folder whose contents are deleted, and, once the deletions have started,
+/// when: none while a Disk process keeps them.
 #[derive(Debug)]
 struct Reports {
     folder: PathBuf,
     started: Instant,
-    schedule: Mutex<Cleanup>,
+    schedule: Mutex<Option<Cleanup>>,
     wake: Condvar,
 }
 
@@ -573,34 +605,85 @@ impl Guards {
     /// started it: once per process, and false if its thread could not start (the deletion at exit
     /// still runs).
     pub fn delete_reports_in(self: &Arc<Self>, folder: PathBuf) -> bool {
+        self.keep_reports_in(folder) && self.start_deletions(Cleanup::new)
+    }
+
+    /// In Disk, once the window exists: `folder` is kept, and nothing under it is deleted while the
+    /// disk copy may stay, as LM24's Disk case has it, until `delete_reports_now`. Whether this call
+    /// set it: once per process.
+    pub fn keep_reports_in(&self, folder: PathBuf) -> bool {
         let reports = Reports {
             folder,
             started: Instant::now(),
-            schedule: Mutex::new(Cleanup::new(Duration::ZERO)),
+            schedule: Mutex::new(None),
             wake: Condvar::new(),
         };
-        if self.reports.set(reports).is_err() {
-            return false;
-        }
-        let guards = Arc::clone(self);
-        thread::Builder::new()
-            .name("crash-reports".to_owned())
-            .spawn(move || guards.deletions())
-            .is_ok()
+        self.reports.set(reports).is_ok()
     }
 
-    /// A web view process failed (`ProcessFailed`): deletions at +5 s, +30 s and +120 s.
+    /// In Disk, once its copy may not stay (`changed`, or a failed process the write gate does not
+    /// answer `Disk` for: `web_view_failed`): Memory's deletions from now on, the first at once
+    /// (RV-G2-C1). Whether this call started them: false where they run already or no folder is
+    /// kept. If their thread cannot start, the deletion at once runs here, and the one at exit
+    /// still runs.
+    pub fn delete_reports_now(self: &Arc<Self>) -> bool {
+        self.start_deletions(Cleanup::at_once)
+    }
+
+    /// A crash-report folder is kept and nothing under it is deleted yet (Disk, before its copy may
+    /// not stay).
+    pub fn keeps_reports(&self) -> bool {
+        self.reports
+            .get()
+            .is_some_and(|reports| lock(&reports.schedule).is_none())
+    }
+
+    fn start_deletions(self: &Arc<Self>, schedule: fn(Duration) -> Cleanup) -> bool {
+        let Some(reports) = self.reports.get() else {
+            return false;
+        };
+        {
+            let mut current = lock(&reports.schedule);
+            if current.is_some() {
+                return false;
+            }
+            *current = Some(schedule(reports.now()));
+        }
+        let guards = Arc::clone(self);
+        let started = thread::Builder::new()
+            .name("crash-reports".to_owned())
+            .spawn(move || guards.deletions())
+            .is_ok();
+        if !started {
+            let due = lock(&reports.schedule)
+                .as_mut()
+                .is_some_and(|schedule| schedule.due(reports.now()));
+            if due {
+                self.delete(reports);
+            }
+        }
+        started
+    }
+
+    /// A web view process failed (`ProcessFailed`): deletions at +5 s, +30 s and +120 s, where the
+    /// deletions run.
     pub fn process_failed(&self) {
         if let Some(reports) = self.reports.get() {
-            lock(&reports.schedule).failed(reports.now());
+            if let Some(schedule) = lock(&reports.schedule).as_mut() {
+                schedule.failed(reports.now());
+            }
             reports.wake.notify_all();
         }
     }
 
-    /// At the app's exit (`RunEvent::Exit`): the last deletion, then the counts, for the log.
+    /// At the app's exit (`RunEvent::Exit`): the last deletion, where the deletions run, then the
+    /// counts, for the log.
     pub fn at_exit(&self) {
         if let Some(reports) = self.reports.get() {
-            self.delete(reports);
+            let deleting = lock(&reports.schedule).is_some();
+            if deleting {
+                self.delete(reports);
+            }
         }
         note(&self.stopped.line());
     }
@@ -617,15 +700,18 @@ impl Guards {
         };
         loop {
             let due = {
-                let mut schedule = lock(&reports.schedule);
+                let mut current = lock(&reports.schedule);
                 let now = reports.now();
+                let Some(schedule) = current.as_mut() else {
+                    return;
+                };
                 let due = schedule.due(now);
                 if !due {
                     let wait = schedule.next(now);
                     drop(
                         reports
                             .wake
-                            .wait_timeout(schedule, wait)
+                            .wait_timeout(current, wait)
                             .unwrap_or_else(PoisonError::into_inner),
                     );
                 }
@@ -636,6 +722,47 @@ impl Guards {
             }
         }
     }
+}
+
+/// The crash reports' deletion in the running process, once the window exists (`win::attach_guards`;
+/// §3.4): in Memory, from now on (`Guards::delete_reports_in`). In Disk the folder is kept while
+/// the copy may stay, and its deletions start, on Memory's schedule and the first at once, from the
+/// reading that sets `changed` (`ProtectionState::when_changed`, now if it already has), or from a
+/// failed process the write gate does not answer `Disk` for (`web_view_failed`): RV-G2-C1.
+pub fn follow_reports(
+    guards: &Arc<Guards>,
+    mode: Mode,
+    reports: Option<PathBuf>,
+    protection: &ProtectionState,
+) {
+    let Some(folder) = reports else {
+        return;
+    };
+    match mode {
+        Mode::Memory => {
+            guards.delete_reports_in(folder);
+        }
+        Mode::Disk => {
+            if guards.keep_reports_in(folder) {
+                let deletes = Arc::clone(guards);
+                protection.when_changed(Arc::new(move || {
+                    deletes.delete_reports_now();
+                }));
+            }
+        }
+    }
+}
+
+/// A web view process failed (`ProcessFailed`, on every PC; a dump may follow). Where a Disk
+/// process keeps its crash reports, the write gate is asked first, renewing a stale reading: unless
+/// it answers `Disk`, the deletions start (`Guards::delete_reports_now`). A renewal that refuses
+/// sets `changed`, and one that fails counts as not confirmed (RV-G2-C1). Then the deletions after
+/// a failure, where they run (`Guards::process_failed`).
+pub async fn web_view_failed(shell: &Shell, guards: &Arc<Guards>, held: bool) {
+    if guards.keeps_reports() && shell.write_gate(held).await != WriteGate::Disk {
+        guards.delete_reports_now();
+    }
+    guards.process_failed();
 }
 
 /// `Guards::at_exit` for the app's own guards, if setup made them (src/lib.rs, `RunEvent::Exit`).
@@ -662,7 +789,10 @@ pub mod win {
         CreateCoreWebView2EnvironmentWithOptions, ICoreWebView2AcceleratorKeyPressedEventArgs,
         ICoreWebView2AcceleratorKeyPressedEventArgs2, ICoreWebView2ContextMenuRequestedEventArgs,
         ICoreWebView2Controller, ICoreWebView2Environment, ICoreWebView2EnvironmentOptions,
-        ICoreWebView2_11, ICoreWebView2_13, ICoreWebView2_25, COREWEBVIEW2_KEY_EVENT_KIND,
+        ICoreWebView2_11, ICoreWebView2_13, ICoreWebView2_25, COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND,
+        COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND_CHECK_BOX, COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND_COMMAND,
+        COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND_RADIO, COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND_SEPARATOR,
+        COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND_SUBMENU, COREWEBVIEW2_KEY_EVENT_KIND,
         COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN, COREWEBVIEW2_KEY_EVENT_KIND_SYSTEM_KEY_DOWN,
         COREWEBVIEW2_SCROLLBAR_STYLE_DEFAULT,
     };
@@ -690,11 +820,13 @@ pub mod win {
     use windows_core::{Interface, BOOL, HSTRING, PCWSTR, PWSTR};
 
     use super::{
-        browser_args, executable_name, inprivate_verdict, judge_crash_folder, judge_policies,
-        keeps_menu_item, policies_line, policy_value_names, read_policies, stops_key, CrashReports,
-        Guard, Guards, Hive, InPrivate, ProtectionCheck, RegistryValue, Stopped, INPRIVATE_LIMIT,
+        browser_args, executable_name, follow_reports, inprivate_verdict, judge_crash_folder,
+        judge_policies, keeps_menu_item, policies_line, policy_value_names, read_policies,
+        stops_key, web_view_failed, CrashReports, Guard, Guards, Hive, InPrivate, MenuItemKind,
+        ProtectionCheck, RegistryValue, Stopped, INPRIVATE_LIMIT,
     };
     use crate::commands::Shell;
+    use crate::instance::InstanceLock;
     use crate::protection::Item;
     use crate::web_folder::{self, note, Mode};
 
@@ -762,35 +894,32 @@ pub mod win {
     }
 
     /// Once the window is built (§3.2, §3.4, §3.10): Save As and Print off on every PC (the keys,
-    /// the context menu and Save As itself); in Memory, the crash reports' deletion, moved by each
-    /// failed process, and the InPrivate check, whose verdict sets `Shell.protection.check` (in
-    /// Disk the check is passed here, unless something before the window blocked it). A web view
-    /// that could not be given its handlers fails the start: Save As would stay open.
+    /// the context menu and Save As itself); the crash reports' deletion (`follow_reports`: in
+    /// Memory from now on, in Disk once its copy may not stay), moved by each failed process,
+    /// whose handler is attached on every PC (`web_view_failed`, RV-G2-C1); in Memory, the
+    /// InPrivate check, whose verdict sets `Shell.protection.check` (in Disk the check is passed
+    /// here, unless something before the window blocked it). A web view that could not be given
+    /// its handlers fails the start: Save As would stay open.
     pub fn attach_guards<R: Runtime>(
         window: &WebviewWindow<R>,
         mode: Mode,
         guards: &Arc<Guards>,
         reports: Option<PathBuf>,
     ) -> Result<(), String> {
-        let deletes = match (mode, reports) {
-            (Mode::Memory, Some(folder)) => {
-                guards.delete_reports_in(folder);
-                true
-            }
-            _ => false,
-        };
+        let app = window.app_handle().clone();
+        follow_reports(guards, mode, reports, &app.state::<Shell>().protection);
         let (sent, attached) = mpsc::channel();
         let handlers = Arc::clone(guards);
+        let failed = app.clone();
         window
             .with_webview(move |webview| {
-                let outcome = attach(&webview.controller(), &handlers, deletes);
+                let outcome = attach(&webview.controller(), &handlers, failed);
                 let _ = sent.send(outcome.map_err(|error| error.to_string()));
             })
             .map_err(|error| error.to_string())?;
         attached.try_recv().unwrap_or_else(|_| {
             Err("the web view was not given its Save As and Print handlers in setup".to_owned())
         })?;
-        let app = window.app_handle().clone();
         if mode == Mode::Disk {
             app.state::<Shell>().protection.check.set(Ok(()));
             return Ok(());
@@ -829,11 +958,12 @@ pub mod win {
         app.state::<Shell>().protection.check.set(verdict);
     }
 
-    /// The handlers, on the web view's own thread (the main thread, inside `with_webview`).
-    fn attach(
+    /// The handlers, on the web view's own thread (the main thread, inside `with_webview`). A failed
+    /// process is handled on the async runtime (`web_view_failed` may renew a reading).
+    fn attach<R: Runtime>(
         controller: &ICoreWebView2Controller,
         guards: &Arc<Guards>,
-        deletes: bool,
+        app: tauri::AppHandle<R>,
     ) -> windows_core::Result<()> {
         let keys = Arc::clone(guards);
         let keys = AcceleratorKeyPressedEventHandler::create(Box::new(move |_, args| match args {
@@ -852,7 +982,11 @@ pub mod win {
         }));
         let failures = Arc::clone(guards);
         let failures = ProcessFailedEventHandler::create(Box::new(move |_, _| {
-            failures.process_failed();
+            let (app, guards) = (app.clone(), Arc::clone(&failures));
+            tauri::async_runtime::spawn(async move {
+                let held = app.try_state::<InstanceLock>().is_some();
+                web_view_failed(&app.state::<Shell>(), &guards, held).await;
+            });
             Ok(())
         }));
         let mut token = 0i64;
@@ -878,9 +1012,7 @@ pub mod win {
                     "[webview] no ICoreWebView2_25: Save As is stopped at its keys and in the menu",
                 ),
             }
-            if deletes {
-                webview.add_ProcessFailed(&failures, &mut token)?;
-            }
+            webview.add_ProcessFailed(&failures, &mut token)?;
         }
         Ok(())
     }
@@ -928,24 +1060,30 @@ pub mod win {
         Ok(())
     }
 
-    /// ContextMenuRequested: keeps only `MENU_ITEMS_KEPT`, by name. A menu that cannot be read
-    /// through is not shown at all (`Handled`).
+    /// ContextMenuRequested: keeps only the commands `MENU_ITEMS_KEPT` names (`keeps_menu_item`):
+    /// by name and kind, so that a submenu, whose children are not read, goes whatever its name
+    /// (RV-G2-B1). A menu that cannot be read through is not shown at all (`Handled`).
     fn filter_menu(
         args: &ICoreWebView2ContextMenuRequestedEventArgs,
         stopped: &Stopped,
     ) -> windows_core::Result<()> {
         let mut removed = 0;
         // SAFETY: COM calls on the web view's thread, inside the event, with the arguments WebView2
-        // passes to it; each name WebView2 allocates is taken (and freed) by take_pwstr.
+        // passes to it; each name WebView2 allocates is taken (and freed) by take_pwstr, and each
+        // kind is written into a local.
         let filtered: windows_core::Result<()> = unsafe {
             (|| {
                 let items = args.MenuItems()?;
                 let mut count = 0u32;
                 items.Count(&mut count)?;
                 for index in (0..count).rev() {
+                    let item = items.GetValueAtIndex(index)?;
                     let mut name = PWSTR::null();
-                    items.GetValueAtIndex(index)?.Name(&mut name)?;
-                    if !keeps_menu_item(&take_pwstr(name)) {
+                    item.Name(&mut name)?;
+                    let name = take_pwstr(name);
+                    let mut kind = COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND::default();
+                    item.Kind(&mut kind)?;
+                    if !keeps_menu_item(&name, menu_item_kind(kind)) {
                         items.RemoveValueAtIndex(index)?;
                         removed += 1;
                     }
@@ -962,6 +1100,18 @@ pub mod win {
             unsafe { args.SetHandled(true)? };
         }
         Ok(())
+    }
+
+    /// An item's kind as `keeps_menu_item` reads it; none for a kind this build does not know.
+    fn menu_item_kind(kind: COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND) -> Option<MenuItemKind> {
+        match kind {
+            COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND_COMMAND => Some(MenuItemKind::Command),
+            COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND_CHECK_BOX => Some(MenuItemKind::CheckBox),
+            COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND_RADIO => Some(MenuItemKind::Radio),
+            COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND_SEPARATOR => Some(MenuItemKind::Separator),
+            COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND_SUBMENU => Some(MenuItemKind::Submenu),
+            _ => None,
+        }
     }
 
     /// SaveAsUIShowing: cancelled every time (§3.10).
@@ -1526,6 +1676,13 @@ mod tests {
         late.failed(s(1));
         assert!(late.due(s(500)));
         assert!(!late.due(s(501)));
+        // Disk's, from the moment its copy may not stay (RV-G2-C1): due at once, then every 60 s.
+        let mut now = Cleanup::at_once(s(300));
+        assert_eq!(now.next(s(300)), s(0));
+        assert!(now.due(s(300)));
+        assert!(!now.due(s(301)));
+        assert_eq!(now.next(s(301)), s(59));
+        assert!(now.due(s(360)));
 
         // The deletion: everything under the folder, links removed and never followed.
         let root = tempfile::tempdir().unwrap();
@@ -1584,12 +1741,29 @@ mod tests {
         // Counted as the sweep counts: each entry directly under the folder.
         assert_eq!(guards.stopped.reports_deleted.load(Ordering::Relaxed), 2);
         assert!(kept.join("member.txt").exists(), "only the folder given");
-        // Without a folder (Disk, or a folder that blocked the start), the exit deletes nothing.
+        // Without a folder (a folder that blocked the start), the exit deletes nothing.
         let disk = Guards::default();
         disk.process_failed();
         disk.at_exit();
         assert_eq!(disk.stopped.reports_deleted.load(Ordering::Relaxed), 0);
         assert!(disk.stopped.line().contains("crash reports deleted: 0"));
+        // In Disk the folder is kept: a failure and the exit delete nothing until the deletions
+        // start (`delete_reports_now`, RV-G2-C1), once.
+        let kept_reports = root.path().join("Crashpad-kept");
+        fs::create_dir_all(&kept_reports).unwrap();
+        fs::write(kept_reports.join("c.dmp"), b"dump").unwrap();
+        let disk = Arc::new(Guards::default());
+        assert!(!disk.delete_reports_now(), "no folder kept yet");
+        assert!(disk.keep_reports_in(kept_reports.clone()));
+        assert!(disk.keeps_reports());
+        disk.process_failed();
+        disk.at_exit();
+        assert_eq!(fs::read_dir(&kept_reports).unwrap().count(), 1, "kept");
+        assert!(disk.delete_reports_now());
+        assert!(!disk.delete_reports_now(), "started once");
+        assert!(!disk.keeps_reports());
+        disk.at_exit();
+        assert_eq!(fs::read_dir(&kept_reports).unwrap().count(), 0);
     }
 
     #[test]
@@ -1637,7 +1811,7 @@ mod tests {
             assert!(!stops_key(key, true, true, false), "{key:#x}");
         }
         for name in MENU_ITEMS_KEPT {
-            assert!(keeps_menu_item(name), "{name}");
+            assert!(keeps_menu_item(name, Some(MenuItemKind::Command)), "{name}");
         }
         for name in [
             "saveAs",
@@ -1660,7 +1834,39 @@ mod tests {
             "Cut",
             "COPY",
         ] {
-            assert!(!keeps_menu_item(name), "{name}");
+            assert!(
+                !keeps_menu_item(name, Some(MenuItemKind::Command)),
+                "{name}"
+            );
+        }
+    }
+
+    /// RV-G2-B1: WebView2 names every item of the spelling group `spellCheck`
+    /// (ICoreWebView2ContextMenuItem::get_Name: "spellcheck items will be spellCheck"): the
+    /// suggestions, which only replace text, and Add to dictionary, which writes the word to the
+    /// profile's custom dictionary in the web folder and to the Windows spellchecker's own, under
+    /// %APPDATA%\Microsoft\Spelling, outside every folder the app sweeps. A name cannot tell them
+    /// apart, so the menu keeps none of them, on every PC.
+    #[test]
+    fn the_menu_keeps_no_spelling_item() {
+        assert!(!MENU_ITEMS_KEPT.contains(&"spellCheck"));
+        assert!(
+            !keeps_menu_item("spellCheck", Some(MenuItemKind::Command)),
+            "the spelling group"
+        );
+        // Only a command is kept: a submenu's children are never read, so a submenu goes whatever
+        // its name, and so do check boxes, radio items, separators and a kind not known here.
+        for name in MENU_ITEMS_KEPT {
+            assert!(keeps_menu_item(name, Some(MenuItemKind::Command)), "{name}");
+            for kind in [
+                Some(MenuItemKind::Submenu),
+                Some(MenuItemKind::CheckBox),
+                Some(MenuItemKind::Radio),
+                Some(MenuItemKind::Separator),
+                None,
+            ] {
+                assert!(!keeps_menu_item(name, kind), "{name}: {kind:?}");
+            }
         }
     }
 }

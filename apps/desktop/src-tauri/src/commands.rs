@@ -308,6 +308,11 @@ pub fn relay(route: Route, gate: WriteGate) -> Result<bool> {
 /// folders; tests give their own). Run on a blocking thread, waited for up to `RENEW_LIMIT`.
 pub type Renewer = Arc<dyn Fn() -> Reading + Send + Sync>;
 
+/// What a Disk process does once `changed` (`ProtectionState::when_changed`): window.rs's starts
+/// the deletion of WebView2's crash reports in the web folder (`webview_env::follow_reports`,
+/// RV-G2-C1). It may run more than once.
+pub type ChangedHook = Arc<dyn Fn() + Send + Sync>;
+
 /// The drive's protection as this process read it (K17; encryption-gate.md §2.4, §2.5, §3.11):
 /// the mode the start decided, which never changes within a process; the latest reading with the
 /// steady time it was recorded; the last full reading that confirmed; whether a reading refused
@@ -336,6 +341,9 @@ struct Readings {
     refused: bool,
     /// The residual places that are not confirmed, from the latest full reading (§2.3).
     residual: Vec<Residual>,
+    /// Run once `changed` (`when_changed`): kept under the same lock as `refused`, so that a hook
+    /// set as a reading refuses is run by one of the two, or both.
+    on_changed: Option<ChangedHook>,
 }
 
 impl ProtectionState {
@@ -399,6 +407,28 @@ impl ProtectionState {
     /// The reading a write renews a stale one with; the first set stays.
     pub fn set_renewer(&self, renewer: Renewer) -> bool {
         self.renewer.set(renewer).is_ok()
+    }
+
+    /// Runs `hook` once `changed` (§2.5): now if it already is, otherwise after the reading that
+    /// sets it (`Shell::record_reading`). The first hook set stays; whether this call set it.
+    pub fn when_changed(&self, hook: ChangedHook) -> bool {
+        let (set, now) = {
+            let mut readings = lock(&self.readings);
+            let set = readings.on_changed.is_none();
+            if set {
+                readings.on_changed = Some(Arc::clone(&hook));
+            }
+            (set, readings.refused && self.mode() == Mode::Disk)
+        };
+        if set && now {
+            hook();
+        }
+        set
+    }
+
+    /// The hook `changed` runs, if one was set.
+    fn changed_hook(&self) -> Option<ChangedHook> {
+        lock(&self.readings).on_changed.clone()
     }
 
     /// What a write may do at `now` without a new reading; none when a Disk process's last full
@@ -550,9 +580,9 @@ pub struct Shell {
     /// read again from `web-folder.json`: as the start settled it, then as this process's sign-in
     /// claimed it (`claimed`). A switch, a sign-out and a removal write a new folder for the next
     /// process and leave the window's folder as it was, with its owner, until the restart. A live
-    /// record runs only in its own member's folder (`owns`, in `status`): a start that read the
-    /// record as absent or unreadable can leave one beside a folder its member does not own
-    /// (RV-F1-1).
+    /// record runs only in its own member's folder (`owns`: in `status`, the refresh, and the
+    /// page's requests and members' pictures, `page_token`, RV-D-A1): a start that read the record
+    /// as absent or unreadable can leave one beside a folder its member does not own (RV-F1-1).
     folder_owner: Mutex<Option<OwnerTag>>,
 }
 
@@ -624,6 +654,46 @@ impl Shell {
         lock(&self.folder_owner).as_ref() == Some(&owner_tag(user_id))
     }
 
+    /// Why a recorded session is not used in this window (`status`'s `blocked`): `DataFolder` when
+    /// the folder check did not give `Own` (8o, waited for up to `FOLDER_CHECK_LIMIT`) or, for a
+    /// live record of `member`, its member does not own the window's folder (LP1; RV-F1-1); then
+    /// `Protection` when the start's protection checks did not pass (8ab, waited for up to
+    /// `PROTECTION_CHECK_LIMIT`). An ended record (no `member`) is asked the checks alone.
+    async fn block(&self, member: Option<&str>) -> Option<Block> {
+        if self.data_folder.wait(FOLDER_CHECK_LIMIT).await != FolderState::Own
+            || member.is_some_and(|member| !self.owns(member))
+        {
+            Some(Block::DataFolder)
+        } else if self
+            .protection
+            .check
+            .wait(PROTECTION_CHECK_LIMIT)
+            .await
+            .is_err()
+        {
+            Some(Block::Protection)
+        } else {
+            None
+        }
+    }
+
+    /// The live session's token for the page's own requests: `server_request` and members'
+    /// pictures (RV-D-A1). Given only where `status` would not block the record, waiting for the
+    /// checks as it waits (`block`); refused otherwise as the status blocks it (`dataFolder`,
+    /// `protection`), so that nothing is sent with a record the window does not run: a switch's,
+    /// written before its restart, or one a start left beside a folder its member does not own.
+    /// `signedOut`, with no wait, while no session is live.
+    async fn page_token(&self, sessions: &Sessions) -> Result<Token> {
+        let Some((token, user_id)) = sessions.live_token(self.clock.now()).await? else {
+            return Err(Error::SignedOut);
+        };
+        match self.block(Some(&user_id)).await {
+            None => Ok(token),
+            Some(Block::DataFolder) => Err(Error::DataFolder),
+            Some(Block::Protection) => Err(Error::Protection),
+        }
+    }
+
     /// What the start leaves the commands once it is done (src/web_folder.rs, `start`): a start
     /// that fell back, or could not end the record, makes the folder check unknown before the window
     /// exists, so that no session runs in a folder its member does not own; a later build's state
@@ -654,11 +724,16 @@ impl Shell {
 
     /// Keeps `reading` as the latest, with the steady time now. A reading that refuses in a Disk
     /// process sets `changed` (encryption-gate.md §2.5): the record's snapshot is stripped then,
-    /// in a process that holds the instance lock (`held`). Whether this reading set `changed`.
+    /// in a process that holds the instance lock (`held`), and the hook window.rs set runs (the
+    /// crash reports' deletion, `ProtectionState::when_changed`). Whether this reading set
+    /// `changed`.
     pub fn record_reading(&self, reading: Reading, held: bool) -> bool {
         let changed = self.protection.record(reading, self.clock.steady());
         if changed {
             self.strip_snapshot(held);
+            if let Some(hook) = self.protection.changed_hook() {
+                hook();
+            }
         }
         changed
     }
@@ -755,9 +830,24 @@ impl Shell {
     }
 }
 
-/// Members' pictures follow the drive's protection (encryption-gate.md §3.6): off the disk in a
-/// Memory process or a blocked start; in a Disk process, written only under `write_gate`'s `Disk`.
+/// Members' pictures use the live session only where the page's own requests do (`page_token`:
+/// a record the status blocks serves none, RV-D-A1), and follow the drive's protection
+/// (encryption-gate.md §3.6): off the disk in a Memory process or a blocked start; in a Disk
+/// process, written only under `write_gate`'s `Disk`.
 impl PictureGate for Shell {
+    fn live_token<'a>(
+        &'a self,
+        sessions: &'a Sessions,
+    ) -> Pin<Box<dyn Future<Output = Result<Option<Token>>> + Send + 'a>> {
+        Box::pin(async move {
+            match self.page_token(sessions).await {
+                Ok(token) => Ok(Some(token)),
+                Err(Error::SignedOut | Error::DataFolder | Error::Protection) => Ok(None),
+                Err(error) => Err(error),
+            }
+        })
+    }
+
     fn memory_only(&self) -> bool {
         self.protection.memory_only()
     }
@@ -1131,7 +1221,8 @@ fn begin_restart<H: Host>(host: &H) {
 /// K3's removal, for an `account-ended` answer to `sent`, under the identity lock: nothing unless
 /// the record still holds `sent`. When the state already has no owner, the folder in use holds
 /// nothing of the member (F1: a start whose end of the record failed, or that read the record as
-/// absent or unreadable, whose live record the status does not use there; or an earlier change in
+/// absent or unreadable, after which nothing is sent there with the live record, `Shell::block`,
+/// and only an end check, once the record has ended, can bring the answer; or an earlier change in
 /// this process): the record is taken again, and nothing else is written or asked, no restart.
 /// Otherwise K2's steps: a new folder with no owner and the notice, the record taken (`take_if`,
 /// never the pending end: the server holds no session to end), the cached attempt, the update and
@@ -1198,7 +1289,8 @@ enum Refreshed {
     Ended,
 }
 
-/// The refresh (K6): the session check with the live token, applied to the record only while it
+/// The refresh (K6): the session check with the live token of the window's folder's owner
+/// (`owns`; nothing is sent for another member's record), applied to the record only while it
 /// still holds that token, for the same member. One at a time.
 async fn refresh<H: Host>(host: &H, server: &ServerClient, sessions: &Sessions) -> Refreshed {
     let shell = host.shell();
@@ -1206,6 +1298,13 @@ async fn refresh<H: Host>(host: &H, server: &ServerClient, sessions: &Sessions) 
     let Ok(Some((token, user_id))) = sessions.live_token(shell.clock.now()).await else {
         return Refreshed::NotUpdated;
     };
+    // Only a record of the folder's owner (LP1; RV-D-A1): read once this refresh holds the lock,
+    // it can be a switch's, written after the status that asked for this refresh checked its own
+    // (`Shell::block`). The status's checks are not waited for here: a status asked them first,
+    // and the start's early check goes out before the window (K6).
+    if !shell.owns(&user_id) {
+        return Refreshed::NotUpdated;
+    }
     let Ok(answer) = server.session(&token).await else {
         return Refreshed::NotUpdated;
     };
@@ -1264,9 +1363,10 @@ async fn refresh<H: Host>(host: &H, server: &ServerClient, sessions: &Sessions) 
 /// `blocked`, and nothing sent for it, while its member does not own the window's folder (LP1;
 /// RV-F1-1): a start that read it as absent or unreadable left it beside a folder with no owner or
 /// another member's, which the next start settles (rows 7 to 10); or a switch wrote it before its
-/// restart. With no record there is no wait: the answer stays `none`, with the folder's notice if
-/// it holds one (K3). Once an identity change has asked for the restart the answer is
-/// `restarting`, with nothing read or sent (K2).
+/// restart. Then the protection checks (8ab). The page's own requests and the members' pictures
+/// follow the same rule (`Shell::block`, `page_token`: RV-D-A1). With no record there is no wait:
+/// the answer stays `none`, with the folder's notice if it holds one (K3). Once an identity change
+/// has asked for the restart the answer is `restarting`, with nothing read or sent (K2).
 pub async fn status<H: Host>(host: &H, refresh_first: bool) -> Result<SessionStatus> {
     let shell = host.shell();
     let server = shell.server()?;
@@ -1289,25 +1389,13 @@ pub async fn status<H: Host>(host: &H, refresh_first: bool) -> Result<SessionSta
         session_changed(host, None).await;
     }
     let newer = shell.newer_state.load(Ordering::SeqCst);
-    let recorded = !newer && matches!(loaded.found, Found::Live(_) | Found::Ended(_));
     // LP1 (RV-F1-1): a live record whose member does not own the window's folder is not used here.
     let foreign = |found: &Found| matches!(found, Found::Live(live) if !shell.owns(&live.user_id));
-    let blocked = if !recorded {
-        None
-    } else if shell.data_folder.wait(FOLDER_CHECK_LIMIT).await != FolderState::Own
-        || foreign(&loaded.found)
-    {
-        Some(Block::DataFolder)
-    } else if shell
-        .protection
-        .check
-        .wait(PROTECTION_CHECK_LIMIT)
-        .await
-        .is_err()
-    {
-        Some(Block::Protection)
-    } else {
-        None
+    let blocked = match &loaded.found {
+        _ if newer => None,
+        Found::Live(live) => shell.block(Some(&live.user_id)).await,
+        Found::Ended(_) => shell.block(None).await,
+        Found::None | Found::Newer => None,
     };
     let mut refreshed = None;
     if refresh_first && !newer && blocked.is_none() && matches!(loaded.found, Found::Live(_)) {
@@ -1578,7 +1666,12 @@ async fn commit<H: Host>(
             *lock(&shell.notice) = None;
             // A claim makes the window's folder the member's (LP1). A switch leaves it the old
             // owner's: the window keeps it until the restart, and the new member's record is not
-            // used there meanwhile (`status`).
+            // used there meanwhile (`owns`): the status blocks it (`Shell::block`), the refresh
+            // sends nothing for it, the page's requests and the members' pictures get no token of
+            // it (`page_token`), and the first status's `reconcile` keeps no picture of it. The
+            // end check reads an ended record's token alone; the update check and install (no
+            // page calls them yet) send the live token for the update alone, to the server's own
+            // origin.
             if !switch {
                 shell.claimed(tag);
             }
@@ -1711,9 +1804,11 @@ pub async fn sign_out_now<H: Host>(host: &H) -> Result<SignedOut> {
 }
 
 /// `server_request`: `PAGE_REQUESTS` alone (K6), with the live session's token; refused with
-/// nothing sent otherwise, `signedOut` with no live session, and `restarting` once an identity
-/// change has asked for the restart (K2). A 401 is handled by `on_unauthorized`; `ended` says
-/// whether this answer ended the stored session.
+/// nothing sent otherwise, `signedOut` with no live session, `dataFolder` or `protection` where
+/// the status blocks the record (`page_token`, waiting for the checks as it does: RV-D-A1), and
+/// `restarting` once an identity change has asked for the restart (K2), before the checks or
+/// after them. A 401 is handled by `on_unauthorized`; `ended` says whether this answer ended the
+/// stored session.
 pub async fn page_request<H: Host>(
     host: &H,
     method: &str,
@@ -1733,9 +1828,12 @@ pub async fn page_request<H: Host>(
     if route == Route::CopyOnly && shell.protection.changed() {
         return Err(Error::ProtectionChanged);
     }
-    let Some((token, _)) = sessions.live_token(shell.clock.now()).await? else {
-        return Err(Error::SignedOut);
-    };
+    // The token only where the status would not block the record (RV-D-A1).
+    let token = shell.page_token(sessions).await?;
+    // The checks can have waited: an identity change since then asked for the restart (K2).
+    if shell.restarting() {
+        return Err(Error::Restarting);
+    }
     let answer = server.request(&call, body, &token).await?;
     let ended = answer.status == 401 && on_unauthorized(host, sessions, &token, &answer.body).await;
     // The relay's mark, as the answer arrives (encryption-gate.md §2.5).

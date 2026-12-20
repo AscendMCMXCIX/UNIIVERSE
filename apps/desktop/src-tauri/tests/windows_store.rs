@@ -14,7 +14,8 @@
 //! its present form after that run (RV-N2-1: each 401 now races the sign-in that replaces its token,
 //! where it used to come after it). In that form, with RV-N2-4's pending end, it passed on Linux's
 //! keyring, and with all eleven against the real Credential Manager in Desktop run 50469843791 (19
-//! Dec 2026, at 0098258: `cargo test --locked` with MSVC and Rust 1.100.1).
+//! Dec 2026, at 0098258: `cargo test --locked` with MSVC and Rust 1.100.1). W10 (RV-D-B1: a newer
+//! app's pending end is kept as it is) came after those runs; it passed on Linux's keyring.
 
 #![cfg(any(windows, target_os = "linux"))]
 
@@ -25,7 +26,7 @@ use uniiverse_desktop::error::Error;
 use uniiverse_desktop::secure::{platform_session_store, SessionStore};
 use uniiverse_desktop::session::{
     decode, encode, Decoded, Facts, Found, Keep, Live, Moved, Record, Sessions, Taken, Token,
-    MAX_RECORD_BYTES,
+    MAX_RECORD_BYTES, PENDING_VERSION,
 };
 
 /// The release shell's identifier (tauri.conf.json).
@@ -495,4 +496,71 @@ async fn w9_the_record_and_the_pending_end_are_two_credentials() {
     assert_eq!(credentials.pending.get().unwrap(), None);
     assert!(sessions.holds(&token(92)).await.unwrap());
     assert!(credentials.record.get().unwrap().is_some());
+}
+
+/// W10 (RV-D-B1): a pending end in a format above this build's was written by a newer app that
+/// shares its credential: a later build, before this one was installed again, or the test shell at
+/// a later commit. Through new handles, every path of this build that reads or writes the pending
+/// end keeps its bytes as they are, and drops this build's own tokens meanwhile; once the newer app
+/// has sent its list and its credential is gone, the pending end is this build's again.
+#[tokio::test]
+#[cfg_attr(not(windows), ignore = "needs a session keyring (keyctl session -)")]
+async fn w10_a_newer_app_s_pending_end_is_kept_as_it_is() {
+    let authority = unique_host("w10");
+    let _cleanup = Cleanup(vec![(RELEASE_SHELL, authority.clone())]);
+    let newer = format!(
+        r#"{{"v":{},"items":[{{"token":"d1.synthetic-{:0>40}","expiresAt":{}}}]}}"#,
+        PENDING_VERSION + 1,
+        100,
+        T0 + HOUR
+    )
+    .into_bytes();
+    // Compared without printing the bytes, which hold a token.
+    let kept = || store(RELEASE_SHELL, &authority).pending.get().unwrap() == Some(newer.clone());
+    store(RELEASE_SHELL, &authority)
+        .pending
+        .set(&newer)
+        .unwrap();
+
+    // The start's sender: no token to send, and nothing written.
+    let first = sessions(RELEASE_SHELL, &authority);
+    assert_eq!(first.pending(T0).await.unwrap(), Vec::<Token>::new());
+    drop(first);
+    assert!(kept(), "the start's sender did not keep the newer list");
+
+    // A sign-in over a stored session, a sign-out, a token added on its own and a send's answer:
+    // this build's tokens are dropped, and the newer list stays as it is.
+    let again = sessions(RELEASE_SHELL, &authority);
+    assert_eq!(
+        again.replace(live(token(101)), T0).await.unwrap(),
+        Moved::Nothing
+    );
+    assert_eq!(
+        again.replace(live(token(102)), T0).await.unwrap(),
+        Moved::Dropped
+    );
+    let taken = again.take_to_pending(T0 + HOUR).await.unwrap();
+    assert!(matches!(taken.found, Found::Live(_)));
+    assert_eq!(taken.moved, Moved::Dropped);
+    assert!(!again.push_pending(token(103), T0 + HOUR, T0).await.unwrap());
+    assert!(!again.drop_pending(&token(100)).await.unwrap());
+    drop(again);
+    assert!(
+        kept(),
+        "a sign-in, a sign-out or a send did not keep the newer list"
+    );
+    assert!(
+        store(RELEASE_SHELL, &authority)
+            .record
+            .get()
+            .unwrap()
+            .is_none(),
+        "the sign-out left a record"
+    );
+
+    // Once the newer app has sent its list, its credential gone, the pending end is this build's.
+    store(RELEASE_SHELL, &authority).pending.delete().unwrap();
+    let after = sessions(RELEASE_SHELL, &authority);
+    assert!(after.push_pending(token(104), T0 + HOUR, T0).await.unwrap());
+    assert_eq!(after.pending(T0).await.unwrap(), vec![token(104)]);
 }

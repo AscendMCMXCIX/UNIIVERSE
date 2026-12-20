@@ -360,6 +360,8 @@ import {
   copyFound,
   copyNames,
   diskStoreWithoutOpfs,
+  DRAG_OUT_PROBE,
+  dragOutProblems,
   ENDED_SHOWN_WITHIN,
   formSignInProblems,
   memoryStartProblems,
@@ -2107,6 +2109,12 @@ const linkThere = (path) => {
   }
 };
 /**
+ * How long LM23's menu field shows its misspelled word, focused and selected, before the menu opens:
+ * Blink's spellchecker marks a field's text once it has been idle for a second (its cold mode), and
+ * only a marked word asks the menu for the spelling group (RV-G2-B1).
+ */
+const MENU_WORD_MARKED_WITHIN = 2500;
+/**
  * 8ab's rows' harness (native-check-local.d.mts, ProtectionContext), on Windows in the disk pass:
  * attached launches (K8) of the release shell, the page's writes through WebDriver, and the
  * machine read from outside. `parts` are local mode's own (runLocalMode): its reset, its calls into
@@ -2120,9 +2128,14 @@ function protectionHarness({ reset, inPage, invoke, outcomeNow, settledOutcome, 
   let row = { started: Date.now(), markers: [], member: null, name: null };
   /** Every marker the run made, for the calibration's wide scan. */
   const made = [];
-  /** A new marker of the row's, named `name` in what the scans say. @param {string} name */
-  const marker = (name) => {
-    const text = markerScan.newMarker(name);
+  /**
+   * A new marker of the row's, named `name` in what the scans say; with `letters`, its hexadecimal
+   * digits written as the letters a to p, a word no dictionary holds and no spellchecker skips for its
+   * digits (LM23's misspelled word). @param {string} name @param {boolean} [letters]
+   */
+  const marker = (name, letters = false) => {
+    const random = markerScan.newMarker(name).slice(name.length);
+    const text = name + (letters ? random.replace(/[0-9a-f]/g, (digit) => String.fromCharCode(97 + Number.parseInt(digit, 16))) : random);
     row.markers.push({ name, text });
     made.push({ name, text });
     return text;
@@ -2138,12 +2151,17 @@ function protectionHarness({ reset, inPage, invoke, outcomeNow, settledOutcome, 
   let downloads = null;
   const downloadFolders = () => (downloads ??= windowsDownloadFolders());
   const documents = () => join(process.env.USERPROFILE ?? homedir(), "Documents");
-  /** The places LM23 reads (its row text's list): the app's folder (every web folder), %APPDATA%\<identifier>, and, written since the row began, %TEMP% and the launches' TEMP, Downloads, CrashDumps, the WER queues and %SystemRoot%\Temp. */
+  /**
+   * The places LM23 reads (its row text's list): the app's folder (every web folder), %APPDATA%\<identifier>, and, written since the row began,
+   * Windows' spelling dictionaries (%APPDATA%\Microsoft\Spelling, where Add to dictionary writes a word: RV-G2-B1), %TEMP% and the launches' TEMP,
+   * Downloads, CrashDumps, the WER queues and %SystemRoot%\Temp.
+   */
   const places = () => {
     const since = row.started;
     return [
       { path: memberDataFolder, place: "the app's folder" },
       ...(process.env.APPDATA ? [{ path: join(process.env.APPDATA, IDENTIFIER), place: "%APPDATA%\\<identifier>" }] : []),
+      ...(process.env.APPDATA ? [{ path: join(process.env.APPDATA, "Microsoft", "Spelling"), place: "%APPDATA%\\Microsoft\\Spelling", newerThan: since }] : []),
       { path: tmpdir(), place: "%TEMP%", newerThan: since, except: [scratch] },
       ...(launchTemp ? [{ path: launchTemp, place: "the launches' TEMP", newerThan: since }] : []),
       ...downloadFolders().map((path) => ({ path, place: "Downloads", newerThan: since })),
@@ -2380,20 +2398,25 @@ function protectionHarness({ reset, inPage, invoke, outcomeNow, settledOutcome, 
       const page = await inPage(`return typeof window.__nativeCheckKeys === "number" ? window.__nativeCheckKeys : null;`).catch(() => null);
       return { ...sent, page: page?.ok && typeof page.value === "number" ? page.value : null };
     },
-    // The shell keeps only editing items (MENU_ITEMS_KEPT): over the page, with nothing editable
+    // The shell keeps only editing commands (MENU_ITEMS_KEPT): over the page, with nothing editable
     // focused, the menu is empty, WebView2 shows none and nothing can be read (calibration run
-    // 50530357965). An empty field of the check's own, focused first, gives it its editing items. The
-    // page's contextmenu events are counted, to tell a menu asked for from a key that never arrived:
-    // run 50538638294 read no item with the field focused, and in run 50546667108 the page received
-    // the three keys and the menu's request, and still no item was read. What WebView2 shows of the
-    // filtered menu, if anything, is not read through Active Accessibility here (8w: UI Automation,
-    // or the shell's own count in a build that logs it).
+    // 50530357965). A field of the check's own, focused first, gives it its editing items. It holds a
+    // misspelled word, a marker of the row's in letters only, selected, with time for the spellchecker
+    // to mark it: a menu that kept the spelling group would show its suggestions and Add to dictionary
+    // (RV-G2-B1), which the verdict fails on, and the after-exit scan looks for the word in Windows'
+    // dictionaries too (places). The page's contextmenu events are counted, to tell a menu asked for
+    // from a key that never arrived: run 50538638294 read no item with the field focused, and in run
+    // 50546667108 the page received the three keys and the menu's request, and still no item was read
+    // through Active Accessibility. The tool then reads the menu's window through UI Automation.
     menu: async () => {
       if (!attachedLaunch?.root) return null;
+      const word = marker("menu", true);
       const focused = await inPage(
-        `const field = document.createElement("textarea"); field.dataset.nativeCheck = "menu"; field.style.position = "fixed"; field.style.left = "16px"; field.style.top = "16px"; document.body.append(field); window.__nativeCheckMenus = 0; if (!window.__nativeCheckMenusOn) { window.__nativeCheckMenusOn = true; window.addEventListener("contextmenu", () => { window.__nativeCheckMenus += 1; }, true); } field.focus(); return document.activeElement === field;`,
+        `const field = document.createElement("textarea"); field.dataset.nativeCheck = "menu"; field.spellcheck = true; field.value = arguments[0]; field.style.position = "fixed"; field.style.left = "16px"; field.style.top = "16px"; document.body.append(field); window.__nativeCheckMenus = 0; if (!window.__nativeCheckMenusOn) { window.__nativeCheckMenusOn = true; window.addEventListener("contextmenu", () => { window.__nativeCheckMenus += 1; }, true); } field.focus(); field.setSelectionRange(0, field.value.length); return document.activeElement === field;`,
+        [word],
       ).catch(() => null);
       if (focused?.value !== true) info("the context menu: no field of the check's own could be focused, so it opens over the page");
+      else await sleep(MENU_WORD_MARKED_WITHIN);
       try {
         const opened = await win(["menu", identity(attachedLaunch.root), IDENTIFIER, 3000], { timeout: 60_000 }).catch((error) => {
           info(`the context menu was not opened: ${attachError(error)}`);
@@ -5413,6 +5436,26 @@ try {
       failUndecided([clipboardName], error);
     } finally {
       await inPage(`document.getElementById("native-check-copy")?.remove(); document.getElementById("native-check-paste")?.remove();`).catch(() => {});
+    }
+  }
+
+  // ---- RV-G2-C2: nothing is dragged out of the window: release mode ----
+  // tauri.conf.json turns the shell's own drop handling off (dragDropEnabled: false), so the web view
+  // runs drags as a browser does, and a drag started on a picture or a link could be dropped on any
+  // folder, where the system writes it as a file. The page makes nothing draggable: styles.css gives
+  // images and links -webkit-user-drag: none, and start.ts cancels every dragstart in the capture
+  // phase on the document (drag-out.ts), before the page's own handlers. The probe (native-check-
+  // modes.mjs) makes an image, a link and a paragraph, reads their computed -webkit-user-drag,
+  // dispatches a dragstart on each and removes them; that a real drag onto a folder then makes no
+  // file is a look by hand on the runner.
+  const dragOutName = CHECK.dragOut;
+  if (runs("dragOut")) {
+    try {
+      const probe = await inPage(DRAG_OUT_PROBE);
+      const problems = probe.ok ? dragOutProblems(probe.value) : [`the probe failed (${String(probe.error)})`];
+      record(dragOutName, problems.length === 0, problems.length === 0 ? "images and links not draggable; a dragstart on each element cancelled, the image's despite its own handler" : problems.join("; "));
+    } catch (error) {
+      failUndecided([dragOutName], error);
     }
   }
 

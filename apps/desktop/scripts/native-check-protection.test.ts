@@ -346,6 +346,21 @@ describe("LM23: a Memory session leaves no member data on disk", () => {
     expect(shut.detail).toContain("no menu item could be read");
   });
 
+  it("fails on any menu item the shell does not keep, the spelling group's included (RV-G2-B1: its suggestions and Add to dictionary), over the misspelled word in the check's own field; the kept items pass under their labels, an accelerator's ampersand or a shortcut beside them", () => {
+    for (const items of [["Copy", "Add to dictionary"], ["Undo", "Paste", "Replacement"], ["Copy", "Spelling and grammar"]]) {
+      const verdict = lm23Verdict({ ...good(), menu: { foreground: true, opened: true, items } });
+      expect(verdict.status, verdict.detail).toBe("fail");
+      expect(verdict.detail).toMatch(/the context menu: \d item\(s\), 1 the shell does not keep/);
+      quiet(verdict.detail);
+    }
+    const kept = lm23Verdict({ ...good(), menu: { foreground: true, opened: true, items: ["Undo", "Redo", "Cu&t", "Copy\tCtrl+C", "Paste", "Paste as plain text", "Select all"] } });
+    expect(kept.status, kept.detail).toBe("pass");
+    expect(kept.detail).toContain("the context menu: 7 item(s), each one the shell keeps");
+    const read = lm23Verdict({ ...good(), menu: { foreground: true, opened: true, items: ["Copy", "Add to dictionary"], by: "automation" } });
+    expect(read.status, read.detail).toBe("fail");
+    expect(read.detail).toContain("the context menu: 2 item(s) (read through UI Automation), 1 the shell does not keep, 0 saving or printing");
+  });
+
   it("says what the page received: how many of the three keys (the shell takes only the browser's action away from them), and, when no menu item could be read, whether the menu's request reached it (run 50538638294: none read with a field focused)", () => {
     const heard = lm23Verdict({ ...good(), keys: { foreground: true, sent: 3, dialogs: 0, page: 3 } });
     expect(heard.status, heard.detail).toBe("pass");
@@ -592,6 +607,7 @@ describe("LM26: a change mid-session", () => {
     third: { loaded: true, ms: 30 },
     after: { private: 1, tmp: 0 },
     snapshot: false,
+    crash: { crashed: true, appeared: 1000, gone: 5200, inside: 1, outside: 0 },
     resumed: done,
     relaunched: attached,
     back: diskStatus(),
@@ -613,6 +629,23 @@ describe("LM26: a change mid-session", () => {
     expect(lm26Verdict({ ...good(), after: { private: 1, tmp: 1 } }).status).toBe("fail");
     expect(lm26Verdict({ ...good(), snapshot: true }).status).toBe("fail");
     expect(lm26Verdict({ ...good(), second: { loaded: false, ms: null } }).status).toBe("fail");
+  });
+
+  it("fails when, after changed, a renderer crash's dump stays in the web folder past 2 minutes, never appears, or lands outside it (RV-G2-C1)", () => {
+    for (const crash of [
+      { crashed: true, appeared: 1000, gone: null, inside: 1, outside: 0 },
+      { crashed: true, appeared: 1000, gone: CRASH_GONE_WITHIN + 1, inside: 1, outside: 0 },
+      { crashed: true, appeared: null, gone: null, inside: 0, outside: 0 },
+      { crashed: true, appeared: 1000, gone: 5200, inside: 1, outside: 1 },
+      { crashed: false, appeared: null, gone: null, inside: 0, outside: 0 },
+      null,
+    ]) {
+      const verdict = lm26Verdict({ ...good(), crash });
+      expect(verdict.status, verdict.detail).toBe("fail");
+      expect(verdict.detail).toContain("a renderer crash after changed:");
+      quiet(verdict.detail);
+    }
+    expect(lm26Verdict(good()).detail).toContain("a renderer crash after changed: a dump appeared after 1.0 s, gone after 5.2 s; 1 inside the web folder at most, 0 outside it");
   });
 
   it("fails without its controls: a first picture not kept, a reading not stale before the suspension, a Disk session that did not open", () => {
@@ -649,6 +682,7 @@ describe("LM26: a change mid-session", () => {
       "picture",
       "pictureFiles",
       "hasSnapshot",
+      "crashPage gone",
       "close",
       "diskPass Resume",
       "launch keep {}",

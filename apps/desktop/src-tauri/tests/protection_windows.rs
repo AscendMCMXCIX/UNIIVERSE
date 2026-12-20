@@ -735,6 +735,10 @@ impl FveCall for Hanging {
         self.readers.mount_volume(letter)
     }
 
+    fn volume_named(&self, volume: &VolumeName) -> Option<VolumeName> {
+        self.readers.volume_named(volume)
+    }
+
     fn call(&self, name: &str) -> Result<Raw, NoReading> {
         if self.fve {
             std::thread::sleep(Duration::from_secs(30));

@@ -81,7 +81,8 @@ fn image_request<R: Runtime>(
         let paths = app.clone();
         let cache_dir = move || paths.path().app_cache_dir().ok();
         // Members' pictures through the live session alone, in a process that holds the instance
-        // lock (P8D-08).
+        // lock (P8D-08), and only where the window uses that session (`PictureGate::live_token`:
+        // none for a record its status blocks, RV-D-A1).
         let held = app.try_state::<instance::InstanceLock>().is_some();
         let upstream = shell.upstream(held);
         let (response, pending) = images.serve(upstream, &label, &request, cache_dir).await;
@@ -126,7 +127,8 @@ pub fn run() {
         ])
         .build(context)
         .expect("error while running the UNIIVERSE desktop app")
-        // At exit: in Memory, the last deletion of WebView2's crash reports (src/webview_env.rs).
+        // At exit: the last deletion of WebView2's crash reports, where they are deleted (Memory,
+        // or Disk once its copy may not stay; src/webview_env.rs).
         .run(|app, event| {
             if let tauri::RunEvent::Exit = event {
                 webview_env::at_exit(app);

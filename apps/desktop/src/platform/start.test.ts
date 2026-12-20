@@ -591,10 +591,43 @@ describe("the session while the app is open (8v)", () => {
   });
 });
 
-describe("the sign-out on the page (8u; K2)", () => {
-  it("takes the sign-out forms' submits before anything else: one listener on the document, in the capture phase, added before the root", async () => {
+describe("nothing dragged out of the window (RV-G2-C2)", () => {
+  /** A dragstart on `target`, through the document's dragstart listeners, as the web view dispatches it: the document's capture listeners first. */
+  const dragStart = (target: unknown) => {
+    const event = { type: "dragstart", target, prevented: 0, preventDefault: () => void (event.prevented += 1) };
+    for (const { type, listener } of [...listeners]) if (type === "dragstart") listener(event);
+    return event;
+  };
+  /** Stand-ins for what a drag can start on: an image, a link, a selection's text. */
+  const TARGETS = [{ localName: "img" }, { localName: "a", getAttribute: () => "/team" }, { nodeType: 3, textContent: "a selection" }];
+
+  it("cancels every dragstart in the page: one listener on the document, in the capture phase, so before the page's own handlers, added before the root", async () => {
     await start();
-    expect(listeners.map(({ type, capture, at }) => ({ type, capture, at }))).toEqual([{ type: "submit", capture: true, at: 0 }]);
+    expect(listeners.filter(({ type }) => type === "dragstart").map(({ capture, at }) => ({ capture, at }))).toEqual([{ capture: true, at: 0 }]);
+    expect(log[0]?.[0]).toBe("createRoot");
+    for (const target of TARGETS) expect(dragStart(target).prevented).toBe(1);
+  });
+
+  it.each([
+    ["a signed-out start", () => void (shell.status = { ...COMMON, state: "none" })],
+    ["a start blocked by its protection", () => void (shell.status = { ...COMMON, state: "blocked", reason: "protection" })],
+    ["a start whose status cannot be read", () => void (inputs.sessionStatus = async () => Promise.reject(new NativeError("credentialStore", "no store")))],
+  ])("does so whatever the start shows: %s", async (_name, arrange) => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    arrange();
+    await start();
+    expect(listeners.filter(({ type }) => type === "dragstart")).toHaveLength(1);
+    for (const target of TARGETS) expect(dragStart(target).prevented).toBe(1);
+  });
+});
+
+describe("the sign-out on the page (8u; K2)", () => {
+  it("takes the sign-out forms' submits before anything else: one listener on the document, in the capture phase, added before the root, with the drags' alone beside it (RV-G2-C2)", async () => {
+    await start();
+    expect(listeners.map(({ type, capture, at }) => ({ type, capture, at }))).toEqual([
+      { type: "submit", capture: true, at: 0 },
+      { type: "dragstart", capture: true, at: 0 },
+    ]);
     expect(log[0]?.[0]).toBe("createRoot");
   });
 

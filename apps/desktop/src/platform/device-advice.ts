@@ -87,6 +87,22 @@ const CRASH_REPORT = "If the app's web view crashes, its crash report stays on t
 
 const RESIDUAL_NAMES: Record<ResidualKind, string> = { pagingFile: "paging file", hibernation: "hibernation file", crashDump: "crash dumps" };
 
+/**
+ * What the member's browser keeps (RV-G2-B4): the shell hands every public https address the page
+ * opens to the default browser, in every mode (src-tauri/src/links.rs, opener.rs), and an OP.GG
+ * profile's address carries the player's Riot ID (src/domain/opgg.ts). The browser keeps it in its
+ * own history and cache, outside every folder the app controls.
+ */
+const BROWSER_KEEPS = "Pages the app opens in your browser, such as a player's OP.GG page, may stay in that browser's history and cache on the drive.";
+
+/**
+ * What the member can do when the web view could not be set up to keep the team's data off the drive
+ * (§5.7): the stop's closing sentences, which the sign-in's refusal gives too (RV-G2-A2). The last
+ * is the one that leads to a WebView2 policy's block, which updating Windows and reopening the app
+ * never clear.
+ */
+const PROTECTION_STEPS = "Make sure Windows is up to date, then reopen the app. If this happens again, an administrator of this PC can check its policies for Microsoft Edge WebView2.";
+
 /** The Disk-mode notice (D4 #1; the encryptionNotice start screen, decideStart's row 13): encryption-gate.md §5.5. */
 export const DEVICE_ADVICE = {
   title: "Your team's data on this PC",
@@ -109,7 +125,7 @@ export const PROTECTION_ADVICE = {
   /** The panel the line opens (§5.2). */
   panel: {
     title: "Your team's data is kept in memory only",
-    paragraph: `The app could not confirm that this PC's drive is encrypted, so it keeps none of your team's data on the drive. It loads the data again each time it starts, which is slower. ${CRASH_REPORT} Windows itself may still save parts of the app's memory on the drive, in its paging file, hibernation file or crash dumps. The app cannot prevent that.`,
+    paragraph: `The app could not confirm that this PC's drive is encrypted, so it keeps none of your team's data on the drive. It loads the data again each time it starts, which is slower. ${CRASH_REPORT} Windows itself may still save parts of the app's memory on the drive, in its paging file, hibernation file or crash dumps. The app cannot prevent that. ${BROWSER_KEEPS}`,
     stepsHeading: "What an administrator of this PC can do",
     /** The steps for the status's reason and drive. */
     steps: (reason: ProtectionReason, drive: string | null): string => STEPS[reason](driveWords(drive)),
@@ -157,5 +173,12 @@ export const PROTECTION_ADVICE = {
     return `Windows keeps its ${RESIDUAL_NAMES[kind]} on drive ${letter}:, which is not confirmed encrypted, and may write parts of the app's memory there. An administrator can encrypt drive ${letter}: too.`;
   },
   /** The stop screen for a start blocked by its protection (`blocked: "protection"`; §5.7). */
-  stop: "The app cannot start safely on this PC: its web view could not be set up to keep your team's data off the drive. Make sure Windows is up to date, then reopen the app. If this happens again, an administrator of this PC can check its policies for Microsoft Edge WebView2.",
+  stop: `The app cannot start safely on this PC: its web view could not be set up to keep your team's data off the drive. ${PROTECTION_STEPS}`,
+  /**
+   * The sign-in form's refusal for the same reason (sign-in.ts; the shell's `protection` kind, 8ab).
+   * A start with no record shows the sign-in form, never the stop: the shell's status blocks only a
+   * recorded live or ended record (commands.rs, `status`). So the form gives the stop's steps, the
+   * administrator's included (RV-G2-A2).
+   */
+  signInOff: `Signing in is turned off on this PC: the app's web view could not be set up to keep your team's data off the drive. ${PROTECTION_STEPS}`,
 } as const;

@@ -36,7 +36,7 @@ export type NativeErrorKind =
   | "badResponse"
   | "tooLarge"
   | "update"
-  /** The web view does not use the data folder the shell chose, or that could not be told (8o): a sign-in sent nothing. */
+  /** The web view does not use the data folder the shell chose, or that could not be told (8o), or the live session's member does not own the window's folder: a sign-in or a server request sent nothing. */
   | "dataFolder"
   /** The shell refused the command itself (not granted). */
   | "refused"
@@ -55,7 +55,7 @@ export type NativeErrorKind =
   /*
     The protection's kinds (8ab; encryption-gate.md §2.5, §3.2, §3.11).
   */
-  /** This start's web view could not be set up to keep the team's data off the drive (WebView2's policies, its crash reports' folder, or InPrivate): a sign-in sent nothing. */
+  /** This start's web view could not be set up to keep the team's data off the drive (WebView2's policies, its crash reports' folder, or InPrivate): a sign-in or a server request sent nothing. */
   | "protection"
   /** A copy-only route (phase 9) in a Disk process whose drive reading refused since it started: nothing was sent. */
   | "protectionChanged"
@@ -335,7 +335,10 @@ export async function signOut(): Promise<SignedOut> {
   return reply;
 }
 
-/** A request to one of the server's desktop endpoints, with the stored session. */
+/**
+ * A request to one of the server's desktop endpoints, with the stored session: refused with nothing
+ * sent where the session status blocks it (`dataFolder`, `protection`).
+ */
 export async function serverRequest(method: "GET" | "POST", path: string, body?: unknown): Promise<ServerReply> {
   let reply: ServerReply;
   try {

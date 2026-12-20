@@ -411,8 +411,10 @@ impl ServerClient {
 /// session record each time (so an ended session serves no private picture), and the public
 /// pictures. It never gives the scheme the token. `sessions` is None when this process may not
 /// read the record (it holds no instance lock, or the store could not be opened): then members'
-/// pictures are refused. `gate`, the drive's protection (`PictureGate`), says where a member's
-/// picture may be kept; without one (the image tests' own), on the disk.
+/// pictures are refused. `gate`, the shell's (`PictureGate`), gives the token only where the
+/// window uses the live session (a record its status blocks serves no picture: RV-D-A1) and says
+/// where a member's picture may be kept; without one (the image tests' own), the token is read
+/// from the record alone, and the picture kept on the disk.
 #[derive(Clone, Copy)]
 pub struct Upstream<'a> {
     server: &'a ServerClient,
@@ -421,9 +423,18 @@ pub struct Upstream<'a> {
     gate: Option<&'a dyn PictureGate>,
 }
 
-/// Where the drive's protection lets a member's picture be kept (encryption-gate.md §3.6; the
-/// shell's, src/commands.rs). Art is never asked about: it stays on the disk.
+/// The shell's rules for members' pictures (src/commands.rs): whether the window may use the live
+/// session for one at all, and where the drive's protection lets one be kept (encryption-gate.md
+/// §3.6). Art is never asked about: it needs no session and stays on the disk.
 pub trait PictureGate: Send + Sync {
+    /// The live session's token, read from `sessions` for each picture: None while no session is
+    /// live, or while the window may not use it, as its status would block it (the folder check
+    /// not `Own`, a member who does not own the window's folder, the protection checks not passed:
+    /// RV-D-A1), waiting for those checks as the status does.
+    fn live_token<'a>(
+        &'a self,
+        sessions: &'a Sessions,
+    ) -> Pin<Box<dyn Future<Output = Result<Option<Token>>> + Send + 'a>>;
     /// Members' pictures stay off the disk entirely, neither read from it nor written to it: a
     /// Memory process, or a start whose protection checks blocked it.
     fn memory_only(&self) -> bool;
@@ -448,7 +459,8 @@ impl<'a> Upstream<'a> {
         }
     }
 
-    /// The same, with the drive's protection to ask where members' pictures go.
+    /// The same, with the shell's rules for members' pictures: whether the live session may be
+    /// used for one, and where it goes.
     pub fn with_gate(self, gate: &'a dyn PictureGate) -> Self {
         Upstream {
             gate: Some(gate),
@@ -456,7 +468,7 @@ impl<'a> Upstream<'a> {
         }
     }
 
-    /// The drive's protection, if this upstream has one.
+    /// The shell's rules for members' pictures, if this upstream has them.
     pub fn gate(&self) -> Option<&'a dyn PictureGate> {
         self.gate
     }
@@ -470,14 +482,19 @@ impl<'a> Upstream<'a> {
         self.server.origin()
     }
 
+    /// The live session's token, read for each request: through the gate, which gives none for a
+    /// session the window does not use (`PictureGate::live_token`); without one, from the record.
     async fn live_token(&self) -> Result<Option<Token>> {
         let sessions = self
             .sessions
             .ok_or_else(|| Error::CredentialStore("the session is not available here".into()))?;
-        Ok(sessions
-            .live_token((self.now)())
-            .await?
-            .map(|(token, _)| token))
+        match self.gate {
+            Some(gate) => gate.live_token(sessions).await,
+            None => Ok(sessions
+                .live_token((self.now)())
+                .await?
+                .map(|(token, _)| token)),
+        }
     }
 
     /// The live session's key (`image_session`), None when no session is live.

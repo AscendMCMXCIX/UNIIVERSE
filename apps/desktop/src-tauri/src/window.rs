@@ -12,9 +12,10 @@
 //! to the first and exits, having built nothing. Then the start chooses the web view's data folder
 //! and carries out its plan (src/web_folder.rs), the shell makes WebView2's environment on it
 //! (src/webview_env.rs), and once the window is built the folder check reads which folder WebView2
-//! uses, and Save As and Print are turned off (in Memory, the InPrivate check and the crash
-//! reports' deletion too). Once built, and still hidden, the window is placed where it was last
-//! left (src/window_state.rs), and its size and position are recorded from its first show on.
+//! uses, Save As and Print are turned off, and the crash reports' deletion is set (in Memory from
+//! then on, in Disk once its copy may not stay), with, in Memory, the InPrivate check. Once built,
+//! and still hidden, the window is placed where it was last left (src/window_state.rs), and its
+//! size and position are recorded from its first show on.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -79,8 +80,9 @@ pub fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     // local data folder (tauri's manager/webview.rs sets it where none is given).
     #[cfg(windows)]
     let web_view_folder = data_dir.clone().or_else(|| folder.clone());
-    // The web view's guards (src/webview_env.rs): the attempts stopped and, in Memory, the crash
-    // reports' deletion, whose last run is at exit (src/lib.rs).
+    // The web view's guards (src/webview_env.rs): the attempts stopped and the crash reports'
+    // deletion (in Memory from the window on, in Disk once its copy may not stay), whose last run
+    // is at exit (src/lib.rs).
     let guards = Arc::new(webview_env::Guards::default());
     app.manage(Arc::clone(&guards));
     let window_config = config
@@ -156,9 +158,11 @@ pub fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     // has run anything: its first document is still loading, and runs only once setup returns.
     #[cfg(windows)]
     crate::links::webview2::answer_document_requests(&window, document_origins)?;
-    // Save As and Print off on every PC; in Memory, the InPrivate check and the crash reports'
-    // deletion (src/webview_env.rs; §3.2, §3.4, §3.10). Until the check has its result, a sign-in
-    // and the status wait for it (src/commands.rs). Elsewhere than Windows nothing more is checked.
+    // Save As and Print off on every PC, and the crash reports' deletion: in Memory from now on, in
+    // Disk from the reading that sets `changed` or a failed process the write gate does not answer
+    // Disk for (the hook it sets on the protection state; RV-G2-C1). In Memory, the InPrivate check
+    // (src/webview_env.rs; §3.2, §3.4, §3.10). Until the check has its result, a sign-in and the
+    // status wait for it (src/commands.rs). Elsewhere than Windows nothing more is checked.
     #[cfg(windows)]
     webview_env::win::attach_guards(&window, mode, &guards, reports)?;
     #[cfg(not(windows))]

@@ -47,7 +47,8 @@ use crate::secure::SessionStore;
 
 /// The record's format. A record with a higher one was written by a newer app, and is kept.
 pub const RECORD_VERSION: u64 = 1;
-/// The pending end's format.
+/// The pending end's format. A list with a higher one was written by a newer app, and is kept as it
+/// is (RV-D-B1): this build reads no token from it, and never writes over it or deletes it.
 pub const PENDING_VERSION: u64 = 1;
 /// The most bytes a record, or the pending end, takes in the store. Windows refuses a credential
 /// of more than 2,560 (CRED_MAX_CREDENTIAL_BLOB_SIZE).
@@ -651,8 +652,9 @@ pub enum Moved {
     Nothing,
     /// It is in the pending end, for the server to end.
     Pending,
-    /// The pending end could not keep it: its session, if the server still holds it, lives on to
-    /// its own end there.
+    /// The pending end could not keep it: the list was full of items that expire later, the store
+    /// refused its read or its write, or the list is a newer app's, kept as it is
+    /// (`PENDING_VERSION`). Its session, if the server still holds it, lives on to its own end there.
     Dropped,
 }
 
@@ -977,21 +979,35 @@ struct StoredPending {
 
 #[derive(Deserialize)]
 struct StoredList {
-    v: u64,
     items: Vec<StoredPending>,
 }
 
-/// The pending end's items, and whether its bytes are to be rewritten: anything but this format's
-/// list reads as an empty list.
-fn read_pending(store: &SessionStore) -> Result<(Vec<Pending>, bool)> {
+/// The pending end as this build reads it.
+enum PendingList {
+    /// This format's items, and whether its bytes are to be rewritten.
+    Items(Vec<Pending>, bool),
+    /// A newer app's list (`PENDING_VERSION`), kept as it is: none of its tokens can be read
+    /// here, and nothing is written over it or deleted (RV-D-B1), as a newer record is kept.
+    Newer,
+}
+
+/// The pending end as stored. A format above `PENDING_VERSION` is a newer app's, by its version
+/// alone, as `decode` reads the record's. Anything else that is not this format's list (garbage,
+/// a format below this one's, a list this format does not parse) reads as no item, its bytes to
+/// be rewritten.
+fn read_pending(store: &SessionStore) -> Result<PendingList> {
     let Some(bytes) = store.pending.get()? else {
-        return Ok((Vec::new(), false));
+        return Ok(PendingList::Items(Vec::new(), false));
     };
-    let list = serde_json::from_slice::<StoredList>(&bytes)
-        .ok()
-        .filter(|list| list.v == PENDING_VERSION);
-    let Some(list) = list else {
-        return Ok((Vec::new(), true));
+    let value = serde_json::from_slice::<Value>(&bytes).ok();
+    match value.as_ref().and_then(|value| value.get("v")?.as_u64()) {
+        Some(PENDING_VERSION) => {}
+        Some(version) if version > PENDING_VERSION => return Ok(PendingList::Newer),
+        _ => return Ok(PendingList::Items(Vec::new(), true)),
+    }
+    let Some(list) = value.and_then(|value| serde_json::from_value::<StoredList>(value).ok())
+    else {
+        return Ok(PendingList::Items(Vec::new(), true));
     };
     let stored = list.items.len();
     let items: Vec<Pending> = list
@@ -1005,7 +1021,7 @@ fn read_pending(store: &SessionStore) -> Result<(Vec<Pending>, bool)> {
         })
         .collect();
     let dirty = items.len() != stored;
-    Ok((items, dirty))
+    Ok(PendingList::Items(items, dirty))
 }
 
 /// Writes the pending end; with no item, it deletes the credential.
@@ -1022,17 +1038,25 @@ fn write_pending(store: &SessionStore, items: &[Pending]) -> Result<()> {
         .set(&bytes_of(&json!({ "v": PENDING_VERSION, "items": items }))?)
 }
 
-/// The pending end's items that have not expired at `now`, and whether any was dropped.
-fn live_pending(store: &SessionStore, now: i64) -> Result<(Vec<Pending>, bool)> {
-    let (mut items, dirty) = read_pending(store)?;
-    let stored = items.len();
-    items.retain(|item| item.expires_at > now);
-    let dropped = items.len() != stored;
-    Ok((items, dirty || dropped))
+/// The pending end's items that have not expired at `now`, and whether its bytes are to be
+/// rewritten, an expired item dropped included; a newer app's list as it is.
+fn live_pending(store: &SessionStore, now: i64) -> Result<PendingList> {
+    Ok(match read_pending(store)? {
+        PendingList::Items(mut items, dirty) => {
+            let stored = items.len();
+            items.retain(|item| item.expires_at > now);
+            let dropped = items.len() != stored;
+            PendingList::Items(items, dirty || dropped)
+        }
+        PendingList::Newer => PendingList::Newer,
+    })
 }
 
 fn pending(store: &SessionStore, now: i64) -> Result<Vec<Token>> {
-    let (items, dirty) = live_pending(store, now)?;
+    // A newer app's list: no token this build can send, and nothing written.
+    let PendingList::Items(items, dirty) = live_pending(store, now)? else {
+        return Ok(Vec::new());
+    };
     if dirty {
         // Best effort: the next reader drops the same items.
         let _ = write_pending(store, &items);
@@ -1041,9 +1065,12 @@ fn pending(store: &SessionStore, now: i64) -> Result<Vec<Token>> {
 }
 
 /// Adds a live token to the pending end, once; an expired one is not added. When the list is full,
-/// the item that expires soonest goes, which may be the new one. Whether the token is in the list.
+/// the item that expires soonest goes, which may be the new one. A newer app's list is kept as it
+/// is, and the token is not added. Whether the token is in the list.
 fn push_pending(store: &SessionStore, token: Token, expires_at: i64, now: i64) -> Result<bool> {
-    let (mut items, dirty) = live_pending(store, now)?;
+    let PendingList::Items(mut items, dirty) = live_pending(store, now)? else {
+        return Ok(false);
+    };
     if items.iter().any(|item| item.token == token) {
         if dirty {
             write_pending(store, &items)?;
@@ -1070,9 +1097,12 @@ fn push_pending(store: &SessionStore, token: Token, expires_at: i64, now: i64) -
     Ok(items.iter().any(|item| item.token == token))
 }
 
-/// Removes `sent` from the pending end (the server answered its end 200 or 401).
+/// Removes `sent` from the pending end (the server answered its end 200 or 401). A newer app's
+/// list holds nothing this build sent, as `pending` reads no token from it: it is kept as it is.
 fn drop_pending(store: &SessionStore, sent: &Token) -> Result<bool> {
-    let (mut items, dirty) = read_pending(store)?;
+    let PendingList::Items(mut items, dirty) = read_pending(store)? else {
+        return Ok(false);
+    };
     let stored = items.len();
     items.retain(|item| item.token != *sent);
     let found = items.len() != stored;
@@ -1197,7 +1227,7 @@ impl Sessions {
     /// A sign-in: stores `live` (without its snapshot if it does not fit), in place of whatever was
     /// stored. The previous record's token, if another, goes to the pending end while the server
     /// may still hold its session: a live record's, or the one an ended record kept, whatever its
-    /// age (`held_until`).
+    /// age (`held_until`); `Moved::Dropped` where the pending end cannot keep it.
     pub async fn replace(&self, live: Live, now: i64) -> Result<Moved> {
         let memory = Arc::clone(&self.memory);
         self.run(move |store| replace(store, live, now, &memory))
@@ -1265,9 +1295,9 @@ impl Sessions {
     }
 
     /// A sign-out: the record's token goes to the pending end while the server may still hold its
-    /// session, a live record's or the one an ended record kept, whatever its age (`held_until`);
-    /// then the record is deleted, whatever it holds. A store that cannot be read is an error, and
-    /// nothing is moved or deleted.
+    /// session, a live record's or the one an ended record kept, whatever its age (`held_until`;
+    /// `Moved::Dropped` where the pending end cannot keep it); then the record is deleted, whatever
+    /// it holds. A store that cannot be read is an error, and nothing is moved or deleted.
     pub async fn take_to_pending(&self, now: i64) -> Result<Taken> {
         let memory = Arc::clone(&self.memory);
         self.run(move |store| {
@@ -1278,19 +1308,21 @@ impl Sessions {
         .await
     }
 
-    /// The pending end's tokens at `now`; expired ones are dropped.
+    /// The pending end's tokens at `now`; expired ones are dropped. A newer app's list gives none,
+    /// and is kept as it is (`PENDING_VERSION`).
     pub async fn pending(&self, now: i64) -> Result<Vec<Token>> {
         self.run(move |store| pending(store, now)).await
     }
 
-    /// Adds a token that is still live to the pending end (at most `MAX_PENDING`, once each).
-    /// Whether it is in the list.
+    /// Adds a token that is still live to the pending end (at most `MAX_PENDING`, once each), never
+    /// to a newer app's list, which is kept as it is. Whether it is in the list.
     pub async fn push_pending(&self, token: Token, expires_at: i64, now: i64) -> Result<bool> {
         self.run(move |store| push_pending(store, token, expires_at, now))
             .await
     }
 
-    /// Removes `sent` from the pending end, once the server has answered its end 200 or 401.
+    /// Removes `sent` from the pending end, once the server has answered its end 200 or 401. A
+    /// newer app's list is kept as it is.
     pub async fn drop_pending(&self, sent: &Token) -> Result<bool> {
         let sent = sent.clone();
         self.run(move |store| drop_pending(store, &sent)).await
@@ -2791,18 +2823,126 @@ mod tests {
         assert!(sessions.drop_pending(&token(64)).await.unwrap());
         // With no item left, there is no credential either.
         assert_eq!(credentials.pending.get().unwrap(), None);
-        // Garbage in the pending end is no list: dropped when read, replaced when written.
-        credentials.pending.set(b"garbage").unwrap();
-        assert_eq!(sessions.pending(T0).await.unwrap(), Vec::<Token>::new());
-        assert_eq!(credentials.pending.get().unwrap(), None);
-        credentials.pending.set(br#"{"v":2,"items":[]}"#).unwrap();
-        sessions
+        // Garbage in the pending end is no list, and neither is a list in a format below this
+        // one's, or one with this format's version that does not parse as its list, or whose
+        // version is no number: dropped when read, replaced when written.
+        let not_lists: [&[u8]; 5] = [
+            b"garbage",
+            br#"{"v":0,"items":[]}"#,
+            br#"{"v":1,"items":"none"}"#,
+            br#"{"v":1}"#,
+            br#"{"v":"2","items":[]}"#,
+        ];
+        for bytes in not_lists {
+            credentials.pending.set(bytes).unwrap();
+            assert_eq!(sessions.pending(T0).await.unwrap(), Vec::<Token>::new());
+            assert_eq!(credentials.pending.get().unwrap(), None);
+            credentials.pending.set(bytes).unwrap();
+            assert!(sessions
+                .push_pending(token(67), T0 + HOUR, T0)
+                .await
+                .unwrap());
+            assert_eq!(sessions.pending(T0).await.unwrap(), vec![token(67)]);
+            assert!(sessions.drop_pending(&token(67)).await.unwrap());
+        }
+        // A list in a format above this one's is a newer app's, kept as it is (RV-D-B1, and
+        // `a_newer_app_s_pending_end_is_kept_as_it_is`).
+        let newer = br#"{"v":2,"items":[]}"#;
+        credentials.pending.set(newer).unwrap();
+        assert!(!sessions
             .push_pending(token(67), T0 + HOUR, T0)
             .await
-            .unwrap();
-        assert_eq!(sessions.pending(T0).await.unwrap(), vec![token(67)]);
+            .unwrap());
+        assert_eq!(sessions.pending(T0).await.unwrap(), Vec::<Token>::new());
+        // Compared without printing the bytes, which may hold a token.
+        assert!(
+            credentials.pending.get().unwrap().as_deref() == Some(&newer[..]),
+            "the newer list was not kept"
+        );
         // The record is another credential, untouched by all of it.
         assert_eq!(credentials.record.get().unwrap(), None);
+    }
+
+    /// RV-D-B1: a pending end in a format above `PENDING_VERSION` was written by a newer app that
+    /// shares its credential: a later build, before this one was installed again, or the test
+    /// shell at a later commit. This build cannot read its tokens, and keeps its bytes as they are
+    /// on every path that reads or writes the pending end: the start's sender, a sign-out, a
+    /// sign-in over a stored session, a token added on its own (K12) and a send's answer. The
+    /// version alone says whose it is, as `decode` reads the record's, so a newer list need not
+    /// parse as this one. A token this build lets go of meanwhile is dropped, as by a full list.
+    #[tokio::test]
+    async fn a_newer_app_s_pending_end_is_kept_as_it_is() {
+        let newer_lists = [
+            format!(
+                r#"{{"v":{},"items":[{{"token":"{}","expiresAt":{}}}]}}"#,
+                PENDING_VERSION + 1,
+                token(90).secret(),
+                T0 + HOUR
+            ),
+            format!(
+                r#"{{"v":{},"ends":"a later build's own"}}"#,
+                PENDING_VERSION + 7
+            ),
+        ];
+        for (form, newer) in newer_lists.iter().enumerate() {
+            let newer = newer.as_bytes();
+            let kept = |credentials: &SessionStore| {
+                credentials.pending.get().unwrap().as_deref() == Some(newer)
+            };
+            // Each case on a fresh store: whether it answered as it should, and whether the bytes
+            // were kept.
+            let mut outcomes = Vec::new();
+
+            // The start's sender (`send_pending_ends`): no token to send, and nothing written.
+            let (start, credentials) = sessions();
+            credentials.pending.set(newer).unwrap();
+            let sent = start.pending(T0).await.unwrap();
+            outcomes.push(("start", sent.is_empty(), kept(&credentials)));
+
+            // A sign-out: the record goes, and its token is dropped.
+            let (sign_out, credentials) = sessions();
+            sign_out.replace(live(token(91), T0), T0).await.unwrap();
+            credentials.pending.set(newer).unwrap();
+            let taken = sign_out.take_to_pending(T0 + HOUR / 2).await.unwrap();
+            let answered = matches!(taken.found, Found::Live(_))
+                && taken.moved == Moved::Dropped
+                && credentials.record.get().unwrap().is_none();
+            outcomes.push(("sign-out", answered, kept(&credentials)));
+
+            // A sign-in over a stored session: the new record stands, and the previous token is
+            // dropped.
+            let (sign_in, credentials) = sessions();
+            sign_in.replace(live(token(92), T0), T0).await.unwrap();
+            credentials.pending.set(newer).unwrap();
+            let moved = sign_in
+                .replace(live(token(93), T0 + 1), T0 + 1)
+                .await
+                .unwrap();
+            let answered = moved == Moved::Dropped && sign_in.holds(&token(93)).await.unwrap();
+            outcomes.push(("sign-in", answered, kept(&credentials)));
+
+            // A token added on its own (K12: an answer not understood, or a sign-in's commit that
+            // cannot keep its record).
+            let (added, credentials) = sessions();
+            credentials.pending.set(newer).unwrap();
+            let pushed = added.push_pending(token(94), T0 + HOUR, T0).await.unwrap();
+            outcomes.push(("token added", !pushed, kept(&credentials)));
+
+            // A send's 200 or 401: this build sent nothing from a list it cannot read, so nothing
+            // goes from it, the token the newer list names included.
+            let (answer, credentials) = sessions();
+            credentials.pending.set(newer).unwrap();
+            let other = answer.drop_pending(&token(95)).await.unwrap();
+            let named = answer.drop_pending(&token(90)).await.unwrap();
+            outcomes.push(("send's answer", !other && !named, kept(&credentials)));
+
+            let wrong: Vec<String> = outcomes
+                .iter()
+                .filter(|(_, answered, kept)| !(*answered && *kept))
+                .map(|(case, answered, kept)| format!("{case}: answered {answered}, kept {kept}"))
+                .collect();
+            assert!(wrong.is_empty(), "newer list {form}: {wrong:?}");
+        }
     }
 
     #[tokio::test]

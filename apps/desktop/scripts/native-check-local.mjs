@@ -135,7 +135,7 @@ export const LOCAL_CHECKS = Object.freeze({
     step: "B",
   }),
   lm23: Object.freeze({
-    name: 'LM23: a Memory session (the access path removed; WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS set): copy "memory" for "off" on drive C, InPrivate held; markers in local storage, session storage, IndexedDB, Cache Storage and the member\'s name, the page\'s OPFS write refused, a picture shown, Ctrl+S, Ctrl+P, Ctrl+Shift+S and the context menu; during the session and after exit no marker on disk, no picture file, no snapshot, no log, no dialog, no new file and no Save As or Print item',
+    name: 'LM23: a Memory session (the access path removed; WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS set): copy "memory" for "off" on drive C, InPrivate held; markers in local storage, session storage, IndexedDB, Cache Storage and the member\'s name, the page\'s OPFS write refused, a picture shown, Ctrl+S, Ctrl+P, Ctrl+Shift+S and the context menu over a misspelled word; during the session and after exit no marker on disk (Windows\' spelling dictionaries among the places), no picture file, no snapshot, no log, no dialog, no new file, no Save As or Print item and no menu item the shell does not keep (a spelling suggestion or Add to dictionary among them)',
     step: "B",
   }),
   lm27: Object.freeze({
@@ -147,7 +147,7 @@ export const LOCAL_CHECKS = Object.freeze({
     step: "B",
   }),
   lm26: Object.freeze({
-    name: 'LM26: a change mid-session: in a Disk session whose reading is stale, Suspend-BitLocker, then a picture not yet kept: changed within 10 s for "suspended", no new picture file then or later, no snapshot; after Resume-BitLocker and a relaunch, copy "disk" with the folder kept (the mid-session line is 8u\'s)',
+    name: 'LM26: a change mid-session: in a Disk session whose reading is stale, Suspend-BitLocker, then a picture not yet kept: changed within 10 s for "suspended", no new picture file then or later, no snapshot, and a renderer crash\'s dump gone from the web folder within 2 minutes; after Resume-BitLocker and a relaunch, copy "disk" with the folder kept (the mid-session line is 8u\'s)',
     step: "B",
   }),
   lm24: Object.freeze({
@@ -595,7 +595,8 @@ export function diskOffVerdict({ removed, off, added, on }) {
     rows show them by what the shell does. A Memory start whose web view reads InPrivate off is
     blocked (protection), so a start not blocked shows InPrivate held; no web view process ran with
     the logging switch and no debug.log was written, so the variable was removed; no dialog opened
-    and the menu has no Save As or Print item, so the attempts were stopped.
+    and the menu has no Save As or Print item, so the attempts were stopped; over a misspelled word,
+    the menu has no item the shell does not keep, so the spelling group was taken away (RV-G2-B1).
   - Phase 8's release build has no hook into its copy, and keeps there only what the start puts in
     it: the session's own marker is the member's display name, which the server's snapshot carries
     and the page shows.
@@ -692,6 +693,22 @@ export function describeProtection(status) {
  */
 export function savesOrPrints(items) {
   return items.filter((item) => /save|print/i.test(item)).length;
+}
+
+/**
+ * The labels WebView2 shows, in English, for the items the shell keeps (src-tauri/src/webview_env.rs,
+ * MENU_ITEMS_KEPT: commands only, nothing of the spelling group, RV-G2-B1), lower case.
+ */
+export const KEPT_MENU_LABELS = Object.freeze(["undo", "redo", "cut", "copy", "paste", "paste as plain text", "paste and match style", "select all"]);
+
+/**
+ * How many of a context menu's items the shell does not keep, by their labels: anything but
+ * KEPT_MENU_LABELS, the spelling group's suggestions and Add to dictionary included. A label is read
+ * without an accelerator's ampersand, a shortcut after a tab, or its case.
+ * @param {readonly string[]} items
+ */
+export function notKept(items) {
+  return items.filter((item) => !KEPT_MENU_LABELS.includes(item.split("\t")[0].replaceAll("&", "").trim().toLowerCase())).length;
 }
 
 /** A Memory start on the system drive for "off", not blocked. @param {ProtectionStatus | null} status */
@@ -870,7 +887,14 @@ export function lm23Verdict(seen) {
           const request = menu.requested === true ? "the page received the menu's request (contextmenu)" : menu.requested === false ? "the page received no request for a menu" : "whether the page received the menu's request not read";
           notes.push(`the context menu: no menu item could be read (the menu did not open, or its items have no names); ${request}`);
         }
-        else (savesOrPrints(menu.items) === 0 ? notes : problems).push(`the context menu: ${menu.items.length} item(s), ${savesOrPrints(menu.items)} saving or printing`);
+        else {
+          // Over the misspelled word in the check's own field (RV-G2-B1): an item the shell does not
+          // keep, a spelling suggestion or Add to dictionary among them, fails as Save As does.
+          const [saving, other] = [savesOrPrints(menu.items), notKept(menu.items)];
+          const said = other === 0 ? "each one the shell keeps" : `${other} the shell does not keep`;
+          const reader = menu.by === "automation" ? " (read through UI Automation)" : menu.by === "accessibility" ? " (read through Active Accessibility)" : "";
+          (saving === 0 && other === 0 ? notes : problems).push(`the context menu: ${menu.items.length} item(s)${reader}, ${said}, ${saving} saving or printing`);
+        }
       }
       const during = observedProblems(seen.during, "during the session", { running: true });
       problems.push(...during.problems);
@@ -1153,6 +1177,12 @@ export function lm26Verdict(seen) {
       (same ? notes : problems).push(`after both: ${describeFiles(seen.after)}${same ? " (no new file)" : `, where ${describeFiles(seen.before)} before them`}`);
       if (seen.snapshot !== false) problems.push(seen.snapshot === null ? "the credential record could not be read" : "the credential record holds a snapshot");
       else notes.push("the credential record holds no snapshot");
+      if (held) {
+        // Once changed, the web folder's crash reports are deleted as Memory's are (RV-G2-C1).
+        const crash = seen.crash;
+        const gone = crash !== null && crash.crashed && crash.appeared !== null && crash.gone !== null && crash.gone <= CRASH_GONE_WITHIN && crash.outside === 0;
+        (gone ? notes : problems).push(`a renderer crash after changed: ${describeCrash(crash)}${gone ? "" : `, where a dump appears and is gone within ${CRASH_GONE_WITHIN / 1000} s`}`);
+      }
     }
     (seen.resumed?.ok ? notes : problems).push(acted(seen.resumed, "Resume-BitLocker"));
     if (seen.resumed?.ok) {
@@ -1172,7 +1202,9 @@ export function lm26Verdict(seen) {
  * picture shown and kept (the control); the web folder told; a wait past READING_FRESH_FOR with no
  * request to the server (quiet), so that the next write renews the reading. Then Suspend-BitLocker
  * on the VHDX; a picture not yet kept, after which `changed` must come for "suspended" within
- * CHANGED_WITHIN; a later picture; neither leaves a file; no snapshot in the record; the app closed.
+ * CHANGED_WITHIN; a later picture; neither leaves a file; no snapshot in the record; once changed,
+ * a renderer crash (Page.crash), whose dump in the web folder must be gone within CRASH_GONE_WITHIN
+ * (RV-G2-C1); the app closed.
  * Resume-BitLocker, whatever happened; a launch on the same folder: Disk, the folder kept.
  * @param {import("./native-check-local.d.mts").ProtectionContext} context
  */
@@ -1192,6 +1224,7 @@ export async function lm26(context) {
     third: null,
     after: null,
     snapshot: null,
+    crash: null,
     resumed: null,
     relaunched: null,
     back: null,
@@ -1211,6 +1244,7 @@ export async function lm26(context) {
           seen.third = await context.picture();
           seen.after = await context.pictureFiles();
           seen.snapshot = await context.hasSnapshot();
+          if (seen.changed.status?.changed) seen.crash = await context.crashPage({ until: "gone", within: CRASH_GONE_WITHIN });
         }
       }
     }

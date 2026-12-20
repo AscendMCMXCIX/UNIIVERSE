@@ -16,3 +16,13 @@
 #app {
   display: contents;
 }
+
+/*
+  No image or link of the page is draggable (RV-G2-C2): the web view would hand what is dragged to
+  the window it is dropped on, and a folder writes it as a file. start.ts also cancels any dragstart
+  (src/platform/drag-out.ts).
+*/
+img,
+a {
+  -webkit-user-drag: none;
+}

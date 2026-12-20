@@ -116,6 +116,7 @@ function appTexts(): string[] {
     PROTECTION_ADVICE.panel.closing,
     PROTECTION_ADVICE.panel.confirmed,
     PROTECTION_ADVICE.stop,
+    PROTECTION_ADVICE.signInOff,
     DEVICE_ADVICE.title,
     ...DEVICE_ADVICE.paragraphs,
   ];
@@ -362,6 +363,23 @@ describe("what the app's run may leave in the drive's free space (RV-X-A2)", () 
   });
 });
 
+/*
+  What the system browser keeps (RV-G2-B4). The shell hands every public https address the page opens
+  to the member's default browser, in every mode (src-tauri/src/links.rs, opener.rs: ShellExecuteW
+  on Windows), and an OP.GG profile's address carries the player's Riot ID (src/domain/opgg.ts). The
+  browser keeps it in its history and cache, on a drive that in Memory the app could not confirm
+  encrypted, outside every folder the app controls. The panel says so, as it says what Windows keeps.
+*/
+describe("what the browser keeps of the pages the app opens in it (RV-G2-B4)", () => {
+  const BROWSER = "Pages the app opens in your browser, such as a player's OP.GG page, may stay in that browser's history and cache on the drive.";
+
+  it("the Memory panel's paragraph says it, after what Windows itself may keep", () => {
+    const paragraph = PROTECTION_ADVICE.panel.paragraph;
+    expect(paragraph).toContain(BROWSER);
+    expect(paragraph.indexOf(BROWSER)).toBeGreaterThan(paragraph.indexOf("Windows itself may still save parts of the app's memory on the drive"));
+  });
+});
+
 describe("the drive the steps name", () => {
   it("is the drive Windows is on when the status names none, with C: in a command", () => {
     for (const reason of PROTECTION_REASONS) {
@@ -406,7 +424,7 @@ describe("the other texts, as encryption-gate.md §5 words them", () => {
     expect(PROTECTION_ADVICE.line).toBe("Kept in memory only: this PC's drive is not confirmed encrypted.");
     expect(PROTECTION_ADVICE.panel.title).toBe("Your team's data is kept in memory only");
     expect(PROTECTION_ADVICE.panel.paragraph).toBe(
-      "The app could not confirm that this PC's drive is encrypted, so it keeps none of your team's data on the drive. It loads the data again each time it starts, which is slower. If the app's web view crashes, its crash report stays on the drive until the app deletes it, within 2 minutes while the app stays open; what is deleted can be read back until it is overwritten. Windows itself may still save parts of the app's memory on the drive, in its paging file, hibernation file or crash dumps. The app cannot prevent that.",
+      "The app could not confirm that this PC's drive is encrypted, so it keeps none of your team's data on the drive. It loads the data again each time it starts, which is slower. If the app's web view crashes, its crash report stays on the drive until the app deletes it, within 2 minutes while the app stays open; what is deleted can be read back until it is overwritten. Windows itself may still save parts of the app's memory on the drive, in its paging file, hibernation file or crash dumps. The app cannot prevent that. Pages the app opens in your browser, such as a player's OP.GG page, may stay in that browser's history and cache on the drive.",
     );
     expect(PROTECTION_ADVICE.panel.stepsHeading).toBe("What an administrator of this PC can do");
     expect(PROTECTION_ADVICE.panel.closing).toBe("Once the drive is encrypted, the app keeps a copy on it from its next start, and starts faster.");
@@ -437,6 +455,18 @@ describe("the other texts, as encryption-gate.md §5 words them", () => {
     expect(PROTECTION_ADVICE.stop).toBe(
       "The app cannot start safely on this PC: its web view could not be set up to keep your team's data off the drive. Make sure Windows is up to date, then reopen the app. If this happens again, an administrator of this PC can check its policies for Microsoft Edge WebView2.",
     );
+  });
+
+  // A start with no record shows the sign-in form, not the stop, so a WebView2 policy that blocks the
+  // start meets the member at the sign-in: its refusal gives the stop's steps, the administrator's,
+  // which leads to the policy, among them (RV-G2-A2).
+  it("the sign-in's refusal for the same reason: its own first sentence, then the stop's steps, word for word (RV-G2-A2)", () => {
+    expect(PROTECTION_ADVICE.signInOff).toBe(
+      "Signing in is turned off on this PC: the app's web view could not be set up to keep your team's data off the drive. Make sure Windows is up to date, then reopen the app. If this happens again, an administrator of this PC can check its policies for Microsoft Edge WebView2.",
+    );
+    const steps = (text: string) => text.split(/(?<=\.)\s+/).slice(1);
+    expect(steps(PROTECTION_ADVICE.signInOff)).toEqual(steps(PROTECTION_ADVICE.stop));
+    expect(steps(PROTECTION_ADVICE.stop)).toHaveLength(2);
   });
 });
 
@@ -595,14 +625,9 @@ function copiesIn(source: string): Array<{ line: number; sentence: string }> {
   return textLiterals(source).flatMap(({ text, line }) => ADVICE_SENTENCES.filter((sentence) => plain(text).includes(sentence)).map((sentence) => ({ line, sentence })));
 }
 
-/**
- * A sentence of the advice another module writes out, with its reason. sign-in.ts's `protection`
- * message (8ab) is the sign-in form's own refusal, which no design text words: it repeats the stop's
- * advice to update Windows (encryption-gate.md §5.7). The screens' copies were RV-P-3's; this one is
- * the sign-in's, outside it.
- */
-const WRITTEN_ELSEWHERE: ReadonlyArray<{ path: string; sentence: string }> = [{ path: "platform/sign-in.ts", sentence: "Make sure Windows is up to date, then reopen the app." }];
-
+// No module is an exception (RV-G2-A2): sign-in.ts's refusal for the start's protection, which once
+// wrote out the stop's first step and left out the administrator's, now takes its whole text from
+// here (PROTECTION_ADVICE.signInOff), and the scan holds it like every other module.
 describe("where the advice is written (RV-P-3)", () => {
   it("finds a sentence of it written out in a string, a template or JSX, and none in a comment", () => {
     expect(ADVICE_SENTENCES.length).toBeGreaterThan(40);
@@ -620,18 +645,9 @@ describe("where the advice is written (RV-P-3)", () => {
     const modules = pageModules();
     // The screens that draw the advice are among the modules read.
     expect(modules).toEqual(expect.arrayContaining(["platform/session-screens.ts", "platform/start-screen.tsx", "platform/protection-line.tsx", "platform/protection-state.ts"]));
-    const copies = modules.flatMap((path) =>
-      copiesIn(readFileSync(new URL(path, SRC), "utf8"))
-        .filter(({ sentence }) => !WRITTEN_ELSEWHERE.some((allowed) => allowed.path === path && allowed.sentence === sentence))
-        .map(({ line, sentence }) => `${path}, line ${line}: ${sentence}`),
-    );
+    // The sign-in's form is read too: its refusals are the page's texts (RV-G2-A2).
+    expect(modules).toContain("platform/sign-in.ts");
+    const copies = modules.flatMap((path) => copiesIn(readFileSync(new URL(path, SRC), "utf8")).map(({ line, sentence }) => `${path}, line ${line}: ${sentence}`));
     expect(copies).toEqual([]);
-    // An exception stays only while its module still writes the sentence out.
-    for (const allowed of WRITTEN_ELSEWHERE) {
-      expect(
-        copiesIn(readFileSync(new URL(allowed.path, SRC), "utf8")).map(({ sentence }) => sentence),
-        `${allowed.path} no longer writes it out: drop it from WRITTEN_ELSEWHERE`,
-      ).toContain(allowed.sentence);
-    }
   });
 });

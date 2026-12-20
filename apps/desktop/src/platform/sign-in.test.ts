@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { explainLoginFailure } from "@/domain/login-messages";
 import { pageReads, valueImports } from "../../build/source-scan.ts";
 import { loadDocument } from "../router/document";
+import { PROTECTION_ADVICE } from "./device-advice";
 import { NativeError, serverRequest, sessionStatus, signIn, signOut, type NativeErrorKind, type SignInReply } from "./native";
 import { desktopLoginAction, MAX_PASSWORD_BYTES, MAX_USERNAME_BYTES, SIGN_IN_MESSAGES } from "./sign-in";
 
@@ -218,6 +219,22 @@ describe("a native error", () => {
     expect(load).not.toHaveBeenCalled();
   });
 
+  // A start with no record shows the sign-in form, never row 3's stop: the shell's status blocks only
+  // a recorded live or ended record (commands.rs, `status`), and its sign_in refuses as protection
+  // with nothing sent (sign_in_attempt). A WebView2 policy that blocks the start, which updating
+  // Windows and reopening never clears, therefore meets the member here, and the refusal gives the
+  // stop's own steps, the administrator's included: the one that leads to the policy (RV-G2-A2).
+  it("a sign-in the shell refuses as protection gives the stop's steps, the administrator's check of the WebView2 policies included (RV-G2-A2)", async () => {
+    const administrator = "If this happens again, an administrator of this PC can check its policies for Microsoft Edge WebView2.";
+    const [, ...steps] = PROTECTION_ADVICE.stop.split(/(?<=\.)\s+/);
+    expect(steps.at(-1)).toBe(administrator);
+    expect(SIGN_IN_MESSAGES.protection.endsWith(` ${steps.join(" ")}`), SIGN_IN_MESSAGES.protection).toBe(true);
+    const shown = await stateFor(new NativeError("protection", "the shell's own words"));
+    expect(shown).toEqual({ error: SIGN_IN_MESSAGES.protection, values: { username: USERNAME } });
+    expect(shown?.error.endsWith(administrator)).toBe(true);
+    expect(load).not.toHaveBeenCalled();
+  });
+
   it("gives each of the five new kinds a text of its own, naming neither the product nor the member", () => {
     const texts = [SIGN_IN_MESSAGES.dataFolder, SIGN_IN_MESSAGES.sessionChanged, SIGN_IN_MESSAGES.storage, SIGN_IN_MESSAGES.restarting, SIGN_IN_MESSAGES.protection];
     expect(new Set(texts).size).toBe(5);
@@ -319,9 +336,9 @@ describe("no outcome deletes anything (K3)", () => {
     expect(touched).toEqual([]);
   });
 
-  it("the module reaches only the shell's commands, the document load and the web's rules and texts, and reads no page global", () => {
+  it("the module reaches only the shell's commands, the document load, the web's rules and texts and the device advice's text, and reads no page global", () => {
     const source = readFileSync(fileURLToPath(new URL("./sign-in.ts", import.meta.url)), "utf8");
-    expect(valueImports(source).sort()).toEqual(["../router/document", "./native", "@/domain/login-messages", "@/lib/return-path"]);
+    expect(valueImports(source).sort()).toEqual(["../router/document", "./device-advice", "./native", "@/domain/login-messages", "@/lib/return-path"]);
     expect(source).toMatch(/^import type \{[^}]*\bloginAction\b[^}]*\} from "@\/server\/actions\/auth";$/m);
     expect(pageReads(source)).toEqual([]);
   });
