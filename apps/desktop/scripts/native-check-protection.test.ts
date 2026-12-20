@@ -1,5 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import { PROTECTION_ADVICE } from "../src/platform/device-advice";
+import { CHECK_EVERY_MS } from "../src/platform/session-watch";
 import {
   BROWSER_LOGGING,
   CALIBRATION_ARGUMENTS,
@@ -13,6 +15,7 @@ import {
   CRASH_SWITCH,
   CRASH_SWITCHES,
   GUID_FORM_READS,
+  LINE_WITHIN,
   LM28_CASES,
   LOCAL_CHECKS,
   OLD_FOLDER_GONE_WITHIN,
@@ -36,11 +39,13 @@ import {
   lm27Verdict,
   lm28,
   lm28Verdict,
+  plainText,
   protectionOf,
   savesOrPrints,
   watchCrash,
   wideScanVerdict,
   type CalibrationOffSeen,
+  type ChangedShown,
   type DiskPassAction,
   type Lm23Seen,
   type Lm24Seen,
@@ -51,6 +56,7 @@ import {
   type MarkersWritten,
   type Observed,
   type ProtectionContext,
+  type ProtectionShown,
   type ProtectionStatus,
   type ResetResult,
 } from "./native-check-local.mjs";
@@ -125,6 +131,9 @@ describe("the rows' place in local mode", () => {
   it("keeps the plan's bounds: a dump gone within 2 minutes, changed within 10 s, the old folder within 60 s, a reading stale after 60 s", () => {
     expect(CRASH_GONE_WITHIN).toBe(120_000);
     expect(CHANGED_WITHIN).toBe(10_000);
+    // The page learns `changed` at 8v's next check of the status, every 60 s while the window is visible (RV-E-B1).
+    expect(LINE_WITHIN).toBeGreaterThanOrEqual(CHECK_EVERY_MS + 10_000);
+    expect(LINE_WITHIN).toBeLessThanOrEqual(CHECK_EVERY_MS + 20_000);
     expect(OLD_FOLDER_GONE_WITHIN).toBe(60_000);
     // READING_FRESH_FOR (src-tauri/src/commands.rs) is 60 s: the wait outlasts it.
     expect(STALE_AFTER).toBeGreaterThan(60_000);
@@ -483,6 +492,33 @@ describe("LM27: Memory to Disk", () => {
   });
 });
 
+// ---- What the page shows (8u), as LM25 and LM26 read it (RV-E-B1) ----
+/** LM25's reading of the account menu and its panel after a Memory start for suspended, its status's drive Q. */
+const panelShown = (over: Partial<ProtectionShown> = {}): ProtectionShown => ({
+  opened: { path: "/settings", screen: null, opened: true },
+  before: false,
+  menu: true,
+  line: { reason: "suspended", text: PROTECTION_ADVICE.line },
+  panel: { reason: "suspended", removed: "true", removedText: plainText(PROTECTION_ADVICE.removed("suspended", "Q")) },
+  ...over,
+});
+/** LM26's reading of the lines after a change mid-session for suspended. */
+const changedShown = (over: Partial<ChangedShown> = {}): ChangedShown => ({
+  visible: true,
+  header: { change: "suspended", text: PROTECTION_ADVICE.changed("suspended"), ms: 41_000 },
+  menu: true,
+  inMenu: { change: "suspended", text: PROTECTION_ADVICE.changed("suspended") },
+  ...over,
+});
+
+describe("device-advice.ts's texts as the page shows them (plainText)", () => {
+  it("drops the marks Marked draws, and keeps the rest as it is", () => {
+    expect(plainText("Choose **Resume protection** in **Manage BitLocker**, or try `manage-bde -w D:`.")).toBe("Choose Resume protection in Manage BitLocker, or try manage-bde -w D:.");
+    expect(plainText(PROTECTION_ADVICE.line)).toBe(PROTECTION_ADVICE.line);
+    expect(plainText("a ** b ` c")).toBe("a ** b ` c");
+  });
+});
+
 // ---- LM25 ----
 const diskSession = () => ({
   launched: attached,
@@ -508,13 +544,45 @@ describe("LM25: Disk to Memory at a start", () => {
     snapshot: false,
     volume: { found: 0, files: 40, unreadable: 0, said: "none of 1 marker(s) found in 40 file(s) read" },
     resumed: done,
+    shown: panelShown(),
+    expected: { line: PROTECTION_ADVICE.line, removed: PROTECTION_ADVICE.removed("suspended", "Q") },
   });
 
   it("passes when a suspended volume makes the next start Memory, removed, the old folder gone, no snapshot, no kept picture, and the copy's marker on none of the volume's files", () => {
     const verdict = lm25Verdict(good());
     expect(verdict.status, verdict.detail).toBe("pass");
-    expect(verdict.detail).toContain("8u");
+    expect(verdict.detail).toContain('the account menu\'s line for "suspended"');
+    expect(verdict.detail).toContain("the panel, opened by the line");
+    expect(verdict.detail).not.toContain("not read here");
     quiet(verdict.detail);
+  });
+
+  it("reads the account menu's Memory line and the panel it opens (RV-E-B1): fails when either is missing, unread or for another reason, when the panel opened by itself, or when its removed text is not suspended's", () => {
+    const panel = panelShown().panel!;
+    const cases: Array<[string, ProtectionShown | null]> = [
+      ["not read", null],
+      ["the app's page not opened", panelShown({ opened: { path: "/settings", screen: "loading", opened: false } })],
+      ["the panel open before the click", panelShown({ before: true })],
+      ["the panel before the click unread", panelShown({ before: null })],
+      ["no account menu", panelShown({ menu: false, line: null, panel: null })],
+      ["no Memory line in the menu", panelShown({ line: null, panel: null })],
+      ["the line for another reason", panelShown({ line: { reason: "off", text: PROTECTION_ADVICE.line } })],
+      ["the line confirmed", panelShown({ line: { reason: "confirmed", text: PROTECTION_ADVICE.line } })],
+      ["the line's text not §5.2's", panelShown({ line: { reason: "suspended", text: "Kept in memory." } })],
+      ["no panel from the line", panelShown({ panel: null })],
+      ["the panel for another reason", panelShown({ panel: { ...panel, reason: "off" } })],
+      ["the panel not removed", panelShown({ panel: { ...panel, removed: "false" } })],
+      ["no removed text", panelShown({ panel: { ...panel, removedText: null } })],
+      ["off's removed text", panelShown({ panel: { ...panel, removedText: plainText(PROTECTION_ADVICE.removed("off", "Q")) } })],
+      ["the removed text fallen back to unknown's", panelShown({ panel: { ...panel, removedText: plainText(PROTECTION_ADVICE.removed("unknown", null)) } })],
+    ];
+    for (const [what, shown] of cases) {
+      const verdict = lm25Verdict({ ...good(), shown });
+      expect(verdict.status, `${what}: ${verdict.detail}`).toBe("fail");
+      expect(verdict.detail, what).toContain("the account menu");
+      quiet(verdict.detail);
+    }
+    expect(lm25Verdict({ ...good(), expected: null }).status).toBe("fail");
   });
 
   it("fails without its controls: the copy's marker not on disk in the Disk session, or its picture not kept there", () => {
@@ -582,6 +650,7 @@ describe("LM25: Disk to Memory at a start", () => {
       "folderGone",
       "pictureFiles",
       "hasSnapshot",
+      "protectionPanel",
       "close",
       "scanVolume",
       "diskPass Resume",
@@ -612,13 +681,42 @@ describe("LM26: a change mid-session", () => {
     relaunched: attached,
     back: diskStatus(),
     kept: true,
+    line: changedShown(),
+    expected: { changed: PROTECTION_ADVICE.changed("suspended") },
   });
 
   it("passes when, once the reading is stale, the suspension makes the next picture's write read again: changed within 10 s for suspended, no new file, then disk again with the folder kept", () => {
     const verdict = lm26Verdict(good());
     expect(verdict.status, verdict.detail).toBe("pass");
-    expect(verdict.detail).toContain("8u");
+    expect(verdict.detail).toContain("the line under the page header for \"suspended\", 41.0 s after changed");
+    expect(verdict.detail).toContain('the account menu\'s line for "suspended"');
+    expect(verdict.detail).not.toContain("not read here");
     quiet(verdict.detail);
+  });
+
+  it("reads the mid-session line under the page header and in the account menu (RV-E-B1): fails when either is missing, unread, for another change or late", () => {
+    const cases: Array<[string, ChangedShown | null]> = [
+      ["not read", null],
+      ["no line under the header within its wait", changedShown({ header: null })],
+      ["the header's line for another change", changedShown({ header: { change: "notConfirmed", text: PROTECTION_ADVICE.changed("off"), ms: 41_000 } })],
+      ["the header's line with another text", changedShown({ header: { change: "suspended", text: PROTECTION_ADVICE.changed("off"), ms: 41_000 } })],
+      ["the header's line late", changedShown({ header: { change: "suspended", text: PROTECTION_ADVICE.changed("suspended"), ms: LINE_WITHIN + 1 } })],
+      ["no account menu", changedShown({ menu: false, inMenu: null })],
+      ["no line in the menu", changedShown({ inMenu: null })],
+      ["the menu's line for another change", changedShown({ inMenu: { change: "notConfirmed", text: PROTECTION_ADVICE.changed("off") } })],
+      ["the menu's line with another text", changedShown({ inMenu: { change: "suspended", text: "Changed." } })],
+    ];
+    for (const [what, line] of cases) {
+      const verdict = lm26Verdict({ ...good(), line });
+      expect(verdict.status, `${what}: ${verdict.detail}`).toBe("fail");
+      expect(verdict.detail, what).toContain("the line under the page header");
+      quiet(verdict.detail);
+    }
+    expect(lm26Verdict({ ...good(), expected: null }).status).toBe("fail");
+    // A window the page reads as hidden is said: the watch checks every 60 s only while it is visible.
+    const hidden = lm26Verdict({ ...good(), line: changedShown({ visible: false, header: null, inMenu: null }) });
+    expect(hidden.status).toBe("fail");
+    expect(hidden.detail).toContain("the page's document hidden");
   });
 
   it("fails when changed comes late, for another reason, or not at all; or a picture leaves a file; or a snapshot is kept", () => {
@@ -679,6 +777,7 @@ describe("LM26: a change mid-session", () => {
       "diskPass Suspend",
       "picture",
       `waitStatus ${CHANGED_WITHIN}`,
+      `changedLine ${LINE_WITHIN}`,
       "picture",
       "pictureFiles",
       "hasSnapshot",
@@ -947,6 +1046,8 @@ function stand({ calls, ...over }: Partial<ProtectionContext> & { calls: string[
     crashShell: async () => (calls.push("crashShell"), { started: true, exited: true, files: 1, marker: false }),
     scanVolume: async () => (calls.push("scanVolume"), { found: 0, files: 30, unreadable: 0, said: "none of 1 marker(s) found in 30 file(s) read" }),
     gateCase: async (name, phase) => (calls.push(`${phase} ${name}`), done),
+    protectionPanel: async () => (calls.push("protectionPanel"), suspended && !changed ? panelShown() : panelShown({ line: null, panel: null })),
+    changedLine: async (within) => (calls.push(`changedLine ${within}`), changed ? changedShown() : changedShown({ header: null, inMenu: null })),
     close: async () => (calls.push("close"), { exited: true }),
     ...over,
   };
