@@ -5,8 +5,8 @@ import { DEVICE_ADVICE, PROTECTION_ADVICE, PROTECTION_REASONS, RESIDUAL_KINDS, t
 
 /*
   The advice about the data the app keeps on this PC (device-advice.ts; PLAN-phase8 8r,
-  encryption-gate.md §5): the install instructions carry the same text as the app, but for the one
-  firmware sentence the app does not show (§5.7); every reason has its steps, its removed text and
+  encryption-gate.md §5): the install instructions carry the same text as the app, but for the
+  firmware sentences the app does not show (§5.7); every reason has its steps, its removed text and
   its mid-session text; and no text names the product, or tells the member to do what §5.6 rules
   out.
 */
@@ -14,8 +14,13 @@ import { DEVICE_ADVICE, PROTECTION_ADVICE, PROTECTION_REASONS, RESIDUAL_KINDS, t
 const INSTALL = readFileSync(new URL("../../../../docs/2.0/INSTALL.md", import.meta.url), "utf8");
 const TAURI_CONFIG = JSON.parse(readFileSync(new URL("../../src-tauri/tauri.conf.json", import.meta.url), "utf8")) as { productName: string };
 
-/** The sentence only the install instructions add to the off steps: firmware settings are not changed from an in-app panel (§5.7). */
-const FIRMWARE = "If **System Information** shows **BIOS Mode: UEFI**, device encryption may appear only once the TPM and Secure Boot are turned on in the PC's firmware settings.";
+/**
+ * The sentences only the install instructions add to the off steps: firmware settings are not
+ * changed from an in-app panel (§5.7). They follow System Information's Device Encryption Support
+ * line, which the off step names, by its answers (Microsoft's "Device Encryption in Windows"; RV-X-A4).
+ */
+const FIRMWARE =
+  "If that line says **TPM is not usable** or **PCR7 binding is not supported**, and **System Information** shows **BIOS Mode: UEFI**, device encryption may appear once the TPM and Secure Boot are turned on in the PC's firmware settings. **PCR7 binding is not supported** can also come from a device plugged in at start-up, such as a docking station: start the PC without it. If the line says **WinRE is not configured**, device encryption needs Windows' recovery environment set up first, which an administrator or the PC's maker can restore.";
 
 const START = "<!-- device-advice:start -->";
 const END = "<!-- device-advice:end -->";
@@ -31,11 +36,11 @@ function adviceSection(text: string): string {
   return text.slice(from + START.length, to).trim();
 }
 
-/** The off steps as the install instructions give them: the firmware sentence before the last resort. */
+/** The off steps as the install instructions give them: the firmware sentences after the Device Encryption Support line's, before the last one. */
 function withFirmware(steps: string): string {
-  const lastResort = " If neither is there,";
-  expect(steps.split(lastResort)).toHaveLength(2);
-  return steps.replace(lastResort, ` ${FIRMWARE}${lastResort}`);
+  const last = " The app keeps working, with the data in memory.";
+  expect(steps.split(last)).toHaveLength(2);
+  return steps.replace(last, ` ${FIRMWARE}${last}`);
 }
 
 /**
@@ -92,7 +97,7 @@ describe("the install instructions", () => {
     expect(section).toBe(expectedSection());
   });
 
-  it("differ from the app only by the firmware sentence, which no screen shows", () => {
+  it("differ from the app only by the firmware sentences, which no screen shows", () => {
     expect(section.split(FIRMWARE)).toHaveLength(2);
     for (const text of appTexts()) {
       expect(text).not.toContain("BIOS Mode");
@@ -105,6 +110,35 @@ describe("the install instructions", () => {
       expect(text).not.toMatch(/uniiverse/i);
       expect(text).not.toMatch(/team hub/i);
       expect(text.toLowerCase()).not.toContain(TAURI_CONFIG.productName.toLowerCase());
+    }
+  });
+});
+
+describe("the off step and the clear key, as Microsoft words them (RV-X-A4)", () => {
+  it("no step says that Windows cannot encrypt the drive: device encryption turns itself on once the PC qualifies", () => {
+    for (const drive of DRIVES) for (const reason of PROTECTION_REASONS) expect(PROTECTION_ADVICE.panel.steps(reason, drive), reason).not.toContain("cannot encrypt");
+  });
+
+  it("the off step sends an administrator to System Information's Device Encryption Support line, which says why the PC does not qualify, and gives no firmware step there (§5.7)", () => {
+    for (const drive of DRIVES) {
+      expect(PROTECTION_ADVICE.panel.steps("off", drive)).toContain(
+        " If neither is there, this PC does not meet device encryption's requirements as it is set up now: **System Information**, opened as an administrator, says why in its **Device Encryption Support** line. The app keeps working, with the data in memory.",
+      );
+    }
+  });
+
+  it("the install instructions' firmware sentences follow that line's answers: the TPM, PCR7 binding (Secure Boot, or a device at start-up) and WinRE", () => {
+    expect(adviceSection(INSTALL)).toContain(`says why in its **Device Encryption Support** line. ${FIRMWARE} The app keeps working, with the data in memory.`);
+    for (const answer of ["**TPM is not usable**", "**PCR7 binding is not supported**", "**WinRE is not configured**", "**BIOS Mode: UEFI**", "start-up"]) expect(FIRMWARE, answer).toContain(answer);
+  });
+
+  it("clearKey: a Microsoft account backs the recovery key up, and a PC joined to Entra ID or Active Directory only under its policy", () => {
+    for (const drive of DRIVES) {
+      const steps = PROTECTION_ADVICE.panel.steps("clearKey", drive);
+      expect(steps).toContain(
+        "Windows removes the clear key once it has backed up the recovery key: when an administrator of this PC signs in to Windows with a Microsoft account, or, on a PC joined to Microsoft Entra ID or Active Directory, once its policy backs the recovery key up there.",
+      );
+      expect(steps).not.toContain("joins the PC to");
     }
   });
 });
@@ -233,6 +267,11 @@ describe("the other texts, as encryption-gate.md §5 words them", () => {
 const NEVER: { what: string; pattern: RegExp; caught: string }[] = [
   { what: "running the app as an administrator", pattern: /\b(run|start|open)s?\s+(the|this)\s+(app|program)\s+as\s+(an?\s+)?admin/i, caught: "Run the app as an administrator." },
   { what: "running anything as administrator but a command prompt", pattern: /(?<!command prompt )\brun\s+as\s+(an?\s+)?administrator\b/i, caught: "Right-click the app and choose Run as administrator." },
+  {
+    what: "opening anything as an administrator but System Information, whose Device Encryption Support line needs it (RV-X-A4)",
+    pattern: /(?<!\*\*System Information\*\*, )\bopen(s|ed)?\b[^.]*\bas\s+(an?\s+)?administrator\b/i,
+    caught: "Open the app's folder as an administrator.",
+  },
   {
     what: "turning the check off",
     pattern: /\b(turn|switch)\s+(off\s+)?(the\s+)?(encryption\s+)?(check|gate)\b|\b(disable|bypass|skip|override|ignore)\s+(the\s+)?(encryption\s+)?(check|gate|protection)\b/i,
