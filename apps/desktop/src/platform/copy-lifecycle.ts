@@ -289,7 +289,8 @@ async function openInMemory<C extends { close(): Promise<void> }>(deps: CopyDeps
  *     worker (BUSY_RETRY_DELAYS_MS); one the member asked to repair, or marked damaged while the app
  *     ran, is rebuilt;
  *   - a directory never sealed is removed, and a copy made, silently and outside the limits;
- *   - an incompatible copy is rebuilt; with none, a copy is made;
+ *   - an incompatible copy is rebuilt, unless its seal, of this format, names another account or
+ *     none: that one is refused as a sealed one is ("foreign"); with none, a copy is made;
  *   - a copy that fails its opening is rebuilt when it is damaged, incompatible or cannot be
  *     upgraded, and the start stops on anything else.
  * A rebuild runs within the limits (unless the member asked), then tells the window it is replacing
@@ -439,6 +440,10 @@ export async function openCopy<C extends { close(): Promise<void> }>(deps: CopyD
       await remove(null);
       return create("removed");
     case "incompatible": {
+      // A seal of this format names its account even when this build cannot open the copy: another
+      // account's, or none's, is refused as a sealed one is, before anything else (RV-P-1). Only
+      // another format's seal, whose account cannot be read, is rebuilt whoever it was made for.
+      if (state.reason !== "format" && state.account !== deps.account) throw new CopyStop("foreign", null, null, "kept");
       const copyId = state.copyId ?? null;
       if (copyId !== null && log.repair?.copyId === copyId) {
         deps.log.clearRepair();

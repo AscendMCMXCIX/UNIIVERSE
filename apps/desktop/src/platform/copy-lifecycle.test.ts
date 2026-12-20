@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
-import { CONTROL_NAME, COPY_NAME, CopyBusyError, CopyStorageError, SEAL_NAME, type CopyRoot } from "./copy-files";
-import { classify, CopyStop, failureOf, openCopy, type CopyDeps, type CopyFailure } from "./copy-lifecycle";
+import { CONTROL_NAME, COPY_NAME, COPY_PG_MAJOR, CopyBusyError, CopyStorageError, SEAL_NAME, type CopyRoot } from "./copy-files";
+import { classify, CopyStop, failureOf, openCopy, type CopyDeps, type CopyFailure, type RebuildKind } from "./copy-lifecycle";
 import { CopyOpenError, CopyStuckError, dbFailure, dbReady, WorkerLoadError } from "./db-messages";
+import type { RecoveryLog } from "./recovery-log";
 
 /*
   The classifier (copy-lifecycle.ts): every row of the table, with its precedence, and the window's
@@ -398,6 +399,64 @@ describe("a rebuild's times (rebuildMs): the control check, the old copy's remov
         expect(calls.filter((call) => !call.startsWith("getDirectoryHandle") && !call.startsWith("getFileHandle"))).toEqual([]);
         expect([...disk.keys()].sort()).toEqual([COPY_NAME, SEAL_NAME]);
         expect(disk.get(SEAL_NAME)).toBe(JSON.stringify(seal));
+      }
+    }
+  });
+
+  it("refuses such a copy also when this build cannot open it, another PostgreSQL major's or, in a release build, an image's: nothing opened, repaired or deleted (RV-P-1)", async () => {
+    const { account: _account, ...beforeAccounts } = SEALED;
+    const older = COPY_PG_MAJOR - 1;
+    // SEALED was made from an image: a release build reads it as incompatible ("image"), a test build as sealed.
+    const cases = [
+      { seal: { ...SEALED, pgMajor: older, account: "another-account" }, release: false },
+      { seal: { ...beforeAccounts, pgMajor: older }, release: false },
+      { seal: { ...SEALED, account: "another-account" }, release: true },
+      { seal: beforeAccounts, release: true },
+    ];
+    for (const { seal, release } of cases) {
+      // A Repair asked for that copy, or damage marked on it: neither runs for another account's copy.
+      for (const log of [{ rebuilds: [] }, { rebuilds: [], repair: { copyId: SEALED.copyId } }, { rebuilds: [], damaged: { copyId: SEALED.copyId } }]) {
+        const { deps, calls, disk } = onDisk({
+          entries: [
+            [COPY_NAME, null],
+            [SEAL_NAME, JSON.stringify(seal)],
+          ],
+          fields: ({ step }) => ({ release, log: { read: () => log, recordRebuild: () => step("recordRebuild"), markDamaged: () => step("markDamaged"), requestRepair: () => step("requestRepair"), clearRepair: () => step("clearRepair"), keepMarksFor: () => step("keepMarksFor") } }),
+        });
+        const stop = await openCopy(deps).catch((caught: unknown) => caught);
+        const label = JSON.stringify([seal, release, log]);
+        expect(stop, label).toBeInstanceOf(CopyStop);
+        expect(stop, label).toMatchObject({ reason: "foreign", failure: null, copyId: null, copy: "kept" });
+        // Only the two reads: no control check, no count, no removal, no worker, no stage.
+        expect(calls.filter((call) => !call.startsWith("getDirectoryHandle") && !call.startsWith("getFileHandle")), label).toEqual([]);
+        expect([...disk.keys()].sort(), label).toEqual([COPY_NAME, SEAL_NAME]);
+        expect(disk.get(SEAL_NAME), label).toBe(JSON.stringify(seal));
+      }
+    }
+  });
+
+  it("still rebuilds the account's own copy that this build cannot open, and a Repair of it, sealing the new one for the account (RV-P-1)", async () => {
+    const cases = [
+      { seal: { ...SEALED, pgMajor: COPY_PG_MAJOR - 1 }, release: false },
+      { seal: SEALED, release: true },
+    ];
+    const logs: Array<{ log: RecoveryLog; kind: RebuildKind }> = [
+      { log: { rebuilds: [] }, kind: "incompatible" },
+      { log: { rebuilds: [], repair: { copyId: SEALED.copyId } }, kind: "member" },
+    ];
+    for (const { seal, release } of cases) {
+      for (const { log, kind } of logs) {
+        const { deps, calls, disk } = onDisk({
+          entries: [
+            [COPY_NAME, null],
+            [SEAL_NAME, JSON.stringify(seal)],
+          ],
+          fields: ({ step }) => ({ release, log: { read: () => log, recordRebuild: () => step("recordRebuild"), markDamaged: () => step("markDamaged"), requestRepair: () => step("requestRepair"), clearRepair: () => step("clearRepair"), keepMarksFor: () => step("keepMarksFor") } }),
+        });
+        const label = JSON.stringify([seal, release, log]);
+        expect(await openCopy(deps), label).toMatchObject({ store: "opfs", repaired: kind, seal: { copyId: "new-copy", account: ACCOUNT } });
+        expect(calls, label).toEqual(expect.arrayContaining(["control", "recordRebuild", `removeEntry ${SEAL_NAME}`, `removeEntry ${COPY_NAME}`, "open create"]));
+        expect(JSON.parse(disk.get(SEAL_NAME)!), label).toMatchObject({ copyId: "new-copy", account: ACCOUNT });
       }
     }
   });

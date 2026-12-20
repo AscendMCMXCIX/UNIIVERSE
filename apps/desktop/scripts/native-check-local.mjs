@@ -96,7 +96,7 @@ export const LOCAL_CHECKS = Object.freeze({
     step: "A",
   }),
   lm13: Object.freeze({
-    name: "LM13 (F3, R9, R10, N7, L11): a sign-out through the page answers {restarting: true}; a new process within 15 s, on /login; no owner and a new folder id; the old folder gone within 60 s; the main credential absent; once the server is told (POST /api/desktop/session/end with a bearer) the pending entry absent and the row gone; the picture folders and trash empty",
+    name: "LM13 (F3, R9, R10, N7, L11): a sign-out through the account menu's Sign out (8u): a new process within 15 s, on /login; no owner and a new folder id; the old folder gone within 60 s; the main credential absent; once the server is told (POST /api/desktop/session/end with a bearer) the pending entry absent and the row gone; the picture folders and trash empty",
     step: "B",
   }),
   lm14: Object.freeze({
@@ -184,7 +184,7 @@ export const LOCAL_CHECKS = Object.freeze({
     step: "A",
   }),
   lm18: Object.freeze({
-    name: "LM18: with the server stopped, a live session's start shows connectionNeeded, with no member marker in the DOM and, in a Disk start, the copy untouched; with the server back, Try again (or the automatic attempt) opens the page with no new sign-in, on the same copy; stopped again, sign-out completes on this PC and a sign-in shows the connection message",
+    name: "LM18: with the server stopped, a live session's start shows connectionNeeded, with no member marker in the DOM and, in a Disk start, the copy untouched; with the server back, Try again (or the automatic attempt) opens the page with no new sign-in, on the same copy; stopped again, the sign-out answers restarting and a new process comes within 15 s, the old one gone (K2); the next process is signed out, the server still stopped, and its sign-in form shows the connection message",
     step: "A",
   }),
 });
@@ -1689,9 +1689,13 @@ export async function lm19(context) {
   ended account each write a new folder, change the record, move the pictures and restart the app;
   the restarted process sends the pending end, sweeps the old folder and empties the trash. These
   checks drive the release shell's WebDriver build through `context` (native-check.mjs's local
-  harness, on Windows, in the disk pass): sign-ins through the page's own form, and the sign-out
-  through the page's own invoke until 8u's menu. Each starts from a reset and ends with one; its
+  harness, on Windows, in the disk pass): sign-ins through the page's own form; LM13's sign-out
+  through the account menu's Sign out, as a member signs out (8u: the page takes the form's submit
+  and signs out through native), the others' through the page's own invoke, which gives the reply
+  they compare. Each starts from a reset and ends with one; its
   verdict and detail are counts, kinds and booleans, never a path, a username or a token.
+  LM13 through the account menu passed on Windows, in the disk pass, in Desktop run 50549440525
+  (19 Dec 2026, at 5455525), with LM14-LM17 and LM21-LM21c (local mode B, 9 of 9).
 */
 /** By when an identity change's restart must bring a new process (LM13's 15 s). */
 export const RESTART_WITHIN = 15_000;
@@ -1819,8 +1823,10 @@ function needed(ok, said) {
 }
 
 /**
- * LM13 (F3, R9, R10, N7, L11; 8p by the page's invoke, 8u by the menu): a sign-out. The reply is
- * `{restarting: true}`; a new process comes within 15 s, on /login; web-folder.json has no owner and
+ * LM13 (F3, R9, R10, N7, L11; 8p's sign-out, through the account menu since 8u): a sign-out as a
+ * member signs out, the account menu's Sign out, whose form the page takes and signs out through
+ * native (the menu cannot see native's reply; LM14-LM17 and LM18 compare it, `{restarting: true}`).
+ * A new process comes within 15 s, the old one gone, on /login; web-folder.json has no owner and
  * names a new folder; the old folder is gone within 60 s; the main credential is absent; once the
  * recording shows POST /api/desktop/session/end with a bearer, the pending entry is absent and the
  * member's row is gone; the picture folders and the trash are empty.
@@ -1834,8 +1840,9 @@ export function lm13(context) {
     needed(signedIn.ok && signedIn.state !== null, "the sign-in did not give a live session in a claimed folder");
     const folder = /** @type {import("./native-check-local.d.mts").WebState} */ (signedIn.state).folder;
     const mark = context.mark();
-    const out = await context.signOut();
-    t.check(out.restarting === true && restartedWell(out.restart), `the sign-out: answered ${out.restarting === null ? `nothing (${out.problem ?? "no reason given"})` : `restarting ${out.restarting}`}; ${describeRestartSeen(out.restart)}`);
+    const out = await context.menuSignOut();
+    needed(out.problem === null, `the account menu's Sign out could not be used: ${out.problem}`);
+    t.check(restartedWell(out.restart), `the account menu's Sign out: ${describeRestartSeen(out.restart)}`);
     const attached = await context.attach();
     const page = attached.attached ? await context.page() : null;
     t.check(page?.path === "/login", `the new process: ${attached.attached ? `its page at ${page?.path ?? "no page"}` : `no session attached (${attached.why ?? "no reason given"})`}`);
@@ -2250,6 +2257,8 @@ export function lm22(context) {
   Passed on Windows as Disk starts, in the disk pass, in Desktop run 50523062484 (19 Dec 2026, at
   334e5e1): each through the notice where it was due, with the copy's parts read on disk. Their
   Memory path, as reworked there, is tested locally (the unit test's stand-in) and not yet on Windows.
+  LM18 under K2 (8u) passed on Windows in Desktop run 50549440525 (19 Dec 2026, at 5455525): the
+  restart followed into the next process, signed out with the server still stopped (local mode A, 9 of 9).
 
   What a check says is paths, counts, booleans, and the start's kinds and statuses: never a name,
   a username, a password, a token, a copy's id or account, or a heading that is not the app's own.
@@ -2786,15 +2795,19 @@ export async function lm11(context) {
 }
 
 /**
- * LM18 (8v; L12, ADR 0022 decision 1). The member's page open; the server stopped (nothing listens
- * at the app's server address); the page opened again, a new document: the start's check cannot
- * reach the server, so it shows connectionNeeded, and no marker of the member (its username, its
- * display name) is in the document. The server back: Try again (or the start's own attempt) opens
- * the page in the same document, with no sign-in request since the stop. The server stopped again:
- * sign_out completes on this PC (signed out, the server's end left pending); the sign-in form,
- * given the member's username and password, shows the connection message. The server is back after.
- * In a Disk start the copy its first start made is untouched: the same copy, sealed for the member,
- * beside connectionNeeded and once the page opened again, with no notice again in the same web folder.
+ * LM18 (8v; L12, ADR 0022 decision 1; K2 since 8u). The member's page open; the server stopped
+ * (nothing listens at the app's server address); the page opened again, a new document: the start's
+ * check cannot reach the server, so it shows connectionNeeded, and no marker of the member (its
+ * username, its display name) is in the document. The server back: Try again (or the start's own
+ * attempt) opens the page in the same document, with no sign-in request since the stop. The server
+ * stopped again: sign_out completes on this PC, as K2 has it: it answers `{restarting: true}`, and a
+ * new process comes within 15 s, the old one gone; the next process is signed out (state none, the
+ * server's end left pending), the server still stopped, and its sign-in form, given the member's
+ * username and password, shows the connection message. The server is back after. In a Disk start
+ * the copy its first start made is untouched: the same copy, sealed for the member, beside
+ * connectionNeeded and once the page opened again, with no notice again in the same web folder.
+ * The next process is followed where the harness can attach to it (Windows, K8); where it cannot
+ * (tauri-driver's launch mode) the check says so and why, and is a skip, never a pass.
  * @param {import("./native-check-local.d.mts").SessionContext} context
  */
 export async function lm18(context) {
@@ -2806,6 +2819,8 @@ export async function lm18(context) {
   const before = made?.copy ?? null;
   const problems = [];
   const notes = disk ? [NOTICE_ONCE] : [];
+  /** Why the next process was not followed, when it was not (then the check is a skip). @type {string | null} */
+  let unfollowed = null;
   const from = context.requests().length;
   await context.halt();
   let up = false;
@@ -2840,18 +2855,29 @@ export async function lm18(context) {
 
     await context.halt();
     up = false;
+    // K2: native's sign_out answers restarting, then restarts the app; the harness follows the new process where it can.
     const out = await context.signOut();
-    const state = await context.status(member);
-    if (!out.ok || state.state !== "none") problems.push(`with the server stopped, sign-out ${out.ok ? "answered" : `failed (${out.error ?? "no reason"})`}, the session then ${state.state ?? "unread"}`);
-    const form = await context.open("/login");
-    if (form?.path !== "/login" || form.heading !== "Sign in") problems.push(`with the server stopped, the sign-in form did not show: ${describeOutcome(form)}`);
+    if (out.restarting !== true) problems.push(`with the server stopped, the sign-out answered ${out.restarting === null ? `nothing (${out.problem ?? "no reason given"})` : `restarting ${out.restarting}`}`);
+    else if (!restartedWell(out.restart)) problems.push(`with the server stopped, the sign-out's restart: ${describeRestartSeen(out.restart)}`);
     else {
-      await context.type("#username", member.username);
-      await context.type("#password", member.password);
-      await context.click('[data-testid="login-form"] button[type="submit"]');
-      const said = await context.waitFor(() => context.text('[data-testid="login-error"]'), SHOWN_WITHIN);
-      if (said !== CONNECTION_MESSAGE) problems.push(`with the server stopped, the sign-in form said ${said === null ? "nothing" : "something other than the connection message"}`);
-      else notes.push("stopped again: sign-out completed on this PC (signed out); the sign-in form showed the connection message");
+      const restarted = `stopped again: the sign-out answered restarting; ${describeRestartSeen(out.restart)} (K2)`;
+      if (!out.followed) {
+        notes.push(restarted);
+        unfollowed = `the next process not followed (${out.why ?? "no reason given"}): its session and its sign-in form not checked`;
+      } else {
+        const state = await context.status(member);
+        if (state.state !== "none") problems.push(`with the server stopped, the next process's session is ${state.state ?? "unread"}, not none`);
+        const form = await context.open("/login");
+        if (form?.path !== "/login" || form.heading !== "Sign in") problems.push(`with the server stopped, the next process's sign-in form did not show: ${describeOutcome(form)}`);
+        else {
+          await context.type("#username", member.username);
+          await context.type("#password", member.password);
+          await context.click('[data-testid="login-form"] button[type="submit"]');
+          const said = await context.waitFor(() => context.text('[data-testid="login-error"]'), SHOWN_WITHIN);
+          if (said !== CONNECTION_MESSAGE) problems.push(`with the server stopped, the next process's sign-in form said ${said === null ? "nothing" : "something other than the connection message"}`);
+          else notes.push(`${restarted}; the next process signed out (state none), the server still stopped; its sign-in form showed the connection message`);
+        }
+      }
     }
   } finally {
     if (!up) await context.resume();
@@ -2861,5 +2887,7 @@ export async function lm18(context) {
       ? "the copy untouched: the same copy, sealed for the member, with the server stopped and once the page opened again; no notice again"
       : "a Memory start: no encryption notice; it keeps its copy in memory only, so the copy untouched on disk is a Disk start's (the disk pass, K18)",
   );
-  return verdictOf(problems, problems.length ? [] : notes);
+  if (problems.length) return verdictOf(problems, []);
+  // What could not be followed is never counted as passed.
+  return unfollowed ? { status: /** @type {const} */ ("skip"), detail: [unfollowed, ...notes].join("; ") } : verdictOf(problems, notes);
 }

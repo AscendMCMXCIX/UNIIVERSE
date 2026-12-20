@@ -1538,6 +1538,10 @@ async function endSession({ keepProfile = false } = {}) {
 // ---- An identity change's restart (8p, K2; local-protection.md §3.4) ----
 /** By when the restart brings a new process of the app (LM13's 15 s). */
 const RESTART_WITHIN = 15_000;
+/** Why a restart is not followed off Windows: what LM18 says when it cannot check the next process. */
+const LAUNCH_MODE_RESTART = "launch mode: tauri-driver started this app and cannot attach to the process its restart starts (K8 is Windows' attach mode)";
+/** How long LM13's sign-out through the account menu waits for the menu's trigger once the start has settled (it renders with the page's frame). */
+const MENU_SHOWS_WITHIN = 30_000;
 /**
  * The build's app processes now, each with a name a new one cannot share: on Windows its id and
  * creation time (ids are reused), on Linux its id (the app's own binary alone, not its web view's).
@@ -3029,6 +3033,34 @@ async function runLocalMode() {
       await letGo(restart?.process ?? null);
       return { restarting: value && typeof value.restarting === "boolean" ? value.restarting : null, problem: value?.problem ?? (value ? null : "no answer"), restart: restartSeen(restart) };
     },
+    // The account menu's Sign out, as a member signs out (8u, LM13): the trigger that shows (the sidebar's tile at the
+    // window's width, the top bar's avatar in a narrow one), marked for WebDriver, then the open menu's own Sign out,
+    // each clicked as a person clicks. The page takes the form's submit and signs out through native, which restarts
+    // the app: the restart is what tells (the click may go unanswered as the window goes), and its new process is the
+    // next session's.
+    menuSignOut: async () => {
+      const before = await appProcesses();
+      try {
+        // The page first: the start settled (a Disk start makes its copy after the notice's Continue), then the frame's
+        // trigger, waited for until it shows (it renders with the page).
+        const settled = await settledStart();
+        const shown = await until("the account menu's trigger", async () => (await inPage(`const trigger = [...document.querySelectorAll('[data-testid="account-menu-button"]')].find((button) => button.getClientRects().length > 0);
+          if (trigger) trigger.setAttribute("data-native-check", "account-menu");
+          return Boolean(trigger);`)).value === true, MENU_SHOWS_WITHIN).catch(() => false);
+        if (!shown) {
+          const now = (await readStart()) ?? settled;
+          return { problem: `no account menu trigger showed within ${MENU_SHOWS_WITHIN / 1000} s (the page at ${now?.path ?? "no page"}${now?.screen ? `, its ${now.screen} screen` : ""})`, restart: null };
+        }
+        await click('[data-native-check="account-menu"]');
+        await until("the account menu's Sign out", async () => (await inPage(`return document.querySelector('[data-testid="account-menu"] [data-testid="sign-out"]') !== null;`)).value === true, 10_000);
+      } catch (error) {
+        return { problem: error instanceof Error ? error.message : String(error), restart: null };
+      }
+      await click('[data-testid="account-menu"] [data-testid="sign-out"]').catch(() => undefined);
+      const restart = await awaitRestart(before);
+      await letGo(restart.process);
+      return { problem: null, restart: restartSeen(restart) };
+    },
     interruptSignOut: async (how, after) => {
       const root = attachedLaunch?.root ?? null;
       const captured = root ? processTree(await win(["snapshot", app]).catch(() => []), [root]) : [];
@@ -3362,9 +3394,26 @@ async function runLocalMode() {
     text: async (selector) => (await inPage("return document.querySelector(arguments[0])?.textContent.trim() || null;", [selector]).catch(() => null))?.value ?? null,
     // The member's username and display name, passed apart from the script and never printed.
     holdsMarker: async (member) => (await inPage("const html = document.documentElement.outerHTML; return arguments[0].some((marker) => html.includes(marker));", [[member.username]])).value === true,
+    // K2: native's sign_out answers restarting, then restarts the app (8p). On Windows the session is attached (K8) and
+    // follows the new process as the identity checks do (changes.signOut, then attach); tauri-driver (Linux) started
+    // this app and cannot attach to the one its restart starts: the restart is seen, its new process ended, and why said.
     signOut: async () => {
-      const out = await invoke("sign_out");
-      return out.ok ? { ok: true, error: null } : { ok: false, error: out.error };
+      if (windows) {
+        const out = await changes.signOut();
+        if (out.restarting !== true || !out.restart?.process) return { ...out, followed: false, why: out.restarting === true ? `no new process within ${RESTART_WITHIN / 1000} s` : "no restart was asked" };
+        const attached = await changes.attach();
+        return { ...out, followed: attached.attached, why: attached.attached ? null : `the new process could not be attached (${attached.why ?? "no reason given"})` };
+      }
+      const before = await appProcesses();
+      const answer = await inPage(
+        `try { const reply = await window.__TAURI_INTERNALS__.invoke("sign_out"); return { restarting: reply?.restarting === true }; }
+        catch (error) { return { problem: error && typeof error === "object" && typeof error.kind === "string" ? error.kind : "unknown" }; }`,
+      ).catch(() => null);
+      const value = answer?.ok && answer.value ? answer.value : null;
+      const restarting = value && typeof value.restarting === "boolean" ? value.restarting : null;
+      const restart = restarting === true ? await awaitRestart(before) : null;
+      if (restart) await endRestarted(restart);
+      return { restarting, problem: value?.problem ?? (value ? null : "no answer"), restart: restartSeen(restart), followed: false, why: LAUNCH_MODE_RESTART };
     },
     remoteSignIn: async (member) => {
       const answer = await remote("/api/desktop/session", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ username: member.username, password: member.password }) });
@@ -4150,6 +4199,45 @@ try {
       CHECK.apiNavigation,
       left.length === 0 && added.length === 0 && seen.length === requests,
       `the page stayed for ${routes.length - left.length} of ${routes.length}${left.length ? ` (it left for ${left.join(", ")})` : ""}; ${opener ? `the opener was asked ${added.length} time(s)` : "the app's own origin is never one the shell hands to the system browser"}; ${sawSince(requests)}`,
+    );
+  }
+
+  // ---- Phase 8's N8, its form half (8u): a form's POST on the app's own origin ----
+  // The page takes a form's submit in the capture phase, before anything of it (src/platform/sign-out.ts): a POST to
+  // the app's own /api is prevented, and /api/auth/logout's then signs out through native, which restarts the app, so
+  // this check never submits that one through the handler. form.submit() fires no submit event and escapes the
+  // handler: the shell refuses the app's origin at /api and below (src-tauri/src/links.rs), and the page stays, with
+  // nothing sent. The handler's own part, on this web view: a requestSubmit to another of the app's /api routes,
+  // prevented, the page staying. A sign-out would restart the app: the same processes before and after say none came.
+  if (runs("apiForms")) {
+    const escaped = "/api/auth/logout";
+    const handled = "/api/native-check-n8";
+    const mark = openedAddresses().length;
+    const requests = seen.length;
+    const processes = (await appProcesses()).map((p) => p.name).sort();
+    const prevented = (
+      await inPage(`const form = document.createElement("form"); form.method = "post"; form.action = ${JSON.stringify(handled)}; form.hidden = true; document.body.append(form);
+        let prevented = null; const look = (event) => { prevented = event.defaultPrevented; };
+        // The document's bubble phase: after the page's capture listener, which comes first.
+        document.addEventListener("submit", look);
+        try { form.requestSubmit(); } finally { document.removeEventListener("submit", look); form.remove(); }
+        return prevented;`).catch(() => null)
+    )?.value;
+    await sleep(600);
+    const afterHandled = await where().catch(() => null);
+    if (!stayed(afterHandled)) await backHome();
+    await inPage(`const form = document.createElement("form"); form.method = "post"; form.action = ${JSON.stringify(escaped)}; form.hidden = true; form.id = "native-check-n8"; document.body.append(form); form.submit(); return true;`).catch(() => null);
+    await sleep(600);
+    const afterEscaped = await where().catch(() => null);
+    if (stayed(afterEscaped)) await inPage(`document.getElementById("native-check-n8")?.remove(); return true;`).catch(() => null);
+    else await backHome();
+    await sleep(400);
+    const added = openedAddresses().slice(mark);
+    const restarted = JSON.stringify((await appProcesses()).map((p) => p.name).sort()) !== JSON.stringify(processes);
+    record(
+      CHECK.apiForms,
+      prevented === true && stayed(afterHandled) && stayed(afterEscaped) && added.length === 0 && seen.length === requests && !restarted,
+      `a requestSubmit to ${handled}: ${prevented === true ? "prevented by the page's handler" : prevented === false ? "NOT prevented" : "not seen"}, the page ${stayed(afterHandled) ? "stayed" : "left"}; form.submit() to ${escaped}: the page ${stayed(afterEscaped) ? "stayed" : "left"}; ${restarted ? "the app's processes CHANGED (a sign-out restarts it)" : "the app's processes the same"}; ${opener ? `the opener was asked ${added.length} time(s)` : "the app's own origin is never one the shell hands to the system browser"}; ${sawSince(requests)}`,
     );
   }
 

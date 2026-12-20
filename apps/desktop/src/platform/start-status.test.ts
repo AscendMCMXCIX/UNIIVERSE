@@ -18,6 +18,7 @@ describe("the status's state", () => {
     expect(states({ state: "newer" })).toEqual({ state: "newer" });
     expect(states({ state: "ended", userId: ACCOUNT, endedAt: 5 })).toEqual({ state: "ended", userId: ACCOUNT });
     expect(states({ state: "blocked", reason: "dataFolder" })).toEqual({ state: "blocked", reason: "dataFolder" });
+    expect(states({ state: "blocked", reason: "protection" })).toEqual({ state: "blocked", reason: "protection" });
     expect(states({ state: "restarting" })).toEqual({ state: "restarting" });
     expect(states(LIVE)).toEqual({ state: "live", userId: ACCOUNT, snapshot: SESSION, checked: false });
   });
@@ -73,6 +74,15 @@ describe("what the status says besides", () => {
     expect(readStatus({ ...LIVE, copy: "disk", changed: true }, { checking: false }).changed).toBe("notConfirmed");
     expect(readStatus({ ...LIVE, copy: "disk", changed: false, reason: "off" }, { checking: false }).changed).toBeNull();
     expect(readStatus({ ...LIVE, changed: true, reason: "off" }, { checking: false }).changed).toBeNull();
+  });
+
+  it("gives what the status says of the drive's protection, for the account menu's line and its panel (8u)", () => {
+    const { protection } = readStatus({ ...LIVE, copy: "memory", reason: "decrypting", drive: "D", removed: true, residual: [{ kind: "pagingFile", drive: "E" }] }, { checking: false });
+    expect(protection).toEqual({ mode: "memory", reason: "decrypting", drive: "D", removed: true, changed: null, residual: [{ kind: "pagingFile", drive: "E" }] });
+    expect(readStatus({ ...LIVE, copy: "disk", changed: true, reason: "suspended" }, { checking: true }).protection).toMatchObject({ mode: "disk", changed: "suspended" });
+    // A blocked status's reason is the block's.
+    expect(readStatus({ ...COMMON, state: "blocked", reason: "protection" }, { checking: false }).protection.reason).toBeNull();
+    expect(readStatus("not a status", { checking: false }).protection).toEqual({ mode: "memory", reason: null, drive: null, removed: false, changed: null, residual: [] });
   });
 
   it("gives a live record's end, in ms by this PC's clock, for the watch while the app is open (8v); none for anything else", () => {

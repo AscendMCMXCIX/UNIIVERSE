@@ -425,6 +425,11 @@ export const CHECKS = Object.freeze({
     mode: "release",
     hooks: false,
   },
+  apiForms: {
+    name: "a form's POST to the website's server routes on the app's own origin goes nowhere: the page's handler prevents a requestSubmit to /api, and a form.submit() to /api/auth/logout, which escapes the handler, leaves the page where it is; nothing is sent, and the app does not restart (phase 8's N8, its form half)",
+    mode: "release",
+    hooks: false,
+  },
   newWindow: { name: "a link that asks for a new window opens its https address in the system browser, and no window opens", mode: "release", hooks: false },
   // Native commands and server calls: both modes.
   granted: { name: "a granted command answers (session_status)", mode: "both", hooks: false },

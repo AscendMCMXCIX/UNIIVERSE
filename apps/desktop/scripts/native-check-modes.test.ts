@@ -119,6 +119,7 @@ describe("the checks each mode runs", () => {
       "external",
       "refused",
       "apiNavigation",
+      "apiForms",
       "newWindow",
       "imageBranding",
       "imageAvatar",
@@ -921,5 +922,41 @@ describe("the native title check after the start's outcome (release: title; 8s r
     expect(nativeCheck.indexOf("const startSettled = ")).toBeLessThan(nativeCheck.indexOf('if (runs("title")) {'));
     expect(helper).toContain("title: document.title");
     expect(helper).toContain("Date.now() - since >= 1000");
+  });
+});
+
+describe("N8's form half (8u; desktop-session.md's N8): a form's POST on the app's own origin goes nowhere", () => {
+  const check = nativeCheck.slice(nativeCheck.indexOf('if (runs("apiForms")) {'), nativeCheck.indexOf("const newWindowName = CHECK.newWindow;"));
+
+  it("runs in release mode, right after the script half, with a name that says both of its parts", () => {
+    const ids = Object.keys(CHECKS);
+    expect(ids.indexOf("apiForms")).toBe(ids.indexOf("apiNavigation") + 1);
+    expect(CHECKS.apiForms).toMatchObject({ mode: "release", hooks: false });
+    expect(CHECK.apiForms).toMatch(/\(phase 8's N8, its form half\)$/);
+    expect(check).toMatch(/^if \(runs\("apiForms"\)\) \{/);
+    expect(nativeCheck.indexOf('if (runs("apiForms")) {')).toBeGreaterThan(nativeCheck.indexOf('if (runs("apiNavigation")) {'));
+  });
+
+  it("posts the sign-out form only with form.submit(), which fires no submit event and so escapes the page's handler: a requestSubmit to /api/auth/logout would sign out and restart the app", () => {
+    expect(check).toContain('const escaped = "/api/auth/logout";');
+    expect(check).toContain("form.submit();");
+    expect(check).toContain("form.requestSubmit();");
+    // The one requestSubmit posts to another of the app's /api routes, which the page's handler only prevents.
+    expect(check).toContain('const handled = "/api/native-check-n8";');
+    expect(check).not.toMatch(/requestSubmit\([^)]/);
+    expect(check.match(/requestSubmit\(\)/g)).toHaveLength(1);
+    expect(check).toContain("form.action = ${JSON.stringify(handled)};");
+    expect(check).toContain("form.action = ${JSON.stringify(escaped)};");
+    expect(check.indexOf("form.action = ${JSON.stringify(escaped)};")).toBe(check.lastIndexOf("form.action = ${JSON.stringify(escaped)};"));
+    expect(check.slice(check.indexOf("form.action = ${JSON.stringify(escaped)};")).indexOf("requestSubmit()")).toBe(-1);
+  });
+
+  it("passes only when the page stayed for both, the handler prevented the one it sees, nothing reached the server or the opener, and no sign-out was asked", () => {
+    expect(check).toContain("prevented === true");
+    expect(check).toContain("stayed(afterHandled)");
+    expect(check).toContain("stayed(afterEscaped)");
+    expect(check).toContain("added.length === 0");
+    expect(check).toContain("seen.length === requests");
+    expect(check).toContain("!restarted");
   });
 });

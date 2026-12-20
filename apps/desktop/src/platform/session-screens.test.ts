@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { DEFAULT_INSTALLATION_NAME } from "../../build/installation-name";
+import { DEVICE_ADVICE, PROTECTION_ADVICE, PROTECTION_REASONS } from "./device-advice";
 import {
   ACTION_LABELS,
   CHANGED_LINES,
@@ -21,7 +22,7 @@ import {
   since the first failure, then every 5 minutes.
 */
 
-const KINDS: SessionScreenKind[] = ["credentialStore", "updateNeeded", "dataFolder", "storage", "connectionNeeded", "encryptionNotice", "setupOnWebsite", "signingOut", "signOutUnfinished", "accountEnded", "foreignCopy"];
+const KINDS: SessionScreenKind[] = ["credentialStore", "updateNeeded", "dataFolder", "protection", "storage", "connectionNeeded", "encryptionNotice", "setupOnWebsite", "signingOut", "signOutUnfinished", "accountEnded", "foreignCopy"];
 const REASONS: ConnectionReason[] = ["noConnection", "noAnswer", "notServer"];
 
 describe("the session screens", () => {
@@ -55,11 +56,32 @@ describe("the session screens", () => {
     expect(ACTION_LABELS.signOut).toBe("Sign out on this PC");
   });
 
+  it("stops a start blocked by its protection with encryption-gate.md §5.7's text, and offers nothing: only reopening the app can change it (8ab, 8u)", () => {
+    const stop = sessionScreen("protection");
+    expect(stop.body).toEqual([PROTECTION_ADVICE.stop]);
+    expect(stop.actions).toEqual([]);
+    expect(stop.title).toBe("The app could not start safely");
+  });
+
+  it("signs out again from signOutUnfinished: its one button is the sign-out's Retry (8u)", () => {
+    expect(sessionScreen("signOutUnfinished").actions).toEqual(["signOut"]);
+    expect(sessionScreen("signingOut").actions).toEqual([]);
+  });
+
   it("shows encryption-gate.md §5.5's notice, with Continue first", () => {
     const notice = sessionScreen("encryptionNotice");
     expect(notice.title).toBe("Your team's data on this PC");
     expect(notice.body).toHaveLength(3);
     expect(notice.actions).toEqual(["continue", "signOut"]);
+  });
+
+  it("says device-advice.ts's own texts, which INSTALL.md carries too: the notice, the Memory line and each change's line (RV-P-3)", () => {
+    const notice = sessionScreen("encryptionNotice");
+    expect(notice.title).toBe(DEVICE_ADVICE.title);
+    expect(notice.body).toEqual(DEVICE_ADVICE.paragraphs);
+    expect(MEMORY_LINE).toBe(PROTECTION_ADVICE.loading);
+    // start-status.ts's changeOf: a paused drive's change is "suspended", any other reason's "notConfirmed".
+    for (const reason of PROTECTION_REASONS) expect(CHANGED_LINES[reason === "suspended" ? "suspended" : "notConfirmed"], reason).toBe(PROTECTION_ADVICE.changed(reason));
   });
 });
 

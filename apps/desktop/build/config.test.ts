@@ -383,6 +383,14 @@ describe("the two flavors", () => {
     }
   });
 
+  // Without it the account menu shows nothing of how this PC keeps the team's data: the web's module draws no line (8u).
+  it("swap the account menu's line for the protection line, in both", () => {
+    for (const command of ["vite build", "vite build --mode desktop-test"]) {
+      const swaps = swapsOf(plugins(config(command).plugins))[0]!.swaps;
+      expect(swaps[`${idPath(webSrc)}/components/account-menu-line`], command).toBe(`${platformDir}/protection-line.tsx`);
+    }
+  });
+
   it.each(["vite build", "vite build --mode desktop-test"])("%s rewrites the embedded migrations in the page's build and the worker's, before Vite's TypeScript step", async (command) => {
     const steps = (list: Plugin[]) => list.filter((plugin) => plugin.name === "uniiverse:migration-comments").map((plugin) => plugin.enforce);
     expect(steps(plugins(config(command).plugins))).toEqual(["pre"]);
