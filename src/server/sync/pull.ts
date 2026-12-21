@@ -1,11 +1,9 @@
 import { sql, type SQL } from "drizzle-orm";
 import type { Db } from "@/server/db/types";
-import { REPLICATED, replicatedTable, syncedColumns, type ReplicatedTable } from "@/sync/catalogue";
-import { audienceSet } from "@/sync/audience";
+import { audienceSet, REPLICATED, replicatedTable, syncedColumns, type ReplicatedTable } from "@/sync/prototype-catalogue";
 import { tableColumns } from "@/sync/columns";
-import type { TableChanges } from "@/sync/protocol";
+import type { ScopeView, TableChanges } from "@/sync/protocol";
 import { PROTOTYPE_PROTOCOL, decodePrototypeCursor, encodePrototypeCursor, type PrototypeScopeView, type PullResult, type SnapshotPage, type StartResult } from "@/sync/prototype-protocol";
-import type { SyncScope } from "./scope";
 
 /*
   The server's side of a pull (docs/2.0/SYNC.md): what changed since a client's cursor, for that
@@ -13,12 +11,33 @@ import type { SyncScope } from "./scope";
   by key, and nothing a viewer may not hold (the scope filters both the log and the rows).
 */
 
+/**
+ * The prototype's three id sets, read from protocol 2's ScopeView (src/server/sync/scope.ts): the
+ * profiles the pages list or open (R ∪ D ∪ self), whose statistics show (St) and their accounts (SA).
+ * The catalogue's other sets (K, the lineup's kept players, and C and CA, the members a viewer's games
+ * name) reach a copy with the catalogue's read path (PLAN-phase9 9m), which replaces this file's.
+ */
+interface Scope {
+  self: string | null;
+  admin: boolean;
+  rights: readonly string[];
+  profile: readonly string[];
+  stats: readonly string[];
+  accounts: readonly string[];
+  digest: string;
+}
+
+function prototypeScope(view: ScopeView): Scope {
+  const profile = [...new Set([...view.roster, ...view.directory, ...(view.self ? [view.self] : [])])].sort();
+  return { self: view.self, admin: view.admin, rights: view.rights, profile, stats: view.stats, accounts: view.accounts, digest: view.digest };
+}
+
 const rowsOf = <T,>(result: unknown): T[] => ((result as { rows?: T[] }).rows ?? (result as T[])) as T[];
 const ident = (name: string): string => `"${name.replace(/"/g, '""')}"`;
 const ids = (values: readonly string[]): SQL => sql`(SELECT jsonb_array_elements_text(${JSON.stringify(values)}::jsonb)::uuid)`;
 
 /** The WHERE conditions every read of a table carries for this viewer (alias t), or null for none of it. */
-function rowConditions(table: ReplicatedTable, scope: SyncScope, since: number | null): SQL[] | null {
+function rowConditions(table: ReplicatedTable, scope: Scope, since: number | null): SQL[] | null {
   const set = audienceSet(table, scope);
   if (set === null) return null;
   const conditions: SQL[] = [];
@@ -36,7 +55,7 @@ function rowConditions(table: ReplicatedTable, scope: SyncScope, since: number |
  * outside the viewer's statistics, owner-only columns reduced to their shared part except on the
  * viewer's own rows.
  */
-function rowJson(table: ReplicatedTable, columns: readonly string[], scope: SyncScope): SQL {
+function rowJson(table: ReplicatedTable, columns: readonly string[], scope: Scope): SQL {
   const statsOnly = new Set(table.statsOnly ?? []);
   const ownerOnly = new Map((table.ownerOnly ?? []).map((o) => [o.column, o.others]));
   const owner = table.audience.kind === "player" && table.audience.owner.kind === "player" ? table.audience.owner.column : null;
@@ -61,19 +80,22 @@ function where(conditions: readonly SQL[]): SQL {
   return conditions.length ? sql`WHERE ${sql.join([...conditions], sql` AND `)}` : sql``;
 }
 
-function scopeView(scope: SyncScope): PrototypeScopeView {
+function scopeView(scope: Scope): PrototypeScopeView {
   return { self: scope.self, admin: scope.admin, rights: [...scope.rights], profile: [...scope.profile], stats: [...scope.stats], accounts: [...scope.accounts], digest: scope.digest };
 }
 
+const tablesOf = (scope: Scope): ReplicatedTable[] => REPLICATED.filter((t) => audienceSet(t, scope) !== null);
+
 /** The tables this viewer receives, parents first. */
-export function tablesFor(scope: SyncScope): ReplicatedTable[] {
-  return REPLICATED.filter((t) => audienceSet(t, scope) !== null);
+export function tablesFor(view: ScopeView): ReplicatedTable[] {
+  return tablesOf(prototypeScope(view));
 }
 
 /** Starts a client: the cursor that follows a snapshot read from now on. */
-export async function startSync(db: Db, scope: SyncScope): Promise<StartResult> {
+export async function startSync(db: Db, view: ScopeView): Promise<StartResult> {
+  const scope = prototypeScope(view);
   const [row] = rowsOf<{ horizon: string }>(await db.execute(sql`SELECT pg_snapshot_xmin(pg_current_snapshot())::text AS horizon`));
-  return { protocol: PROTOTYPE_PROTOCOL, cursor: encodePrototypeCursor({ xid: row!.horizon, id: "0" }), scope: scopeView(scope), tables: tablesFor(scope).map((t) => t.table) };
+  return { protocol: PROTOTYPE_PROTOCOL, cursor: encodePrototypeCursor({ xid: row!.horizon, id: "0" }), scope: scopeView(scope), tables: tablesOf(scope).map((t) => t.table) };
 }
 
 export interface SnapshotOptions {
@@ -85,7 +107,8 @@ export interface SnapshotOptions {
 }
 
 /** One page of a table's rows for this viewer, in key order after `after`. */
-export async function snapshotPage(db: Db, scope: SyncScope, tableName: string, after: unknown[] | null, options: SnapshotOptions = {}): Promise<SnapshotPage> {
+export async function snapshotPage(db: Db, view: ScopeView, tableName: string, after: unknown[] | null, options: SnapshotOptions = {}): Promise<SnapshotPage> {
+  const scope = prototypeScope(view);
   const table = replicatedTable(tableName);
   if (!table) throw new Error(`Not a replicated table: ${tableName}`);
   const columns = syncedColumns(table, await tableColumns(db, table.table));
@@ -120,7 +143,7 @@ interface LogEntry {
 }
 
 /** The log filter for this viewer: entries of tables it receives, and of owners in its scope. */
-function logFilter(scope: SyncScope): SQL {
+function logFilter(scope: Scope): SQL {
   const groups = new Map<string, { tables: string[]; ids: readonly string[] | null }>();
   for (const table of REPLICATED) {
     const set = audienceSet(table, scope);
@@ -144,7 +167,8 @@ export interface PullOptions {
 }
 
 /** The changes since `cursorText` for this viewer, as the changed rows' current state. */
-export async function pullChanges(db: Db, scope: SyncScope, cursorText: string, options: PullOptions = {}): Promise<PullResult> {
+export async function pullChanges(db: Db, view: ScopeView, cursorText: string, options: PullOptions = {}): Promise<PullResult> {
+  const scope = prototypeScope(view);
   const base = { protocol: PROTOTYPE_PROTOCOL as typeof PROTOTYPE_PROTOCOL, scope: scopeView(scope), changes: [] as TableChanges[], more: false };
   const cursor = decodePrototypeCursor(cursorText);
   if (!cursor) return { ...base, cursor: cursorText, resync: "floor" };

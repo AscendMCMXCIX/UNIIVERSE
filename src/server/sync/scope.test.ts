@@ -7,7 +7,8 @@ import { syncScope } from "./scope";
 /*
   syncScope for the certification account's session (ADR 0021's D2; docs/2.0/PLAN.md, phase 8, 8z):
   null, before any query, so no sync route sends it a row. Phase 9 gives the account a scope of its
-  own. Every other session's scope is tested on a real database in tests/db/sync-protocol.test.ts.
+  own. Every other session's scope is tested on a real database against the pages' own gates, in
+  tests/db/sync-audience.test.ts and tests/db/sync-protocol.test.ts.
 */
 
 /** A database that fails the test on any use: syncScope must answer before it asks anything. */

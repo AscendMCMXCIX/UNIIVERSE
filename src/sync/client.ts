@@ -1,6 +1,6 @@
 import { sql } from "drizzle-orm";
 import type { Db } from "@/server/db/types";
-import { REPLICATED, replicatedTable } from "./catalogue";
+import { REPLICATED, replicatedTable } from "./prototype-catalogue";
 import { applyChanges, applySnapshotPage, copyWrite, enforceScope, heldScope, NOTHING_HELD, scopeGrowth } from "./apply";
 import type { PrototypeScopeView as ScopeView, PullResult, SnapshotPage, StartResult } from "./prototype-protocol";
 
