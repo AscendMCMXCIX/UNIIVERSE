@@ -85,6 +85,28 @@ Each rewriting sub-step keeps every importer of the prototype's sync modules com
 
 Beside §0's runs, any lane that touches code under `native-check-cuts` also runs `cargo clippy --all-targets --features native-check-cuts -- -D warnings`, on the host and for `x86_64-pc-windows-gnu`.
 
+## §6.7 Participant names in cached games (added after 9b, 21 Dec 2026)
+
+9b's report (lane K, 196d53d) left one question open, which catalogue-privacy's P3 raises: a cached game's `participants[].name` (`match_details`, and `match_timelines`' participants) is sent as stored. Must a hidden member's name there be blanked?
+
+**No. The device holds what the website shows for a game the viewer may open:**
+- In `src/server/players/game-audience.ts`, "hidden" means a named member whose rank is left out for this viewer. Their name is shown; only the rank is not (`hidden`, :41–42).
+- Everyone else is named by the Riot ID their own game recorded (`participants[].name`, "Name#TAG"), never by their linked account's (`src/server/players/riot-names.ts`, `knownRiotIds`, :30, and its rules at :7–19). For a linked account the viewer may not read, its rule 2 also skips the newer name that the account's other stored games recorded.
+- A cached game reaches the device only through the page's own permission check (catalogue-privacy §3.6). Erasure has already redacted an erased player in the stored record (`erasure.ts`, `redactParticipants`, :620–628).
+
+**What stays private, and what 9g's scan (P3) checks.**
+- A linked account's own Riot ID (`riot_accounts`' `game_name` and `tag_line`, which the account sync keeps current) never reaches a viewer's copy outside D ∪ self ∪ CA.
+- The scan's fixture gives such an account a current Riot ID that differs from the names its games recorded, as a renamed account's does. A leaked linked Riot ID is then told apart from a game's own record.
+- A game-recorded name in a cached game the viewer may open is not a finding.
+
+**For phase 10's page rows.** The cached games' pages run `knownRiotIds` over the copy. Two facts bear on rule 2's exclusion:
+- the copy holds only games the viewer may open, each of whose recorded names the website shows in that game;
+- the copy holds a linked account outside the viewer's rights only by its stand-in, never as a `riot_accounts` row.
+
+So a newer name taken from another cached game was the viewer's to see in its own game. Phase 10 still states this when it builds those pages, and RV-P (the privacy panel) checks this answer against the code, because it is a privacy matter.
+
+K's proposed PLAN.md §8 row ("whether a hidden member's name there must be blanked is open") is settled by this answer, and 9ad records it.
+
 ## Records
 
 Phase 9's decision records start at ADR 0033.
