@@ -1,14 +1,15 @@
 import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { REPLICATED } from "./catalogue";
-import { catalogueGrowth, heldScope, pageScopeTag, tablesDigestOf } from "./client";
+import { catalogueGrowth, heldScope, pageScopeTag } from "./client";
 import type { ScopeView } from "./protocol";
 
 /*
   The runner core's pure parts (PLAN-phase9 9s; client.md 3.11; server.md §3.4): the pages' scope
-  tag, the tables digest a pull sends, what the copy holds in full of a scope that changed, and the
-  growth reads the catalogue's rules ask for when it grows (catalogueGrowth). The runner itself runs
-  against a copy in tests/db/sync-client-apply.test.ts.
+  tag, what the copy holds in full of a scope that changed, and the growth reads the catalogue's
+  rules ask for when it grows (catalogueGrowth). The runner itself runs against a copy in
+  tests/db/sync-client-apply.test.ts, where a pull sends back the server's tablesDigest verbatim
+  (RV-C1-1: the client no longer works out one of its own).
 */
 
 const scope = (fields: Partial<ScopeView>): ScopeView => ({
@@ -39,15 +40,6 @@ describe("pageScopeTag", () => {
       expect(await pageScopeTag(s!, t!)).toBe(expected);
     }
     expect(await pageScopeTag("d1", "t1")).not.toBe(await pageScopeTag("d1", "t2"));
-  });
-});
-
-describe("tablesDigestOf", () => {
-  it("depends on the server's digests only, in any order, leaving out the tables its build lacks", async () => {
-    const a = await tablesDigestOf({ players: { server: "s1", client: "c1" }, teams: { server: "s2", client: "c2" }, gone: { server: null, client: "c3" } });
-    expect(await tablesDigestOf({ teams: { server: "s2", client: "x" }, players: { server: "s1", client: "y" } })).toBe(a);
-    expect(await tablesDigestOf({ players: { server: "s1", client: "c1" }, teams: { server: "s3", client: "c2" } })).not.toBe(a);
-    expect(a).toMatch(/^[A-Za-z0-9_-]{43}$/);
   });
 });
 

@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { randomBytes, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { sql } from "drizzle-orm";
 import { testDb } from "./helpers";
 import type { DbHandle } from "@/server/db/create";
@@ -58,8 +58,11 @@ import { newState, prepareSyncSchema, readState, rowsOf, SYNC_WRITTEN, type Sync
     refill its digest change starts; the client's digests come from the copy's migrated columns.
 
   The server here is a stand-in that answers protocol 2's three requests from rows it holds (its
-  scope already applied). The rules are the test's own, except where a test names the catalogue's
-  (CATALOGUE_RULES). Every value is random per run; nothing is printed.
+  scope already applied). Its tablesDigest is its window tag and a hash in an encoding of its own,
+  so a client can only send back what it was given; it answers `unchanged` only as server.md §3.4
+  says, and with the certification account's tag check (§11.5) when a test asks for it. The rules
+  are the test's own, except where a test names the catalogue's (CATALOGUE_RULES). Every value is
+  random per run; nothing is printed.
 */
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -79,6 +82,9 @@ const GAME_COLS = ["match_id", "game_creation", "game_duration", "teams", "parti
 const TIMELINE_COLS = ["match_id", "participants", "frames"];
 
 const digest = () => randomBytes(16).toString("base64url").slice(0, 22);
+/** A window tag (server.md §11.4): 6 base64url characters. */
+const windowTag = () => randomBytes(6).toString("base64url").slice(0, 6);
+const TAG = /^[A-Za-z0-9_-]{6}$/;
 /** A value of a stand-in's form (src/server/sync/stand-in.ts): "~1." and 22 base64url characters. */
 const standIn = () => `~1.${randomBytes(16).toString("base64url").slice(0, 22)}`;
 const marker = () => `m${randomBytes(10).toString("hex")}`;
@@ -151,7 +157,22 @@ interface Fake {
   fault?: (body: SnapshotRequest) => Error | null;
   /** Thrown for a pull request it matches. */
   pullFault?: (body: PullRequest) => Error | null;
+  /** The window tag its tablesDigest starts with, and the salt of its own encoding. */
+  tag: string;
+  salt: string;
+  /**
+   * The certification account (server.md §11.5): a pull's tablesDigest must carry the current tag. A
+   * well-formed other tag gets resync "floor", anything else 400; and no pull is ever `unchanged`.
+   */
+  certification?: boolean;
 }
+
+/**
+ * The stand-in server's tablesDigest: its window tag, then a hash of its tables' digests in an
+ * encoding of its own (server.md §3.7 fixes none), so a client can only send back what it was given.
+ */
+const servedDigest = (fake: Fake): string =>
+  `${fake.tag}${createHash("sha256").update(`${fake.salt}:${JSON.stringify(Object.entries(fake.digests).sort())}`).digest("base64url").slice(0, 16)}`;
 
 describe("the client's write paths and runner core", () => {
   let handle: DbHandle;
@@ -215,6 +236,8 @@ describe("the client's write paths and runner core", () => {
       },
       pageSize: 2,
       pulls: [],
+      tag: windowTag(),
+      salt: marker(),
     };
   }
 
@@ -246,7 +269,7 @@ describe("the client's write paths and runner core", () => {
           scope: fake.scope,
           keyId: fake.keyId,
           heldFrom: fake.heldFrom,
-          tablesDigest: "start",
+          tablesDigest: servedDigest(fake),
           tables: { ...fake.digests },
         });
       },
@@ -274,19 +297,34 @@ describe("the client's write paths and runner core", () => {
         pullBodies.push(body);
         const fault = fake.pullFault?.(body);
         if (fault) throw fault;
+        const tablesDigest = servedDigest(fake);
+        const answer = (extra: Partial<PullAnswer>) =>
+          reply<PullAnswer>({
+            ...base(),
+            cursor: cursorAt(fake.xid),
+            more: false,
+            pending: false,
+            pace: PACE,
+            digests: KNOWN,
+            keyId: fake.keyId,
+            heldFrom: fake.heldFrom,
+            tablesDigest,
+            ...extra,
+          });
+        // The certification account's floor comes first: another window's tag gets the floor, no tag 400 (server.md §11.5).
+        if (fake.certification && !body.tablesDigest.startsWith(fake.tag)) {
+          if (!TAG.test(body.tablesDigest.slice(0, 6))) throw Object.assign(new Error("bad-request"), { status: 400 });
+          return answer({ resync: "floor" });
+        }
         const script = fake.pulls.shift();
-        const extra = script ? script(body) : { unchanged: true as const };
-        return reply<PullAnswer>({
-          ...base(),
-          cursor: cursorAt(fake.xid),
-          more: false,
-          pending: false,
-          pace: PACE,
-          digests: KNOWN,
-          keyId: fake.keyId,
-          heldFrom: fake.heldFrom,
-          tablesDigest: "pull",
-          ...extra,
+        if (script) return answer(script(body));
+        // server.md §3.4: `unchanged` only while the request's digests, keyId and heldFrom are the server's ("" never matches);
+        // otherwise `tables` when tablesDigest differs, and the scope when its digest does.
+        const same = body.tablesDigest === tablesDigest && body.scopeDigest !== "" && body.scopeDigest === fake.scope.digest && body.keyId === fake.keyId && body.heldFrom === fake.heldFrom;
+        if (same && !fake.certification) return answer({ unchanged: true });
+        return answer({
+          ...(body.tablesDigest === tablesDigest ? {} : { tables: { ...fake.digests } }),
+          ...(body.scopeDigest === fake.scope.digest ? {} : { scope: fake.scope }),
         });
       },
     };
@@ -789,6 +827,78 @@ describe("the client's write paths and runner core", () => {
     expect(await count("last_known_ranks")).toBe(0);
     expect(await count("match_details")).toBe(0);
     expect((await stateNow()).scope!.digest).toBe(fake.scope.digest);
+  });
+
+  it("sends back the tablesDigest the server last gave, verbatim: an idle pull is unchanged and writes nothing, a new one is stored with its tables, and W6 forgets it (RV-C1-1)", async () => {
+    const fake = fakeServer(3);
+    await synced(fake);
+    const served = servedDigest(fake);
+    let port = portOf(fake);
+    expect((await runSync(copyOn("memory"), port, rules, FIRST)).end).toBe("caughtUp");
+    expect({ sent: port.pullBodies.map((b) => b.tablesDigest), events }).toEqual({ sent: [served], events: ["pull"] });
+
+    // A table's digest changes: the pull sends the old value and gets `tables` with the new one; W1 stores both, then the refill.
+    fake.digests.players = digest();
+    const changed = servedDigest(fake);
+    events = [];
+    port = portOf(fake);
+    expect(await runSync(copyOn("memory"), port, rules, FIRST)).toMatchObject({ end: "caughtUp", refilled: ["players"] });
+    expect(port.pullBodies.map((b) => b.tablesDigest)).toEqual([served]);
+    expect((await stateNow()).client.tablesDigest).toBe(changed);
+    events = [];
+    port = portOf(fake);
+    expect((await runSync(copyOn("memory"), port, rules, FIRST)).end).toBe("caughtUp");
+    expect({ sent: port.pullBodies.map((b) => b.tablesDigest), events }).toEqual({ sent: [changed], events: ["pull"] });
+
+    // A resync: W6 forgets the value (read when the start is sent), and the next pull sends the new start's.
+    fake.tag = windowTag();
+    const renewed = servedDigest(fake);
+    fake.pulls.push(() => ({ resync: "floor" }));
+    port = portOf(fake);
+    const start = port.start;
+    const atStart: Array<string | null> = [];
+    port.start = async (body) => {
+      atStart.push((await readState(db)).state!.client.tablesDigest);
+      return start(body);
+    };
+    expect(await runSync(copyOn("memory"), port, rules, FIRST)).toMatchObject({ end: "caughtUp", full: "resync" });
+    expect(atStart).toEqual([null]);
+    expect(port.pullBodies.map((b) => b.tablesDigest)).toEqual([changed, renewed]);
+
+    // No pull follows W6 before a full sync stores the start's value; a state with a cursor and no value sends "",
+    // which no server's digest equals, so a member's server sends its tables and the next value is stored.
+    const held = await stateNow();
+    await narrow(target, { state: { ...held, client: { ...held.client, tablesDigest: null } }, scope: held.scope, tables: [], drop: NO_DROP });
+    port = portOf(fake);
+    expect((await runSync(copyOn("memory"), port, rules, FIRST)).end).toBe("caughtUp");
+    expect(port.pullBodies.map((b) => b.tablesDigest)).toEqual([""]);
+    expect((await stateNow()).client.tablesDigest).toBe(renewed);
+  });
+
+  it("stores the start's tablesDigest when its full sync has no table to read, and sends it back (RV-C1-1)", async () => {
+    const fake = fakeServer(1);
+    fake.digests = {};
+    const port = portOf(fake);
+    expect((await runSync(copyOn("memory"), port, rules, FIRST)).end).toBe("caughtUp");
+    expect({ sent: port.pullBodies.map((b) => b.tablesDigest), events }).toEqual({ sent: [servedDigest(fake)], events: ["start", "W1", "pull", "W1"] });
+  });
+
+  it("sends the certification account's window-tagged tablesDigest back as given: no 400, no resync; another window's tag gets the floor once (RV-C1-1; server.md §11.4, §11.5)", async () => {
+    const fake = fakeServer(2);
+    fake.certification = true;
+    const port = portOf(fake);
+    expect(await runSync(copyOn("memory"), port, rules, FIRST)).toMatchObject({ end: "caughtUp", full: "first" });
+    expect(port.pullBodies.map((b) => b.tablesDigest)).toEqual([servedDigest(fake)]);
+    expect(events.filter((e) => e === "W6" || e === "start")).toEqual(["start"]);
+    // A refreeze gives the window a new tag: the held value names the old one, so the floor, W6 and a full sync; then the new value.
+    const before = servedDigest(fake);
+    fake.tag = windowTag();
+    events = [];
+    const after = portOf(fake);
+    expect(await runSync(copyOn("memory"), after, rules, FIRST)).toMatchObject({ end: "caughtUp", full: "resync" });
+    expect(after.pullBodies.map((b) => b.tablesDigest)).toEqual([before, servedDigest(fake)]);
+    expect(events.filter((e) => e === "W6" || e === "start")).toEqual(["W6", "start"]);
+    expect((await stateNow()).client.resyncs).toHaveLength(1);
   });
 
   // The catalogue's rules.

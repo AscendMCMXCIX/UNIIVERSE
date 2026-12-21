@@ -28,6 +28,7 @@ function full(): SyncStateV2 {
       snapshot: { full: { cause: "memory-start", reason: "suspended" }, cursor, scopeDigest: "d", tablesDigest: "t", done: ["teams"], table: "players", after: "k", limit: 500 },
       resyncs: [1_800_000_000_000],
       fp: { players: ["-9223372036854775808", 3], teams: ["0", 0] },
+      tablesDigest: "AbC-_1 opaque, as the server sent it",
     },
   };
 }
@@ -67,6 +68,8 @@ describe("parseSyncState", () => {
       changed((s) => ((s.client.snapshot as unknown as Record<string, unknown>).full = { cause: "later" })),
       changed((s) => ((s.client.snapshot as unknown as Record<string, unknown>).limit = 0)),
       changed((s) => ((s.client as unknown as Record<string, unknown>).resyncs = [Number.NaN])),
+      changed((s) => delete (s.client as unknown as Record<string, unknown>).tablesDigest),
+      changed((s) => ((s.client as unknown as Record<string, unknown>).tablesDigest = 7)),
     ];
     expect(refused.map((r) => r === null)).toEqual(refused.map(() => true));
     for (const value of [null, undefined, "{}", [], 2]) expect(parseSyncState(value)).toBeNull();

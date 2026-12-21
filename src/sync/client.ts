@@ -45,7 +45,9 @@ import { newState, readState, type SnapshotProgress, type StateIdentity, type Sy
 
     run:      read the state; a copy on disk not yet verified in this process is verified first (K4);
               no state, an unreadable one, or no cursor yet: a full sync (resumed where it stopped);
-              then pulls, each applied by W1, until the server has no more below its horizon.
+              then pulls, each applied by W1, until the server has no more below its horizon. A pull
+              sends back the scope digest, tablesDigest, keyId and heldFrom the server last gave,
+              verbatim (client.md §11.2): the client never works out a value the server compares.
     a pull:   a resync answer empties the copy (W6) and syncs it in full again, unless it is the third
               in 24 hours (the breaker); a scope that grew is read again in full for what it added
               (growth reads, W2); a table whose digest changed, or that the server asks to reread, is
@@ -178,19 +180,6 @@ async function sha256Base64url(text: string): Promise<string> {
  */
 export async function pageScopeTag(scopeDigest: string, tableDigest: string): Promise<string> {
   return (await sha256Base64url(`uniiverse:sync-page:v1${scopeDigest}${tableDigest}`)).slice(0, 22);
-}
-
-/**
- * A pull's `tablesDigest`: sha256 of the sorted (table, server digest) pairs the copy recorded
- * (catalogue §3.11), as base64url of the canonical JSON array of pairs. A server that computes it
- * otherwise only loses the fast path: it sends `tables`, and nothing changed is refilled.
- */
-export async function tablesDigestOf(tables: Record<string, TableDigests>): Promise<string> {
-  const pairs = Object.entries(tables)
-    .filter((e): e is [string, { server: string; client: string }] => e[1].server !== null)
-    .map(([t, d]) => [t, d.server])
-    .sort(([a], [b]) => (a! < b! ? -1 : a! > b! ? 1 : 0));
-  return sha256Base64url(JSON.stringify(pairs));
 }
 
 const SETS = ["rights", "roster", "kept", "directory", "stats", "coPlayers", "linked", "accounts", "coAccounts"] as const;
@@ -394,7 +383,7 @@ class Runner {
     state = await this.compareClientDigests(state);
     for (;;) {
       if (this.options.maxPulls !== undefined && this.report.pulls >= this.options.maxPulls) return this.end("pulls", state);
-      const { reply, limit } = await this.halving(this.pullLimit, async (limit) => this.port.pull(await this.pullBody(state!, limit)));
+      const { reply, limit } = await this.halving(this.pullLimit, (limit) => this.port.pull(this.pullBody(state!, limit)));
       this.pullLimit = limit;
       this.report.pulls += 1;
       const a = reply.answer;
@@ -438,13 +427,14 @@ class Runner {
     return { state, changes: [], scope: state.scope, narrow: false, drop: NO_DROP, refill: [], emptied: [] };
   }
 
-  private async pullBody(state: SyncStateV2, limit: number): Promise<PullRequest> {
+  /** What the copy holds, as the server last described it: every value sent back verbatim. */
+  private pullBody(state: SyncStateV2, limit: number): PullRequest {
     return {
       protocol: SYNC_PROTOCOL,
       schema: this.copy.schema,
       cursor: state.cursor!,
       scopeDigest: state.scope?.digest ?? "",
-      tablesDigest: await tablesDigestOf(state.tables),
+      tablesDigest: state.client.tablesDigest ?? "",
       keyId: state.keyId ?? "",
       heldFrom: state.heldFrom ?? 0,
       known: { ...this.known.current },
@@ -482,7 +472,16 @@ class Runner {
     const scopeChanged = a.scope !== undefined && a.scope.digest !== state.scope?.digest;
     const tablesChanged = a.tables !== undefined && Object.entries(a.tables).some(([t, d]) => state.tables[t]?.server !== d);
     const asOf = a.asOf ?? state.asOf;
-    const quiet = a.unchanged === true && a.cursor === state.cursor && !scopeChanged && !tablesChanged && !a.reread?.length && a.keyId === state.keyId && a.heldFrom === state.heldFrom && asOf === state.asOf;
+    const quiet =
+      a.unchanged === true &&
+      a.cursor === state.cursor &&
+      !scopeChanged &&
+      !tablesChanged &&
+      !a.reread?.length &&
+      a.keyId === state.keyId &&
+      a.heldFrom === state.heldFrom &&
+      a.tablesDigest === state.client.tablesDigest &&
+      asOf === state.asOf;
     if (quiet) {
       // Applied with nothing to write. The counts are compared (F8): a table that differs is refilled.
       const counts = await countRows(this.copy.db);
@@ -494,6 +493,8 @@ class Runner {
     next.keyId = a.keyId;
     next.heldFrom = a.heldFrom;
     next.asOf = asOf;
+    // Stored in the commit that records the answer's `tables`, and sent back verbatim by the next pull.
+    next.client.tablesDigest = a.tablesDigest;
     let growth: ScopeGrowth | null = null;
     if (a.scope && scopeChanged) {
       const held = heldScope(state.scope, a.scope);
@@ -666,14 +667,15 @@ class Runner {
           refillPending: [],
           caughtUpAt: null,
           asOf: start.asOf ?? null,
-          client: { ...base.client, snapshot: progress },
+          // The start's tablesDigest stays in the progress until the copy holds its tables: the last write stores it.
+          client: { ...base.client, snapshot: progress, tablesDigest: null },
         };
       }
       this.report.full = progress.full.cause;
       const order = REPLICATED.map((t) => t.table).filter((t) => working.tables[t]?.server != null && !progress!.done.includes(t));
       if (!order.length) {
-        // Nothing to read: the start's state and cursor, written with the start's mark.
-        const ready = { ...working, cursor: progress.cursor, client: { ...working.client, snapshot: null } };
+        // Nothing to read: the start's state, cursor and tablesDigest, written with the start's mark.
+        const ready = { ...working, cursor: progress.cursor, client: { ...working.client, snapshot: null, tablesDigest: progress.tablesDigest } };
         return this.write(() => applyPull(this.target, [startDisk], this.pullWrite(ready)));
       }
       let restart = false;
@@ -705,7 +707,11 @@ class Runner {
           const done: string[] = lastOfTable ? [...progress.done, table] : progress.done;
           const finished = lastOfTable && order.every((t) => done.includes(t));
           progress = { ...progress, done, table: lastOfTable ? null : table, after: page.next, limit: sent.limit };
-          const next: SyncStateV2 = { ...working, cursor: finished ? progress.cursor : null, client: { ...working.client, snapshot: finished ? null : progress } };
+          const next: SyncStateV2 = {
+            ...working,
+            cursor: finished ? progress.cursor : null,
+            client: { ...working.client, snapshot: finished ? null : progress, tablesDigest: finished ? progress.tablesDigest : null },
+          };
           working = await this.write(() => applySnapshotPage(this.target, [sent.reply.disk], { state: next, table, rows: page.rows, scope: working.scope, analyze: lastOfTable }));
           if (lastOfTable) break;
           after = page.next;

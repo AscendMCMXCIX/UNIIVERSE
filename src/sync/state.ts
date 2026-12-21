@@ -26,6 +26,11 @@ import { parseCursor, type FullCause, type FullMark, type MemoryReason, type Sco
     trigger functions and in desktop.fp_table, which verifyCopy hashes with, so a fingerprint never
     depends on the session.
   - Never in the state: a failure, a backoff, the session, the facts, or the `known` digests.
+  - client.tablesDigest amends K3 (RV-C1-1): the tablesDigest of the last start or pull answer the
+    copy applied, which every pull sends back verbatim. The server's value is opaque: the designs fix
+    no byte encoding for it (server.md §3.7), and the certification account's starts with its
+    window's tag (§11.4–11.5), so a value the client worked out for itself would never be the
+    server's: no pull would be `unchanged`, and that account's would all be refused or resynced.
 */
 
 /** The on-demand tables the copy caches (catalogue §3.6). */
@@ -65,6 +70,12 @@ export interface ClientState {
   resyncs: number[];
   /** Per SYNC_WRITTEN table, [fingerprint as decimal text, row count], copied from desktop.table_fp in the same commit. */
   fp: Record<string, [string, number]>;
+  /**
+   * The tablesDigest of the last answer applied, as the server sent it: written by W1 with the pull's
+   * `tables`, and by a full sync's last write with the start's; null until then, and after W6.
+   * Each pull sends it back verbatim ("" while null).
+   */
+  tablesDigest: string | null;
 }
 
 /** A table's digests: the server's as last sent (null when its build has no such table), and the client's own. */
@@ -119,7 +130,7 @@ export function newState(identity: StateIdentity): SyncStateV2 {
     counts: {},
     caughtUpAt: null,
     asOf: null,
-    client: { v: 1, copyId: identity.copyId, generation: 0, firstCaughtUpAt: null, snapshot: null, resyncs: [], fp: {} },
+    client: { v: 1, copyId: identity.copyId, generation: 0, firstCaughtUpAt: null, snapshot: null, resyncs: [], fp: {}, tablesDigest: null },
   };
 }
 
@@ -178,7 +189,7 @@ const isFp = (v: unknown): v is [string, number] => Array.isArray(v) && v.length
 
 const isClient = (v: unknown): v is ClientState =>
   isObj(v) &&
-  hasKeys(v, ["v", "copyId", "generation", "firstCaughtUpAt", "snapshot", "resyncs", "fp"]) &&
+  hasKeys(v, ["v", "copyId", "generation", "firstCaughtUpAt", "snapshot", "resyncs", "fp", "tablesDigest"]) &&
   v.v === 1 &&
   orNull(isString)(v.copyId) &&
   isCount(v.generation) &&
@@ -186,7 +197,8 @@ const isClient = (v: unknown): v is ClientState =>
   orNull(isProgress)(v.snapshot) &&
   Array.isArray(v.resyncs) &&
   v.resyncs.every(isTime) &&
-  isRecord(v.fp, isFp);
+  isRecord(v.fp, isFp) &&
+  orNull(isString)(v.tablesDigest);
 
 const isDigests = (v: unknown): v is TableDigests => isObj(v) && hasKeys(v, ["server", "client"]) && orNull(isString)(v.server) && isString(v.client);
 
