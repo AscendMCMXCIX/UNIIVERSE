@@ -14,10 +14,11 @@ import { installCapture } from "@/server/sync/capture";
 import { pullChanges, snapshotPage, startSync } from "@/server/sync/pull";
 import { compiledColumns, projectedColumns, schemaColumns } from "@/server/sync/schema-columns";
 import { standIn, standInKey, standInKeyId, standIns } from "@/server/sync/stand-in";
-import { syncScope, type SyncScope } from "@/server/sync/scope";
+import { syncScope } from "@/server/sync/scope";
 import { copyWrite } from "@/sync/apply";
 import type { AudienceSets } from "@/sync/audience";
 import { CACHED, MULTIKILL_RATES_KEY, NOT_REPLICATED, REPLICATED, replicatedTable, storedTable, type Fallback, type FallbackValue, type TableRule } from "@/sync/catalogue";
+import type { ScopeView } from "@/sync/protocol";
 import { redactRow, type Row } from "@/sync/redact";
 import { columnEnforcement, jsReduced, neverColumns, rowCondition, rowOwner, sentColumns, STAND_IN_FORM } from "@/sync/rules";
 
@@ -969,7 +970,7 @@ describe("a profile's notes", () => {
   let handle: DbHandle;
   let db: Db;
   let playerId: string;
-  let viewers: Array<[string, SyncScope]>;
+  let viewers: Array<[string, ScopeView]>;
   const marker = `notes-${randomBytes(12).toString("hex")}`;
 
   const viewer = (fields: Partial<Session>): Session => ({ userId: randomUUID(), role: "player", label: "Notes test", playerId: null, username: null, hasPassword: true, mustChangePassword: false, setupComplete: true, teamMember: true, admin: false, ...fields });
@@ -999,8 +1000,8 @@ describe("a profile's notes", () => {
       ["an administrator", viewer({ admin: true })],
     ] as const) {
       const scope = await syncScope(db, session);
-      // Each of them receives the profile's row: what follows is about its columns.
-      expect(scope?.profile, who).toContain(playerId);
+      // Each of them receives the profile's row (a member of the roster, the directory or their own): what follows is about its columns.
+      expect([...(scope?.roster ?? []), ...(scope?.directory ?? []), scope?.self], who).toContain(playerId);
       viewers.push([who, scope!]);
     }
   });

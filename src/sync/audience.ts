@@ -102,19 +102,28 @@ export function memberSet(sets: AudienceSets, name: IdSet): ReadonlySet<string> 
   return found;
 }
 
+/**
+ * The team workspace's view rights that list the current members and show the lineup: the Team page
+ * (view-team), the Players directory (view-players) and the Leaderboards (view-teammate-stats). R, K
+ * and LU follow them. view-matches is not one of them: alone it opens nothing, as Team → Matches shows
+ * an empty state without the statistics (src/app/(app)/matches/page.tsx; catalogue-privacy.md §3.2,
+ * "The over-share fix").
+ */
+export const TEAM_VIEW_RIGHTS: readonly Permission[] = ["view-team", "view-players", "view-teammate-stats"];
+
 const any = (sets: AudienceSets, rights: readonly Permission[]) => sets.admin || rights.some((r) => sets.rights.includes(r));
 
 /**
- * Whether a viewer set holds the viewer (catalogue-privacy.md §3.2's gates): LU as R (view-team,
- * view-players or view-teammate-stats), T with view-team, M with view-matches and
- * view-teammate-stats together, statsHolder with view-teammate-stats; administrators hold each.
+ * Whether a viewer set holds the viewer (catalogue-privacy.md §3.2's gates): LU as R (TEAM_VIEW_RIGHTS),
+ * T with view-team, M with view-matches and view-teammate-stats together, statsHolder with
+ * view-teammate-stats; administrators hold each.
  */
 export function holds(sets: AudienceSets, name: ViewerSet): boolean {
   switch (name) {
     case "S":
       return true;
     case "LU":
-      return any(sets, ["view-team", "view-players", "view-teammate-stats"]);
+      return any(sets, TEAM_VIEW_RIGHTS);
     case "T":
       return any(sets, ["view-team"]);
     case "M":

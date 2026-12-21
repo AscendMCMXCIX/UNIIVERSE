@@ -8,13 +8,14 @@ import { newDevice, removeFolders } from "./desktop-copy-harness";
 import { openDesktopDb } from "../../apps/desktop/src/platform/db-create";
 import { createDb, type DbHandle } from "@/server/db/create";
 import type { Db } from "@/server/db/types";
-import { STANDARD_PLAYER, type Capability, type Session } from "@/server/auth/permissions";
+import { canViewPlayerStats, hasPermission, STANDARD_PLAYER, type Capability, type Permission, type Session } from "@/server/auth/permissions";
+import { mayOpenProfile } from "@/server/auth/profile-access";
 import { accountMatches, players, rankSnapshots, riotAccounts } from "@/server/db/schema";
 import { isShownPublicly } from "@/domain/social-links";
 import { FixtureStaticProvider } from "@/server/riot/static/fixture";
 import { syncStaticData } from "@/server/riot/static/sync";
 import { seedDemoAccounts, seedDemoRoster } from "@/server/demo/seed";
-import { getOrCreateTeam } from "@/server/repositories/team";
+import { getOrCreateTeam, listPlayers } from "@/server/repositories/team";
 import { installCapture } from "@/server/sync/capture";
 import { REPLICATED, replicatedTable } from "@/sync/prototype-catalogue";
 import { syncScope } from "@/server/sync/scope";
@@ -29,12 +30,13 @@ import type { SnapshotPage } from "@/sync/prototype-protocol";
   databases, synced through a transport that calls the server's functions as the HTTPS endpoint
   will (the scope recomputed from the session on every call, every payload through JSON).
 
-  Every check compares a copy with an oracle written here from the web's rules
-  (docs/PROFILE_VISIBILITY.md), not from the sync code: which players' profiles and statistics a
-  viewer may see, the team rows for "view the team", the rank only with statistics, private social
-  links only for their own member, and the account's secrets never. A copy must hold exactly what
-  the oracle lists, row for row and value for value, after a first sync, after changes, after the
-  viewer's rights change, and after the log was pruned or the server restored.
+  Every check compares a copy with an oracle written here from the web's page gates
+  (docs/PROFILE_VISIBILITY.md), not from the sync code: which players' profiles the pages list or
+  open and whose statistics they show, the team rows for "view the team", the rank only with
+  statistics, private social links only for their own member, and the account's secrets never. A
+  copy must hold exactly what the oracle lists, row for row and value for value, after a first
+  sync, after changes, after the viewer's rights change, and after the log was pruned or the server
+  restored.
 
   With TEST_DATABASE_URL set, the server is real Postgres and one more check runs: a transaction
   still open when a client pulls is never skipped, whatever order transactions commit in.
@@ -56,7 +58,7 @@ function session(fields: Partial<Session>): Session {
   return { userId: randomUUID(), role: "player", label: "Sync test", playerId: null, username: null, hasPassword: true, mustChangePassword: false, setupComplete: true, teamMember: true, admin: false, ...fields };
 }
 
-/* ---------- The oracle: what a viewer may hold, from the web's rules ---------- */
+/* ---------- The oracle: what a viewer may hold, from the web's page gates ---------- */
 
 interface Expectation {
   self: string | null;
@@ -65,19 +67,25 @@ interface Expectation {
   team: boolean;
 }
 
+/**
+ * What the pages show this viewer, from their own gates (not from src/server/sync/scope.ts): the
+ * profiles the Team, Players and Leaderboards pages list (the current members: listPlayers, behind
+ * view-team, view-players or view-teammate-stats) and those that open (mayOpenProfile, behind
+ * view-players; their own always), whose statistics show (canViewPlayerStats), and the team's rows
+ * for view-team. view-matches alone lists and opens nobody: Team → Matches shows an empty state
+ * without the statistics (the over-share fix, catalogue-privacy.md §3.2). The lineup's kept players
+ * and the members a viewer's games name (the catalogue's K and C) are the catalogue's read path's,
+ * which tests/db/sync-audience.test.ts holds to the pages: this prototype sends neither.
+ */
 async function expectation(server: Db, viewer: Session): Promise<Expectation> {
-  const all = rowsOf<{ id: string; team_member: boolean }>(await server.execute(sql`SELECT id, team_member FROM players`));
-  const admin = viewer.role === "owner" || viewer.admin === true;
-  const member = viewer.teamMember !== false;
-  const capabilities = new Set<string>(viewer.capabilities ?? STANDARD_PLAYER);
-  // Administrators hold every capability; a personal-use account none of the team workspace's.
-  const has = (capability: string) => admin || (member && capabilities.has(capability));
-  const own = (id: string) => viewer.playerId === id;
-  const teamView = ["view-team", "view-players", "view-teammate-stats", "view-matches"].some(has);
-  // A personal-use profile: its own player and administrators only. A teammate's: anyone in the team workspace.
-  const profile = all.filter((p) => admin || own(p.id) || (teamView && p.team_member)).map((p) => p.id);
-  const stats = profile.filter((id) => own(id) || has("view-teammate-stats"));
-  return { self: all.some((p) => own(p.id)) ? viewer.playerId : null, profile, stats, team: has("view-team") };
+  const all = rowsOf<{ id: string }>(await server.execute(sql`SELECT id::text AS id FROM players ORDER BY id`)).map((r) => r.id);
+  const has = (permission: Permission) => hasPermission(viewer, permission);
+  const own = viewer.playerId && all.includes(viewer.playerId) ? [viewer.playerId] : [];
+  const listed = has("view-team") || has("view-players") || has("view-teammate-stats") ? (await listPlayers(server, (await getOrCreateTeam(server)).id)).map((p) => p.id) : [];
+  const opened: string[] = [];
+  if (has("view-players")) for (const id of all) if (await mayOpenProfile(server, viewer, id)) opened.push(id);
+  const profile = [...new Set([...listed, ...opened, ...own])].sort();
+  return { self: own[0] ?? null, profile, stats: profile.filter((id) => canViewPlayerStats(viewer, id)), team: has("view-team") };
 }
 
 const accountsOf = (ids: readonly string[]): SQL => sql`(SELECT id FROM riot_accounts WHERE owner_type = 'player' AND player_id IN ${list(ids)})`;
@@ -363,6 +371,19 @@ describe("the desktop sync prototype", () => {
       const [secrets] = rowsOf<{ n: number }>(await copy.db.execute(sql`SELECT count(*)::int AS n FROM users WHERE password_hash IS NOT NULL OR last_login_at IS NOT NULL OR must_change_password`));
       expect(secrets!.n).toBe(0);
     }
+  });
+
+  it("gives a member with view-matches alone their own profile and statistics only (the over-share fix)", async () => {
+    // No page lists or opens a teammate for them: phase 8's scope let view-matches alone hold every member's profile.
+    const viewer = session({ playerId: support, capabilities: ["view-matches"] });
+    const copy = await newCopy(viewer);
+    expect((await copy.sync()).snapshot).toBe(true);
+    await expectCopy(copy.db, db, viewer);
+    await holdsScope(copy);
+    const ids = async (q: SQL) => rowsOf<{ id: string }>(await copy.db.execute(q)).map((r) => r.id);
+    expect(await ids(sql`SELECT id FROM players`)).toEqual([support]);
+    expect(await ids(sql`SELECT id FROM riot_accounts WHERE player_id <> ${support}`)).toEqual([]);
+    expect(await ids(sql`SELECT id FROM lineups`)).toEqual([]);
   });
 
   it("writes a copy only through the sync, as on the device, whose copy is read-only", async () => {
