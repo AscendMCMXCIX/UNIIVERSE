@@ -634,7 +634,9 @@ class Runner {
     for (;;) {
       let progress: SnapshotProgress | null = state?.client.snapshot ?? null;
       let working: SyncStateV2;
-      let startDisk = false;
+      // The start's disk mark, with every write of a full sync started in this run: each writes the start's data
+      // (its scope, ids, digests and cursor) beside its page. A resumed one's start was committed under its own mark.
+      let startMarks: boolean[] = [];
       if (state && progress && state.cursor === null) {
         working = state;
       } else {
@@ -643,7 +645,7 @@ class Runner {
         if (holds || (await copyHoldsRows(this.copy.db))) base = await emptyCopy(this.target, this.resetState(state, state?.client.resyncs ?? []));
         const started = await this.port.start({ protocol: SYNC_PROTOCOL, schema: this.copy.schema, full: mark });
         const start = started.answer;
-        startDisk = started.disk;
+        startMarks = [started.disk];
         // The start answer carries the session, facts and shell: this document now holds those digests.
         this.known.current = { ...start.digests };
         this.options.answered?.(start);
@@ -674,9 +676,9 @@ class Runner {
       this.report.full = progress.full.cause;
       const order = REPLICATED.map((t) => t.table).filter((t) => working.tables[t]?.server != null && !progress!.done.includes(t));
       if (!order.length) {
-        // Nothing to read: the start's state, cursor and tablesDigest, written with the start's mark.
+        // Nothing to read: the start's state, cursor and tablesDigest, written with the start's mark (none when resumed).
         const ready = { ...working, cursor: progress.cursor, client: { ...working.client, snapshot: null, tablesDigest: progress.tablesDigest } };
-        return this.write(() => applyPull(this.target, [startDisk], this.pullWrite(ready)));
+        return this.write(() => applyPull(this.target, startMarks, this.pullWrite(ready)));
       }
       let restart = false;
       for (const table of order) {
@@ -712,7 +714,7 @@ class Runner {
             cursor: finished ? progress.cursor : null,
             client: { ...working.client, snapshot: finished ? null : progress, tablesDigest: finished ? progress.tablesDigest : null },
           };
-          working = await this.write(() => applySnapshotPage(this.target, [sent.reply.disk], { state: next, table, rows: page.rows, scope: working.scope, analyze: lastOfTable }));
+          working = await this.write(() => applySnapshotPage(this.target, [...startMarks, sent.reply.disk], { state: next, table, rows: page.rows, scope: working.scope, analyze: lastOfTable }));
           if (lastOfTable) break;
           after = page.next;
         }

@@ -17,7 +17,9 @@ import {
   storeOnDemand,
   swapRefill,
   verifyCopy,
+  WriteRefused,
   type WriteGuard,
+  type WritePath,
   type WriteTarget,
 } from "@/sync/apply";
 import { CATALOGUE_RULES, catalogueDigests, MIN_LIMIT, PULL_LIMIT, pageScopeTag, runSync, type RunCopy, type RunnerRules, type RunOptions, type ScopeGrowth, type SyncPort } from "@/sync/client";
@@ -165,6 +167,8 @@ interface Fake {
    * well-formed other tag gets resync "floor", anything else 400; and no pull is ever `unchanged`.
    */
   certification?: boolean;
+  /** The relay's disk mark on each kind of answer (encryption-gate §2.5): true unless a test says otherwise. */
+  marked?: (kind: "start" | "snapshot" | "pull") => boolean;
 }
 
 /**
@@ -197,12 +201,13 @@ describe("the client's write paths and runner core", () => {
   let client: Record<string, string>;
   let rules: RunnerRules;
   let target: WriteTarget;
-  const marks: Array<[string, number]> = [];
+  /** Each path's disk marks, as its guard was given them. */
+  const marks: Array<[string, boolean[]]> = [];
 
   const guard: WriteGuard = {
     async begin(path, pathMarks) {
       events.push(path);
-      marks.push([path, pathMarks.length]);
+      marks.push([path, [...pathMarks]]);
     },
     async commit() {},
   };
@@ -243,7 +248,7 @@ describe("the client's write paths and runner core", () => {
 
   function portOf(fake: Fake): SyncPort & { starts: StartRequest[]; snapshots: SnapshotRequest[]; pullBodies: PullRequest[] } {
     let stamp = 0;
-    const reply = <A,>(answer: A) => ({ answer, disk: true, stamp: (stamp += 1) });
+    const reply = <A,>(kind: "start" | "snapshot" | "pull", answer: A) => ({ answer, disk: fake.marked?.(kind) ?? true, stamp: (stamp += 1) });
     const base = () => ({ ok: true as const, protocol: SYNC_PROTOCOL, serverTime: fake.serverTime, schema: { ...SCHEMA } });
     const sent = (event: string) => {
       if (copyWriteOpen()) sentInsideWrite += 1;
@@ -259,7 +264,7 @@ describe("the client's write paths and runner core", () => {
       async start(body) {
         sent("start");
         starts.push(body);
-        return reply<StartAnswer>({
+        return reply<StartAnswer>("start", {
           ...base(),
           cursor: cursorAt(fake.xid),
           pace: PACE,
@@ -283,7 +288,7 @@ describe("the client's write paths and runner core", () => {
         const from = body.after === undefined ? 0 : Number(body.after);
         const size = Math.min(fake.pageSize, body.limit ?? 1000);
         const tableDigest = fake.digests[body.table]!;
-        return reply<SnapshotAnswer>({
+        return reply<SnapshotAnswer>("snapshot", {
           ...base(),
           table: body.table,
           rows: { cols: fake.data[body.table]!.cols, rows: rows.slice(from, from + size) },
@@ -299,7 +304,7 @@ describe("the client's write paths and runner core", () => {
         if (fault) throw fault;
         const tablesDigest = servedDigest(fake);
         const answer = (extra: Partial<PullAnswer>) =>
-          reply<PullAnswer>({
+          reply<PullAnswer>("pull", {
             ...base(),
             cursor: cursorAt(fake.xid),
             more: false,
@@ -678,7 +683,7 @@ describe("the client's write paths and runner core", () => {
     // W1 narrows and lists the table; its two pages are fetched with nothing written between; W3 swaps
     // them in with both pages' marks; then the state alone records the catch-up.
     expect(events).toEqual(["pull", "W1", "snapshot:players", "snapshot:players", "W3", "W1"]);
-    expect(marks.find(([path]) => path === "W3")).toEqual(["W3", 2]);
+    expect(marks.find(([path]) => path === "W3")).toEqual(["W3", [true, true]]);
     expect(await names()).toContain("Refilled");
     expect(rowsOf<{ n: number }>(await db.execute(sql`SELECT count(*)::int AS n FROM players WHERE id = ${gone}`))[0]!.n).toBe(0);
     const state = await stateNow();
@@ -899,6 +904,65 @@ describe("the client's write paths and runner core", () => {
     expect(after.pullBodies.map((b) => b.tablesDigest)).toEqual([before, servedDigest(fake)]);
     expect(events.filter((e) => e === "W6" || e === "start")).toEqual(["W6", "start"]);
     expect((await stateNow()).client.resyncs).toHaveLength(1);
+  });
+
+  /** A Disk copy's guard as far as the marks go (client.md 3.3, DiskGuard's step 3): any false mark refuses the path. */
+  const diskGuard = (seen: Array<[WritePath, boolean[]]>): WriteGuard => ({
+    async begin(path, pathMarks) {
+      events.push(path);
+      seen.push([path, [...pathMarks]]);
+      if (pathMarks.some((mark) => !mark)) throw new WriteRefused(path, "unmarked");
+    },
+    async commit() {},
+  });
+
+  it("writes a start answer's data only with the start's disk mark: an unmarked start is refused at its first page, and a resumed sync's pages carry their own marks only (RV-C1-2)", async () => {
+    const fake = fakeServer(3);
+    fake.marked = (kind) => kind !== "start";
+    const seen: Array<[WritePath, boolean[]]> = [];
+    const onDisk = () => ({ ...copyOn("disk", true), guard: diskGuard(seen) });
+    await expect(runSync(onDisk(), portOf(fake), rules, FIRST)).rejects.toThrow("unmarked");
+    expect(seen).toEqual([["W2", [false, true]]]);
+    expect((await readState(db)).state).toBeNull();
+    for (const table of SYNC_WRITTEN) expect({ table, rows: await count(table) }).toEqual({ table, rows: 0 });
+
+    // Marked: a fresh start's pages carry its mark with their own; once interrupted, the resumed pages carry only their own.
+    fake.marked = undefined;
+    fake.fault = (body) => (body.table === "riot_accounts" && body.after === "2" ? new Error("connection lost") : null);
+    seen.length = 0;
+    await expect(runSync(onDisk(), portOf(fake), rules, FIRST)).rejects.toThrow("connection lost");
+    expect(seen).toEqual([
+      ["W2", [true, true]],
+      ["W2", [true, true]],
+      ["W2", [true, true]],
+    ]);
+    fake.fault = undefined;
+    seen.length = 0;
+    expect((await runSync(onDisk(), portOf(fake), rules, FIRST)).end).toBe("caughtUp");
+    expect(seen).toEqual([
+      ["W2", [true]],
+      ["W2", [true]],
+      ["W2", [true]],
+      ["W1", [true]],
+    ]);
+  });
+
+  it("passes no start's mark when a resumed full sync has no table left to read: its start was committed under its own mark (RV-C1-2)", async () => {
+    const fake = fakeServer(2);
+    fake.digests = { players: digest() };
+    // Interrupted with players read; the other table it listed is one this build no longer reads (an update between the runs).
+    const base = newState({ schemaLevel: "77:client_core_test", serverOrigin: ORIGIN, copyId: "copy-under-test" });
+    const progress = { full: { cause: "first" as const }, cursor: cursorAt(fake.xid), scopeDigest: fake.scope.digest, tablesDigest: servedDigest(fake), done: ["players"], table: null, after: null, limit: 1_000 };
+    const tables = { players: { server: fake.digests.players!, client: "c1" }, retired_table: { server: digest(), client: "" } };
+    const interrupted: SyncStateV2 = { ...base, scope: fake.scope, keyId: fake.keyId, heldFrom: fake.heldFrom, tables, client: { ...base.client, snapshot: progress } };
+    await narrow(target, { state: interrupted, scope: fake.scope, tables: [], drop: NO_DROP });
+    const seen: Array<[WritePath, boolean[]]> = [];
+    expect((await runSync({ ...copyOn("disk", true), guard: diskGuard(seen) }, portOf(fake), rules, FIRST)).end).toBe("caughtUp");
+    expect(seen).toEqual([
+      ["W1", []],
+      ["W1", [true]],
+    ]);
+    expect((await stateNow()).cursor).toBe(cursorAt(fake.xid));
   });
 
   // The catalogue's rules.
